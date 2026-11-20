@@ -186,6 +186,7 @@ class CalendarToolkit:
     ):
         self.auth_manager = auth_manager
         self.account_id = account_id
+        self.credentials_path = str(getattr(auth_manager, "credentials_path", ""))
         self._sessions: dict[str, dict[str, Any]] = {}
 
     # ── Session management ────────────────────────────────────
@@ -379,7 +380,7 @@ class CalendarToolkit:
             return f"❌ Fehler: {e}"
 
     def _create_event(self, sid: str, summary: str, start: str, end: str,
-                      description: str = "", location: str = "") -> str:
+                      description: str = "", location: str = "", recurrence: str = "") -> str:
         self._ensure_auth(sid)
         service = self._get_session(sid)["calendar_service"]
         imap = self._imap(sid)
@@ -394,6 +395,14 @@ class CalendarToolkit:
             if is_all_day:
                 # All-day event uses 'date' field (YYYY-MM-DD format)
                 body["start"] = {"date": start[:10] if len(start) >= 10 else start}
+                if end:
+                    body["end"] = {"date": end[:10] if len(end) >= 10 else end}
+            else:
+                body["start"] = {"dateTime": _parse_time(start), "timeZone": "Europe/Berlin"}
+                if end:
+                    body["end"] = {"dateTime": _parse_time(end), "timeZone": "Europe/Berlin"}
+            if recurrence:
+                body["recurrence"] = [recurrence]
 
             if description:
                 body["description"] = description
@@ -668,7 +677,7 @@ class CalendarToolkit:
             return self._get_event(session_id, ref)
 
         def calendar_create_event(summary: str, start: str, end: str,
-                                  description: str = "", location: str = "") -> str:
+                                  description: str = "", location: str = "", recurrence: str = "") -> str:
             """Create a new calendar event.
             Args:
                 summary: Event title
@@ -678,7 +687,7 @@ class CalendarToolkit:
                 location: Optional location
             """
             return self._create_event(session_id, summary, start, end,
-                                      description, location)
+                                      description, location, recurrence)
 
         def calendar_update_event(ref: str, summary: str | None = None,
                                   start: str | None = None, end: str | None = None,

@@ -147,3 +147,7 @@ ENV/
 /toolboxv2/minio_cluster_config.json
 
 toolboxv2/features/exotic/requirements.txttoolboxv2/features_packed/*.zip
+
+client_secret.json
+google_credentials.json
+*.pem
