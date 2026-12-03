@@ -803,6 +803,8 @@ class AgentModelData(BaseModel):
     handler_path_or_dict: str | dict[str, Any] | None = None
     vfs_max_window_lines: int = 3000
     enable_lsp: bool = True
+    # job tools (spawn_sub_agent etc.); False = tools ausgeblendet
+    enable_jobs: bool = True
     enable_docker: bool = True
     docker_config: DockerConfig | None = None
     obs_config: ObservabilityConfig = field(default_factory=ObservabilityConfig)

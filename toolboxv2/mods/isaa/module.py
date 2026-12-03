@@ -627,6 +627,9 @@ class Tools(MainTool):
             jobs_file=Path(self.app.appdata) / "isaa" / "jobs.json",
             fire_callback=self._fire_job_callback,
         )
+        # Bind the live scheduler as THE one source for agent job-tools
+        from toolboxv2.mods.isaa.extras.jobs import job_tools
+        job_tools.set_scheduler(self.job_scheduler)
 
         self.file_handler = FileHandler(
             f"isaa{extra_path.replace('/', '-')}.config", app.id if app else __name__
@@ -1638,6 +1641,13 @@ class Tools(MainTool):
             builder.with_stream(True)
         if self.global_verbose_override:
             builder.verbose(True)
+
+        # self agent: job tools + code tools default ON
+        if name == "self":
+            if not builder.config.enable_jobs:
+                builder.with_jobs(True)
+            if not builder.config.enable_code:
+                builder.with_code(True)
 
         if self.default_setter:
             builder = self.default_setter(builder, name)

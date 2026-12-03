@@ -2045,14 +2045,6 @@ BEISPIELE:
         if not self.skills_manager.tool_groups:
             self._auto_setup_tool_groups()
 
-    @contextlib.asynccontextmanager
-    async def track_phase(self, name):
-        start = time.perf_counter()
-        yield
-        duration = time.perf_counter() - start
-        if duration > 0.5:  # Alles über 500ms loggen
-            get_logger().warning(f"⚠️ PHASE LONG DURATION: {name} took {duration:.2f}s")
-
     async def wait_all_pending_finalizes(self) -> None:
         """Wait for all pending finalize tasks (e.g. on shutdown)."""
         tasks = list(self._pending_finalize_tasks.values())
@@ -3569,8 +3561,6 @@ BEISPIELE:
             f"{action} [{agent_type}] {ctx.run_id}: {query[:80]}",
         )
 
-        if self.agent.obs is None:
-            await self.agent.post_init()
         if self.agent.obs:
             # Sub-agents run in a task that inherited the parent's context, so
             # the active run_id at this point IS the parent's run_id. Capture it
@@ -5914,10 +5904,10 @@ BEISPIELE:
         # 2b. Skill discovery tools (always available, not counted in limit)
         definitions.extend(SKILL_DISCOVERY_TOOLS)
 
-        # 3. Sub-agent tools (ONLY for main agent, not for sub-agents)
+        # 3. Sub-agent tools (ONLY for main agent)
         if not self.is_sub_agent:
             definitions.extend(SUB_AGENT_TOOLS)
-            definitions.append(RESUME_SUB_AGENT_TOOL)  # NEW: Resume capability
+            definitions.append(RESUME_SUB_AGENT_TOOL)
 
         # 4. Session tools with the core category (always available, not counted in limit)
         all_tools = self.agent.tool_manager.get_all_litellm()

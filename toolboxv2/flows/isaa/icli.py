@@ -11356,7 +11356,7 @@ class ISAA_Host:
         if tm is None:
             return []
         try:
-            schemas = tm.get_all_litellm()
+            schemas = tm.get_all()
             if schemas:
                 return schemas
         except Exception:
@@ -14818,6 +14818,9 @@ class ISAA_Host:
         # Start Job Scheduler
         # Start Job Scheduler
         self.job_scheduler = self.isaa_tools.job_scheduler
+        # Keep job_tools bound to the same live instance (SSOT, idempotent)
+        from toolboxv2.mods.isaa.extras.jobs import job_tools
+        job_tools.set_scheduler(self.job_scheduler)
         sto_fire_callback = self.job_scheduler._fire_callback
         self.job_scheduler._fire_callback = self._fire_job_from_scheduler
         #  (self.jobs_file, self._fire_job_from_scheduler)

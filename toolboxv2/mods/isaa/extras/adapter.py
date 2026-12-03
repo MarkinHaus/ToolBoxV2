@@ -19,6 +19,8 @@ import numpy as np
 from toolboxv2 import get_logger
 
 
+_lightrag_router = None
+
 async def litellm_complete_if_cache(
     model, prompt, system_prompt=None, history_messages=None,
     base_url=None, api_key=None, **kwargs,
@@ -76,7 +78,6 @@ async def llm_complete(model="model", messages=None, _api_key="", stream=False, 
         get_logger().error(f"Failed to complete: {e}")
         return ""
 
-_lightrag_router = None
 
 def enforce_no_additional_properties(schema: dict) -> dict:
     if schema.get("type") == "object":
@@ -135,7 +136,7 @@ async def litellm_embed(
     """
     Generates embeddings for the given list of texts using LiteLLM.
     """
-    res = await embed(
+    res = await smart_embed(
         model=model,
         texts=texts,
         dimensions=dimensions,
@@ -168,7 +169,7 @@ from typing import Any
 
 def _is_openrouter_model(model: str) -> bool:
     """Prüft ob es ein OpenRouter Modell ist"""
-    return model.startswith("openrouter/") or "OPENROUTER" in os.environ.get("LITELLM_MODEL", "")
+    return model.startswith("openrouter/")
 
 
 def _convert_openrouter_to_openai_compatible(model: str) -> tuple[str, dict]:
@@ -407,7 +408,6 @@ async def smart_embed(
     dimensions: int | None = None,
     api_key: str | None = None,
     input_type: str | None = None,
-    prefer_direct: bool = True,
 ) -> np.ndarray:
     """
     Intelligente Embedding-Funktion die automatisch die beste Methode wählt.
@@ -424,8 +424,7 @@ async def smart_embed(
         input_type: Input-Typ für bestimmte Provider
         prefer_direct: Bei OpenRouter direkte API bevorzugen (default: True)
     """
-    if _is_openrouter_model(model) and prefer_direct:
-        # Direkte OpenRouter API (umgeht LiteLLM Bug komplett)
+    if _is_openrouter_model(model):
         return await embed_openrouter_direct(
             texts,
             model=model,
@@ -433,7 +432,6 @@ async def smart_embed(
             api_key=api_key,
         )
     else:
-        # LiteLLM (mit Workaround für OpenRouter falls nötig)
         return await embed(
             texts,
             model=model,

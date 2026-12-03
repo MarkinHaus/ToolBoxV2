@@ -67,8 +67,8 @@ install_current_package() {
 install_extra_packages() {
     $PIP_EXE install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu126
     $PIP_EXE install \
-        starlette litellm pebble transformers networkx numpy tiktoken \
-        chromadb openai pyaudio whisper gtts pydub websockets keyboard \
+        starlette pebble transformers networkx numpy tiktoken \
+        chromadb pyaudio whisper gtts pydub websockets keyboard \
         pyperclip pygments beautifulsoup4 duckduckgo_search langchain \
         langchain_community langchain_core Pebble Requests tqdm utils \
         tokenizers sentence-transformers "browser-use>=0.1.40" \

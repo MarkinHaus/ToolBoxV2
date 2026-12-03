@@ -86,7 +86,7 @@ Author: FlowAgent V2
 FlowAgent V2 - Lazy-Loading __init__.py
 
 Alle Imports werden erst bei erstem Zugriff geladen.
-Spart ~3s Startup (execution_engine → litellm → SSL chain).
+Spart ~3s Startup (execution_engine).
 """
 
 import importlib

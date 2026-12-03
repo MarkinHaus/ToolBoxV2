@@ -29,6 +29,7 @@ from .job_manager import (
     OnAgentIdleEvaluator
 )
 from .job_live_state import JobLiveStateWriter, JobLiveStateReader, JobLiveEntry
+from .job_tools import get_tools, set_scheduler, get_scheduler
 
 __all__ = [
     "JobDefinition",

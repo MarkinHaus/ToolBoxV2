@@ -115,6 +115,108 @@ class ContextBudgetConfig(BaseModel):
     safety_margin_tokens: int = 500       # Reserve
     heavy_hitter_min_tokens: int = 1000    # Min Größe für Offload-Kandidaten
 
+# =============================================================================
+# World-model selector helpers (dot-paths, auto-transform {'main': ...})
+# =============================================================================
+
+def _wm_set_by_selector(model: dict, selector: str, value: Any) -> dict:
+    """Set value at dot-path selector ('user.age', 'user.name.first').
+
+    Non-dict intermediate nodes are AUTO-TRANSFORMED: {"user": "text"} +
+    selector 'user.main' -> {"user": {"main": "text"}}.
+    """
+    parts = [p for p in selector.split(".") if p]
+    if not parts:
+        raise ValueError("empty world-model selector")
+    d = model
+    for p in parts[:-1]:
+        cur = d.get(p)
+        if cur is None:
+            cur = {}
+            d[p] = cur
+        elif not isinstance(cur, dict):
+            cur = {"main": cur}  # auto-transform
+            d[p] = cur
+        d = cur
+    d[parts[-1]] = value
+    return model
+
+
+def _wm_get_by_selector(model: dict, selector: str) -> tuple[Any, bool]:
+    """Get value at dot-path selector. Returns (value, transformed).
+
+    Accessing a sub-path THROUGH a string leaf auto-transforms it to
+    {'main': leaf} — get('user.main') on {"user": "text"} wraps once and
+    returns "text". Plain get('user') on a string never mutates.
+    """
+    parts = [p for p in selector.split(".") if p]
+    if not parts:
+        raise ValueError("empty world-model selector")
+    d = model
+    transformed = False
+    for p in parts[:-1]:
+        cur = d.get(p) if isinstance(d, dict) else None
+        if cur is None:
+            return None, False
+        if not isinstance(cur, dict):
+            cur = {"main": cur}  # auto-transform
+            d[p] = cur
+            transformed = True
+        d = cur
+    if not isinstance(d, dict):
+        return None, False
+    return d.get(parts[-1]), transformed
+
+
+def _wm_remove_by_selector(model: dict, selector: str) -> tuple[bool, Any]:
+    """Remove key at dot-path selector. Returns (ok, removed_value)."""
+    parts = [p for p in selector.split(".") if p]
+    if not parts:
+        return False, None
+    d = model
+    for p in parts[:-1]:
+        if not isinstance(d, dict) or p not in d:
+            return False, None
+        d = d[p]
+    if isinstance(d, dict) and parts[-1] in d:
+        return True, d.pop(parts[-1])
+    return False, None
+
+
+def _wm_append_by_selector(model: dict, selector: str, value: Any) -> str:
+    """Append value to list at dot-path selector (creates list if needed)."""
+    parts = [p for p in selector.split(".") if p]
+    if not parts:
+        return "Error: empty selector"
+    d = model
+    for p in parts[:-1]:
+        cur = d.get(p)
+        if cur is None:
+            cur = {}
+            d[p] = cur
+        elif not isinstance(cur, dict):
+            cur = {"main": cur}
+            d[p] = cur
+        d = cur
+    lst = d.get(parts[-1])
+    if lst is None:
+        lst = []
+    elif not isinstance(lst, list):
+        lst = [lst]
+    lst.append(value)
+    d[parts[-1]] = lst
+    return f"appended to {selector!r} (len={len(lst)})"
+
+
+def _wm_render(model: dict, selector: str = "") -> str:
+    """Compact JSON render (selector-filtered) for prompt/tool output."""
+    if selector:
+        v, _ = _wm_get_by_selector(model, selector)
+    else:
+        v = model
+    return json.dumps(v, ensure_ascii=False, default=str)
+
+
 class AgentConfig(BaseModel):
     """Complete agent configuration for loading/saving"""
 
@@ -158,8 +260,15 @@ class AgentConfig(BaseModel):
     active_persona: Optional[str] = None
     persona_profiles: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
-    # World Model (initial VFS content)
+    # World Model (initial VFS content; active=True -> tools + prompt inject)
     world_model: dict[str, Any] = Field(default_factory=dict)
+    world_model_active: bool = True
+
+    # Sub-agent/jobs tools (spawn_sub_agent etc.) — default off, self-agent on
+    enable_jobs: bool = False
+
+    # write_code/patch_code tools (LSP-diagnostiziert) — default off, self-agent on
+    enable_code: bool = False
 
     # Rule config path
     rule_config_path: Optional[str] = None
@@ -333,15 +442,23 @@ class FlowAgentBuilder:
     # WORLD MODEL (VFS File)
     # =========================================================================
 
-    def with_world_model(self, world_model: dict[str, Any]) -> "FlowAgentBuilder":
+    def with_world_model(
+        self,
+        defaults: dict[str, Any] | None = None,
+        active: bool = True,
+    ) -> "FlowAgentBuilder":
         """
         Set initial world model.
 
         This creates a read-write VFS file 'world_model' that the agent can
-        read and update with world facts during execution.
+        read and update with world facts during execution. With active=True
+        (default) the agent additionally gets the world_model_get /
+        world_model_edit tools and the model is injected into the system
+        prompt as an ALWAYS-ON block.
 
         Args:
-            world_model: Dict with initial world facts
+            defaults: Dict with initial world facts (nested dicts allowed)
+            active: If True (default): tools + system-prompt injection
 
         Example:
             .with_world_model({
@@ -350,12 +467,30 @@ class FlowAgentBuilder:
                 "user_preferences": {"language": "de"}
             })
         """
-        self.config.world_model.update(world_model)
+        if defaults:
+            self.config.world_model.update(defaults)
+        self.config.world_model_active = active
         return self
 
     def add_world_fact(self, key: str, value: Any) -> "FlowAgentBuilder":
-        """Add a single world fact"""
-        self.config.world_model[key] = value
+        """Add a single world fact (dots create nesting: 'user.age' -> {'user': {'age': ...}})"""
+        _wm_set_by_selector(self.config.world_model, key, value)
+        return self
+
+    def with_jobs(self, enabled: bool = True) -> "FlowAgentBuilder":
+        """Enable/disable ISAA job tools (createJob/listJobs/deleteJob/...).
+
+        Tools are bound to the ONE live JobScheduler via
+        toolboxv2.mods.isaa.extras.jobs.job_tools. Default off; ISAA enables
+        it for the self agent."""
+        self.config.enable_jobs = enabled
+        return self
+
+    def with_code(self, enabled: bool = True) -> "FlowAgentBuilder":
+        """Enable/disable write_code + patch_code tools (LSP-diagnostics on every write).
+
+        Default off; ISAA enables it for the self agent."""
+        self.config.enable_code = enabled
         return self
 
     # =========================================================================
@@ -1081,6 +1216,7 @@ class FlowAgentBuilder:
                     handler_path_or_dict=handler_config,
                     obs_config=self.config.obs,
                     web_config=self.config.web_config,
+                    enable_jobs=self.config.enable_jobs,
                 )
                 # Select the execution engine (v3 default | page drop-in).
                 amd.engine = getattr(self.config, "engine", "v3")
@@ -1095,9 +1231,17 @@ class FlowAgentBuilder:
                     stream=self.config.stream,
                 )
 
-                # Step 5: Initialize world model in VFS
+                # Step 5: Initialize world model in VFS (+ tools/prompt inject wenn active)
                 if self.config.world_model:
                     await self._init_world_model(agent)
+
+                # Step 5.5: write_code/patch_code tools (LSP-diagnostiziert)
+                if self.config.enable_code:
+                    self._init_code_tools(agent)
+
+                # Step 5.6: ISAA job tools (live JobScheduler, one source)
+                if self.config.enable_jobs:
+                    self._init_job_tools(agent)
 
                 # Step 6: Add custom tools
                 tools_added = 0
@@ -1177,8 +1321,6 @@ class FlowAgentBuilder:
 
                 agent._config_chash = self.config
 
-                await agent.post_init()
-
                 # Final summary
                 iprint("✓ FlowAgent built successfully!")
                 iprint(f"   Agent: {agent.amd.name}")
@@ -1202,6 +1344,127 @@ class FlowAgentBuilder:
                 traceback.print_exc()
                 raise
 
+    def _init_job_tools(self, agent: FlowAgent):
+        """Register ISAA job tools bound to the ONE live JobScheduler.
+
+        Single import source: toolboxv2.mods.isaa.extras.jobs.job_tools.
+        The scheduler is resolved via job_tools.get_scheduler() (set by
+        module.py / icli.py) with a get_app("isaa.builder._init_job_tools")
+        .get_mod("isaa") fallback - never created here, never read from
+        jobs.json (RAM is master).
+        """
+        from toolboxv2.mods.isaa.extras.jobs import job_tools
+
+        scheduler = job_tools.get_scheduler()
+        if scheduler is None:
+            try:
+                from toolboxv2 import get_app
+                isaa_ref = get_app("isaa.builder._init_job_tools").get_mod("isaa")
+                scheduler = getattr(isaa_ref, "job_scheduler", None)
+            except Exception as e:
+                wprint(f"Job tools: ISAA mod lookup failed: {e}")
+            if scheduler:
+                job_tools.set_scheduler(scheduler)
+        if scheduler is None:
+            wprint("Job tools skipped: no live JobScheduler bound "
+                   "(job_tools.set_scheduler)")
+            return
+
+        for tool_func, tool_name, tool_desc, tool_category in job_tools.get_tools():
+            agent.add_tool(
+                tool_func,
+                name=tool_name,
+                description=tool_desc,
+                category=tool_category,
+            )
+        iprint("Job tools registered (source: live JobScheduler)")
+
+    def _init_code_tools(self, agent: FlowAgent):
+        """Register write_code / patch_code tools with LSP diagnostics.
+
+        LSP-Manager aus der Agent-Base (lsp_manager.LSPManager, gleiche Quelle
+        wie AgentSessionV2 enable_lsp) liefert Diagnostics nach jedem Write/Patch
+        (pyflakes/ruff/tsc) statt vollem tb_analyze-Report.
+        """
+        from toolboxv2.mods.isaa.base.Agent.lsp_manager import LSPManager
+
+        # ponytail: auto_install=False — kein Server-Download bei Build;
+        # pyflakes-Fallback reicht. auto_install=True wenn echte LSP-Server gewuenscht.
+        lsp = LSPManager(auto_install=False)
+        lang_map = {".py": "python", ".js": "javascript", ".ts": "typescript",
+                    ".jsx": "javascript", ".tsx": "typescriptreact"}
+
+        async def _diagnose(file_path: str, content: str) -> str:
+            lid = lang_map.get(Path(file_path).suffix.lower())
+            if not lid:
+                return ""
+            try:
+                diags = await lsp.get_diagnostics(str(file_path), content, lid)
+            except Exception as e:
+                return f"(LSP diagnostics failed: {e})"
+            if not diags:
+                return "LSP: clean"
+            lines = []
+            for d in diags[:25]:
+                sev = getattr(getattr(d, "severity", None), "name", "ERROR")
+                start = getattr(getattr(d, "range", None), "start", None)
+                ln = (getattr(start, "line", 0) or 0) + 1
+                lines.append(f"[LSP/{sev}] L{ln}: {d.message}")
+            return "LSP diagnostics:\n" + "\n".join(lines)
+
+        async def write_code(file_path: str, content: str) -> str:
+            """Write a code file. Returns confirmation + LSP diagnostics."""
+            try:
+                p = Path(file_path)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+                result = f"Wrote: {p} ({len(content)} chars)\n"
+                result += await _diagnose(str(p), content)
+                return result
+            except Exception as e:
+                return f"Error writing {file_path}: {e}"
+
+        async def patch_code(file_path: str, old_str: str, new_str: str) -> str:
+            """Patch a file via unique string replace. Returns result + LSP diagnostics."""
+            try:
+                p = Path(file_path)
+                if not p.exists():
+                    return f"Error: file not found: {p}"
+                text = p.read_text(encoding="utf-8")
+                n = text.count(old_str)
+                if n == 0:
+                    return f"Error: old_str not found in {p}. No changes made."
+                if n > 1:
+                    return f"Error: old_str matches {n} times in {p} — must be unique. Widen old_str. No changes made."
+                new_text = text.replace(old_str, new_str, 1)
+                p.write_text(new_text, encoding="utf-8")
+                result = f"Patched: {p}\n"
+                result += await _diagnose(str(p), new_text)
+                return result
+            except Exception as e:
+                return f"Error patching {file_path}: {e}"
+
+        agent.add_tools([
+            {
+                "tool_func": write_code,
+                "name": "write_code",
+                "description": ("Write a code file (file_path, content). Automatically "
+                                "runs LSP diagnostics (pyflakes/ruff/tsc) and returns "
+                                "the report directly."),
+                "category": ["code", "dev", "write"],
+                "flags": {"write_data": True},
+            },
+            {
+                "tool_func": patch_code,
+                "name": "patch_code",
+                "description": ("Patch a file via unique string replace (file_path, "
+                                "old_str, new_str; old_str must match exactly once). "
+                                "Automatically runs LSP diagnostics and returns the report."),
+                "category": ["code", "dev", "write"],
+                "flags": {"write_data": True},
+            },
+        ])
+
     def _build_rate_limiter_config(self) -> dict:
         """Build rate limiter configuration dict"""
         rl = self.config.rate_limiter
@@ -1220,25 +1483,134 @@ class FlowAgentBuilder:
         }
 
     async def _init_world_model(self, agent: FlowAgent):
-        """Initialize world model in VFS"""
+        """Initialize world model: VFS file (JSON) + agent attribute + tools.
+
+        With world_model_active=True the agent also receives the
+        world_model_get / world_model_edit tools (dot-path selectors,
+        auto-transform {"key": "str"} -> {"key": {"main": "str"}}).
+        """
         session = await agent.session_manager.get_or_create("default")
 
-        # Format world model as YAML for readability
-        content_lines = ["# World Model", "# Agent can read and update these facts", ""]
+        # Live state on the agent (mutated by world_model_edit)
+        wm = self.config.world_model
+        agent.world_model = wm
 
-        for key, value in self.config.world_model.items():
-            if isinstance(value, dict):
-                content_lines.append(f"{key}:")
-                for k, v in value.items():
-                    content_lines.append(f"  {k}: {v}")
-            else:
-                content_lines.append(f"{key}: {value}")
+        def _persist():
+            session.vfs.write("world_model",
+                              "# World Model — agent-editable via world_model_edit\n"
+                              + json.dumps(wm, ensure_ascii=False, indent=1, default=str))
 
-        content = "\n".join(content_lines)
-
-        # Create as writable file
-        session.vfs.create("world_model", content)
+        # Create/refresh as writable file
+        try:
+            session.vfs.create("world_model", "")
+        except Exception:
+            pass  # exists already -> write below
+        _persist()
         iprint("World model initialized in VFS")
+
+        if not self.config.world_model_active:
+            return
+
+        def _wm_save():
+            _persist()
+            # keep ALWAYS-ON block in system prompt fresh
+            block = ("[ALWAYS-ON WORLD MODEL — stable facts about the user/world. "
+                     "Refresh with world_model_get; update with world_model_edit "
+                     "(dot-path selectors, auto-transform 'user' -> 'user.main').]\n"
+                     + _wm_render(wm))
+            attr = "system_message" if hasattr(agent.amd, "system_message") else "system_prompt"
+            existing = getattr(agent.amd, attr, "") or ""
+            marker = "[ALWAYS-ON WORLD MODEL"
+            if marker in existing:
+                setattr(agent.amd, attr, existing[:existing.find(marker)].rstrip() + "\n\n" + block)
+            else:
+                setattr(agent.amd, attr, existing + "\n\n" + block)
+            # Bridge-Hook (z.B. Omni-Store-Sync, icli._ensure_world_model)
+            hook = getattr(agent, "world_model_on_change", None)
+            if callable(hook):
+                try:
+                    hook(wm)
+                except Exception:
+                    pass
+
+        async def world_model_get(selector: str = "") -> str:
+            """Read the always-on World Model.
+
+            selector: optional dot-path, e.g. 'user', 'user.age', 'user.name.first'.
+            Empty selector = full model as JSON. Accessing a sub-path through a
+            string leaf auto-transforms it: {"user": "text"} + 'user.main' ->
+            {"user": {"main": "text"}}.
+            """
+            if not selector:
+                return _wm_render(wm)
+            value, transformed = _wm_get_by_selector(wm, selector)
+            if transformed:
+                _wm_save()
+            return json.dumps({"selector": selector, "value": value}, ensure_ascii=False, default=str)
+
+        async def world_model_edit(selector: str, value: str = "", op: str = "set") -> str:
+            """Atomically edit the always-on World Model via dot-path selectors.
+
+            selector: 'user', 'user.age', 'user.name.first', ...
+            op: 'set' (default) | 'remove' | 'append' (list)
+            value: for op='set' a JSON value or plain string; for 'append' one item;
+                   ignored for 'remove'.
+
+            Auto-transform: setting 'user.main' on {"user": "text"} preserves the
+            text as {"user": {"main": "text"}}. Full dict edits: selector='' with
+            op='set' replaces the model with the JSON in value.
+            """
+            if op not in ("set", "remove", "append"):
+                return f"Error: unknown op {op!r}; valid: set, remove, append"
+            if op == "set" and not selector:
+                try:
+                    parsed = json.loads(value) if isinstance(value, str) else value
+                    if not isinstance(parsed, dict):
+                        return "Error: full replace needs a JSON object"
+                    wm.clear()
+                    wm.update(parsed)
+                except json.JSONDecodeError as e:
+                    return f"Error: invalid JSON: {e}"
+            elif op == "set":
+                try:
+                    parsed = json.loads(value) if isinstance(value, str) else value
+                except json.JSONDecodeError:
+                    parsed = value
+                _wm_set_by_selector(wm, selector, parsed)
+            elif op == "remove":
+                ok, removed = _wm_remove_by_selector(wm, selector)
+                if not ok:
+                    return f"Error: {selector!r} not found"
+            else:  # append
+                return _wm_append_by_selector(wm, selector, value)
+            _wm_save()
+            return json.dumps({"ok": True, "world_model": wm}, ensure_ascii=False, default=str)
+
+        agent.add_tools([
+            {
+                "tool_func": world_model_get,
+                "name": "world_model_get",
+                "description": ("Read the always-on World Model. selector: optional "
+                                "dot-path ('user', 'user.age', 'user.name.first'); "
+                                "empty = full JSON. Sub-path access auto-transforms "
+                                "string leaves to {'main': str}."),
+                "category": ["world_model", "memory", "read"],
+            },
+            {
+                "tool_func": world_model_edit,
+                "name": "world_model_edit",
+                "description": ("Atomically edit the always-on World Model via dot-path "
+                                "selectors. op='set' (JSON value or string), 'remove', "
+                                "'append' (list). Auto-transform: 'user.main' on "
+                                '{"user": "text"} -> {"user": {"main": "text"}}. '
+                                "selector='' + op='set' replaces the whole model."),
+                "category": ["world_model", "memory", "write"],
+                "flags": {"write_data": True},
+            },
+        ])
+
+        # Initialer ALWAYS-ON Prompt-Block (Marker-Ersetzung hält ihn aktuell)
+        _wm_save()
 
     async def _process_mcp_config(self, agent: FlowAgent):
         """Process MCP configuration with automatic categorization"""

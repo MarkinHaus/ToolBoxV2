@@ -764,43 +764,6 @@ def _build_dev_tools(app):
         report = static_analyze(target)
         return _summarize_static_report(report)
 
-    async def write_code(file_path: str, content: str) -> str:
-        """Write a code file. Automatically runs static analysis and returns the report."""
-        try:
-            p = Path(file_path)
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content, encoding="utf-8")
-            result = f"✓ Written: {p} ({len(content)} chars)\n\n"
-            try:
-                result += _analyze(str(p))
-            except Exception as e:
-                result += f"(static analysis failed: {e})"
-            return result
-        except Exception as e:
-            return f"Error writing {file_path}: {e}"
-
-    async def patch_code(file_path: str, old_str: str, new_str: str) -> str:
-        """Patch a file via unique string replace. Automatically runs static analysis and returns the report."""
-        try:
-            p = Path(file_path)
-            if not p.exists():
-                return f"Error: file not found: {p}"
-            text = p.read_text(encoding="utf-8")
-            n = text.count(old_str)
-            if n == 0:
-                return f"Error: old_str not found in {p}. No changes made."
-            if n > 1:
-                return f"Error: old_str matches {n} times in {p} — must be unique. Widen old_str. No changes made."
-            p.write_text(text.replace(old_str, new_str, 1), encoding="utf-8")
-            result = f"✓ Patched: {p}\n\n"
-            try:
-                result += _analyze(str(p))
-            except Exception as e:
-                result += f"(static analysis failed: {e})"
-            return result
-        except Exception as e:
-            return f"Error patching {file_path}: {e}"
-
     async def analyze_code(target: str) -> str:
         """Run static analysis (lint, security, complexity, dead code, MI) on a file or directory."""
         try:
@@ -865,13 +828,8 @@ def _build_dev_tools(app):
         except Exception as e:
             return f"Test run error: {e}"
 
+    # write_code/patch_code: moved to FlowAgentBuilder.with_code() (LSP-diagnostics)
     tools.extend([
-        (write_code, "write_code",
-         "Code-Datei schreiben (file_path, content) — auto statische Analyse, Report kommt zurueck",
-         ["dev", "write", "code"]),
-        (patch_code, "patch_code",
-         "Datei patchen via unique str-replace (file_path, old_str, new_str) — auto statische Analyse",
-         ["dev", "write", "code"]),
         (analyze_code, "analyze_code",
          "Statische Analyse fuer Datei/Ordner: lint, security, complexity, dead code, MI",
          ["dev", "read", "analysis"]),
@@ -1109,7 +1067,7 @@ async def run(app: App, args=None):
         "tb_admin",
         add_base_tools=True,
         with_dangerous_shell=True,
-    ).with_stream(True)# .with_engine("page")
+    ).with_stream(True).with_code(True)# .with_engine("page")
 
     # --- Register all tool groups ---
     for func, name, desc, cats in _build_toolbox_tools(isaa, app):

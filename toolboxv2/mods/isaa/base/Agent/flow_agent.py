@@ -11,19 +11,15 @@ Refactored architecture:
 Author: FlowAgent V2
 """
 import asyncio
-import contextlib
 import copy
 import hashlib
-import io
-import json
 import logging
 import os
 import re
 import time
-import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, AsyncGenerator, Callable, Generator, Union, Optional
+from typing import Any, AsyncGenerator, Callable, Generator, Union
 
 import yaml
 from pydantic import BaseModel
@@ -55,7 +51,6 @@ from toolboxv2.mods.isaa.base.llm_router.model_info import ctx_limit, supports_t
 AGENT_VERBOSE = os.environ.get("AGENT_VERBOSE", "false").lower() == "true"
 # Framework imports
 try:
-
     A2A_AVAILABLE = False
     if os.getenv("A2A_AVAILABLE", "false") == "true":
         from python_a2a import A2AServer, AgentCard
@@ -453,7 +448,6 @@ class FlowAgent:
 
         self._config_chash = None
         self.obs = None
-        self._done_post_init = False
 
         self.llm_handler= None
         self._router: CompletionRouter | None = None
@@ -469,8 +463,6 @@ class FlowAgent:
         """
         INSERT this block into _init_managers after checkpoint_manager init.
         """
-        from toolboxv2.mods.isaa.base.Agent.observability import ObservabilityLayer
-        import os
 
         # obs_cfg comes from AgentConfig.obs (set by builder)
         obs_cfg = getattr(self.amd, 'obs_config', None)
@@ -500,11 +492,6 @@ class FlowAgent:
         else:
             self.obs = None
 
-    async def post_init(self):
-        if self._done_post_init:
-            return
-        self._done_post_init = True
-
     # Neue Methode:
     def set_obs_callback(self, callback):
         """Set async callback for live obs streaming (SSE/WS)."""
@@ -529,7 +516,7 @@ class FlowAgent:
             or DockerConfig(memory_limit="4g", timeout_seconds=600),
             toolboxv2_wheel_path=os.getenv(
                 "TOOLBOXV2_WHEEL_PATH",
-                "C:/Users/Markin/Workspace/ToolBoxV2/dist/toolboxv2-0.1.24-py2.py3-none-any.whl",
+                "../dist/toolboxv2-0.1.24-py2.py3-none-any.whl",
             ),
 
             enable_web=self.amd.web_config.enable_web,
@@ -3200,12 +3187,12 @@ class FlowAgent:
         Register VFS tools for the agent session.
 
         Primary tools (cover ~18 former individual tools):
-          vfs_shell  — all filesystem operations
-          vfs_view   — context window / scroll control
+          vfs_shell — all filesystem operations
+          vfs_view — context window / scroll control
 
         Specialist tools (kept separate — complex params or async/flagged):
           mount/unmount/refresh/sync  |  share  |  docker
-          fs_copy (real filesystem)   |  vfs_diagnostics (async LSP)
+          fs_copy (real filesystem) | vfs_diagnostics (async LSP)
           history  |  situation/rules  |  local code execution
         """
         # Persona des Agenten in JEDE Session (vfs_guide.md), nicht nur in 'default' - auch in
@@ -4308,7 +4295,6 @@ class FlowAgent:
             context_limit = engine._get_max_context_tokens(ctx)
         except Exception:
             try:
-                from toolboxv2.mods.isaa.base.llm_router.model_info import ctx_limit
                 context_limit = ctx_limit(self.amd.fast_llm_model)
             except Exception:
                 context_limit = 128000
