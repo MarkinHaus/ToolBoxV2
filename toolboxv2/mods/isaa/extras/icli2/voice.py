@@ -7,6 +7,7 @@ omni.OmniSession (wie flows/isaa/icli.py)."""
 from __future__ import annotations
 
 import asyncio
+import json
 
 _MIN_LEN = 30                       # Mindestlaenge eines Satzes (wie icli _drain_agent_stream)
 _ENDS = (".", "!", "?", ":", "\n\n")
@@ -28,6 +29,44 @@ def split_speakable(buffer: str, chunk: str, in_code: bool) -> tuple[list[str], 
         out.append(buffer)
         buffer = ""
     return out, buffer, in_code
+
+
+# Omni-Phase (omni.OmniPhase.value) -> Live-Zustand fuer die Fusszeile der icli2
+OMNI_PHASE = {"waiting": "hoert", "speech_detected": "spricht", "speaking": "spricht",
+              "speech_end": "denkt", "thinking": "denkt", "audio_processing": "denkt",
+              "tool_start": "tool", "tool_end": "denkt", "audio_playing": "antwortet"}
+OMNI_TAIL = 300                     # so viele Zeichen Live-Transkript werden gehalten
+
+# Omni ist in der icli2 nur die Sprach-Schnittstelle: diese Tools bekommt das Omni-Modell - und nur diese.
+# Die Arbeit macht der Agent der Session ueber delegate (erscheint als Lauf im Chat).
+OMNI_TOOLS = ("delegate", "agent_status", "agent_result", "agent_stop", "vfs_peek", "vfs_tree_peek",
+              "chat_history", "chat_executions")
+
+ICLI2_OMNI_ROLE = """ICLI2 SESSION — your role
+- You are the voice front of the text session '{session}' of agent '{agent}'. You only talk, listen and
+  delegate. You have NO tools to do work yourself; never claim you did something a job did not report.
+- The user may have worked in that session before you started. When a request refers to earlier work
+  ("das", "die Datei", "weiter"), call chat_history() first; chat_executions() shows what is running.
+- Understand before you delegate: if goal or target is unclear, ask ONE short question. Once clear,
+  call delegate(query) ONCE with a complete, self-contained task (goal, files/places, constraints,
+  expected result). The agent does not hear this conversation — the query is all it gets.
+- delegate runs in that session and is shown to the user as a run in the chat. Say in one short
+  sentence that you are on it, then stay available. Check with agent_status / agent_result,
+  look at files with vfs_peek / vfs_tree_peek (job_id), cancel with agent_stop."""
+
+
+def omni_instruction(base: str, tools: set[str], agent: str, session: str) -> str:
+    """System-Prompt fuer Omni in der icli2: Basis aus omni.py, ohne Abschnitte fuer Tools, die es hier
+    nicht gibt (sonst verlangt der Prompt Tools, die das Modell nicht hat), plus die icli2-Rolle."""
+    drop = {"WORLD MODEL": "world_model_edit", "STAY FAST": "compress_session"}
+    keep = []
+    for block in base.strip().split("\n\n"):
+        head = block.lstrip().split("\n", 1)[0]
+        need = next((tool for key, tool in drop.items() if head.startswith(key)), None)
+        if need is None or need in tools:
+            keep.append(block.strip())
+    keep.append(ICLI2_OMNI_ROLE.format(agent=agent, session=session))
+    return "\n\n".join(keep)
 
 
 class VoiceMixin:
@@ -149,19 +188,28 @@ class VoiceMixin:
         return {"text": f"{'Eingabe' if kind == 'in' else 'Ausgabe'}-Gerät: {idx}"}
 
     async def _omni_toggle(self) -> dict:
-        """Minimal-Omni: Backend + Mikro + Player + Agent-Tools. Ohne delegate/VFS-Tools, VAD, State-Store."""
+        """Omni: Backend + Mikro + Player. Das Omni-Modell bekommt nur OMNI_TOOLS (delegieren, sichten),
+        der Live-Zustand geht als P.OMNI an die UI (Fusszeile unter der Eingabe).
+        Ohne VAD, Weltmodell und Zustandsspeicher."""
         if self._v_recording:
             raise RuntimeError("Aufnahme läuft – erst mit F4 beenden")
         if self._v_omni:
             sess, self._v_omni = self._v_omni, None
             sess.is_active = False
-            await sess.stop()
+            try:
+                await sess.stop()
+            finally:
+                self._omni_emit(active=False, phase="aus")
             return {"text": "Omni-Session beendet"}
         from toolboxv2.mods.isaa.base.audio_io.omni import (
-            OMNI_SYSTEM_INSTRUCTION, OmniSession, VoiceModeConfig)
+            OMNI_SYSTEM_INSTRUCTION, JobManager, OmniSession, VoiceModeConfig)
         from toolboxv2.mods.isaa.base.audio_io.audio_recorder import LocalMicRecorder
         from toolboxv2.mods.isaa.base.audio_io.audioIo import LocalPlayer, StreamingLocalPlayer
         agent = await self._agent()
+        jobs = JobManager()
+        tools, specs = self._omni_tools(agent, jobs)
+        names = {s.get("function", s).get("name") for s in specs}
+        instruction = omni_instruction(OMNI_SYSTEM_INSTRUCTION, names, self.agent, self.session)
         cfg = VoiceModeConfig(mode="omni_cloud", device="cuda", agent=agent,
                               kwargs={"voice": "Algenib", "input_transcription": True,
                                       "output_transcription": True, "thinking_level": None})
@@ -169,7 +217,7 @@ class VoiceMixin:
         def _backend():
             b = cfg.build_backend()
             if b is not None and hasattr(b, "system_instruction"):
-                b.system_instruction = OMNI_SYSTEM_INSTRUCTION
+                b.system_instruction = instruction
             return b
         backend = _backend()
         if backend is None:
@@ -177,23 +225,134 @@ class VoiceMixin:
         stream = backend.backend_name == "GeminiLiveBackend"
         player = (StreamingLocalPlayer(device=self._v_dev_out, sample_rate=24000) if stream
                   else LocalPlayer(device=self._v_dev_out or 0))
+        self._v_live = {"phase": "hoert", "in": "", "out": "", "tool": ""}
+        # on_phase/on_text ersetzen omni.PhaseCallback: der druckt Spinner ins Terminal (zerstoert die TUI)
         sess = OmniSession(backend, backend_factory=_backend, recorder=LocalMicRecorder(device=self._v_dev_in),
-                           player=player, tools=getattr(agent, "tool_manager", None),
+                           player=player, tools=tools, jobs=jobs,
                            output_sample_rate=24000 if stream else None, buffer_audio=not stream,
-                           summarizer_agent=agent)
+                           summarizer_agent=agent, on_phase=self._omni_on_phase, on_text=self._omni_on_text,
+                           on_job_done=self._omni_job_done)
         sess.is_active = True
-        tm, specs = getattr(agent, "tool_manager", None), []
-        try:
-            specs = tm.get_all_litellm() if tm else []
-        except Exception:
-            specs = []
+        self._v_omni = sess
         try:
             await sess.start(tool_specs=specs)
         except Exception:
             sess.is_active = False
+            self._v_omni = None
+            self._omni_emit(active=False, phase="aus")
             raise
-        self._v_omni = sess
-        return {"text": "Omni-Session aktiv – einfach sprechen"}
+        self._omni_emit(phase="hoert")
+        return {"text": f"Omni-Session aktiv – einfach sprechen · delegiert an {self.agent} · {self.session}"}
+
+    def _omni_tools(self, agent, jobs) -> tuple:
+        """Eigener ToolManager nur fuer Omni (die Agent-Tools bleiben unberuehrt).
+        delegate startet ueber Engine.spawn einen normalen Lauf in der aktiven Session."""
+        from toolboxv2.mods.isaa.base.Agent.tool_manager import ToolManager
+        from toolboxv2.mods.isaa.base.audio_io.omni import (
+            make_agent_tools, make_chat_view_tools, make_vfs_peek_tools)
+        backend = self
+
+        async def delegate(query: str) -> str:
+            """Hand ONE complete, self-contained task to the session agent (it does the real work).
+            Returns a job_id at once; you are notified when it finishes."""
+            if backend._spawn is None:
+                return "Error: no engine to run the task"
+            name, session = backend.agent, backend.session
+            job_id = jobs.spawn("agent", query, lambda: backend._spawn(name, session, query, kind="omni"),
+                                session_id=session)
+            backend._omni_emit()                         # Zahl laufender Auftraege in der Fusszeile
+            return json.dumps({"job_id": job_id, "status": "started", "agent": name, "session": session})
+
+        def history(n: int) -> list[dict]:
+            sm = getattr(agent, "session_manager", None)
+            sess = sm.get(backend.session) if sm is not None else None
+            return sess.get_history_for_llm(n) if sess is not None else []
+
+        tm = ToolManager()
+        entries = [{"tool_func": delegate, "name": "delegate", "description": delegate.__doc__,
+                    "category": ["omni"]},
+                   *make_agent_tools(jobs, lambda _name: agent),
+                   *make_vfs_peek_tools(agent, jobs),
+                   *make_chat_view_tools(getattr(agent, "list_executions", list), history)]
+        seen: set[str] = set()
+        for t in entries:                                # erstes gewinnt: make_agent_tools bringt ein eigenes
+            if t["name"] in OMNI_TOOLS and t["name"] not in seen:   # delegate mit (an der Engine vorbei)
+                seen.add(t["name"])
+                tm.register(t["tool_func"], name=t["name"], description=t["description"],
+                            category=list(t.get("category") or []))
+        return tm, tm.get_all_litellm()
+
+    # ---------- Omni: Live-Zustand -> UI ----------
+    def attach_omni_events(self, emit) -> None:
+        """Von der Engine gesetzt: emit(**data) erzeugt ein P.OMNI-Event."""
+        self._v_omni_emit = emit
+
+    def _omni_emit(self, **data) -> None:
+        emit = getattr(self, "_v_omni_emit", None)
+        if emit is None:
+            return
+        live = getattr(self, "_v_live", None) or {}
+        sess = getattr(self, "_v_omni", None)
+        jobs = 0
+        try:
+            jobs = sum(1 for j in sess.jobs.live_state() if j["status"] == "running") if sess else 0
+        except Exception:
+            pass
+        state = {"active": sess is not None, "phase": live.get("phase", "hoert"), "jobs": jobs,
+                 "tool": live.get("tool", ""),
+                 "text": live.get("out" if live.get("phase") == "antwortet" else "in", "")}
+        state.update(data)
+        try:
+            emit(**state)
+        except Exception as e:
+            self.app.logger.warning(f"omni emit: {e}")
+
+    def _omni_on_phase(self, phase, meta=None) -> None:
+        """Hook fuer OmniSession(on_phase=...). Laeuft im Engine-Loop, darf nie werfen."""
+        try:
+            live = self._v_live
+            val = getattr(phase, "value", phase)
+            new = OMNI_PHASE.get(str(val))
+            if new is None:                              # z. B. speaker_detected: Zustand bleibt
+                return
+            old = live["phase"]
+            if old == "antwortet" and new != "antwortet" and live["out"].strip():
+                self._omni_emit(answered=live["out"].strip())   # fertige Antwort in den Verlauf
+                live["out"] = ""
+            if val == "speech_detected":
+                live["in"] = ""
+            if val == "speech_end" and live["in"].strip():
+                self._omni_emit(said=live["in"].strip())         # was der Nutzer gesagt hat
+            live["tool"] = str((meta or {}).get("name", "")) if new == "tool" else ""
+            live["phase"] = new
+            self._omni_emit()
+        except Exception as e:
+            self.app.logger.warning(f"omni phase: {e}")
+
+    def _omni_on_text(self, text) -> None:
+        """Transkript-Stueck: waehrend der Nutzer spricht -> Eingabe, sonst -> Antwort des Modells."""
+        try:
+            if not text:
+                return
+            live = self._v_live
+            key = "in" if live["phase"] in ("hoert", "spricht") else "out"
+            live[key] = (live[key] + text)[-OMNI_TAIL:]
+            self._omni_emit()
+        except Exception as e:
+            self.app.logger.warning(f"omni text: {e}")
+
+    async def _omni_job_done(self, state: dict) -> None:
+        """on_job_done: Fusszeile 'fasst zusammen', dann wie omni.py das Ergebnis ansagen lassen."""
+        sess = self._v_omni
+        label = str(state.get("label") or state.get("job_id") or "")
+        self._v_live.update(phase="fasst", tool=label[:60])
+        self._omni_emit()
+        if sess is None:
+            return
+        result = str(state.get("result") or "")
+        await sess.send_user_text(
+            f"[system] The delegated task '{label}' (job {state.get('job_id')}) just finished "
+            f"({state.get('status')}). Briefly tell the user and summarize the result:\n{result[:1500]}")
 
     # ---------- Vorlesen ----------
     def _speak(self, text: str) -> None:
@@ -262,4 +421,7 @@ class VoiceMixin:
                     self.app.logger.warning(f"voice close: {e}")
                 except Exception:
                     pass
+        if self._v_omni is not None:
+            self._v_omni = None
+            self._omni_emit(active=False, phase="aus")
         self._v_recorder = self._v_omni = self._v_player = self._v_rec_task = None

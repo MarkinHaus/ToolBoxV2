@@ -96,8 +96,11 @@ class FakePlayer:
 
 def _install_omni_fakes(monkeypatch, backend=None):
     """Ersetzt die 3 lazy-importierten Module in sys.modules durch Fakes."""
+    import toolboxv2.mods.isaa.base.audio_io.omni as real   # reiner Kern (stdlib), ohne Audio/Netz
     omni = types.ModuleType("toolboxv2.mods.isaa.base.audio_io.omni")
-    omni.OMNI_SYSTEM_INSTRUCTION = "OMNI-SI"
+    omni.OMNI_SYSTEM_INSTRUCTION = real.OMNI_SYSTEM_INSTRUCTION
+    for name in ("JobManager", "make_agent_tools", "make_vfs_peek_tools", "make_chat_view_tools"):
+        setattr(omni, name, getattr(real, name))
     omni.OmniSession = FakeOmniSession
     omni.OmniBackend = object
     omni.OmniEvent = object
@@ -189,7 +192,11 @@ def test_omni_toggle_starts_session_with_persisted_devices(backend):
     assert backend._v_omni is not None
     sess = FakeOmniSession.instances[-1]
     assert sess.is_active is True
-    assert sess.started == []            # keine Tool-Specs (FakeAgent ohne Manager)
+    # Omni bekommt nur sein eigenes Toolset (delegieren + sichten), nicht die Agent-Tools
+    from toolboxv2.mods.isaa.extras.icli2.voice import OMNI_TOOLS
+    assert sorted(t["function"]["name"] for t in sess.started) == sorted(OMNI_TOOLS)
+    assert sess.kw["on_phase"] == backend._omni_on_phase   # kein PhaseCallback (Spinner ins Terminal)
+    assert sess.kw["on_text"] == backend._omni_on_text
     assert FakeRecorder.instances[-1].device == 7
     assert FakePlayer.instances[-1].device == 2
 
@@ -233,3 +240,78 @@ def test_voice_close_stops_omni_session(backend):
     asyncio_run(backend._voice_close())
     assert sess.stopped is True
     assert backend._v_omni is None
+
+
+# --------------------------- OODA 0: Live-Feedback + Rolle --------------------
+
+def test_omni_prompt_matches_tools(backend):
+    """System-Prompt verlangt nur Tools, die Omni hat (kein world_model_edit/compress_session) und nennt die Rolle."""
+    asyncio_run(backend._do_voice("omni"))
+    si = FakeOmniSession.instances[-1].backend.system_instruction
+    assert "delegate(query)" in si and "ICLI2 SESSION" in si and "'self'" in si and "'default'" in si
+    assert "world_model_edit" not in si and "compress_session" not in si
+
+
+def test_omni_live_events(backend):
+    """Phasen + Transkript gehen als P.OMNI-Daten an die UI; fertige Saetze als said/answered."""
+    events = []
+    backend.attach_omni_events(lambda **d: events.append(d))
+    asyncio_run(backend._do_voice("omni"))
+    events.clear()
+    b = backend
+    b._omni_on_phase("speech_detected", {})
+    b._omni_on_text("Lies bitte ")
+    b._omni_on_text("main.rs")
+    assert events[-1]["phase"] == "spricht" and events[-1]["text"] == "Lies bitte main.rs"
+    b._omni_on_phase("speech_end", {})
+    assert any(e.get("said") == "Lies bitte main.rs" for e in events)
+    b._omni_on_phase("tool_start", {"name": "delegate"})
+    assert events[-1]["phase"] == "tool" and events[-1]["tool"] == "delegate"
+    b._omni_on_phase("audio_playing", {})
+    b._omni_on_text("Ich bin dran.")
+    assert events[-1]["phase"] == "antwortet" and events[-1]["text"] == "Ich bin dran."
+    b._omni_on_phase("waiting", {})
+    assert any(e.get("answered") == "Ich bin dran." for e in events)
+    assert events[-1]["phase"] == "hoert" and events[-1]["active"] is True
+    asyncio_run(backend._do_voice("omni"))                # Stop
+    assert events[-1]["active"] is False
+
+
+def test_omni_delegate_runs_in_active_session(backend):
+    """delegate startet einen Lauf ueber Engine.spawn in der aktiven Session und liefert sofort die job_id."""
+    import json as _json
+    calls = []
+
+    async def spawn(agent, session, query, kind="job", stream=None):
+        calls.append((agent, session, query, kind))
+        return "fertig"
+
+    backend._spawn = spawn
+    events = []
+    backend.attach_omni_events(lambda **d: events.append(d))
+
+    async def go():
+        await backend._do_voice("omni")
+        tm = FakeOmniSession.instances[-1].tools
+        out = _json.loads(await tm.execute("delegate", query="Baue X"))
+        jobs = FakeOmniSession.instances[-1].kw["jobs"]
+        await asyncio.sleep(0.05)
+        return out, jobs.result(out["job_id"])
+
+    out, result = asyncio_run(go())
+    assert out["status"] == "started" and out["session"] == "default"
+    assert calls == [("self", "default", "Baue X", "omni")]
+    assert result == "fertig"
+
+
+def test_omni_line_render():
+    """Fusszeile: hoert zu / denkt / Tool-Text / spricht / fasst zusammen; leer ohne Session."""
+    from toolboxv2.mods.isaa.extras.icli2.app import omni_line
+    assert omni_line({}, "x") == ""
+    assert "hört zu" in omni_line({"active": True, "phase": "hoert"}, "x")
+    assert "‹hallo›" in omni_line({"active": True, "phase": "spricht", "text": "hallo"}, "x")
+    assert "denkt nach" in omni_line({"active": True, "phase": "denkt"}, "x")
+    assert "delegiert" in omni_line({"active": True, "phase": "tool", "tool": "delegate"}, "x")
+    assert "fasst zusammen" in omni_line({"active": True, "phase": "fasst", "tool": "baue-x-1"}, "x")
+    line = omni_line({"active": True, "phase": "antwortet", "text": "[b]kein markup[/b]", "jobs": 2}, "x")
+    assert "spricht" in line and "2 Aufträge" in line and "\\[b]" in line

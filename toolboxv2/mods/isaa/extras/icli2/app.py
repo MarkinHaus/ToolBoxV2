@@ -86,6 +86,38 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "/clear": ("", "Anzeige leeren"),
     "/q": ("", "Beenden"),
 }
+# Omni-Live-Zustand (P.OMNI, voice.OMNI_PHASE) -> Fusszeile unter der Eingabe
+OMNI_TOOL_LABEL = {"delegate": "delegiert", "agent_status": "prüft Aufträge", "agent_result": "holt Ergebnis",
+                   "agent_stop": "stoppt Auftrag", "vfs_peek": "sichtet Datei", "vfs_tree_peek": "sichtet Dateien",
+                   "chat_history": "liest Verlauf", "chat_executions": "prüft Läufe"}
+OMNI_TEXT = 60                 # so viele Zeichen Live-Transkript in der Fusszeile
+
+
+def omni_line(state: dict, spin: str) -> str:
+    """Eine Zeile (Rich-Markup) fuer den Omni-Zustand; '' wenn keine Session laeuft. Rein, ohne Textual."""
+    from rich.markup import escape
+    if not state.get("active"):
+        return ""
+    phase, text = state.get("phase", "hoert"), " ".join(str(state.get("text") or "").split())
+    tail = escape(("…" + text[-OMNI_TEXT:]) if len(text) > OMNI_TEXT else text)
+    tool = str(state.get("tool") or "")
+    if phase == "spricht":
+        body = f"[{G.L4_BRIGHT}]● hört zu[/]" + (f" [{DIM}]‹{tail}›[/]" if tail else "")
+    elif phase == "denkt":
+        body = f"{spin} denkt nach"
+    elif phase == "tool":
+        body = f"{spin} {OMNI_TOOL_LABEL.get(tool, escape(tool) or 'Tool')}"
+    elif phase == "fasst":
+        body = f"{spin} fasst zusammen" + (f" [{DIM}]{escape(tool[:40])}[/]" if tool else "")
+    elif phase == "antwortet":
+        body = f"[{G.L3_MID}]◀ spricht[/]" + (f" [{DIM}]» {tail}[/]" if tail else "")
+    else:
+        body = f"[{DIM}]● hört zu[/]"
+    jobs = int(state.get("jobs") or 0)
+    more = f" [{DIM}]· {jobs} {'Auftrag' if jobs == 1 else 'Aufträge'}[/]" if jobs else ""
+    return f"[{G.L4_BRIGHT}]Omni[/] {body}{more}"
+
+
 ALIASES = {"/quit": "/q", "/exit": "/q"}
 STALL_SECONDS = 5.0       # ab hier meldet der Wachhund (nur im Debug-Modus), wo die Engine haengt
 QUEUE_MAX = 5             # so viele /-Befehle duerfen gleichzeitig auf die Engine warten
@@ -381,6 +413,7 @@ class ICli2(App):
         self._qseq = 0
         self._tag = 0
         self._esc_run = ""
+        self.omni: dict = {}                         # Live-Zustand der Omni-Session (P.OMNI)
 
     @property
     def active(self) -> dict[str, RunView]:
@@ -559,6 +592,12 @@ class ICli2(App):
         elif ev.kind == P.DRAFT:
             self.prompt.set_text((self.prompt.text + " " + d["text"]).strip())
             self.prompt.focus()
+        elif ev.kind == P.OMNI:
+            self.omni = d
+            if d.get("said"):                            # fertige Saetze bleiben im Verlauf stehen
+                await self._note(f"🎙 {d['said']}")
+            if d.get("answered"):
+                await self._note(f"🔊 {d['answered']}")
         elif ev.kind == P.ACK:
             self.queue.pop(d.get("qid", ""), None)
         elif ev.kind == P.NOTICE:
@@ -734,6 +773,9 @@ class ICli2(App):
             left = f"[{G.L3_MID}]{SYM['done']}[/] bereit"
         if self.tokens:
             left += f" · {self.tokens[0] / 1000:.1f}k/{self.tokens[1] / 1000:.0f}k tok"
+        omni = omni_line(self.omni, spin)
+        if omni:
+            left = f"{omni}  [{DIM}]│[/] {left}"
         self._set_line("_foot_text", self.w_foot, left)
         if self._tick % 10 == 0:                         # Laufzeit/Restzeit der Sub-Agenten
             for run in self.active.values():

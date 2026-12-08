@@ -164,6 +164,9 @@ class Engine:
         widgets = getattr(self._backend, "attach_widget_events", None)
         if widgets is not None:                          # Agent-Tools zeigen Widgets in der UI
             widgets(self._emit_widget)
+        omni = getattr(self._backend, "attach_omni_events", None)
+        if omni is not None:                             # Omni-Session meldet ihren Live-Zustand
+            omni(lambda **data: self._emit(P.OMNI, **data))
         self._started.set()
         try:
             self._loop.run_until_complete(self._serve())
