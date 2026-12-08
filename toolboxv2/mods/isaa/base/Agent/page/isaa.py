@@ -1058,7 +1058,7 @@ def make_page_engine(
     if _obs is not None:
         _sink = ObsEventSink(_sink, _obs, agent_name=getattr(agent.amd, "name", "page"))
 
-    return PageEngine(
+    engine = PageEngine(
         root,
         FlowAgentLLM(agent),
         tools=tools_port,
@@ -1076,6 +1076,8 @@ def make_page_engine(
         },
         skill_loader=_skill_loader(agent),
     )
+    _bind_world_model(engine, agent)
+    return engine
 
 
 
@@ -1090,6 +1092,23 @@ You are a focused SUB-AGENT for one specific task.
   20% remaining: write result.md, then final_answer. If the step limit hits without
   final_answer, the parent sees NO result. Never keep exploring when you could deliver.
 """
+
+
+def _bind_world_model(engine: PageEngine, agent, live: bool = True) -> None:
+    """Agent-Weltmodell ans ENDE des statischen Prompts der Page-Engine (nach RULES), damit eine
+    Aenderung nur das Ende des Cache-Praefixes entwertet; mit live=True bei jeder Aenderung neu."""
+    import hashlib
+    from toolboxv2.mods.isaa.base.Agent.builder import on_world_model_change, world_model_block
+    base = engine.static
+
+    def refresh(_wm=None) -> None:
+        block = world_model_block(agent)
+        engine.static = f"{base}\n\n{block}" if block else base
+        engine.static_hash = hashlib.sha256(engine.static.encode()).hexdigest()[:12]
+
+    refresh()
+    if live:
+        on_world_model_change(agent, refresh)
 
 
 def get_base_page_engine(agent, root: str | Path | None = None, cfg: Config | None = None) -> PageEngine:
@@ -1133,6 +1152,7 @@ def make_page_sub_engine(
         prep=base.prep, static_prompt=f"{sysmsg}\n\n{prompt}".strip(),
         on_event=base.emit, skill_loader=base.skill_loader,
     )
+    _bind_world_model(sub, agent, live=False)
     sub.live = types.SimpleNamespace(narrator_msg="")  # SubAgentManager.get_status liest live.narrator_msg
     sub.sub_output_dir = output_dir  # Fix 09.11.2026: _do_code_run nutzt es fuer den VFS-Pfad-Guard
     return sub

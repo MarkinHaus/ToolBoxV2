@@ -906,6 +906,10 @@ class FlowAgent:
                 session_context = session.build_vfs_context()
 
             static_sys = self.amd.get_system_message()  # cacheable
+            from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
+            _wm = world_model_block(self)
+            if _wm:                                     # Weltmodell ans Ende des statischen Teils
+                static_sys = f"{static_sys}\n\n{_wm}"
             dynamic_sys = session_context or ""  # NOT cached
 
             sysmsg = [{"role": "system", "content": static_sys}]
@@ -4311,6 +4315,10 @@ class FlowAgent:
 
         vfs_content = session.build_vfs_context()
         base_sys = self.amd.get_system_message()
+        from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
+        _wm = world_model_block(self)
+        if _wm:
+            base_sys = f"{base_sys}\n\n{_wm}"
         skills_content = ""
         if ctx.matched_skills and hasattr(engine, 'skills_manager'):
             skills_content = engine.skills_manager.build_skill_prompt_section(ctx.matched_skills)
