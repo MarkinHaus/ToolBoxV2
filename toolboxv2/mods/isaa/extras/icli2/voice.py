@@ -40,7 +40,7 @@ OMNI_TAIL = 300                     # so viele Zeichen Live-Transkript werden ge
 # Omni ist in der icli2 nur die Sprach-Schnittstelle: diese Tools bekommt das Omni-Modell - und nur diese.
 # Die Arbeit macht der Agent der Session ueber delegate (erscheint als Lauf im Chat).
 OMNI_TOOLS = ("delegate", "agent_status", "agent_result", "agent_stop", "vfs_peek", "vfs_tree_peek",
-              "chat_history", "chat_executions")
+              "chat_history", "chat_executions", "world_model_get", "world_model_edit")
 
 ICLI2_OMNI_ROLE = """ICLI2 SESSION — your role
 - You are the voice front of the text session '{session}' of agent '{agent}'. You only talk, listen and
@@ -190,7 +190,7 @@ class VoiceMixin:
     async def _omni_toggle(self) -> dict:
         """Omni: Backend + Mikro + Player. Das Omni-Modell bekommt nur OMNI_TOOLS (delegieren, sichten),
         der Live-Zustand geht als P.OMNI an die UI (Fusszeile unter der Eingabe).
-        Ohne VAD, Weltmodell und Zustandsspeicher."""
+        Weltmodell = das des Agenten (agent.json). Ohne VAD und Zustandsspeicher."""
         if self._v_recording:
             raise RuntimeError("Aufnahme läuft – erst mit F4 beenden")
         if self._v_omni:
@@ -209,7 +209,11 @@ class VoiceMixin:
         jobs = JobManager()
         tools, specs = self._omni_tools(agent, jobs)
         names = {s.get("function", s).get("name") for s in specs}
-        instruction = omni_instruction(OMNI_SYSTEM_INSTRUCTION, names, self.agent, self.session)
+        from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
+
+        def instruction() -> str:                        # Weltmodell des Agenten ans Ende (cache-stabil davor)
+            return "\n\n".join(p for p in (omni_instruction(OMNI_SYSTEM_INSTRUCTION, names, self.agent,
+                                                               self.session), world_model_block(agent)) if p)
         cfg = VoiceModeConfig(mode="omni_cloud", device="cuda", agent=agent,
                               kwargs={"voice": "Algenib", "input_transcription": True,
                                       "output_transcription": True, "thinking_level": None})
@@ -217,7 +221,7 @@ class VoiceMixin:
         def _backend():
             b = cfg.build_backend()
             if b is not None and hasattr(b, "system_instruction"):
-                b.system_instruction = instruction
+                b.system_instruction = instruction()
             return b
         backend = _backend()
         if backend is None:
@@ -230,7 +234,8 @@ class VoiceMixin:
         sess = OmniSession(backend, backend_factory=_backend, recorder=LocalMicRecorder(device=self._v_dev_in),
                            player=player, tools=tools, jobs=jobs,
                            output_sample_rate=24000 if stream else None, buffer_audio=not stream,
-                           summarizer_agent=agent, on_phase=self._omni_on_phase, on_text=self._omni_on_text,
+                           summarizer_agent=agent, context_provider=lambda: world_model_block(agent),
+                           on_phase=self._omni_on_phase, on_text=self._omni_on_text,
                            on_job_done=self._omni_job_done)
         sess.is_active = True
         self._v_omni = sess
@@ -247,6 +252,7 @@ class VoiceMixin:
     def _omni_tools(self, agent, jobs) -> tuple:
         """Eigener ToolManager nur fuer Omni (die Agent-Tools bleiben unberuehrt).
         delegate startet ueber Engine.spawn einen normalen Lauf in der aktiven Session."""
+        from toolboxv2.mods.isaa.base.Agent.builder import omni_world_model
         from toolboxv2.mods.isaa.base.Agent.tool_manager import ToolManager
         from toolboxv2.mods.isaa.base.audio_io.omni import (
             make_agent_tools, make_chat_view_tools, make_vfs_peek_tools)
@@ -273,7 +279,8 @@ class VoiceMixin:
                     "category": ["omni"]},
                    *make_agent_tools(jobs, lambda _name: agent),
                    *make_vfs_peek_tools(agent, jobs),
-                   *make_chat_view_tools(getattr(agent, "list_executions", list), history)]
+                   *make_chat_view_tools(getattr(agent, "list_executions", list), history),
+                   *omni_world_model(agent)]                 # das des Agenten; fehlt es: {"user": {}}
         seen: set[str] = set()
         for t in entries:                                # erstes gewinnt: make_agent_tools bringt ein eigenes
             if t["name"] in OMNI_TOOLS and t["name"] not in seen:   # delegate mit (an der Engine vorbei)

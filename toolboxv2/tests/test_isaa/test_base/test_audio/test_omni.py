@@ -36,11 +36,9 @@ from toolboxv2.mods.isaa.base.audio_io.omni import (
     OmniState,
     StubOmniBackend,
     VoiceModeConfig,
-    WorldModel,
     _summarize_omni,
     make_agent_tools,
     make_session_tools,
-    make_world_model_tools,
     pcm16_to_wav,
 )
 
@@ -674,30 +672,23 @@ def make_fake_blob():
 # WorldModel / OmniState
 # ===========================================================================
 
-class TestWorldModelState(unittest.TestCase):
-    def test_world_model_roundtrip_and_render(self):
-        wm = WorldModel(user="u", agent_role="r", routines=["a", "b"])
-        self.assertEqual(WorldModel.from_dict(wm.to_dict()), wm)
-        rendered = wm.render()
-        self.assertIn("User: u", rendered)
-        self.assertIn("Your role: r", rendered)
-        self.assertIn("a, b", rendered)
+class TestOmniStateNoWorldModel(unittest.TestCase):
+    """Omni hat kein eigenes Weltmodell mehr (das des Agenten gilt); alte Blobs: legacy_world_model."""
 
     def test_omni_state_roundtrip(self):
-        st = OmniState(
-            world_model=WorldModel(user="u"),
-            full_summary="s",
-            session_summaries=["x"],
-            active_history=[{"role": "user", "text": "h"}],
-        )
+        st = OmniState(full_summary="s", session_summaries=["x"],
+                       active_history=[{"role": "user", "text": "h"}])
         self.assertEqual(OmniState.from_dict(st.to_dict()), st)
+        self.assertNotIn("world_model", st.to_dict())
 
     def test_from_none_and_empty_are_defaults(self):
         self.assertEqual(OmniState.from_dict(None), OmniState())
-        self.assertEqual(WorldModel.from_dict({}), WorldModel())
 
-    def test_empty_world_model_renders_empty(self):
-        self.assertEqual(WorldModel().render(), "")
+    def test_old_blob_world_model_becomes_legacy_without_routines(self):
+        st = OmniState.from_dict({"world_model": {"user": "Markin", "agent_role": "voice",
+                                                  "routines": ["standup"]}})
+        self.assertEqual(st.legacy_world_model, {"user": "Markin", "agent_role": "voice"})
+        self.assertEqual(OmniState.from_dict(st.to_dict()), st)   # bleibt bis zur Migration
 
 
 # ===========================================================================
@@ -716,53 +707,15 @@ class TestBlobStateStore(unittest.TestCase):
         path = "isaa/omni/omni_state.json"
         store = BlobStateStore(path, Blob)
         store.state.full_summary = "hello"
-        store.state.world_model.user = "Markin"
         store.save()
 
         store2 = BlobStateStore(path, Blob)
         self.assertEqual(store2.state.full_summary, "hello")
-        self.assertEqual(store2.state.world_model.user, "Markin")
 
     def test_key_is_passed_through_to_blobfile(self):
         Blob, _backing, opens = make_fake_blob()
         BlobStateStore("isaa/omni/omni_state.json", Blob, key=b"DEVKEY")
         self.assertTrue(any(o["key"] == b"DEVKEY" for o in opens))
-
-
-# ===========================================================================
-# world_model_edit tool
-# ===========================================================================
-
-class TestWorldModelEditTool(unittest.IsolatedAsyncioTestCase):
-    def _edit(self):
-        Blob, _backing, _opens = make_fake_blob()
-        store = BlobStateStore("isaa/omni/omni_state.json", Blob)
-        edit = make_world_model_tools(store)[0]["tool_func"]
-        return store, edit
-
-    async def test_set_user_and_persists(self):
-        store, edit = self._edit()
-        out = await edit("user", "set", "Markin, builds ISAA")
-        self.assertEqual(json.loads(out)["ok"], True)
-        self.assertEqual(store.state.world_model.user, "Markin, builds ISAA")
-        # persisted: a fresh store sees it
-        store2 = BlobStateStore("isaa/omni/omni_state.json", store._BlobFile)
-        self.assertEqual(store2.state.world_model.user, "Markin, builds ISAA")
-
-    async def test_routines_append_dedup_and_remove(self):
-        store, edit = self._edit()
-        await edit("routines", "append", "standup")
-        await edit("routines", "append", "standup")  # dedup
-        await edit("routines", "append", "deploy")
-        self.assertEqual(store.state.world_model.routines, ["standup", "deploy"])
-        await edit("routines", "remove", "standup")
-        self.assertEqual(store.state.world_model.routines, ["deploy"])
-
-    async def test_invalid_field_and_op(self):
-        _store, edit = self._edit()
-        self.assertIn("unknown field", await edit("nope", "set", "x"))
-        self.assertIn("Error", await edit("user", "append", "x"))
-        self.assertIn("Error", await edit("routines", "set", "x"))
 
 
 # ===========================================================================
@@ -896,11 +849,12 @@ class TestSeedAndArchive(unittest.IsolatedAsyncioTestCase):
 
     def test_build_seed_text_assembles_all_parts(self):
         store = self._store()
-        store.state.world_model = WorldModel(user="Markin", agent_role="voice", routines=["x"])
         store.state.full_summary = "Discussed X."
         store.state.active_history = [{"role": "user", "text": "hey"},
                                       {"role": "assistant", "text": "hi"}]
-        sess = OmniSession(StubOmniBackend(), state_store=store)
+        # Weltmodell kommt vom Agenten ueber context_provider, nicht aus dem Store
+        sess = OmniSession(StubOmniBackend(), state_store=store,
+                           context_provider=lambda: "User: Markin")
         seed = sess._build_seed_text()
         self.assertIn("resume", seed)
         self.assertIn("User: Markin", seed)

@@ -71,8 +71,9 @@ from toolboxv2.mods.isaa.base.audio_io.audio_live import (
 from toolboxv2.mods.isaa.base.audio_io.omni import (
     OmniSession, JobManager, VoiceModeConfig,
     make_agent_tools, make_vfs_peek_tools, make_chat_view_tools,
-    StubOmniBackend, BlobStateStore, make_world_model_tools, OMNI_SYSTEM_INSTRUCTION,
+    StubOmniBackend, BlobStateStore, OMNI_SYSTEM_INSTRUCTION,
 )
+from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
 from toolboxv2.mods.isaa.base.audio_io.audio_recorder import LocalMicRecorder
 from toolboxv2.mods.isaa.base.audio_io.audioIo import LocalPlayer, NullPlayer, StreamingLocalPlayer, AudioStreamPlayer, AudioStreamRecorder
 from toolboxv2.utils.extras.blobs import BlobFile
@@ -772,7 +773,7 @@ def render_omni_footer(host) -> FormattedText:
     sess = host._omni_session
     phase = host._omni_phase
     st = host._omni_state_store.state
-    user = st.world_model.user or host.active_agent_name or "—"
+    user = host.active_agent_name or "—"
     turns = getattr(sess, "turns", 0) if sess else 0
     msgs = len(st.active_history)
     try:
@@ -4671,34 +4672,11 @@ class ISAA_Host:
         if name in self._world_model_agents:
             return True
         try:
-            store = self._omni_state_store
-
-            # 1) Edit-Tool (1:1) + Read-Tool (damit sie es FRISCH sehen)
-            agent.add_tools(make_world_model_tools(store))
-
-            async def world_model_get() -> str:
-                """Read the always-on World Model (user/agent_role/routines).
-                Call before editing or when you need the latest stable facts."""
-                return json.dumps(store.state.world_model.to_dict(), ensure_ascii=False)
-
-            agent.add_tools([{
-                "tool_func": world_model_get,
-                "name": "world_model_get",
-                "description": ("Read the current always-on World Model "
-                                "(user/agent_role/routines). Use before editing or "
-                                "when you need the latest stable facts."),
-                "category": ["world_model", "memory", "read"],
-            }])
-
-            # 2) Context-Injection: Snapshot + Usage-Hinweis ins System-Prompt
-            attr = "system_message" if hasattr(agent.amd, "system_message") else "system_prompt"
-            existing = getattr(agent.amd, attr, "") or ""
-            if "ALWAYS-ON WORLD MODEL" not in existing:
-                wm = store.state.world_model.render() or "(empty — learn & save stable facts)"
-                block = ("[ALWAYS-ON WORLD MODEL — stable facts about the user. "
-                         "Refresh with world_model_get; update with world_model_edit.]\n" + wm)
-                setattr(agent.amd, attr, existing + "\n\n" + block)
-
+            # Weltmodell = das des Agenten (agent.json, Prompt-Block am Ende des System-Prompts);
+            # altes Omni-Weltmodell wird einmalig uebernommen, Routinen entfallen.
+            from toolboxv2.mods.isaa.base.Agent.builder import omni_world_model
+            omni_world_model(agent, self._omni_state_store)
+            self._wm_agent = agent
             self._world_model_agents.add(name)
             return True
         except Exception as e:
@@ -6986,12 +6964,9 @@ class ISAA_Host:
                 "show": None,
                 "set": {
                     "user": None,
-                    "agent_role": None,
+                    "user.name": None,
                 },
-                "routines": {
-                    "add": None,
-                    "remove": None,
-                },
+                "remove": None,
                 "reset": None,
             },
             "/plugin": {
@@ -10780,8 +10755,11 @@ class ISAA_Host:
     def _world_model_context(self) -> str:
         """Minimal WorldModel snapshot — injected at welcome and 'where am I' steps."""
         try:
-            wm = self._omni_state_store.state.world_model
-            return wm.render() or "(world model empty)"
+            from toolboxv2.mods.isaa.base.Agent.builder import _wm_render
+            wm = getattr(getattr(self, "_wm_agent", None), "world_model", None)
+            if wm is None:
+                return "(world model unavailable)"
+            return _wm_render(wm) if any(wm.values()) else "(world model empty)"
         except Exception:
             return "(world model unavailable)"
 
@@ -11599,7 +11577,7 @@ class ISAA_Host:
                 def _make_backend():
                     b = cfg.build_backend()
                     if b is not None and hasattr(b, "system_instruction"):
-                        b.system_instruction = OMNI_SYSTEM_INSTRUCTION
+                        b.system_instruction = OMNI_SYSTEM_INSTRUCTION + "\n\n" + world_model_block(agent)
                     return b
 
                 backend = _make_backend()
@@ -11675,6 +11653,7 @@ class ISAA_Host:
                     speakers=speakers_obj,
                     state_store=self._omni_state_store,
                     summarizer_agent=agent,  # compression-fix: IMMER
+                    context_provider=lambda _a=agent: world_model_block(_a),
                     on_phase=self._omni_on_phase,
                     on_text=self._omni_on_text,
                     on_job_done=self._omni_announce,
@@ -13424,72 +13403,34 @@ class ISAA_Host:
             print_status(f"Unknown rules action: {action}", "error")
 
     async def _cmd_worldmodel(self, args: list[str]):
-        """Handle /worldmodel commands — direct access to the always-on World Model."""
+        """/worldmodel show | set <selector> <value> | remove <selector> | reset — Weltmodell des aktiven Agenten
+        (agent.json). Selektoren sind Punkt-Pfade, z. B. user.name."""
         if not args:
-            print_status("Usage: /worldmodel <show|set|routines|reset> [field] [value]", "warning")
+            print_status("Usage: /worldmodel <show|set|remove|reset> [selector] [value]", "warning")
             return
-
+        from toolboxv2.mods.isaa.base.Agent.builder import _wm_render, world_model_tool_specs, _world_model_changed
+        agent = await self.isaa_tools.get_agent(self.active_agent_name)
+        await self._ensure_world_model(agent)
+        tools = {t["name"]: t["tool_func"] for t in world_model_tool_specs(agent)}
         action = args[0].lower()
-        store = self._omni_state_store
-        wm = store.state.world_model
-
-        # ── show ─────────────────────────────────────────────────────────
         if action == "show":
-            rendered = wm.render() or "(world model empty)"
-            print_box_header("World Model", "🌍")
-            print_box_content(rendered, "")
+            print_box_header(f"World Model · {self.active_agent_name}", "🌍")
+            print_box_content(_wm_render(agent.world_model) or "(world model empty)", "")
             print_box_footer()
-            print_code_block(json.dumps(wm.to_dict(), indent=2, ensure_ascii=False), "json")
-
-        # ── set ──────────────────────────────────────────────────────────
-        elif action == "set":
-            if len(args) < 3:
-                print_status("Usage: /worldmodel set <user|agent_role> <value...>", "warning")
-                return
-            field_name = args[1].lower()
-            value = " ".join(args[2:])
-            if field_name not in ("user", "agent_role"):
-                print_status(f"Invalid field '{field_name}'. Valid: user, agent_role", "error")
-                return
-            setattr(wm, field_name, value.strip())
-            store.save()
-            print_status(f"World Model field '{field_name}' set to: {value.strip()}", "success")
-            print_box_content(wm.render(), "")
-
-        # ── routines ─────────────────────────────────────────────────────
-        elif action == "routines":
-            if len(args) < 3:
-                print_status("Usage: /worldmodel routines <add|remove> <value>", "warning")
-                return
-            sub = args[1].lower()
-            value = " ".join(args[2:]).strip()
-            if sub == "add":
-                if value and value not in wm.routines:
-                    wm.routines.append(value)
-                    store.save()
-                    print_status(f"Routine added: {value}", "success")
-                else:
-                    print_status(f"Routine already exists or empty.", "warning")
-            elif sub == "remove":
-                if value in wm.routines:
-                    wm.routines.remove(value)
-                    store.save()
-                    print_status(f"Routine removed: {value}", "success")
-                else:
-                    print_status(f"Routine '{value}' not found.", "error")
-            else:
-                print_status(f"Unknown routines sub-command: {sub}. Use add|remove", "error")
-
-        # ── reset ────────────────────────────────────────────────────────
+            print_code_block(json.dumps(agent.world_model, indent=2, ensure_ascii=False), "json")
+        elif action == "set" and len(args) >= 3:
+            out = await tools["world_model_edit"](args[1], " ".join(args[2:]).strip(), "set")
+            print_status(out if out.startswith("Error") else f"{args[1]} gesetzt", "error" if out.startswith("Error") else "success")
+        elif action == "remove" and len(args) >= 2:
+            out = await tools["world_model_edit"](args[1], "", "remove")
+            print_status(out if out.startswith("Error") else f"{args[1]} entfernt", "error" if out.startswith("Error") else "success")
         elif action == "reset":
-            wm.user = ""
-            wm.agent_role = ""
-            wm.routines = []
-            store.save()
-            print_status("World Model reset to empty.", "success")
-
+            agent.world_model.clear()
+            agent.world_model["user"] = {}
+            _world_model_changed(agent)
+            print_status("World Model reset to {user:{}}.", "success")
         else:
-            print_status(f"Unknown worldmodel action: {action}", "error")
+            print_status("Usage: /worldmodel <show|set|remove|reset> [selector] [value]", "warning")
 
     async def _cmd_feature(self, args: list[str]):
         """Handle /feature commands."""

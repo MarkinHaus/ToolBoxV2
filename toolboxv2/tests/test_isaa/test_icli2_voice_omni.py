@@ -11,6 +11,9 @@ import types
 
 import pytest
 
+# vor den sys.modules-Fakes laden: builder zieht flow_agent -> echtes audioIo
+import toolboxv2.mods.isaa.base.Agent.builder  # noqa: E402,F401
+
 
 # --------------------------- Fakes -----------------------------------------
 
@@ -127,7 +130,17 @@ def _install_omni_fakes(monkeypatch, backend=None):
 
 
 class FakeAgent:
+    """Minimal-Agent: add_tools + amd.name; Weltmodell landet in tmp/agent.json (nie in echten Daten)."""
     tool_manager = None
+
+    def __init__(self, path=None):
+        self.amd = type("AMD", (), {"name": "self", "system_message": ""})()
+        self.tools = []
+        if path:
+            self._world_model_path = str(path)
+
+    def add_tools(self, specs):
+        self.tools.extend(specs)
 
 
 # --------------------------- Backend-Stub (Vorlage: test_icli2_settings) ----
@@ -150,9 +163,10 @@ def _make_backend(tmp):
             self.agent = "self"
             self.session = "default"
             self.max_iterations = 5
+            self.fake_agent = FakeAgent(tmp / "agent.json")
 
         async def _agent(self):
-            return FakeAgent()
+            return self.fake_agent
 
     return _B()
 
@@ -245,11 +259,31 @@ def test_voice_close_stops_omni_session(backend):
 # --------------------------- OODA 0: Live-Feedback + Rolle --------------------
 
 def test_omni_prompt_matches_tools(backend):
-    """System-Prompt verlangt nur Tools, die Omni hat (kein world_model_edit/compress_session) und nennt die Rolle."""
+    """System-Prompt verlangt nur Tools, die Omni hat (kein compress_session) und nennt die Rolle."""
     asyncio_run(backend._do_voice("omni"))
     si = FakeOmniSession.instances[-1].backend.system_instruction
     assert "delegate(query)" in si and "ICLI2 SESSION" in si and "'self'" in si and "'default'" in si
-    assert "world_model_edit" not in si and "compress_session" not in si
+    assert "compress_session" not in si
+
+
+def test_omni_uses_agent_world_model(backend, tmp_path):
+    """Kein eigenes Omni-Weltmodell: Agent ohne Modell bekommt {"user": {}} (in agent.json), Omni dessen
+    world_model_get/edit, der Block steht am Ende des Omni-Prompts und Edits landen im Agenten."""
+    import json as _json
+    asyncio_run(backend._do_voice("omni"))
+    sess = FakeOmniSession.instances[-1]
+    agent = backend.fake_agent
+    assert agent.world_model == {"user": {}}
+    assert _json.loads((tmp_path / "agent.json").read_text())["world_model"] == {"user": {}}
+    names = {s["function"]["name"] for s in sess.started}
+    assert {"world_model_get", "world_model_edit"} <= names
+    si = sess.backend.system_instruction
+    assert si.index("ICLI2 SESSION") < si.rindex("[ALWAYS-ON WORLD MODEL") and si.rstrip().endswith("{\"user\": {}}")
+    edit = sess.tools.get_function("world_model_edit")
+    asyncio_run(edit(selector="user.name", value="Markin"))
+    assert agent.world_model["user"]["name"] == "Markin"
+    assert _json.loads((tmp_path / "agent.json").read_text())["world_model"]["user"]["name"] == "Markin"
+    assert "Markin" in sess.kw["context_provider"]()
 
 
 def test_omni_live_events(backend):

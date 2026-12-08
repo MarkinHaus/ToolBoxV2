@@ -34,7 +34,7 @@ from toolboxv2.mods.isaa.base.audio_io.omni import (
     VoiceModeConfig,
     make_agent_tools,
     make_vfs_peek_tools,
-    StubOmniBackend, BlobStateStore, make_world_model_tools, OMNI_SYSTEM_INSTRUCTION,
+    StubOmniBackend, BlobStateStore, OMNI_SYSTEM_INSTRUCTION,
 )
 from toolboxv2.mods.isaa.base.audio_io.audio_recorder import LocalMicRecorder
 from toolboxv2.mods.isaa.base.audio_io.audioIo import LocalPlayer, NullPlayer, StreamingLocalPlayer
@@ -184,7 +184,9 @@ async def run(app: App, args=None, mode: str = "stub", device: str = "cuda",
     agent.add_tools(make_agent_tools(jobs, lambda name: agent))
     agent.add_tools(make_vfs_peek_tools(agent, jobs))
     store = BlobStateStore("isaa/omni/omni_state.json", BlobFile)  # key=... optional
-    agent.add_tools(make_world_model_tools(store))
+    # Weltmodell = das des Agenten (agent.json); altes Omni-Weltmodell wird einmalig uebernommen
+    from toolboxv2.mods.isaa.base.Agent.builder import omni_world_model, world_model_block
+    omni_world_model(agent, store)
     # OmniSession(..., fallback=agent, state_store=store, backend_factory=cfg.build_backend)
     print(Style.GREEN("Tools: delegate, agent_result, agent_status, vfs_peek, vfs_tree_peek"))
     print(store.load())
@@ -200,7 +202,7 @@ async def run(app: App, args=None, mode: str = "stub", device: str = "cuda",
     def _make_backend():
         b = cfg.build_backend()
         if b is not None and hasattr(b, "system_instruction"):
-            b.system_instruction = OMNI_SYSTEM_INSTRUCTION
+            b.system_instruction = OMNI_SYSTEM_INSTRUCTION + "\n\n" + world_model_block(agent)
         return b
 
     backend = _make_backend()
@@ -285,6 +287,7 @@ async def run(app: App, args=None, mode: str = "stub", device: str = "cuda",
         enhancer=enhancer,
         vad=vad_obj,
         state_store=store,
+        context_provider=lambda: world_model_block(agent),
         summarizer_agent=agent,
         speakers=speakers_obj,
         #on_phase=lambda ph, meta: print(Style.GREY(

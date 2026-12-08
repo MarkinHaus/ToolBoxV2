@@ -499,64 +499,35 @@ class JobManager:
 # ---------------------------------------------------------------------------
 
 @dataclass
-class WorldModel:
-    """Tiny, flat, always-on model of the user + agent role.
-
-    Re-injected on every session restart, so it MUST stay small. Deep/volatile
-    data (people graph, detailed attributes, workflows) does NOT live here — it
-    is referenced by short recall-keys in `routines` and fetched on demand via
-    the agent's memory_recall.
-    """
-    user: str = ""        # who the user is, one line
-    agent_role: str = ""  # what the user expects the agent to be, one line
-    routines: list[str] = field(default_factory=list)  # recall-keys for recurring tasks
-
-    def to_dict(self) -> dict:
-        return {"user": self.user, "agent_role": self.agent_role,
-                "routines": list(self.routines)}
-
-    @classmethod
-    def from_dict(cls, d: Optional[dict]) -> "WorldModel":
-        d = d or {}
-        return cls(
-            user=str(d.get("user", "")),
-            agent_role=str(d.get("agent_role", "")),
-            routines=list(d.get("routines", []) or []),
-        )
-
-    def render(self) -> str:
-        """Compact text block for the seed/system prompt."""
-        lines = []
-        if self.user:
-            lines.append(f"User: {self.user}")
-        if self.agent_role:
-            lines.append(f"Your role: {self.agent_role}")
-        if self.routines:
-            lines.append("Known routines (recall-keys): " + ", ".join(self.routines))
-        return "\n".join(lines)
-
-
-@dataclass
 class OmniState:
-    """Everything that survives a session restart / process restart."""
-    world_model: WorldModel = field(default_factory=WorldModel)
+    """Everything that survives a session restart / process restart.
+
+    The world model is NOT here any more: Omni always uses the agent's own world
+    model (agent.json, see Agent.builder.ensure_agent_world_model). An old blob's
+    ``world_model`` is kept read-only in ``legacy_world_model`` until a caller
+    migrated it and cleared it."""
+    legacy_world_model: dict = field(default_factory=dict)
     full_summary: str = ""                                       # rolling summary of the live session
     session_summaries: list[str] = field(default_factory=list)  # one ultra-short line per past session
     active_history: list[dict] = field(default_factory=list)    # recent {role, text} turns to resume
 
     def to_dict(self) -> dict:
-        return {
-            "world_model": self.world_model.to_dict(),
+        d = {
             "full_summary": self.full_summary,
             "session_summaries": list(self.session_summaries),
             "active_history": list(self.active_history),
         }
+        if self.legacy_world_model:
+            d["legacy_world_model"] = dict(self.legacy_world_model)
+        return d
 
     @classmethod
     def from_dict(cls, d: Optional[dict]) -> "OmniState":
         d = d or {}
+        legacy = d.get("legacy_world_model") or d.get("world_model") or {}
         return cls(
-            world_model=WorldModel.from_dict(d.get("world_model")),
+            legacy_world_model={k: v for k, v in dict(legacy).items()
+                                if k in ("user", "agent_role") and v},
             full_summary=str(d.get("full_summary", "")),
             session_summaries=list(d.get("session_summaries", []) or []),
             active_history=list(d.get("active_history", []) or []),
@@ -624,59 +595,6 @@ async def _summarize_omni(
         task_id="omni_summary",
     )
     return (out or "").strip()
-
-
-def make_world_model_tools(store: BlobStateStore) -> list[dict]:
-    """The atomic, token-cheap World Model editor (one tool)."""
-
-    _FIELDS = ("user", "agent_role", "routines")
-
-    async def world_model_edit(field_name: str, op: str = "set", value: str = "") -> str:
-        """Atomically edit the always-on World Model.
-
-        field_name: 'user' | 'agent_role' | 'routines'
-        op: 'set' (user/agent_role), 'append'/'remove' (routines only)
-        value: one short line of text, or a single recall-key.
-
-        Call ONLY when you learn a STABLE fact: who the user is, what role they
-        expect of you, or a recurring task (stored as a short recall-key). Do NOT
-        use it for one-off facts or detailed/volatile data — those belong in
-        memory, not the always-on model.
-        """
-        wm = store.state.world_model
-        if field_name not in _FIELDS:
-            return f"Error: unknown field {field_name!r}; valid: {', '.join(_FIELDS)}"
-        if field_name in ("user", "agent_role"):
-            if op != "set":
-                return f"Error: field {field_name!r} only supports op='set'"
-            setattr(wm, field_name, value.strip())
-        else:  # routines
-            v = value.strip()
-            if op == "append":
-                if v and v not in wm.routines:
-                    wm.routines.append(v)
-            elif op == "remove":
-                if v in wm.routines:
-                    wm.routines.remove(v)
-            else:
-                return "Error: 'routines' supports op='append' or 'remove'"
-        store.save()
-        return json.dumps({"ok": True, "world_model": wm.to_dict()}, ensure_ascii=False)
-
-    return [
-        {
-            "tool_func": world_model_edit,
-            "name": "world_model_edit",
-            "description": (
-                "Atomically edit the always-on World Model. field_name: 'user' "
-                "(who the user is), 'agent_role' (what role they expect of you), "
-                "'routines' (recurring tasks as short recall-keys). op='set' for "
-                "user/agent_role; op='append'/'remove' for routines. Call ONLY for "
-                "STABLE facts; one short line per value. Not for one-off or detailed data."
-            ),
-            "category": ["world_model", "memory"],
-        }
-    ]
 
 
 def make_session_tools(session: "OmniSession") -> list[dict]:
@@ -1376,9 +1294,9 @@ DELEGATE — don't do real work yourself
 - Briefly tell the user you're on it. You are notified when a job finishes — then speak the result. You may also check agent_status() or fetch agent_result(job_id).
 - To look into a delegation's files: vfs_peek(job_id, path, scroll_to=...) for a tight slice, or vfs_tree_peek(job_id) for a shallow tree. Read-only.
 
-WORLD MODEL — remember the user
-- On a STABLE fact, save it with world_model_edit: field_name 'user' (who they are) or 'agent_role' (what they want you to be) with op='set'; or 'routines' (a recurring task as a short recall-key) with op='append'/'remove'.
-- One short line per value. Not for one-off or detailed facts — those go to the agent's memory.
+WORLD MODEL — the agent's, shared
+- It is shown under [ALWAYS-ON WORLD MODEL]. Refresh with world_model_get(selector).
+- On a STABLE fact the user states, save it with world_model_edit(selector, value), e.g. selector 'user.name' or 'user.preferences.language'. One short value each. Never guess.
 
 STAY FAST — compress
 - Call compress_session() at every topic change, once past a few turns, and before the conversation gets long. It folds the talk into a summary and keeps your latency low. Keep the default merge_old=True.
@@ -1430,6 +1348,7 @@ class OmniSession:
         on_job_done: Optional[Callable[[dict], Any]] = None,
         backend_factory: Optional[Callable[[], OmniBackend]] = None,
         state_store: Optional[BlobStateStore] = None,
+        context_provider: Optional[Callable[[], str]] = None,
         compress_min_turns: int = 3,
         restart_at_turns: int = 10,
         restart_compress: bool = True,
@@ -1497,6 +1416,8 @@ class OmniSession:
         # persistent state / infinite session
         self.backend_factory = backend_factory
         self.state_store = state_store
+        # e.g. lambda: world_model_block(agent) — the agent's live world model for reseeds
+        self.context_provider = context_provider
         self.compress_min_turns = compress_min_turns
         self.restart_at_turns = restart_at_turns
         self.restart_compress = restart_compress
@@ -2293,9 +2214,14 @@ class OmniSession:
             return ""
         s = self.state_store.state
         parts = ["[session resume — you are continuing an ongoing voice conversation]"]
-        wm = s.world_model.render()
-        if wm:
-            parts.append("Known context:\n" + wm)
+        ctx = ""
+        if self.context_provider is not None:
+            try:
+                ctx = (self.context_provider() or "").strip()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("OmniSession: context_provider failed: %s", e)
+        if ctx:
+            parts.append("Known context:\n" + ctx)
         if s.full_summary:
             parts.append("Conversation so far:\n" + s.full_summary)
         tail = s.active_history[-self.resume_tail_turns:]

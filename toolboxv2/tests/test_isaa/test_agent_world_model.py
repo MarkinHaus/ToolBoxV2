@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from toolboxv2.mods.isaa.base.Agent.builder import (
-    WM_MARKER, attach_world_model, on_world_model_change, world_model_block)
+    WM_MARKER, attach_world_model, omni_world_model, on_world_model_change, world_model_block)
 
 
 class FakeAgent:
@@ -54,6 +54,40 @@ def test_idempotent_and_keeps_existing_model(tmp_path):
     m2 = attach_world_model(a, {"user": {}}, config_path=str(tmp_path / "agent.json"))
     assert m1 is m2 and m2 == {"user": {"name": "A"}}
     assert a._world_model_path == str(tmp_path / "agent.json")
+
+
+def test_omni_world_model_inits_scaffold_and_migrates_legacy(tmp_path):
+    """Omni: Agent ohne Weltmodell -> {"user": {}} in agent.json; altes Omni-Weltmodell (user/agent_role als
+    Text) wird einmalig uebernommen und im Omni-Store geloescht; Routinen fallen weg."""
+    from toolboxv2.mods.isaa.base.audio_io.omni import OmniState
+
+    class Store:
+        saved = 0
+
+        def __init__(self):
+            self.state = OmniState.from_dict({"world_model": {"user": "Markin", "agent_role": "voice",
+                                                              "routines": ["standup"]}})
+
+        def save(self):
+            Store.saved += 1
+
+    a, store = FakeAgent(), Store()
+    a._world_model_path = str(tmp_path / "agent.json")
+    specs = omni_world_model(a, store)
+    assert {s["name"] for s in specs} == {"world_model_get", "world_model_edit"}
+    assert a.world_model == {"user": {"main": "Markin"}, "agent_role": "voice"}
+    assert json.loads((tmp_path / "agent.json").read_text())["world_model"] == a.world_model
+    assert store.state.legacy_world_model == {} and Store.saved == 1
+    omni_world_model(a, store)                       # zweiter Start: nichts mehr zu migrieren
+    assert Store.saved == 1 and a.world_model["user"] == {"main": "Markin"}
+
+
+def test_omni_world_model_reactivates_inactive_model(tmp_path):
+    a = FakeAgent()
+    attach_world_model(a, {"user": {"name": "A"}}, active=False)
+    assert world_model_block(a) == "" and not a.tools
+    omni_world_model(a)
+    assert a.world_model == {"user": {"name": "A"}} and "world_model_edit" in a.tools and world_model_block(a)
 
 
 def test_listeners_called_on_change():

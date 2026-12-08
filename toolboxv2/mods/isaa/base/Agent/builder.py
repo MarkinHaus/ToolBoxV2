@@ -284,31 +284,10 @@ def on_world_model_change(agent: Any, hook: Callable[[dict], Any]) -> None:
         hooks.append(hook)
 
 
-def attach_world_model(agent: Any, wm: dict | None = None, *, active: bool = True,
-                       config_path: str | None = None, persist: bool = False) -> dict:
-    """Weltmodell an einen (auch schon laufenden) Agenten haengen: live-Dict + world_model_get/edit.
-
-    Idempotent: hat der Agent schon eins, wird es genutzt (``wm`` wird ignoriert). Fuer Agenten ohne
-    Weltmodell (z. B. Omni-Start) ``attach_world_model(agent, {"user": {}}, config_path=..., persist=True)``:
-    dann sofort in agent.json gespeichert, damit es den Neustart ueberlebt."""
-    if getattr(agent, "world_model", None) is not None and getattr(agent, "_world_model_tools", False):
-        if config_path and not getattr(agent, "_world_model_path", None):
-            agent._world_model_path = config_path
-        return agent.world_model
-    model = getattr(agent, "world_model", None)
-    created = model is None
-    if model is None:
-        model = wm if wm is not None else {}
-    agent.world_model = model
-    agent.world_model_active = active
-    if config_path:
-        agent._world_model_path = config_path
-    amd = getattr(agent, "amd", None)                # Migration: alter Block stand in system_message
-    old_sys = getattr(amd, "system_message", "") or ""
-    if WM_MARKER in old_sys:
-        amd.system_message = old_sys[:old_sys.find(WM_MARKER)].rstrip()
-    if not active:
-        return model
+def world_model_tool_specs(agent: Any) -> list[dict]:
+    """Tool-Specs (world_model_get/edit) fuer das LIVE-Weltmodell des Agenten - fuer den Agenten selbst
+    und fuer Omni (eigener ToolManager). Arbeitet immer auf ``agent.world_model``."""
+    model = agent.world_model
 
     async def world_model_get(selector: str = "") -> str:
         """Read the always-on World Model.
@@ -365,7 +344,7 @@ def attach_world_model(agent: Any, wm: dict | None = None, *, active: bool = Tru
         _world_model_changed(agent)
         return json.dumps({"ok": True, "world_model": model}, ensure_ascii=False, default=str)
 
-    agent.add_tools([
+    return [
         {
             "tool_func": world_model_get,
             "name": "world_model_get",
@@ -386,12 +365,93 @@ def attach_world_model(agent: Any, wm: dict | None = None, *, active: bool = Tru
             "category": ["world_model", "memory", "write"],
             "flags": {"write_data": True},
         },
-    ])
+    ]
+
+
+def attach_world_model(agent: Any, wm: dict | None = None, *, active: bool = True,
+                       config_path: str | None = None, persist: bool = False) -> dict:
+    """Weltmodell an einen (auch schon laufenden) Agenten haengen: live-Dict + world_model_get/edit.
+
+    Idempotent: hat der Agent schon eins, wird es genutzt (``wm`` wird ignoriert). Fuer Agenten ohne
+    Weltmodell (z. B. Omni-Start) ``attach_world_model(agent, {"user": {}}, config_path=..., persist=True)``:
+    dann sofort in agent.json gespeichert, damit es den Neustart ueberlebt."""
+    if getattr(agent, "world_model", None) is not None and getattr(agent, "_world_model_tools", False):
+        if config_path and not getattr(agent, "_world_model_path", None):
+            agent._world_model_path = config_path
+        return agent.world_model
+    model = getattr(agent, "world_model", None)
+    created = model is None
+    if model is None:
+        model = wm if wm is not None else {}
+    agent.world_model = model
+    agent.world_model_active = active
+    if config_path:
+        agent._world_model_path = config_path
+    amd = getattr(agent, "amd", None)                # Migration: alter Block stand in system_message
+    old_sys = getattr(amd, "system_message", "") or ""
+    if WM_MARKER in old_sys:
+        amd.system_message = old_sys[:old_sys.find(WM_MARKER)].rstrip()
+    if not active:
+        return model
+
+    agent.add_tools(world_model_tool_specs(agent))
     agent._world_model_tools = True
     if created and (persist or getattr(agent, "_world_model_listeners", None)):
         _world_model_changed(agent)                 # laufender Agent bekommt es neu: Prompts auffrischen
     return model
 
+
+
+def agent_config_path(agent: Any) -> str | None:
+    """agent.json des Agenten: bekannter Pfad, sonst die isaa-Konvention {data_dir}/Agents/<name>/agent.json."""
+    path = getattr(agent, "_world_model_path", None)
+    if path:
+        return path
+    name = getattr(getattr(agent, "amd", None), "name", None) or getattr(agent, "name", None)
+    if not name:
+        return None
+    try:
+        from toolboxv2 import get_app
+        return str(Path(get_app().data_dir) / "Agents" / str(name) / "agent.json")
+    except Exception:
+        return None
+
+
+def ensure_agent_world_model(agent: Any, *, config_path: str | None = None,
+                             legacy: dict | None = None) -> list[dict]:
+    """Fuer Omni & Co.: das Weltmodell DES AGENTEN nutzen; hat er keins, leeres Geruest ``{"user": {}}``
+    anlegen und in agent.json speichern. ``legacy`` = altes Omni-Weltmodell (user/agent_role als Text):
+    wird einmalig uebernommen, wenn das Agent-Modell an der Stelle noch leer ist; Routinen entfallen.
+    Liefert die world_model_get/edit-Specs fuer einen eigenen ToolManager."""
+    path = config_path or agent_config_path(agent)
+    if getattr(agent, "world_model", None) is not None and not getattr(agent, "world_model_active", True):
+        agent.world_model_active = True              # Omni braucht es aktiv
+    attach_world_model(agent, {"user": {}}, config_path=path, persist=True)
+    model = agent.world_model
+    changed = False
+    for key in ("user", "agent_role"):
+        text = str((legacy or {}).get(key) or "").strip()
+        if text and not model.get(key):
+            model[key] = {"main": text} if key == "user" else text
+            changed = True
+    if changed:
+        _world_model_changed(agent)
+    return world_model_tool_specs(agent)
+
+
+def omni_world_model(agent: Any, state_store: Any = None) -> list[dict]:
+    """Ein Aufruf fuer alle Omni-Einstiege (icli, icli2, isaa_voice, Discord): Agent-Weltmodell sicherstellen,
+    altes Omni-Weltmodell aus dem BlobStateStore einmalig uebernehmen und dort loeschen. Liefert Tool-Specs."""
+    state = getattr(state_store, "state", None)
+    legacy = dict(getattr(state, "legacy_world_model", None) or {})
+    specs = ensure_agent_world_model(agent, legacy=legacy)
+    if legacy:
+        state.legacy_world_model = {}
+        try:
+            state_store.save()
+        except Exception as e:
+            get_logger().warning(f"omni state not saved after world model migration: {e}")
+    return specs
 
 class AgentConfig(BaseModel):
     """Complete agent configuration for loading/saving"""
