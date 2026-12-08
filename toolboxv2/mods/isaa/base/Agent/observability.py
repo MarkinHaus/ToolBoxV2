@@ -623,7 +623,7 @@ class ObservabilityLayer:
 
     # P5b-Fix (18.11.2026): run_*.json wuchs auf 216MB, weil jede Step-
     # History (incl. voller tool/tool-Results) verbatim serialisiert wurde.
-    _MSG_CAP = 300  # chars pro content in gespeicherten input_messages
+    _MSG_CAP = 3000  # chars pro content in gespeicherten input_messages
 
     @staticmethod
     def _cap_messages(messages: list | None) -> list | None:
