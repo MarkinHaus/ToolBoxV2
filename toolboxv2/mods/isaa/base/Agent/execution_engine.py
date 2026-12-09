@@ -6118,6 +6118,13 @@ BEISPIELE:
         if guide:
             static_parts.append("\n" + guide)
 
+        # Agent-Weltmodell: letzter statischer Teil. Aendert sich selten; steht es hier statt
+        # oben (in system_message), entwertet eine Aenderung nur diesen Rest des Cache-Praefixes.
+        from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
+        wm_block = world_model_block(self.agent)
+        if wm_block:
+            static_parts.append("\n" + wm_block)
+
         static_parts.append("\n--- RUNTIME CONTEXT (varies per run, not cached) ---\n")
 
         return "\n".join(static_parts)

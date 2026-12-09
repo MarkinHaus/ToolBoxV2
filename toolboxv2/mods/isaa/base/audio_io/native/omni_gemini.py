@@ -304,10 +304,16 @@ class GeminiLiveBackend(OmniBackend):
             async for raw in self._ws:
                 self._handle_server_message(raw)
         except asyncio.CancelledError:
-            pass
+            return
         except Exception as e:  # noqa: BLE001
             self._closed = True
             await self._q.put(OmniEvent.error(f"gemini recv: {e}"))
+            return
+        # server closed the socket cleanly (e.g. after goAway / session limit): without
+        # this the session would wait forever on a dead stream ("talking into the void")
+        if not self._closed:
+            self._closed = True
+            await self._q.put(OmniEvent.error("gemini connection closed by server"))
 
     def _handle_server_message(self, raw: Any) -> None:
         """Translate one Gemini server message into OmniEvents. Pure parsing —
@@ -344,6 +350,11 @@ class GeminiLiveBackend(OmniBackend):
 
             if sc.get("turnComplete"):
                 self._q.put_nowait(OmniEvent.turn_end())
+
+        ga = msg.get("goAway")
+        if ga is not None:                          # server ends the session soon: reconnect when quiet
+            self._q.put_nowait(OmniEvent.error(f"gemini goAway (timeLeft={ga.get('timeLeft', '?')})",
+                                               go_away=True))
 
         tc = msg.get("toolCall")
         if tc:

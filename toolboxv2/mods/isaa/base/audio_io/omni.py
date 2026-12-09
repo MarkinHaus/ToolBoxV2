@@ -148,8 +148,9 @@ class OmniEvent:
         return cls(OmniEventType.INTERRUPTED, meta=meta)
 
     @classmethod
-    def error(cls, message: str) -> "OmniEvent":
-        return cls(OmniEventType.ERROR, text=message)
+    def error(cls, message: str, **meta) -> "OmniEvent":
+        """meta: go_away=True -> server announced the end (reconnect when quiet), else hard error."""
+        return cls(OmniEventType.ERROR, text=message, meta=meta)
 
 # ---------------------------------------------------------------------------
 # Lifecycle phases (update 1) — observable session state machine
@@ -499,64 +500,35 @@ class JobManager:
 # ---------------------------------------------------------------------------
 
 @dataclass
-class WorldModel:
-    """Tiny, flat, always-on model of the user + agent role.
-
-    Re-injected on every session restart, so it MUST stay small. Deep/volatile
-    data (people graph, detailed attributes, workflows) does NOT live here — it
-    is referenced by short recall-keys in `routines` and fetched on demand via
-    the agent's memory_recall.
-    """
-    user: str = ""        # who the user is, one line
-    agent_role: str = ""  # what the user expects the agent to be, one line
-    routines: list[str] = field(default_factory=list)  # recall-keys for recurring tasks
-
-    def to_dict(self) -> dict:
-        return {"user": self.user, "agent_role": self.agent_role,
-                "routines": list(self.routines)}
-
-    @classmethod
-    def from_dict(cls, d: Optional[dict]) -> "WorldModel":
-        d = d or {}
-        return cls(
-            user=str(d.get("user", "")),
-            agent_role=str(d.get("agent_role", "")),
-            routines=list(d.get("routines", []) or []),
-        )
-
-    def render(self) -> str:
-        """Compact text block for the seed/system prompt."""
-        lines = []
-        if self.user:
-            lines.append(f"User: {self.user}")
-        if self.agent_role:
-            lines.append(f"Your role: {self.agent_role}")
-        if self.routines:
-            lines.append("Known routines (recall-keys): " + ", ".join(self.routines))
-        return "\n".join(lines)
-
-
-@dataclass
 class OmniState:
-    """Everything that survives a session restart / process restart."""
-    world_model: WorldModel = field(default_factory=WorldModel)
+    """Everything that survives a session restart / process restart.
+
+    The world model is NOT here any more: Omni always uses the agent's own world
+    model (agent.json, see Agent.builder.ensure_agent_world_model). An old blob's
+    ``world_model`` is kept read-only in ``legacy_world_model`` until a caller
+    migrated it and cleared it."""
+    legacy_world_model: dict = field(default_factory=dict)
     full_summary: str = ""                                       # rolling summary of the live session
     session_summaries: list[str] = field(default_factory=list)  # one ultra-short line per past session
     active_history: list[dict] = field(default_factory=list)    # recent {role, text} turns to resume
 
     def to_dict(self) -> dict:
-        return {
-            "world_model": self.world_model.to_dict(),
+        d = {
             "full_summary": self.full_summary,
             "session_summaries": list(self.session_summaries),
             "active_history": list(self.active_history),
         }
+        if self.legacy_world_model:
+            d["legacy_world_model"] = dict(self.legacy_world_model)
+        return d
 
     @classmethod
     def from_dict(cls, d: Optional[dict]) -> "OmniState":
         d = d or {}
+        legacy = d.get("legacy_world_model") or d.get("world_model") or {}
         return cls(
-            world_model=WorldModel.from_dict(d.get("world_model")),
+            legacy_world_model={k: v for k, v in dict(legacy).items()
+                                if k in ("user", "agent_role") and v},
             full_summary=str(d.get("full_summary", "")),
             session_summaries=list(d.get("session_summaries", []) or []),
             active_history=list(d.get("active_history", []) or []),
@@ -624,59 +596,6 @@ async def _summarize_omni(
         task_id="omni_summary",
     )
     return (out or "").strip()
-
-
-def make_world_model_tools(store: BlobStateStore) -> list[dict]:
-    """The atomic, token-cheap World Model editor (one tool)."""
-
-    _FIELDS = ("user", "agent_role", "routines")
-
-    async def world_model_edit(field_name: str, op: str = "set", value: str = "") -> str:
-        """Atomically edit the always-on World Model.
-
-        field_name: 'user' | 'agent_role' | 'routines'
-        op: 'set' (user/agent_role), 'append'/'remove' (routines only)
-        value: one short line of text, or a single recall-key.
-
-        Call ONLY when you learn a STABLE fact: who the user is, what role they
-        expect of you, or a recurring task (stored as a short recall-key). Do NOT
-        use it for one-off facts or detailed/volatile data — those belong in
-        memory, not the always-on model.
-        """
-        wm = store.state.world_model
-        if field_name not in _FIELDS:
-            return f"Error: unknown field {field_name!r}; valid: {', '.join(_FIELDS)}"
-        if field_name in ("user", "agent_role"):
-            if op != "set":
-                return f"Error: field {field_name!r} only supports op='set'"
-            setattr(wm, field_name, value.strip())
-        else:  # routines
-            v = value.strip()
-            if op == "append":
-                if v and v not in wm.routines:
-                    wm.routines.append(v)
-            elif op == "remove":
-                if v in wm.routines:
-                    wm.routines.remove(v)
-            else:
-                return "Error: 'routines' supports op='append' or 'remove'"
-        store.save()
-        return json.dumps({"ok": True, "world_model": wm.to_dict()}, ensure_ascii=False)
-
-    return [
-        {
-            "tool_func": world_model_edit,
-            "name": "world_model_edit",
-            "description": (
-                "Atomically edit the always-on World Model. field_name: 'user' "
-                "(who the user is), 'agent_role' (what role they expect of you), "
-                "'routines' (recurring tasks as short recall-keys). op='set' for "
-                "user/agent_role; op='append'/'remove' for routines. Call ONLY for "
-                "STABLE facts; one short line per value. Not for one-off or detailed data."
-            ),
-            "category": ["world_model", "memory"],
-        }
-    ]
 
 
 def make_session_tools(session: "OmniSession") -> list[dict]:
@@ -1376,9 +1295,9 @@ DELEGATE — don't do real work yourself
 - Briefly tell the user you're on it. You are notified when a job finishes — then speak the result. You may also check agent_status() or fetch agent_result(job_id).
 - To look into a delegation's files: vfs_peek(job_id, path, scroll_to=...) for a tight slice, or vfs_tree_peek(job_id) for a shallow tree. Read-only.
 
-WORLD MODEL — remember the user
-- On a STABLE fact, save it with world_model_edit: field_name 'user' (who they are) or 'agent_role' (what they want you to be) with op='set'; or 'routines' (a recurring task as a short recall-key) with op='append'/'remove'.
-- One short line per value. Not for one-off or detailed facts — those go to the agent's memory.
+WORLD MODEL — the agent's, shared
+- It is shown under [ALWAYS-ON WORLD MODEL]. Refresh with world_model_get(selector).
+- On a STABLE fact the user states, save it with world_model_edit(selector, value), e.g. selector 'user.name' or 'user.preferences.language'. One short value each. Never guess.
 
 STAY FAST — compress
 - Call compress_session() at every topic change, once past a few turns, and before the conversation gets long. It folds the talk into a summary and keeps your latency low. Keep the default merge_old=True.
@@ -1430,6 +1349,7 @@ class OmniSession:
         on_job_done: Optional[Callable[[dict], Any]] = None,
         backend_factory: Optional[Callable[[], OmniBackend]] = None,
         state_store: Optional[BlobStateStore] = None,
+        context_provider: Optional[Callable[[], str]] = None,
         compress_min_turns: int = 3,
         restart_at_turns: int = 10,
         restart_compress: bool = True,
@@ -1441,6 +1361,13 @@ class OmniSession:
         speakers: Any = None,
         video_source: Any = None,
         idle_reconnect_s: float = 0.0,
+        quiet_gate: bool = False,
+        quiet_s: float = 1.2,
+        on_events: Optional[Callable[[int], Any]] = None,
+        max_reconnects: int = 3,
+        stuck_s: float = 45.0,
+        async_tools: bool = False,
+        cancel_jobs_on_stop: bool = True,
     ):
         self.backend = backend
         self.recorder = recorder
@@ -1497,6 +1424,8 @@ class OmniSession:
         # persistent state / infinite session
         self.backend_factory = backend_factory
         self.state_store = state_store
+        # e.g. lambda: world_model_block(agent) — the agent's live world model for reseeds
+        self.context_provider = context_provider
         self.compress_min_turns = compress_min_turns
         self.restart_at_turns = restart_at_turns
         self.restart_compress = restart_compress
@@ -1517,6 +1446,25 @@ class OmniSession:
         self._backend_swapping = False
         self._pending_audio: list[bytes] = []
         self._pending_audio_bytes = 0
+
+        # ponytail: event queue ("quiet gate", opt-in). System events (job done,
+        # run asks/failed) are queued and delivered as ONE bundled [EVENT] turn only
+        # when nobody speaks, the model is not thinking and no tool runs, and it has
+        # been quiet for quiet_s — so Omni never interrupts the user or itself.
+        self.quiet_gate = quiet_gate
+        self.quiet_s = quiet_s
+        self.on_events = on_events
+        self._events: list[tuple[int, float, Optional[str], str]] = []  # (priority, t, key, text)
+        self._quiet_since = time.monotonic()
+        self._tools_inflight = 0
+        self._tool_tasks: set = set()
+        self.async_tools = async_tools          # tool calls in their own task (event loop stays live)
+        # robustness: reconnect on backend ERROR / stream end / goAway (needs backend_factory)
+        self.max_reconnects = max_reconnects
+        self._reconnects = 0
+        self.failed = ""                        # set when reconnects are exhausted
+        self.stuck_s = stuck_s                  # reset thinking/speaking flags after this much silence
+        self.cancel_jobs_on_stop = cancel_jobs_on_stop
 
         # phase hook
         self.on_phase = on_phase or PhaseCallback()
@@ -1625,7 +1573,7 @@ class OmniSession:
         except Exception as e:  # noqa: BLE001
             logger.warning("OmniSession exit-compress failed: %s", e)
             # stop running delegations cleanly before tearing down
-        for st in self.jobs.live_state():
+        for st in (self.jobs.live_state() if self.cancel_jobs_on_stop else []):
             if st["status"] == "running":
                 try:
                     await self.jobs.cancel(st["job_id"])
@@ -1633,7 +1581,7 @@ class OmniSession:
                     pass
         for t in (self._pump_task, self._event_task, self._notify_task,
                   self._video_task, self._playback_task, self._user_end_task,
-                  self._watchdog_task):
+                  self._watchdog_task, *self._tool_tasks):
             if t is not None and not t.done():
                 t.cancel()
         await self.backend.stop()
@@ -1651,6 +1599,7 @@ class OmniSession:
         if phase is self._phase and not meta:
             return
         self._phase = phase
+        self._quiet_since = time.monotonic()   # any transition = activity (quiet gate)
         if self.on_phase is None:
             return
         try:
@@ -1690,11 +1639,22 @@ class OmniSession:
             return
         self._speaking = False
         self._set_phase(OmniPhase.SPEECH_END)  # momentary signal
+        # turn-based backends (local OpenAI-compatible server, STT pipeline) answer only
+        # once the utterance is committed — the VAD falling edge is that moment.
+        commit = getattr(self.backend, "commit_input", None)
+        if commit is not None and not self._backend_swapping:
+            asyncio.ensure_future(self._commit_input(commit))
         if self.speakers is not None and self._speech_frames:
             asyncio.ensure_future(self._identify_speaker(bytes(self._speech_frames)))
         self._thinking = True
         self._update_phase()  # -> THINKING (or AUDIO_PLAYING)
 
+
+    async def _commit_input(self, commit: Callable[[], Awaitable[Any]]) -> None:
+        try:
+            await commit()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("OmniSession: commit_input failed: %s", e)
 
     def _begin_agent_speech(self) -> None:
         """Idempotent. Driven by the first outputTranscription chunk OR first AUDIO."""
@@ -2011,9 +1971,124 @@ class OmniSession:
             async for ev in self.backend.events():
                 await self.dispatch(ev)
         except asyncio.CancelledError:
-            pass
+            return
         except Exception as e:  # noqa: BLE001
             logger.warning("OmniSession event loop error: %s", e)
+            self._backend_failed(f"event loop: {e}")
+            return
+        # the stream ended by itself (WS closed) while we still run -> reconnect
+        if self._running and not self._backend_swapping:
+            self._backend_failed("backend stream ended")
+
+    def _backend_failed(self, reason: str, soft: bool = False) -> None:
+        """Backend ERROR / stream end / goAway: reconnect (max max_reconnects in a row,
+        reset by every completed turn). soft=True (goAway) waits for a quiet moment."""
+        if not self._running or self._restarting:
+            return
+        if self.backend_factory is None or not getattr(self.backend, "supports_restart", True):
+            logger.warning("OmniSession: backend failed (%s), no backend_factory to reconnect", reason)
+            return
+        if self._reconnects >= self.max_reconnects:
+            self.failed = reason
+            logger.error("OmniSession: backend failed %d times in a row, giving up: %s",
+                         self._reconnects, reason)
+            self._set_phase(OmniPhase.WAITING, error=reason)
+            return
+        self._reconnects += 1
+        self._restarting = True
+        logger.info("OmniSession: backend failed (%s) -> reconnect %d/%d",
+                    reason, self._reconnects, self.max_reconnects)
+        asyncio.ensure_future(self._reconnect_after(soft))
+
+    async def _reconnect_after(self, soft: bool) -> None:
+        try:
+            if soft:                                   # goAway: finish the current exchange first
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline and not self._quiet(ignore_restart=True):
+                    await asyncio.sleep(0.2)
+            else:
+                await asyncio.sleep(min(4.0, 0.5 * 2 ** (self._reconnects - 1)))
+        except asyncio.CancelledError:
+            self._restarting = False
+            return
+        await self._reconnect()
+
+    # event queue (quiet gate) ------------------------------------------------
+    def notify(self, text: str, *, priority: int = 0, key: Optional[str] = None) -> None:
+        """Queue a system event for the model. priority: higher first (questions /
+        failures > finished jobs). key: a newer event with the same key replaces the
+        older one. Without quiet_gate it is sent at once (via send_user_text)."""
+        if not text:
+            return
+        if not self.quiet_gate:
+            asyncio.ensure_future(self.send_user_text(text))
+            return
+        if key is not None:
+            self._events = [e for e in self._events if e[2] != key]
+        self._events.append((priority, time.monotonic(), key, text))
+        self._events_changed()
+
+    @property
+    def pending_events(self) -> int:
+        return len(self._events)
+
+    def _events_changed(self) -> None:
+        if self.on_events is None:
+            return
+        try:
+            res = self.on_events(len(self._events))
+            if asyncio.iscoroutine(res):
+                asyncio.ensure_future(res)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("on_events hook error: %s", e)
+
+    def _quiet(self, ignore_restart: bool = False) -> bool:
+        if self._speaking or self._agent_speaking or self._thinking or self._tools_inflight:
+            return False
+        if self._pending_text or self._backend_swapping:
+            return False
+        if self._restarting and not ignore_restart:
+            return False
+        if self.player is not None and getattr(self.player, "is_active", False):
+            return False
+        return time.monotonic() - self._quiet_since >= self.quiet_s
+
+    async def _deliver_events(self) -> None:
+        """Send all queued events as ONE turn, most important first."""
+        if not self._events:
+            return
+        events = sorted(self._events, key=lambda e: (-e[0], e[1]))
+        self._events = []
+        self._events_changed()
+        text = "\n".join(e[3] for e in events)
+        self._thinking = True                       # the model answers this turn
+        self._update_phase()
+        try:
+            await self.backend.send_text(text)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("OmniSession: event delivery failed, requeued: %s", e)
+            self._events = events + self._events
+            self._thinking = False
+            self._update_phase()
+            self._events_changed()
+
+    def _unstick(self) -> None:
+        """Model went silent mid-turn (no event for stuck_s): release the flags so
+        the mic and the event queue work again."""
+        if self.stuck_s <= 0 or self._tools_inflight or self._speaking:
+            return
+        if not (self._thinking or self._agent_speaking):
+            return
+        if self.player is not None and getattr(self.player, "is_active", False):
+            return
+        if time.monotonic() - self._last_event_mono < self.stuck_s:
+            return
+        logger.warning("OmniSession: no backend event for %.0fs while %s -> resetting turn state",
+                       self.stuck_s, "speaking" if self._agent_speaking else "thinking")
+        self._thinking = False
+        self._agent_speaking = False
+        self._mic_muted_until = 0.0
+        self._update_phase()
 
     async def _notify_loop(self, poll_s: float = 0.5) -> None:
         """Watch the JobManager; when a delegated agent job finishes, announce it
@@ -2022,6 +2097,9 @@ class OmniSession:
         try:
             while self._running:
                 await asyncio.sleep(poll_s)
+                self._unstick()
+                if self._events and self._quiet():
+                    await self._deliver_events()
                 for st in self.jobs.live_state():
                     jid = st["job_id"]
                     if st["kind"] != "agent" or st["status"] == "running":
@@ -2050,6 +2128,9 @@ class OmniSession:
             f"[system] The delegated task '{label}' (job {job_id}) just finished. "
             f"Briefly tell the user it's done and summarize the result:\n{result[:1500]}"
         )
+        if self.quiet_gate:
+            self.notify(note, key=f"job:{job_id}")
+            return
         try:
             await self.send_user_text(note)
         except Exception as e:  # noqa: BLE001
@@ -2128,9 +2209,17 @@ class OmniSession:
                 if asyncio.iscoroutine(res):
                     await res
         elif ev.type == OmniEventType.TOOL_CALL:
-            await self.handle_tool_call(ev.tool_call or {})
+            if self.async_tools:                    # event loop stays live (audio, barge-in)
+                self._tools_inflight += 1           # counted now: the gate must see it at once
+                task = asyncio.ensure_future(self._tool_task(ev.tool_call or {}))
+                self._tool_tasks.add(task)
+                task.add_done_callback(self._tool_tasks.discard)
+            else:
+                await self.handle_tool_call(ev.tool_call or {})
         elif ev.type == OmniEventType.TURN_END:
             self.turns += 1
+            self._reconnects = 0                    # a full turn worked: reset the failure budget
+            self.failed = ""
             logger.info("OmniSession: turn %d complete (%d audio chunks buffered)",
                         self.turns, len(self._audio_buf))
             self._flush_turn()
@@ -2157,9 +2246,31 @@ class OmniSession:
             self._update_phase()
         elif ev.type == OmniEventType.ERROR:
             logger.warning("Omni backend error: %s", ev.text)
+            self._backend_failed(ev.text or "backend error", soft=bool(ev.meta.get("go_away")))
 
     # tool bridge ------------------------------------------------------------
-    async def handle_tool_call(self, call: dict) -> str:
+    async def _tool_task(self, call: dict) -> None:
+        try:
+            await self.handle_tool_call(call, counted=True)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("OmniSession: tool task failed: %s", e)
+
+    async def _send_tool_result(self, call_id: str, result: str) -> None:
+        try:
+            await self.backend.send_tool_result(call_id, result)
+        except Exception as e:  # noqa: BLE001 - dead WS: the reconnect handles it
+            logger.warning("OmniSession: send_tool_result failed: %s", e)
+
+    async def handle_tool_call(self, call: dict, counted: bool = False) -> str:
+        if not counted:
+            self._tools_inflight += 1
+        try:
+            return await self._handle_tool_call(call)
+        finally:
+            self._tools_inflight = max(0, self._tools_inflight - 1)
+            self._quiet_since = time.monotonic()
+
+    async def _handle_tool_call(self, call: dict) -> str:
         call_id = call.get("id") or uuid.uuid4().hex[:8]
         name = call.get("name", "")
         args = call.get("arguments") or {}
@@ -2169,13 +2280,13 @@ class OmniSession:
 
         if self.tools is None:
             result = f"Error: no tool provider for {name!r}"
-            await self.backend.send_tool_result(call_id, result)
+            await self._send_tool_result(call_id, result)
             return result
 
         if self.tools.get_function(name) is None:
             result = f"Error: unknown tool {name!r}"
             logger.warning("OmniSession: %s", result)
-            await self.backend.send_tool_result(call_id, result)
+            await self._send_tool_result(call_id, result)
             return result
 
         if name in self.background_tools:
@@ -2184,7 +2295,7 @@ class OmniSession:
             job_id = self.jobs.spawn("tool", name, _factory)
             result = json.dumps({"job_id": job_id, "status": "started"})
             self._set_phase(OmniPhase.TOOL_END, name=name, result=result)
-            await self.backend.send_tool_result(call_id, result)
+            await self._send_tool_result(call_id, result)
             return result
 
         try:
@@ -2194,7 +2305,7 @@ class OmniSession:
             result = f"Error: {e}"
             logger.warning("OmniSession: tool %s raised: %s", name, e)
         self._set_phase(OmniPhase.TOOL_END, name=name, result=result)
-        await self.backend.send_tool_result(call_id, result)
+        await self._send_tool_result(call_id, result)
         return result
 
     @property
@@ -2293,9 +2404,14 @@ class OmniSession:
             return ""
         s = self.state_store.state
         parts = ["[session resume — you are continuing an ongoing voice conversation]"]
-        wm = s.world_model.render()
-        if wm:
-            parts.append("Known context:\n" + wm)
+        ctx = ""
+        if self.context_provider is not None:
+            try:
+                ctx = (self.context_provider() or "").strip()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("OmniSession: context_provider failed: %s", e)
+        if ctx:
+            parts.append("Known context:\n" + ctx)
         if s.full_summary:
             parts.append("Conversation so far:\n" + s.full_summary)
         tail = s.active_history[-self.resume_tail_turns:]

@@ -217,6 +217,242 @@ def _wm_render(model: dict, selector: str = "") -> str:
     return json.dumps(v, ensure_ascii=False, default=str)
 
 
+# =============================================================================
+# Agent world model - one live dict per agent, persisted in agent.json
+# =============================================================================
+# Quelle der Wahrheit ist ``agent.world_model`` (live) bzw. ``world_model`` in agent.json
+# (persistent). Keine VFS-Datei: das Modell steht nur im System-Prompt, und zwar am ENDE des
+# statischen (cachebaren) Teils - siehe ``world_model_block`` und die Prompt-Bauer
+# (execution_engine._build_static_system_prompt, FlowAgent.a_run_llm_completion, page/isaa.py).
+
+WM_MARKER = "[ALWAYS-ON WORLD MODEL"
+
+
+def world_model_block(agent: Any) -> str:
+    """Prompt-Block des Agent-Weltmodells; '' wenn der Agent keins hat oder es nicht aktiv ist."""
+    wm = getattr(agent, "world_model", None)
+    if wm is None or not getattr(agent, "world_model_active", True):
+        return ""
+    return (WM_MARKER + " — stable facts about the user/world. Refresh with world_model_get; "
+            "update with world_model_edit (dot-path selectors, auto-transform 'user' -> 'user.main').]\n"
+            + _wm_render(wm))
+
+
+def persist_world_model(agent: Any) -> bool:
+    """Schreibt ``agent.world_model`` atomar in die agent.json des Agenten (nur dieser Schluessel).
+    False, wenn der Agent keinen Speicherort kennt (z. B. nie gespeicherter Test-Agent)."""
+    path = getattr(agent, "_world_model_path", None)
+    wm = getattr(agent, "world_model", None)
+    if not path or wm is None:
+        return False
+    p = Path(path)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except Exception as e:  # kaputte Datei nie ueberschreiben
+        get_logger().warning(f"world model not persisted ({p}): {e}")
+        return False
+    data["world_model"] = wm
+    data["world_model_active"] = bool(getattr(agent, "world_model_active", True))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    os.replace(tmp, p)
+    return True
+
+
+def _world_model_changed(agent: Any) -> None:
+    """Nach jeder Aenderung: speichern, dann Zuhoerer (Page-Engine, Omni, alte Hooks) informieren."""
+    persist_world_model(agent)
+    hooks = list(getattr(agent, "_world_model_listeners", []) or [])
+    legacy = getattr(agent, "world_model_on_change", None)
+    if callable(legacy):
+        hooks.append(legacy)
+    for hook in hooks:
+        try:
+            hook(agent.world_model)
+        except Exception as e:
+            get_logger().warning(f"world model listener failed: {e}")
+
+
+def on_world_model_change(agent: Any, hook: Callable[[dict], Any]) -> None:
+    """Zuhoerer fuer Aenderungen am Weltmodell registrieren (idempotent)."""
+    hooks = getattr(agent, "_world_model_listeners", None)
+    if hooks is None:
+        hooks = []
+        agent._world_model_listeners = hooks
+    if hook not in hooks:
+        hooks.append(hook)
+
+
+def world_model_tool_specs(agent: Any) -> list[dict]:
+    """Tool-Specs (world_model_get/edit) fuer das LIVE-Weltmodell des Agenten - fuer den Agenten selbst
+    und fuer Omni (eigener ToolManager). Arbeitet immer auf ``agent.world_model``."""
+    model = agent.world_model
+
+    async def world_model_get(selector: str = "") -> str:
+        """Read the always-on World Model.
+
+        selector: optional dot-path, e.g. 'user', 'user.age', 'user.name.first'.
+        Empty selector = full model as JSON. Accessing a sub-path through a
+        string leaf auto-transforms it: {"user": "text"} + 'user.main' ->
+        {"user": {"main": "text"}}.
+        """
+        if not selector:
+            return _wm_render(model)
+        value, transformed = _wm_get_by_selector(model, selector)
+        if transformed:
+            _world_model_changed(agent)
+        return json.dumps({"selector": selector, "value": value}, ensure_ascii=False, default=str)
+
+    async def world_model_edit(selector: str, value: str = "", op: str = "set") -> str:
+        """Atomically edit the always-on World Model via dot-path selectors.
+
+        selector: 'user', 'user.age', 'user.name.first', ...
+        op: 'set' (default) | 'remove' | 'append' (list)
+        value: for op='set' a JSON value or plain string; for 'append' one item;
+               ignored for 'remove'.
+
+        Auto-transform: setting 'user.main' on {"user": "text"} preserves the
+        text as {"user": {"main": "text"}}. Full dict edits: selector='' with
+        op='set' replaces the model with the JSON in value.
+        """
+        if op not in ("set", "remove", "append"):
+            return f"Error: unknown op {op!r}; valid: set, remove, append"
+        if op == "set" and not selector:
+            try:
+                parsed = json.loads(value) if isinstance(value, str) else value
+                if not isinstance(parsed, dict):
+                    return "Error: full replace needs a JSON object"
+                model.clear()
+                model.update(parsed)
+            except json.JSONDecodeError as e:
+                return f"Error: invalid JSON: {e}"
+        elif op == "set":
+            try:
+                parsed = json.loads(value) if isinstance(value, str) else value
+            except json.JSONDecodeError:
+                parsed = value
+            _wm_set_by_selector(model, selector, parsed)
+        elif op == "remove":
+            ok, _removed = _wm_remove_by_selector(model, selector)
+            if not ok:
+                return f"Error: {selector!r} not found"
+        else:  # append
+            out = _wm_append_by_selector(model, selector, value)
+            _world_model_changed(agent)
+            return out
+        _world_model_changed(agent)
+        return json.dumps({"ok": True, "world_model": model}, ensure_ascii=False, default=str)
+
+    return [
+        {
+            "tool_func": world_model_get,
+            "name": "world_model_get",
+            "description": ("Read the always-on World Model. selector: optional "
+                            "dot-path ('user', 'user.age', 'user.name.first'); "
+                            "empty = full JSON. Sub-path access auto-transforms "
+                            "string leaves to {'main': str}."),
+            "category": ["world_model", "memory", "read"],
+        },
+        {
+            "tool_func": world_model_edit,
+            "name": "world_model_edit",
+            "description": ("Atomically edit the always-on World Model via dot-path "
+                            "selectors. op='set' (JSON value or string), 'remove', "
+                            "'append' (list). Auto-transform: 'user.main' on "
+                            '{"user": "text"} -> {"user": {"main": "text"}}. '
+                            "selector='' + op='set' replaces the whole model."),
+            "category": ["world_model", "memory", "write"],
+            "flags": {"write_data": True},
+        },
+    ]
+
+
+def attach_world_model(agent: Any, wm: dict | None = None, *, active: bool = True,
+                       config_path: str | None = None, persist: bool = False) -> dict:
+    """Weltmodell an einen (auch schon laufenden) Agenten haengen: live-Dict + world_model_get/edit.
+
+    Idempotent: hat der Agent schon eins, wird es genutzt (``wm`` wird ignoriert). Fuer Agenten ohne
+    Weltmodell (z. B. Omni-Start) ``attach_world_model(agent, {"user": {}}, config_path=..., persist=True)``:
+    dann sofort in agent.json gespeichert, damit es den Neustart ueberlebt."""
+    if getattr(agent, "world_model", None) is not None and getattr(agent, "_world_model_tools", False):
+        if config_path and not getattr(agent, "_world_model_path", None):
+            agent._world_model_path = config_path
+        return agent.world_model
+    model = getattr(agent, "world_model", None)
+    created = model is None
+    if model is None:
+        model = wm if wm is not None else {}
+    agent.world_model = model
+    agent.world_model_active = active
+    if config_path:
+        agent._world_model_path = config_path
+    amd = getattr(agent, "amd", None)                # Migration: alter Block stand in system_message
+    old_sys = getattr(amd, "system_message", "") or ""
+    if WM_MARKER in old_sys:
+        amd.system_message = old_sys[:old_sys.find(WM_MARKER)].rstrip()
+    if not active:
+        return model
+
+    agent.add_tools(world_model_tool_specs(agent))
+    agent._world_model_tools = True
+    if created and (persist or getattr(agent, "_world_model_listeners", None)):
+        _world_model_changed(agent)                 # laufender Agent bekommt es neu: Prompts auffrischen
+    return model
+
+
+
+def agent_config_path(agent: Any) -> str | None:
+    """agent.json des Agenten: bekannter Pfad, sonst die isaa-Konvention {data_dir}/Agents/<name>/agent.json."""
+    path = getattr(agent, "_world_model_path", None)
+    if path:
+        return path
+    name = getattr(getattr(agent, "amd", None), "name", None) or getattr(agent, "name", None)
+    if not name:
+        return None
+    try:
+        from toolboxv2 import get_app
+        return str(Path(get_app().data_dir) / "Agents" / str(name) / "agent.json")
+    except Exception:
+        return None
+
+
+def ensure_agent_world_model(agent: Any, *, config_path: str | None = None,
+                             legacy: dict | None = None) -> list[dict]:
+    """Fuer Omni & Co.: das Weltmodell DES AGENTEN nutzen; hat er keins, leeres Geruest ``{"user": {}}``
+    anlegen und in agent.json speichern. ``legacy`` = altes Omni-Weltmodell (user/agent_role als Text):
+    wird einmalig uebernommen, wenn das Agent-Modell an der Stelle noch leer ist; Routinen entfallen.
+    Liefert die world_model_get/edit-Specs fuer einen eigenen ToolManager."""
+    path = config_path or agent_config_path(agent)
+    if getattr(agent, "world_model", None) is not None and not getattr(agent, "world_model_active", True):
+        agent.world_model_active = True              # Omni braucht es aktiv
+    attach_world_model(agent, {"user": {}}, config_path=path, persist=True)
+    model = agent.world_model
+    changed = False
+    for key in ("user", "agent_role"):
+        text = str((legacy or {}).get(key) or "").strip()
+        if text and not model.get(key):
+            model[key] = {"main": text} if key == "user" else text
+            changed = True
+    if changed:
+        _world_model_changed(agent)
+    return world_model_tool_specs(agent)
+
+
+def omni_world_model(agent: Any, state_store: Any = None) -> list[dict]:
+    """Ein Aufruf fuer alle Omni-Einstiege (icli, icli2, isaa_voice, Discord): Agent-Weltmodell sicherstellen,
+    altes Omni-Weltmodell aus dem BlobStateStore einmalig uebernehmen und dort loeschen. Liefert Tool-Specs."""
+    state = getattr(state_store, "state", None)
+    legacy = dict(getattr(state, "legacy_world_model", None) or {})
+    specs = ensure_agent_world_model(agent, legacy=legacy)
+    if legacy:
+        state.legacy_world_model = {}
+        try:
+            state_store.save()
+        except Exception as e:
+            get_logger().warning(f"omni state not saved after world model migration: {e}")
+    return specs
+
 class AgentConfig(BaseModel):
     """Complete agent configuration for loading/saving"""
 
@@ -307,6 +543,7 @@ class FlowAgentBuilder:
         if config and config_path:
             raise ValueError("Provide either config object or config_path, not both")
 
+        self._config_path: str | None = str(config_path) if config_path else None
         if config_path:
             self.config = self._load_config(config_path)
         elif config:
@@ -357,6 +594,8 @@ class FlowAgentBuilder:
 
         data = self.config.model_dump()
 
+        if format.lower() == "json":
+            self._config_path = str(path)              # Weltmodell-Aenderungen landen hier
         with open(path, "w", encoding="utf-8") as f:
             if format.lower() == "yaml":
                 yaml.dump(data, f, default_flow_style=False, indent=2)
@@ -450,8 +689,8 @@ class FlowAgentBuilder:
         """
         Set initial world model.
 
-        This creates a read-write VFS file 'world_model' that the agent can
-        read and update with world facts during execution. With active=True
+        The agent reads and updates it with world facts during execution (live
+        dict, persisted in agent.json; no VFS file). With active=True
         (default) the agent additionally gets the world_model_get /
         world_model_edit tools and the model is injected into the system
         prompt as an ALWAYS-ON block.
@@ -1483,134 +1722,12 @@ class FlowAgentBuilder:
         }
 
     async def _init_world_model(self, agent: FlowAgent):
-        """Initialize world model: VFS file (JSON) + agent attribute + tools.
-
-        With world_model_active=True the agent also receives the
-        world_model_get / world_model_edit tools (dot-path selectors,
-        auto-transform {"key": "str"} -> {"key": {"main": "str"}}).
-        """
-        session = await agent.session_manager.get_or_create("default")
-
-        # Live state on the agent (mutated by world_model_edit)
-        wm = self.config.world_model
-        agent.world_model = wm
-
-        def _persist():
-            session.vfs.write("world_model",
-                              "# World Model — agent-editable via world_model_edit\n"
-                              + json.dumps(wm, ensure_ascii=False, indent=1, default=str))
-
-        # Create/refresh as writable file
-        try:
-            session.vfs.create("world_model", "")
-        except Exception:
-            pass  # exists already -> write below
-        _persist()
-        iprint("World model initialized in VFS")
-
-        if not self.config.world_model_active:
-            return
-
-        def _wm_save():
-            _persist()
-            # keep ALWAYS-ON block in system prompt fresh
-            block = ("[ALWAYS-ON WORLD MODEL — stable facts about the user/world. "
-                     "Refresh with world_model_get; update with world_model_edit "
-                     "(dot-path selectors, auto-transform 'user' -> 'user.main').]\n"
-                     + _wm_render(wm))
-            attr = "system_message" if hasattr(agent.amd, "system_message") else "system_prompt"
-            existing = getattr(agent.amd, attr, "") or ""
-            marker = "[ALWAYS-ON WORLD MODEL"
-            if marker in existing:
-                setattr(agent.amd, attr, existing[:existing.find(marker)].rstrip() + "\n\n" + block)
-            else:
-                setattr(agent.amd, attr, existing + "\n\n" + block)
-            # Bridge-Hook (z.B. Omni-Store-Sync, icli._ensure_world_model)
-            hook = getattr(agent, "world_model_on_change", None)
-            if callable(hook):
-                try:
-                    hook(wm)
-                except Exception:
-                    pass
-
-        async def world_model_get(selector: str = "") -> str:
-            """Read the always-on World Model.
-
-            selector: optional dot-path, e.g. 'user', 'user.age', 'user.name.first'.
-            Empty selector = full model as JSON. Accessing a sub-path through a
-            string leaf auto-transforms it: {"user": "text"} + 'user.main' ->
-            {"user": {"main": "text"}}.
-            """
-            if not selector:
-                return _wm_render(wm)
-            value, transformed = _wm_get_by_selector(wm, selector)
-            if transformed:
-                _wm_save()
-            return json.dumps({"selector": selector, "value": value}, ensure_ascii=False, default=str)
-
-        async def world_model_edit(selector: str, value: str = "", op: str = "set") -> str:
-            """Atomically edit the always-on World Model via dot-path selectors.
-
-            selector: 'user', 'user.age', 'user.name.first', ...
-            op: 'set' (default) | 'remove' | 'append' (list)
-            value: for op='set' a JSON value or plain string; for 'append' one item;
-                   ignored for 'remove'.
-
-            Auto-transform: setting 'user.main' on {"user": "text"} preserves the
-            text as {"user": {"main": "text"}}. Full dict edits: selector='' with
-            op='set' replaces the model with the JSON in value.
-            """
-            if op not in ("set", "remove", "append"):
-                return f"Error: unknown op {op!r}; valid: set, remove, append"
-            if op == "set" and not selector:
-                try:
-                    parsed = json.loads(value) if isinstance(value, str) else value
-                    if not isinstance(parsed, dict):
-                        return "Error: full replace needs a JSON object"
-                    wm.clear()
-                    wm.update(parsed)
-                except json.JSONDecodeError as e:
-                    return f"Error: invalid JSON: {e}"
-            elif op == "set":
-                try:
-                    parsed = json.loads(value) if isinstance(value, str) else value
-                except json.JSONDecodeError:
-                    parsed = value
-                _wm_set_by_selector(wm, selector, parsed)
-            elif op == "remove":
-                ok, removed = _wm_remove_by_selector(wm, selector)
-                if not ok:
-                    return f"Error: {selector!r} not found"
-            else:  # append
-                return _wm_append_by_selector(wm, selector, value)
-            _wm_save()
-            return json.dumps({"ok": True, "world_model": wm}, ensure_ascii=False, default=str)
-
-        agent.add_tools([
-            {
-                "tool_func": world_model_get,
-                "name": "world_model_get",
-                "description": ("Read the always-on World Model. selector: optional "
-                                "dot-path ('user', 'user.age', 'user.name.first'); "
-                                "empty = full JSON. Sub-path access auto-transforms "
-                                "string leaves to {'main': str}."),
-                "category": ["world_model", "memory", "read"],
-            },
-            {
-                "tool_func": world_model_edit,
-                "name": "world_model_edit",
-                "description": ("Atomically edit the always-on World Model via dot-path "
-                                "selectors. op='set' (JSON value or string), 'remove', "
-                                "'append' (list). Auto-transform: 'user.main' on "
-                                '{"user": "text"} -> {"user": {"main": "text"}}. '
-                                "selector='' + op='set' replaces the whole model."),
-                "category": ["world_model", "memory", "write"],
-                "flags": {"write_data": True},
-            },
-        ])
-
-        # Initialer ALWAYS-ON Prompt-Block (Marker-Ersetzung hält ihn aktuell)
-        _wm_save()
+        """World model: live dict on the agent + world_model_get/edit (when active).
+        No VFS file; the prompt block is rendered at the end of the static system
+        prompt (world_model_block). Edits are written back to agent.json."""
+        attach_world_model(agent, self.config.world_model, active=self.config.world_model_active,
+                           config_path=getattr(self, "_config_path", None))
+        iprint("World model attached")
 
     async def _process_mcp_config(self, agent: FlowAgent):
         """Process MCP configuration with automatic categorization"""

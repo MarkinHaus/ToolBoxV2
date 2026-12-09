@@ -32,6 +32,8 @@ SUB = "sub"                # data: sub (id), task (voll), status, iter, max_iter
 ROWS = "rows"              # data: what, title, rows=[{value, label, hint}]
 DRAFT = "draft"            # data: text  -> in die Eingabe setzen (Spracheingabe)
 NOTICE = "notice"          # data: level (info|warn|error), text
+OMNI = "omni"              # data: active, phase (hoert|spricht|denkt|tool|antwortet|fasst|aus), text, tool,
+                           #       jobs (laufende Delegationen)[, said | answered: fertiger Satz fuer den Verlauf]
 ACK = "ack"                # data: qid  -> Befehl aus der Warteschlange der UI ist erledigt
 BYE = "bye"                # Engine ist sauber beendet
 

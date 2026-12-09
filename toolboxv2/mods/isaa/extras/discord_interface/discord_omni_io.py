@@ -517,6 +517,15 @@ class DiscordOmniController:
         except Exception as e:  # noqa: BLE001
             logger.warning("Omni tool registration partial: %s", e)
 
+    def _world_model_text(self) -> str:
+        """Agent-Weltmodell (bei Bedarf angelegt) als Prompt-Block - fuer Setup und Reseed."""
+        from toolboxv2.mods.isaa.base.Agent.builder import omni_world_model, world_model_block
+        try:
+            omni_world_model(self.agent, self._ensure_state_store())
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Omni world model unavailable: %s", e)
+        return world_model_block(self.agent)
+
     def _make_backend_factory(self):
         cfg = VoiceModeConfig(
             mode=self.mode,
@@ -531,7 +540,7 @@ class DiscordOmniController:
         def _make_backend():
             b = cfg.build_backend()
             if b is not None and hasattr(b, "system_instruction"):
-                b.system_instruction = OMNI_SYSTEM_INSTRUCTION
+                b.system_instruction = OMNI_SYSTEM_INSTRUCTION + "\n\n" + self._world_model_text()
             return b
 
         return _make_backend
@@ -586,6 +595,7 @@ class DiscordOmniController:
             output_sample_rate=None,      # honour meta['sample_rate_out'] (24k Gemini)
             state_store=self._ensure_state_store(),
             summarizer_agent=self.agent,  # compression-fix: ALWAYS set
+            context_provider=self._world_model_text,
         )
         self._sessions[guild_id] = session
         self._recorders[guild_id] = recorder

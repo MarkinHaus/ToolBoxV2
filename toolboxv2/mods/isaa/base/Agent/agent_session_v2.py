@@ -355,6 +355,19 @@ class AgentSessionV2:
         self._update_activity()
         self._chat_session.clear_history()
 
+    def share_vfs_from(self, parent: "AgentSessionV2") -> None:
+        """Kind-Session (z. B. '<session>__omni') arbeitet im VFS der Eltern-Session: gleiche Dateien,
+        eigene Historie. Muss VOR init_session_tools laufen (vfs_shell/vfs_view binden session.vfs beim
+        Registrieren). close()/cleanup() raeumen danach nur das eigene, ungenutzte VFS ab."""
+        if parent is self or self.vfs is parent.vfs:
+            return
+        if self.tools_initialized:
+            raise RuntimeError(f"share_vfs_from: tools of '{self.session_id}' already bound to its own VFS")
+        self._own_vfs = self.vfs
+        self.vfs = parent.vfs
+        if self._docker_vfs is not None:
+            self._docker_vfs.vfs = parent.vfs
+
     async def add_message(self, message: dict, **kwargs):
         """Add message to conversation history"""
         self._ensure_initialized()
@@ -869,10 +882,11 @@ class AgentSessionV2:
                 logger.warning(f"VFSIndex FAISS save failed on shutdown: {e}")
             self.vfs_indexer.stop()
 
-        # Close all open VFS files
-        for path, f in list(self.vfs.files.items()):
+        # Close all open VFS files (ein geliehenes VFS gehoert der Eltern-Session - nicht anfassen)
+        own_vfs = getattr(self, "_own_vfs", None) or self.vfs
+        for path, f in list(own_vfs.files.items()):
             if f.state == "open" and not f.readonly:
-                await self.vfs.close(path, do_summary=False)
+                await own_vfs.close(path, do_summary=False)
 
         # Stop Docker container
         if self._docker_vfs:
@@ -918,7 +932,7 @@ class AgentSessionV2:
             from toolboxv2.mods.isaa.base.patch.mount_poll_registry import (
                 get_mount_poll_registry,
             )
-            get_mount_poll_registry().unsubscribe_all(self.vfs)
+            get_mount_poll_registry().unsubscribe_all(own_vfs)
         except Exception:
             pass
 
@@ -934,11 +948,12 @@ class AgentSessionV2:
         """Clean up resources"""
         await self.close()
 
-        # Clear VFS
-        self.vfs.files.clear()
-        self.vfs.directories.clear()
-        self.vfs._init_root()
-        self.vfs._init_system_files()
+        # Clear VFS (nur das eigene - ein geliehenes gehoert der Eltern-Session)
+        own_vfs = getattr(self, "_own_vfs", None) or self.vfs
+        own_vfs.files.clear()
+        own_vfs.directories.clear()
+        own_vfs._init_root()
+        own_vfs._init_system_files()
 
         # Clear rule set state
         self.rule_set.clear_situation()
