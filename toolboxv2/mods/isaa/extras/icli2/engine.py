@@ -253,10 +253,14 @@ class Engine:
         return run
 
     async def spawn(self, agent: str, session: str, query: str, kind: str = "job",
-                    stream: Any = None) -> str:
-        """Lauf aus der Engine heraus starten (Jobs, spaeter Discord). Erscheint in der
-        UI wie jeder andere Lauf; liefert die Antwort zurueck. Nur im Engine-Loop aufrufen."""
-        return await self._start(agent, session, query, kind=kind, stream=stream).result
+                    stream: Any = None, on_start: Any = None) -> str:
+        """Lauf aus der Engine heraus starten (Jobs, Omni, spaeter Discord). Erscheint in der
+        UI wie jeder andere Lauf; liefert die Antwort zurueck. on_start(run_id) erfaehrt die Lauf-ID
+        (fuer on_run_end). Nur im Engine-Loop aufrufen."""
+        run = self._start(agent, session, query, kind=kind, stream=stream)
+        if on_start is not None:
+            on_start(run.id)
+        return await run.result
 
     async def _admin(self, cmd: P.Command, boot: asyncio.Task) -> None:
         qid = cmd.data.pop("qid", "")                    # Warteschlange der UI: Ende immer melden
@@ -466,6 +470,13 @@ class Engine:
                                f"\n{trace}" if trace else "")
             self._emit(P.RUN_END, run.id, status=status, answer=answer, error=error,
                        errors=errors[-3:], traceback=trace, iter=iters[0], max_iter=iters[1])
+            hook = getattr(self._backend, "on_run_end", None)   # z. B. Omni: Lauf fragt / scheitert
+            if hook is not None:
+                try:
+                    hook({"run": run.id, "agent": run.agent, "session": run.session, "origin": run.origin,
+                          "status": status, "answer": answer, "error": error, "query": query})
+                except Exception as e:
+                    logger().warning("icli2: on_run_end hook failed: %s", e)
             if run.result is not None and not run.result.done():
                 if status == "failed":
                     run.result.set_exception(RuntimeError(error or "Lauf fehlgeschlagen"))

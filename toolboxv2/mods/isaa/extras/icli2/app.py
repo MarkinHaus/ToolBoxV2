@@ -87,9 +87,10 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "/q": ("", "Beenden"),
 }
 # Omni-Live-Zustand (P.OMNI, voice.OMNI_PHASE) -> Fusszeile unter der Eingabe
-OMNI_TOOL_LABEL = {"delegate": "delegiert", "agent_status": "prüft Aufträge", "agent_result": "holt Ergebnis",
-                   "agent_stop": "stoppt Auftrag", "vfs_peek": "sichtet Datei", "vfs_tree_peek": "sichtet Dateien",
-                   "chat_history": "liest Verlauf", "chat_executions": "prüft Läufe"}
+OMNI_TOOL_LABEL = {"delegate": "delegiert", "reply": "antwortet dem Lauf", "agent_status": "prüft Aufträge",
+                   "agent_result": "holt Ergebnis", "agent_stop": "stoppt Auftrag", "file_peek": "sichtet Datei",
+                   "file_tree": "sichtet Dateien", "chat_history": "liest Verlauf", "chat_executions": "prüft Läufe",
+                   "world_model_get": "liest Weltmodell", "world_model_edit": "merkt sich"}
 OMNI_TEXT = 60                 # so viele Zeichen Live-Transkript in der Fusszeile
 
 
@@ -111,10 +112,17 @@ def omni_line(state: dict, spin: str) -> str:
         body = f"{spin} fasst zusammen" + (f" [{DIM}]{escape(tool[:40])}[/]" if tool else "")
     elif phase == "antwortet":
         body = f"[{G.L3_MID}]◀ spricht[/]" + (f" [{DIM}]» {tail}[/]" if tail else "")
+    elif phase == "kontext":
+        body = f"{spin} übernimmt Kontext"
+    elif phase == "fehler":
+        body = f"[{ZEN['red']}]✕ Verbindung verloren[/]" + (f" [{DIM}]{escape(tool[:40])}[/]" if tool else "")
     else:
         body = f"[{DIM}]● hört zu[/]"
     jobs = int(state.get("jobs") or 0)
     more = f" [{DIM}]· {jobs} {'Auftrag' if jobs == 1 else 'Aufträge'}[/]" if jobs else ""
+    events = int(state.get("events") or 0)
+    if events:
+        more += f" [{DIM}]· {events} {'Ereignis wartet' if events == 1 else 'Ereignisse warten'}[/]"
     return f"[{G.L4_BRIGHT}]Omni[/] {body}{more}"
 
 
