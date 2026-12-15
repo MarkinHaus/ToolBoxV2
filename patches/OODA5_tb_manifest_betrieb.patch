@@ -1,0 +1,462 @@
+diff --git a/toolboxv2/__init__.py b/toolboxv2/__init__.py
+index 06505a8..1300648 100644
+--- a/toolboxv2/__init__.py
++++ b/toolboxv2/__init__.py
+@@ -64,6 +64,30 @@ from .tb_manifest.paths import env_file as _env_file
+ from dotenv import load_dotenv
+ load_dotenv(str(_env_file()))
+ 
++
++# Removed path envs: no effect any more, all state follows TB_HOME.
++# Warn once per process tree (set in the shell or in an old .env);
++# the value is never taken over.
++_LEGACY_PATH_ENVS = ("TB_DATA_DIR", "TB_INSTALL_DIR", "TB_MANIFEST_DIR",
++                     "TB_DIST_DIR", "TOOLBOX_HOME")
++
++
++def _warn_legacy_path_envs() -> None:
++    if os.environ.get("_TB_LEGACY_ENV_WARNED"):
++        return
++    found = [k for k in _LEGACY_PATH_ENVS if os.environ.get(k)]
++    if not found:
++        return
++    from .tb_manifest.paths import home as _home
++    for k in found:
++        print(f"[toolboxv2] {k} has no effect any more, use TB_HOME=... "
++              f"(active TB_HOME: {_home()}; remove {k} from your shell "
++              f"profile or {_env_file()})", file=sys.stderr)
++    os.environ["_TB_LEGACY_ENV_WARNED"] = "1"
++
++
++_warn_legacy_path_envs()
++
+ try:
+     from .utils.system.main_tool import MainTool, get_version_from_pyproject
+ except ImportError:
+diff --git a/toolboxv2/__main__.py b/toolboxv2/__main__.py
+index 7241ee3..1499ed0 100644
+--- a/toolboxv2/__main__.py
++++ b/toolboxv2/__main__.py
+@@ -1480,9 +1480,7 @@ async def setup_app(ov_name=None, App=TbApp):
+ 
+     data_folder = abspath + "\\.data\\"
+     config_folder = abspath + "\\.config\\"
+-    info_folder = str(info_dir()) + "\\"
+-
+-    os.makedirs(info_folder, exist_ok=True)
++    os.makedirs(info_dir(), exist_ok=True)
+ 
+     app_config_file = config_folder + identification
+     app_data_folder = data_folder + identification
+@@ -1526,7 +1524,7 @@ async def setup_app(ov_name=None, App=TbApp):
+         )
+ 
+     abspath = os.path.dirname(os.path.abspath(__file__))
+-    info_folder = str(pids_dir()) + "\\"
++    info_folder = pids_dir()
+     os.makedirs(info_folder, exist_ok=True)
+     if not args.sysPrint and not (
+         args.debug or args.background_application_runner or args.install or args.kill
+@@ -1644,13 +1642,13 @@ async def setup_app(ov_name=None, App=TbApp):
+                 tb_app.sprint("Already in background runner mode, not spawning again")
+             else:
+                 print(f"Spawning background process...")
+-                start(args.name, sys.argv, filename=f"{info_folder}bg-{args.name}.pid")
++                start(args.name, sys.argv, filename=str(info_folder / f"bg-{args.name}.pid"))
+                 # NEU: Parent-Prozess sollte hier beenden
+                 print(f"Background process spawned. Exiting parent.")
+                 os._exit(0)
+                 return tb_app, args
+         else:
+-            pid_file = f"{info_folder}bg-{args.name}.pid"
++            pid_file = str(info_folder / f"bg-{args.name}.pid")
+             if not os.path.exists(pid_file):
+                 print(f"NO background process running for {args.name}")
+             else:
+@@ -1750,8 +1748,7 @@ async def main(App=TbApp, do_exit=True):
+     __version__ = get_version_from_pyproject()
+ 
+     abspath = os.path.dirname(os.path.abspath(__file__))
+-    info_folder = str(pids_dir()) + "\\"
+-    pid_file = f"{info_folder}{args.modi}-{args.name}.pid"
++    pid_file = str(pids_dir() / f"{args.modi}-{args.name}.pid")
+ 
+     # =================== FIX: Manifest-Aware Auto-Login ===================
+     from toolboxv2.mods.CloudM.LogInSystem import auto_login_from_blob
+diff --git a/toolboxv2/simple-core/src-tauri/src/launch.rs b/toolboxv2/simple-core/src-tauri/src/launch.rs
+index 697bed5..cc3a1f5 100644
+--- a/toolboxv2/simple-core/src-tauri/src/launch.rs
++++ b/toolboxv2/simple-core/src-tauri/src/launch.rs
+@@ -281,6 +281,20 @@ mod tests {
+         assert_eq!(find_installation_in(&[empty, real.clone()]), Some(real));
+     }
+ 
++    #[test]
++    fn candidates_follow_tb_home_not_removed_envs() {
++        // tb_manifest: TB_HOME is the only path env; TB_INSTALL_DIR is gone.
++        let home = std::env::temp_dir().join("tb_home_candidate_7c2e");
++        let old = std::env::temp_dir().join("tb_install_dir_removed_7c2e");
++        std::env::set_var("TB_HOME", &home);
++        std::env::set_var("TB_INSTALL_DIR", &old);
++        let c = install_dir_candidates();
++        std::env::remove_var("TB_HOME");
++        std::env::remove_var("TB_INSTALL_DIR");
++        assert!(c.contains(&home), "TB_HOME must be a candidate: {:?}", c);
++        assert!(!c.contains(&old), "TB_INSTALL_DIR must not be read: {:?}", c);
++    }
++
+     #[test]
+     fn tb_on_path_does_not_panic() {
+         // Ergebnis systemabhaengig, aber Aufruf muss sauber sein.
+diff --git a/toolboxv2/tb-manifest.yaml b/toolboxv2/tb-manifest.yaml
+index 37b529c..912fcab 100644
+--- a/toolboxv2/tb-manifest.yaml
++++ b/toolboxv2/tb-manifest.yaml
+@@ -1,56 +1,3 @@
+-environment: ${TB_ENV:development}
+-debug: false
+-log_level: INFO
+-data_dir: ${TB_DATA_DIR:}
+-zmq:
+-  pub_endpoint: tcp://127.0.0.1:5555
+-  sub_endpoint: tcp://127.0.0.1:5556
+-  req_endpoint: tcp://127.0.0.1:5557
+-  rep_endpoint: tcp://127.0.0.1:5557
+-  http_to_ws_endpoint: tcp://127.0.0.1:5558
+-  hwm_send: 10000
+-  hwm_recv: 10000
+-  reconnect_interval: 1000
+-  heartbeat_interval: 5000
+-session:
+-  cookie_name: tb_session
+-  cookie_secret: ${TB_COOKIE_SECRET:}
+-  cookie_max_age: 604800
+-  cookie_secure: true
+-  cookie_httponly: true
+-  cookie_samesite: Lax
+-  payload_fields:
+-  - user_id
+-  - session_id
+-  - level
+-  - spec
+-  - user_name
+-  - exp
+-auth:
+-  jwt_algorithm: HS256
+-  jwt_access_expiry: 900
+-  jwt_refresh_expiry: 604800
+-  jwt_secret: ${TB_JWT_SECRET:}
+-  api_key_header: X-API-Key
+-  bearer_header: Authorization
+-http_worker:
+-  host: 127.0.0.1
+-  port: 8000
+-  workers: 1
+-  max_concurrent: 100
+-  timeout: 30
+-  keepalive: 65
+-  backlog: 2048
+-  instance_prefix: http
+-ws_worker:
+-  host: 127.0.0.1
+-  port: 8468
+-  max_connections: 10000
+-  ping_interval: 30
+-  ping_timeout: 10
+-  max_message_size: 1048576
+-  compression: true
+-  instance_prefix: ws
+ database:
+   mode: CB
+   local:
+@@ -70,45 +17,19 @@ database:
+     default_name: cloud
+ nginx:
+   enabled: true
+-  config_path: /etc/nginx/sites-available/toolboxv2
+-  symlink_path: /etc/nginx/sites-enabled/toolboxv2
+-  pid_file: /run/nginx.pid
+-  access_log: /var/log/nginx/toolboxv2_access.log
+-  error_log: /var/log/nginx/toolboxv2_error.log
+   server_name: ${TB_NGINX_SERVER_NAME:localhost}
+   listen_port: 80
+   listen_ssl_port: 443
+   ssl_enabled: false
+   ssl_certificate: ''
+   ssl_certificate_key: ''
+-  static_root: ${TB_STATIC_ROOT:./dist}
+   static_enabled: true
+   rate_limit_enabled: true
+   rate_limit_zone: tb_limit
+   rate_limit_rate: 10r/s
+   rate_limit_burst: 20
+-  upstream_http: tb_http_backend
+-  upstream_ws: tb_ws_backend
+-manager:
+-  web_ui_enabled: true
+-  web_ui_host: 127.0.0.1
+-  web_ui_port: 9010
+-  live_ui_host: 127.0.0.1
+-  live_ui_port: 8467
+-  control_socket: ''
+-  pid_file: ''
+-  log_file: ''
+-  health_check_interval: 10
+-  restart_delay: 2
+-  max_restart_attempts: 5
+-  rolling_update_delay: 5
+ toolbox:
+-  instance_id: tbv2_worker
+-  modules_preload: []
+   api_prefix: /api
+-  api_allowed_mods: []
+-  auth_module: CloudM.Auth
+-  verify_session_func: validate_session
+ observability:
+   sync:
+     enabled: true
+diff --git a/toolboxv2/tb_manifest/OODA5_bericht.md b/toolboxv2/tb_manifest/OODA5_bericht.md
+new file mode 100644
+index 0000000..77bcaec
+--- /dev/null
++++ b/toolboxv2/tb_manifest/OODA5_bericht.md
+@@ -0,0 +1,73 @@
++# OODA 5 — Bericht: Betrieb und Bestandsnutzer
++
++Grundlage: OODA 4 (freigegeben), deine drei Antworten. Tests in `tb_manifest/tests` **unverändert**.
++Patch: `patches/OODA5_tb_manifest_betrieb.patch` (gegen `0a686a1`, Stand OODA 4).
++
++## 1. Ergebnis
++
++| Prüfung | Ergebnis |
++|---|---|
++| Wheel bauen (`uv build`) | `tb_manifest` + beide YAML drin; Tests, `_state_dir`, `utils/manifest` nicht drin ✓ |
++| Wheel in frischer venv, fremder Ordner, `python -I`, ohne `TB_HOME` | `TB_HOME` = `~/.local/share/toolboxv2`, Default-Manifest (strict) angelegt, `validate` OK, cwd leer ✓ |
++| `installer.sh` echt (uv-Modus, lokales Wheel, eigenes `HOME`) | `TB_HOME` = Installationsordner; `.env` + Manifest dort; Profil bekommt nur `PATH` ✓ |
++| venv-Layout (`.venv` + `install.manifest`) | Installationsordner ✓ · ohne Marker → AppData ✓ · `TB_HOME` gewinnt ✓ |
++| Bestandsnutzer Installation (alte `.env` + `export TOOLBOX_HOME`) | `tb manifest show/validate` laufen, alte `.data` gefunden, 3 Warnzeilen ✓ |
++| Dev-Checkout ohne `TB_HOME` (frischer Worktree) | `TB_HOME` = `toolboxv2/`, `validate` OK, Checkout unverändert ✓ |
++| Docker: Wheel in `python:3.11-slim`, `TB_HOME=/data`, Volume mit alten Daten | `/data/.data` gefunden, Manifest in `/data`, Warnung für `TB_DATA_DIR` ✓ |
++| Docker: `COPY tb-manifest.yaml* /data/` mit und ohne Datei | baut beide Male ✓ |
++| Docker: ganzes Image | ✗ **blockiert**, s. §4 Nr. 4 und Netz (Debian-Spiegel hier gesperrt) |
++| Tauri (Linux, Kopie mit Platzhalter für Sidecar `uv` + `dist`) | kompiliert; `launch`-Tests 5/5, davon 1 neu (Gegenprobe ✓) |
++| `installer.ps1` (beide Kopien) | PowerShell-Parser 0 Fehler (wie vorher); **nicht ausgeführt** (kein Windows) |
++| Eingefrorene Tests | 83/83 ✓ |
++| Betroffene Tests (Env, Manifest, Installer) | Fehlerliste **identisch** zu OODA 4 (31 rot, 5 Fehler, alle alt) |
++| Ganze Suite (gleicher Befehl wie OODA 4) | OODA 4: 4150 grün · 388 rot · 29 Fehler → jetzt 4158 grün · 386 rot · 29 Fehler · **0 neue Fehler** |
++
++## 2. Umgesetzt nach deinen Antworten
++
++1. **Warnung bei alten Pfad-Envs** (`toolboxv2/__init__.py`, direkt nach dem Laden der `.env`).
++   - Eine Zeile pro gesetzter Env auf stderr, z. B.:
++     `[toolboxv2] TOOLBOX_HOME has no effect any more, use TB_HOME=... (active TB_HOME: /opt/toolboxv2; remove TOOLBOX_HOME from your shell profile or /opt/toolboxv2/.env)`
++   - Der Wert wird nie übernommen.
++   - Die Warnung erscheint einmal pro Prozessbaum: Worker und Kindprozesse wiederholen sie nicht. Dafür setzt der Code den internen Marker `_TB_LEGACY_ENV_WARNED`.
++   - Erkannt werden auch Alt-Zeilen aus der `.env`.
++   - Der Text ist englisch, wie die übrigen CLI-Meldungen.
++   - Test: `test_core/test_legacy_env_warning.py` (5 Fälle). Gegenprobe: ohne Warnung 7 rot, ohne Marker 1 rot.
++2. **`toolboxv2/tb-manifest.yaml` bereinigt, bleibt getrackt.** Es wurden nur Zeilen gelöscht (79):
++   - Worker-Keys (`environment`, `debug`, `log_level`, `data_dir`, `zmq`, `session`, `http_worker`, `ws_worker`, `manager`)
++   - `auth` (enthielt nur JWT-Worker-Keys)
++   - Unterkeys von `nginx`/`toolbox`, die das Schema nicht kennt
++   - Ergebnis: 0 unbekannte Keys, `validate` OK, kein `${TB_DATA_DIR}` mehr.
++   - Kein Leser fehlt: Worker lesen `config.yaml`, nicht das Manifest.
++   - `test_live_ui_owner` prüfte `ws_worker.port`. Er prüft jetzt den Port, der sich über das Schema ergibt (`workers.websocket`). Gegenprobe mit Port 5001 schlägt fehl ✓.
++3. **`.env`:** nichts geändert.
++
++## 3. Gefunden und behoben
++
++**`__main__` hängte `"\\"` an Pfade** (alter Fehler, dieselben Zeilen in `bb1f22b`; gefunden beim Docker-Nachstellen).
++- Auf Linux/macOS entstanden im TB_HOME die Ordner `.info\` und `.info/pids\`.
++- PID-Dateien hießen `pids\<name>.pid` und lagen damit außerhalb von `pids_dir()`. `fallback_tray` und `getting_and_closing_app` suchen aber in `pids/`.
++- Fix: echte Pfad-Joins an 5 Stellen. Unter Windows ergibt das denselben Pfad wie vorher.
++- Test: `test_core/test_tb_home_layout_clean.py`. Die Gegenprobe zeigt genau `['.info\\', '.info/pids\\']`.
++- Folge für Linux-Bestandsnutzer: Ein Hintergrundprozess, der noch mit der alten Version gestartet wurde, wird von `--kill` nicht gefunden. Einmal von Hand beenden.
++
++## 4. Alte Fehler, nicht behoben (außerhalb `tb_manifest`, in beiden Ständen gleich)
++
++1. `installer.sh` ohne `--config`, nicht interaktiv: `tb_features_cfg: unbound variable` (Z. 394) → Abbruch.
++2. `installer.sh --update`, wenn nur `core` installiert ist: Die Feature-Pipe bricht unter `pipefail` ab, rc 1 ohne Meldung.
++3. `--mode venv` gibt es nicht: Der Installer installiert stumm nichts. venv ist nur der Rückfall im uv-Modus.
++4. `Dockerfile.toolbox` kopiert `toolboxv2/favicon.ico`, die Datei war nie im Repo → der Build bricht ab.
++5. Paket-Installationen melden Version `0.1.27`: Das ist der veraltete Schema-Default, wie vorher.
++6. `--delete-data/--delete-config` zeigen auf den Paketordner (mit `\`-Pfaden) und rufen `os.remove` auf Ordner auf → wirkungslos.
++7. **Compose (Hinweis):** Vorher lag der Zustand im Container-Layer unter `/app/toolboxv2/.data`, weil das Image editable installiert und kein `TB_DATA_DIR` setzt. Jetzt liegt er im Volume `/data`. Alte Compose-Daten werden nicht übernommen; sie gingen ohnehin bei jedem Neuerstellen verloren. Der Installer-Docker-Wrapper (`<install>/.data` → `/data`) bleibt gleich.
++
++## 5. Zur Entscheidung
++
++**Alt-Zeilen beim Installieren wegräumen?**
++- Der Installer schreibt die `.env` nur, wenn sie fehlt. Alte `TOOLBOX_HOME`/`TB_INSTALL_DIR`/`TB_DIST_DIR` darin bleiben also stehen.
++- Ebenso bleibt `export TOOLBOX_HOME` im Linux/macOS-Profil. `installer.ps1` entfernt es unter Windows bereits.
++- Folge: Bestandsnutzer sehen die Warnung bei jedem Start, bis sie die Zeilen selbst löschen.
++- Vorschlag: `install`/`update` entfernen genau diese Zeilen.
++
++Zur ganzen Suite: Nur 2 Timing-Tests (`test_profiler`) waren unter Last rot; einzeln laufen sie in beiden Ständen 3×3 grün. Der Schreibschutz meldet wie in OODA 4 nur `test_mods/` und `test_cache.db.db` (alter Fehler).
++
++Weiter offen aus OODA 4 §5: `save_manifest` schreibt aufgelöste Werte; Frozen Builds; `atomic_icli.json`; unbekannte Keys in den Beispiel-Manifesten.
+diff --git a/toolboxv2/tb_manifest/README.MD b/toolboxv2/tb_manifest/README.MD
+index 7fbe46e..6dd61fe 100644
+--- a/toolboxv2/tb_manifest/README.MD
++++ b/toolboxv2/tb_manifest/README.MD
+@@ -29,4 +29,4 @@ tm.list_instances(); tm.unregister_instance("main-pc")
+ - [x] OODA 3 Tests — `tests/` (eingefroren, Änderungen nur mit OK)
+   `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
+ - [x] OODA 4 Implementierung + Migration, `utils/manifest/` und `_state_dir.py` gelöscht — [OODA4_bericht.md](OODA4_bericht.md)
+-- [ ] OODA 5 Betriebsvalidierung (Wheel, Installer, Tauri, Docker)
++- [x] OODA 5 Betriebsvalidierung (Wheel, Installer, Tauri, Docker), Altnutzer-Warnung — [OODA5_bericht.md](OODA5_bericht.md)
+diff --git a/toolboxv2/tests/test_core/test_legacy_env_warning.py b/toolboxv2/tests/test_core/test_legacy_env_warning.py
+new file mode 100644
+index 0000000..8310987
+--- /dev/null
++++ b/toolboxv2/tests/test_core/test_legacy_env_warning.py
+@@ -0,0 +1,85 @@
++"""OODA 5: removed path envs warn once on stderr, the value is never taken over.
++
++Real process boundary: a fresh interpreter imports toolboxv2 with a
++controlled env (Regel 6: temp TB_HOME, no global state touched).
++"""
++import os
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++LEGACY = ("TB_DATA_DIR", "TB_INSTALL_DIR", "TB_MANIFEST_DIR",
++          "TB_DIST_DIR", "TOOLBOX_HOME")
++PROBE = ("import toolboxv2\n"
++         "from toolboxv2.tb_manifest import paths\n"
++         "print(paths.home())\n"
++         "print(paths.data_root())\n")
++
++
++class LegacyEnvWarningTest(unittest.TestCase):
++
++    def setUp(self):
++        self._tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(self._tmp.cleanup)
++        self.home = Path(self._tmp.name) / "home"
++        self.home.mkdir()
++        self.elsewhere = Path(self._tmp.name) / "elsewhere"
++
++    def _run(self, extra, code=PROBE):
++        env = {k: v for k, v in os.environ.items()
++               if k not in LEGACY and k != "_TB_LEGACY_ENV_WARNED"}
++        env["TB_HOME"] = str(self.home)
++        env.update(extra)
++        return subprocess.run([sys.executable, "-c", code], env=env,
++                              capture_output=True, text=True, timeout=120)
++
++    def _lines(self, proc):
++        return [l for l in proc.stderr.splitlines() if "has no effect any more" in l]
++
++    def test_each_set_legacy_env_warns_once_and_is_ignored(self):
++        for name in LEGACY:
++            with self.subTest(env=name):
++                p = self._run({name: str(self.elsewhere)})
++                self.assertEqual(0, p.returncode, p.stderr)
++                lines = self._lines(p)
++                self.assertEqual(1, len(lines), p.stderr)
++                self.assertIn(name, lines[0])
++                self.assertIn("TB_HOME", lines[0])
++                home, data = p.stdout.splitlines()[-2:]
++                self.assertEqual(self.home.resolve(), Path(home).resolve())
++                self.assertEqual((self.home / ".data").resolve(), Path(data).resolve())
++                self.assertNotIn(str(self.elsewhere), p.stdout)
++
++    def test_gegenprobe_no_legacy_env_no_warning(self):
++        p = self._run({})
++        self.assertEqual(0, p.returncode, p.stderr)
++        self.assertEqual([], self._lines(p))
++
++    def test_empty_value_does_not_warn(self):
++        p = self._run({"TB_DATA_DIR": ""})
++        self.assertEqual([], self._lines(p))
++
++    def test_legacy_env_from_old_env_file_warns(self):
++        (self.home / ".env").write_text(
++            "TOOLBOX_HOME=" + str(self.elsewhere) + "\nTB_DIST_DIR=/x\n", encoding="utf-8")
++        p = self._run({})
++        names = sorted(n for n in LEGACY if any(n in l for l in self._lines(p)))
++        self.assertEqual(["TB_DIST_DIR", "TOOLBOX_HOME"], names, p.stderr)
++
++    def test_child_process_does_not_repeat_warning(self):
++        child = ("import subprocess, sys\n"
++                 "import toolboxv2\n"
++                 "r = subprocess.run([sys.executable, '-c', 'import toolboxv2'],"
++                 " capture_output=True, text=True, timeout=120)\n"
++                 "sys.stderr.write('CHILD:' + r.stderr)\n")
++        p = self._run({"TB_DATA_DIR": str(self.elsewhere)}, code=child)
++        self.assertEqual(0, p.returncode, p.stderr)
++        parent, _, child_err = p.stderr.partition("CHILD:")
++        self.assertEqual(1, parent.count("has no effect any more"), p.stderr)
++        self.assertEqual(0, child_err.count("has no effect any more"), p.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tests/test_core/test_live_ui_owner.py b/toolboxv2/tests/test_core/test_live_ui_owner.py
+index 7d1b332..de2691f 100644
+--- a/toolboxv2/tests/test_core/test_live_ui_owner.py
++++ b/toolboxv2/tests/test_core/test_live_ui_owner.py
+@@ -190,12 +190,16 @@ class TestSingleLocalWsPort(unittest.TestCase):
+         import yaml
+         from toolboxv2 import tb_root_dir
+         from toolboxv2.utils.workers.config import WSWorkerConfig
+-        from toolboxv2.tb_manifest.schema import WSWorkerInstance
++        from toolboxv2.tb_manifest.schema import TBManifest, WSWorkerInstance
+         port = WSWorkerConfig().port
+         self.assertEqual(port, 8468)
+         self.assertEqual(WSWorkerInstance().port, port)
+-        shipped = yaml.safe_load((tb_root_dir / "tb-manifest.yaml").read_text(encoding="utf-8"))
+-        self.assertEqual(shipped["ws_worker"]["port"], port)
++        # Shipped manifest holds manifest keys only (OODA 5): the ws port is
++        # what the schema makes of it, not a worker-config key.
++        shipped = TBManifest.model_validate(yaml.safe_load(
++            (tb_root_dir / "tb-manifest.yaml").read_text(encoding="utf-8")))
++        self.assertTrue(shipped.workers.websocket)
++        self.assertEqual({w.port for w in shipped.workers.websocket}, {port})
+         example = yaml.safe_load((tb_root_dir / "tb_manifest/example-manifest.yaml").read_text(encoding="utf-8"))
+         self.assertEqual(example["workers"]["websocket"][0]["port"], port)
+         for rel in ("mods/isaa/ui/static/ws.js", "mods/isaa/extras/live_obs_server.py",
+diff --git a/toolboxv2/tests/test_core/test_tb_home_layout_clean.py b/toolboxv2/tests/test_core/test_tb_home_layout_clean.py
+new file mode 100644
+index 0000000..80aa971
+--- /dev/null
++++ b/toolboxv2/tests/test_core/test_tb_home_layout_clean.py
+@@ -0,0 +1,35 @@
++"""OODA 5: a real `tb` start leaves a clean TB_HOME layout on every OS.
++
++Found in the Docker replay: __main__ built paths as str(dir) + "\\", which
++on Linux/macOS created the directories `.info\\` and `.info/pids\\` and pid
++files named `pids\\bg-<name>.pid` that pids_dir() readers never see.
++Real process boundary, temp TB_HOME and cwd (Regel 6).
++"""
++import os
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++
++class TbHomeLayoutCleanTest(unittest.TestCase):
++
++    def test_tb_start_creates_no_backslash_entries(self):
++        with tempfile.TemporaryDirectory() as td:
++            home = Path(td) / "home"
++            cwd = Path(td) / "cwd"
++            home.mkdir()
++            cwd.mkdir()
++            env = dict(os.environ, TB_HOME=str(home))
++            p = subprocess.run([sys.executable, "-m", "toolboxv2", "manifest", "validate"],
++                               cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
++            self.assertEqual(0, p.returncode, p.stdout[-2000:] + p.stderr[-2000:])
++            entries = [str(x.relative_to(home)) for x in home.rglob("*")]
++            self.assertTrue((home / ".info" / "pids").is_dir(), entries)
++            self.assertEqual([], [e for e in entries if "\\" in e])
++            self.assertEqual([], list(cwd.iterdir()))
++
++
++if __name__ == "__main__":
++    unittest.main()
