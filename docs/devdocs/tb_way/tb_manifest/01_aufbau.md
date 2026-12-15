@@ -74,7 +74,7 @@ get_manifest()
 | `open` (Default, wenn das Feld fehlt) | bleibt erhalten, `validate()` meldet `WARN:` |
 | `strict` (`tb manifest init`, neuer Default) | `ManifestValidationError` mit Key-Pfad |
 
-**Stand 2026-12:** Startet man über `tb`, legt das Mini-Onboarding (`init_onboarding.prepare_mini_failsafe` → `build_manifest`) die Datei an, bevor `get_manifest()` es tut. Es schreibt `TBManifest()` mit `open`. `strict` entsteht also nur über `get_manifest()` direkt oder über `tb manifest init --force`.
+Jede neu angelegte Datei ist `strict`. Das gilt für `get_manifest()`, `tb manifest init` und das Onboarding (`init_onboarding.build_manifest`, alle Profile). Bestehende Dateien behalten ihren Modus.
 
 ## Fehler
 

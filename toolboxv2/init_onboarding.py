@@ -145,6 +145,7 @@ def build_manifest(profile: str = "mini", save: bool = True, onboarded: bool = T
     preset = _resolve_preset(profile)
     manifest = TBManifest(
         manifest_version="1.0.0",
+        external_key_mode="strict",   # E6: every newly created manifest is strict
         app={"name": "ToolBoxV2", "environment": "development",
              "profile": preset["profile"] if onboarded else None},
         mods={

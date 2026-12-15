@@ -77,7 +77,7 @@ Regeln dazu:
 |---|---|---|
 | Dev-Checkout | `toolboxv2/` | `.env` liegt in `toolboxv2/.env`, nicht in der Repo-Wurzel |
 | Installer | Installationsordner | gefunden über `install.manifest`; der Installer setzt **kein** globales `TB_HOME` |
-| pip/uv ohne Installer | AppData | erster Start legt das Manifest an (über `tb`: Mini-Onboarding, Modus `open`) |
+| pip/uv ohne Installer | AppData | erster Start legt das Manifest an (`strict`, ohne Profil → Onboarding folgt) |
 | Docker/Compose | `/data` (Volume) | `ENV TB_HOME=/data` im Image, Daten in `/data/.data` |
 | Tests | Temp-Ordner | `tests/conftest.py` setzt `TB_HOME` |
 
