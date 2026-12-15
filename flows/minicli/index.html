@@ -3547,8 +3547,8 @@ keystroke or a Docker container.</p>
 <a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>
 <a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="k">USER</span><span class="w"> </span><span class="s">tbuser</span>
 <a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a>
-<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="c"># Data dir per container (macros, history, context persist in volume)</span>
-<a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="k">ENV</span><span class="w"> </span><span class="nv">TB_DATA_DIR</span><span class="o">=</span>/home/tbuser/.local/share/ToolBoxV2/.data
+<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="c"># TB_HOME per container; its .data/ (macros, history, context) is the volume</span>
+<a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="k">ENV</span><span class="w"> </span><span class="nv">TB_HOME</span><span class="o">=</span>/home/tbuser/.local/share/ToolBoxV2
 <a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a>
 <a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a><span class="k">CMD</span><span class="w"> </span><span class="p">[</span><span class="s2">"tb"</span><span class="p">,</span><span class="w"> </span><span class="s2">"cli"</span><span class="p">]</span>
 </code></pre></div></p>
@@ -3566,8 +3566,8 @@ keystroke or a Docker container.</p>
 <a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="w">  </span>toolbox-cli
 </code></pre></div></p>
 <p>Each container gets its own <code>cli/macros.json</code> and <code>cli/context.c</code> via the
-named volume. <code>BlobFile</code> writes to <code>TB_DATA_DIR</code> — so volumes cleanly isolate
-all state.</p>
+named volume. <code>BlobFile</code> writes to <code>&lt;TB_HOME&gt;/.data</code> — so volumes cleanly
+isolate all state.</p>
 <h3 id="execute-a-macro-non-interactively">Execute a macro non-interactively<a class="headerlink" href="#execute-a-macro-non-interactively" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Run macro and exit — useful for CI or scripting</span>
 <a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span><span class="se">\</span>
@@ -3577,12 +3577,12 @@ all state.</p>
 </code></pre></div>
 <h3 id="multiple-sessions-on-the-same-machine-no-docker">Multiple sessions on the same machine (no Docker)<a class="headerlink" href="#multiple-sessions-on-the-same-machine-no-docker" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># Session 1: default workspace</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="nv">TB_DATA_DIR</span><span class="o">=</span>~/.tb/workspace_a<span class="w"> </span>tb<span class="w"> </span>cli
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="nv">TB_HOME</span><span class="o">=</span>~/.tb/workspace_a<span class="w"> </span>tb<span class="w"> </span>cli
 <a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>
-<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="c1"># Session 2: different data dir → completely separate macro set</span>
-<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="nv">TB_DATA_DIR</span><span class="o">=</span>~/.tb/workspace_b<span class="w"> </span>tb<span class="w"> </span>cli
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="c1"># Session 2: different TB_HOME → completely separate macro set (and manifest, .env)</span>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="nv">TB_HOME</span><span class="o">=</span>~/.tb/workspace_b<span class="w"> </span>tb<span class="w"> </span>cli
 </code></pre></div>
-<p><code>BlobFile("cli/macros.json", ...)</code> resolves relative to <code>TB_DATA_DIR</code>, so
+<p><code>BlobFile("cli/macros.json", ...)</code> resolves relative to <code>&lt;TB_HOME&gt;/.data</code>, so
 this cleanly separates all state without Docker overhead.</p>
 <hr />
 <h2 id="keyboard-shortcuts-reference">Keyboard Shortcuts Reference<a class="headerlink" href="#keyboard-shortcuts-reference" title="Permanent link">&para;</a></h2>
