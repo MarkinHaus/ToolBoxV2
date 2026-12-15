@@ -132,6 +132,21 @@ Der Parameter `base_dir` entfällt. Der tote Rust-Generator entfällt.
 | `test_remote.py` | echter `http.server` auf freiem Port: remote → Cache → Fehler, Access-Code, Instanz-Vertrag |
 | `test_instances.py` | register/heartbeat/unregister, Timeout (Uhr fest), Leader-Konflikt |
 | `test_converter.py` | Ziele §7, `.env` nie überschrieben |
-| `test_isolation.py` | `import toolboxv2.tb_manifest` lädt kein `toolboxv2.utils` |
+| `test_isolation.py` | volle API lädt nur `toolboxv2.tb_manifest*`; Import lazy (P5) |
 
 Neu geschrieben nach dem Testing-Guide. Aus den bestehenden Tests wird die Idee übernommen, nicht der Code. Doubles nur an Prozessgrenzen (Uhr, Netz über echten lokalen Server). Ab Ende OODA 3 sind die Tests eingefroren: Änderungen nur mit deinem OK.
+
+Ausführen: `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
+
+## 11. Präzisierungen aus OODA 3 (von den Tests festgelegt)
+
+| # | Festlegung |
+|---|---|
+| P1 | Zeitquelle ist `time.time()`, aufgerufen als Modulattribut (kein `from time import time`). |
+| P2 | `list_instances()` liefert `list[Instance]` mit den Feldern `id`, `com_address`, `role`, `last_seen`. `last_seen` steht in der Datei als ISO-UTC mit `Z`. |
+| P3 | register / heartbeat / unregister lesen die Datei frisch unter dem Lock und ändern **nur** `instances`. Der Rest bleibt roh: `${VAR}` wird nicht aufgelöst (keine Secrets in die Datei), unbekannte Keys bleiben. |
+| P4 | `validate()` behält die bisherigen Prüfungen als `ERROR:` (Mod-Abhängigkeiten, `init_modules`/`open_modules` installiert, doppelte Ports, SSL ohne Zertifikat). |
+| P5 | `import toolboxv2.tb_manifest` lädt pydantic/yaml erst bei Nutzung. Der Isolationstest misst den eigenen Import-Graph mit leerem Eltern-Namensraum, weil `toolboxv2/__init__.py` außerhalb liegt. |
+| P6 | `paths.py` hat keine relativen Imports (wird im Test als Einzeldatei aus Installationsbäumen geladen). |
+| P7 | Eine kaputte Manifest-Datei wird nie durch den Default überschrieben. |
+| P8 | Remote-`heartbeat(id)` sendet denselben vollen Body wie `register`; die Daten stammen aus dem `register` im selben Prozess. |
