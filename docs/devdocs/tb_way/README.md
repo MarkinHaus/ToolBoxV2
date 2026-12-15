@@ -1,0 +1,55 @@
+# Der TB-Weg: wie Sachen in der ToolBox gemacht werden
+
+> Für Menschen. Lebendes Dokument: Jeder abgeschlossene Baustein ergänzt §5 und, wenn er etwas Neues gelernt hat, §3.
+> Für Agenten gibt es die Kurzfassung [`AGENTS.md`](AGENTS.md).
+> Erstes Beispiel dieses Wegs: `tb_manifest` (Dezember 2026), 5 OODA-Schritte, je mit Freigabe durch den Owner.
+
+## 1. Die Idee in drei Sätzen
+
+Wir bauen in kleinen, **freigegebenen** Schritten. Erst wird verstanden und festgeschrieben, dann geprüft, dann gebaut. Kein Schritt beginnt, bevor der vorige vom Owner freigegeben ist. Und was nicht im echten Betrieb gelaufen ist, gilt nicht als erledigt.
+
+## 2. Der Ablauf: OODA 1–5
+
+| Schritt | Was passiert | Ergebnis (liegt im Paketordner) | Gate |
+|---|---|---|---|
+| **1 Analyse** | Ist-Zustand lesen: alle Aufrufer, Pfade, Envs, Brüche. Fragen an den Owner sammeln | `OODA1_analyse.md` | Owner beantwortet die Fragen |
+| **2 Specs** | Entscheidungen (E1, E2 …), API, Verhalten, Fehlertypen festschreiben | `specs.md` = **Source of Truth** | „Specs freigeben“ |
+| **3 Tests** | Tests schreiben, die genau die Specs prüfen. Sie sind rot, solange Code fehlt | `tests/` | „Tests freigeben“ → **eingefroren** |
+| **4 Bauen** | Implementieren, bis die eingefrorenen Tests grün sind. Aufrufer umstellen, Altes löschen | Code + `OODA4_bericht.md` | „OODA 4 freigeben“ |
+| **5 Betrieb** | Wheel, Installer, Desktop (Tauri), Docker, Bestandsnutzer: echt ausführen | `OODA5_bericht.md` | „OODA 5 freigeben“ |
+
+Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patches/OODA<n>_*.patch`). Er wendet sie an und liest den Code selbst. Der Patch wird vorher in einem sauberen Worktree geprüft: Er lässt sich anwenden, der Baum ist identisch mit dem Commit, und die Tests laufen.
+
+## 3. Regeln, die sich bewährt haben
+
+1. **Lesbar in 2–6 Minuten.** Specs, Berichte und READMEs sind kurz und auf den Punkt. Tabellen statt Prosa. Keine Ausschweifungen.
+2. **Eine Source of Truth.** `specs.md` entscheidet. Weicht der Code ab, ist der Code falsch, oder die Spec wird mit Freigabe geändert.
+3. **Tests sind ab OODA 3 eingefroren.** Sie führen die Implementierung, nicht umgekehrt. Ändern nur mit ausdrücklichem OK des Owners. Ideen aus bestehenden Tests werden übernommen, ihr Code wird nicht abgeschrieben.
+4. **Fragen statt raten.** Bei Unklarheit fragt der Agent, mit Optionen und einer Empfehlung. Die Antworten werden zu Entscheidungen (E-Nummern) und stehen in den Specs.
+5. **Keine Abkürzungen.** An jedem Zwischenpunkt wird geprüft. Jede Prüfung bekommt eine **Gegenprobe**: Code kaputt machen → Test muss rot werden.
+6. **Fehler sind laut.** Kein `except Exception: pass`. Eigene Fehlertypen, Meldung auf stderr, dann ein definierter Rückfall.
+7. **Eine Regel, ein Ort.** Beispiel: Alle Pfade kommen aus `tb_manifest.paths`. Es gibt nur noch eine Pfad-Env, `TB_HOME`. Alte Envs werden nicht still übernommen, sondern lösen eine Warnung aus.
+8. **Pakete wie isaa.** Ein Baustein bekommt einen eigenen Ordner mit `pyproject.toml`, ist uv-Workspace-Member und liegt im toolboxv2-Wheel. Abhängigkeiten zeigen nur nach innen.
+9. **Ehrlich berichten.** Was nicht lief, steht als „blockiert“ mit Grund im Bericht. Alte Fehler, die man unterwegs findet, werden gemeldet und nur behoben, wenn sie im eigenen Bereich liegen.
+10. **Bestandsnutzer zählen.** Vor dem Abschluss läuft der Altzustand (alte `.env`, altes Profil, alte Volumes) gegen den neuen Code.
+
+## 4. Rollen
+
+| Owner | Agent |
+|---|---|
+| beantwortet Fragen, gibt jeden Schritt frei | analysiert, schreibt Specs, Tests, Code und Berichte |
+| liest Patch + Bericht | prüft jeden Patch im sauberen Worktree, committet, pusht |
+| entscheidet über Scope-Erweiterungen | meldet Funde, statt den Scope still zu erweitern |
+
+## 5. Bausteine, die so gebaut wurden
+
+| Baustein | Zweck | Doku |
+|---|---|---|
+| `tb_manifest` | `TB_HOME`, alle Zustandspfade, Manifest laden/speichern, Instanzen, Converter | [Aufbau](tb_manifest/01_aufbau.md) · [Entwickeln & Testen](tb_manifest/02_entwickeln.md) · [Verwendung](tb_manifest/03_verwendung.md) |
+
+**Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
+
+## 6. Siehe auch
+
+- [`testing_guide.md`](../testing_guide.md): wie Tests aussehen müssen (Regeln 1–12)
+- [`agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung (Hypothese, roter Test, Gegenprobe, Gate)
