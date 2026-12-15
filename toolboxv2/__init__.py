@@ -64,6 +64,30 @@ from .tb_manifest.paths import env_file as _env_file
 from dotenv import load_dotenv
 load_dotenv(str(_env_file()))
 
+
+# Removed path envs: no effect any more, all state follows TB_HOME.
+# Warn once per process tree (set in the shell or in an old .env);
+# the value is never taken over.
+_LEGACY_PATH_ENVS = ("TB_DATA_DIR", "TB_INSTALL_DIR", "TB_MANIFEST_DIR",
+                     "TB_DIST_DIR", "TOOLBOX_HOME")
+
+
+def _warn_legacy_path_envs() -> None:
+    if os.environ.get("_TB_LEGACY_ENV_WARNED"):
+        return
+    found = [k for k in _LEGACY_PATH_ENVS if os.environ.get(k)]
+    if not found:
+        return
+    from .tb_manifest.paths import home as _home
+    for k in found:
+        print(f"[toolboxv2] {k} has no effect any more, use TB_HOME=... "
+              f"(active TB_HOME: {_home()}; remove {k} from your shell "
+              f"profile or {_env_file()})", file=sys.stderr)
+    os.environ["_TB_LEGACY_ENV_WARNED"] = "1"
+
+
+_warn_legacy_path_envs()
+
 try:
     from .utils.system.main_tool import MainTool, get_version_from_pyproject
 except ImportError:
