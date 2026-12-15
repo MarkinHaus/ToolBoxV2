@@ -3,15 +3,28 @@ tb-manifest.yaml Schema Definition
 ===================================
 
 Pydantic models for validating and working with the unified ToolBoxV2 configuration.
+
+Moved from toolboxv2/utils/manifest/schema.py (specs.md §3). Changes:
+- every model keeps unknown keys (extra="allow"); external_key_mode decides
+  whether they are an error (strict) or a warning (open)  -> E6
+- no os.getenv() at import time, defaults use ${VAR:default}  -> F6
+- paths.* defaults are plain relative paths (relative to TB_HOME)  -> E2
+- new: remote, instances, heartbeat_s, external_key_mode  -> §5, §6
 """
 
 from __future__ import annotations
 
-import os
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel as _PydanticBaseModel
+from pydantic import ConfigDict, Field, field_validator, model_validator
+
+
+class BaseModel(_PydanticBaseModel):
+    """All manifest models keep unknown keys; see loader.unknown_keys()."""
+    model_config = ConfigDict(extra="allow")
 
 
 # =============================================================================
@@ -329,7 +342,7 @@ class AuthConfig(BaseModel):
 class PathsConfig(BaseModel):
     """Directory paths configuration."""
     # Base directories
-    data_dir: str = Field(default="${TB_DATA_DIR:./.data}")
+    data_dir: str = Field(default="./.data")
     config_dir: str = Field(default="./.config")
     logs_dir: str = Field(default="./logs")
     # Module directories
@@ -337,7 +350,7 @@ class PathsConfig(BaseModel):
     mods_dev_dir: str = Field(default="./mods_dev")
     mods_storage_dir: str = Field(default="./mods_sto")
     # Build/Distribution - IMPORTANT for nginx static_root!
-    dist_dir: str = Field(default="${TB_DIST_DIR:./dist}")
+    dist_dir: str = Field(default="./dist")
     web_dir: str = Field(default="./web")
     # Registry cache
     registry_cache_dir: str = Field(default="./.tb-registry/cache")
@@ -650,14 +663,14 @@ Prefer specialists. Generalists (`vfs_shell`, etc.) are fallbacks only — use w
     with_google_tools: bool = Field(default=True)
     max_history: int = Field(default=100)
 
-    fast_model: str = Field(default=os.getenv("FASTMODEL", "zglm/glm-4.6"))
-    blitz_model: str = Field(default=os.getenv("BLITZMODEL", "groq/moonshotai/kimi-k2-instruct"))
-    complex_model: str = Field(default=os.getenv("COMPLEXMODEL", "zglm/GLM-4.7"))
-    summary_model: str = Field(default=os.getenv("SUMMARYMODEL", "openrouter/mistralai/ministral-8b"))
+    fast_model: str = Field(default="${FASTMODEL:zglm/glm-4.6}")
+    blitz_model: str = Field(default="${BLITZMODEL:groq/moonshotai/kimi-k2-instruct}")
+    complex_model: str = Field(default="${COMPLEXMODEL:zglm/GLM-4.7}")
+    summary_model: str = Field(default="${SUMMARYMODEL:openrouter/mistralai/ministral-8b}")
 
-    audio_model: str = Field(default=os.getenv("AUDIOMODEL", "groq/whisper-large-v3-turbo"))
-    image_model: str = Field(default=os.getenv("IMAGEMODEL","openrouter/google/gemini-2.5-flash-image-preview:free"))
-    embedding_model: str = Field(default=os.getenv("DEFAULTMODELEMBEDDING","gemini/text-embedding-004"))
+    audio_model: str = Field(default="${AUDIOMODEL:groq/whisper-large-v3-turbo}")
+    image_model: str = Field(default="${IMAGEMODEL:openrouter/google/gemini-2.5-flash-image-preview:free}")
+    embedding_model: str = Field(default="${DEFAULTMODELEMBEDDING:gemini/text-embedding-004}")
 
 
 class IsaaCodeExecutorConfig(BaseModel):
@@ -819,6 +832,57 @@ class IsaaConfig(BaseModel):
 
 
 # =============================================================================
+# Remote master + instances (specs.md §5, §6)
+# =============================================================================
+
+
+class ExternalKeyMode(str, Enum):
+    """How unknown manifest keys are treated (E6)."""
+    OPEN = "open"      # kept, reported as WARN by validate()
+    STRICT = "strict"  # load error
+
+
+class InstanceRole(str, Enum):
+    LEADER = "leader"
+    FOLLOWER = "follower"
+
+
+class RemoteConfig(BaseModel):
+    """Remote manifest master. Empty url -> the local manifest is master."""
+    url: str = Field(default="")
+    access_code: str = Field(default="")
+    timeout_s: float = Field(default=5)
+
+
+def iso_utc(ts: float) -> str:
+    """Epoch seconds -> 'YYYY-MM-DDTHH:MM:SSZ' (P2)."""
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso_utc(value) -> float:
+    """'...Z' / '+00:00' / naive (taken as UTC) / datetime -> epoch seconds."""
+    dt = value if isinstance(value, datetime) else \
+        datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+class Instance(BaseModel):
+    """A running ToolBox instance with its com address (Leader/Follower)."""
+    id: str
+    com_address: str
+    role: InstanceRole
+    last_seen: str = Field(description="ISO-8601 UTC, e.g. 2026-12-14T16:30:00Z")
+
+    @field_validator("last_seen", mode="before")
+    @classmethod
+    def _normalize_last_seen(cls, v):
+        # unquoted YAML timestamps arrive as datetime objects
+        return iso_utc(parse_iso_utc(v))
+
+
+# =============================================================================
 # Main Manifest Model
 # =============================================================================
 
@@ -831,6 +895,12 @@ class TBManifest(BaseModel):
     Changes here are applied to all sub-configs when saved.
     """
     manifest_version: str = Field(default="1.0.0")
+    external_key_mode: ExternalKeyMode = Field(default=ExternalKeyMode.OPEN)
+
+    # Remote master + Leader/Follower instances
+    remote: RemoteConfig = Field(default_factory=RemoteConfig)
+    heartbeat_s: int = Field(default=30, gt=0)
+    instances: List[Instance] = Field(default_factory=list)
 
     # Core configuration sections
     app: AppConfig = Field(default_factory=AppConfig)

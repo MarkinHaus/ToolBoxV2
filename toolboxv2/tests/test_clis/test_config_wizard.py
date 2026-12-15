@@ -6,7 +6,7 @@ Tests are grouped into:
 
   A) Schema integration          — wizard output feeds TBManifest.model_validate()
   B) Enum / type coercion        — Pydantic coerces str → DatabaseMode / LogLevel / etc.
-  C) ManifestLoader roundtrip    — save + load in TemporaryDirectory
+  C) tb_manifest roundtrip      — save + load with TB_HOME in TemporaryDirectory
   D) resolve_env_vars            — ${VAR:default} substitution
   E) Full wizard pipeline        — all wizard_* functions chained → valid TBManifest
   F) Workers schema mismatch     — documents the list-vs-dict incompatibility
@@ -75,7 +75,7 @@ from toolboxv2.utils.clis.config_wizard import (  # noqa: E402
 )
 
 # Real schema + loader
-from toolboxv2.utils.manifest.schema import (  # noqa: E402
+from toolboxv2.tb_manifest.schema import (  # noqa: E402
     TBManifest,
     AppConfig,
     DatabaseMode,
@@ -85,7 +85,15 @@ from toolboxv2.utils.manifest.schema import (  # noqa: E402
     IsaaConfig,
     WorkersConfig,
 )
-from toolboxv2.utils.manifest.loader import ManifestLoader, resolve_env_vars  # noqa: E402
+import os  # noqa: E402
+from unittest import mock as _mock  # noqa: E402
+from toolboxv2 import tb_manifest as tm  # noqa: E402
+from toolboxv2.tb_manifest.loader import default_manifest_data, resolve_env_vars  # noqa: E402
+
+
+def _home(td: str):
+    """TB_HOME -> td for the block (all manifest I/O goes there)."""
+    return _mock.patch.dict(os.environ, {"TB_HOME": td})
 
 _MOD = "toolboxv2.utils.clis.config_wizard"
 
@@ -279,53 +287,47 @@ class TestSchemaEnumCoercion(unittest.TestCase):
 
 
 # =============================================================================
-# C) ManifestLoader roundtrip — all I/O in TemporaryDirectory
+# C) tb_manifest roundtrip — all I/O in TemporaryDirectory (TB_HOME)
 # =============================================================================
 
 class TestManifestLoaderRoundtrip(unittest.TestCase):
 
-    def _loader(self, tmp: str) -> ManifestLoader:
-        return ManifestLoader(base_dir=tmp)
-
     def test_exists_false_when_no_file(self):
-        with tempfile.TemporaryDirectory() as td:
-            self.assertFalse(self._loader(td).exists())
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            self.assertFalse(tm.manifest_file().exists())
 
-    def test_create_default_returns_tbmanifest(self):
-        with tempfile.TemporaryDirectory() as td:
-            m = self._loader(td).create_default(save=False)
+    def test_default_manifest_is_tbmanifest(self):
+        m = TBManifest.model_validate(default_manifest_data())
         self.assertIsInstance(m, TBManifest)
 
     def test_save_creates_file(self):
-        with tempfile.TemporaryDirectory() as td:
-            loader = self._loader(td)
-            loader.save(TBManifest())
-            self.assertTrue(loader.exists())
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            tm.save_manifest(TBManifest())
+            self.assertTrue(tm.manifest_file().exists())
 
     def test_save_load_preserves_app_name(self):
-        with tempfile.TemporaryDirectory() as td:
-            loader = self._loader(td)
-            loader.save(TBManifest(app=AppConfig(name="RoundtripApp")))
-            loaded = loader.load(resolve_env=False)
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            tm.save_manifest(TBManifest(app=AppConfig(name="RoundtripApp")))
+            loaded = tm.get_manifest(reload=True)
         self.assertEqual(loaded.app.name, "RoundtripApp")
 
     def test_save_load_preserves_database_mode(self):
-        with tempfile.TemporaryDirectory() as td:
-            loader = self._loader(td)
-            loader.save(TBManifest(database=DatabaseConfig(mode=DatabaseMode.RR)))
-            loaded = loader.load(resolve_env=False)
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            tm.save_manifest(TBManifest(database=DatabaseConfig(mode=DatabaseMode.RR)))
+            loaded = tm.get_manifest(reload=True)
         self.assertEqual(loaded.database.mode, DatabaseMode.RR)
 
-    def test_load_raises_when_missing(self):
-        with tempfile.TemporaryDirectory() as td:
-            loader = self._loader(td)
-        with self.assertRaises(FileNotFoundError):
-            loader.load()
+    def test_load_creates_default_when_missing(self):
+        # tb_manifest specs §5: a missing manifest is created with defaults
+        # (the old ManifestLoader.load() raised FileNotFoundError).
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            m = tm.get_manifest(reload=True)
+            self.assertTrue(tm.manifest_file().exists())
+        self.assertIsInstance(m, TBManifest)
 
     def test_save_path_is_inside_tempdir(self):
-        with tempfile.TemporaryDirectory() as td:
-            loader = self._loader(td)
-            saved = loader.save(TBManifest())
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            saved = tm.save_manifest(TBManifest())
             self.assertTrue(str(saved).startswith(td))
 
     def test_save_path_is_path_object(self):
@@ -479,10 +481,9 @@ class TestFullWizardPipeline(unittest.TestCase):
 
     def test_save_load_after_full_pipeline(self):
         manifest = self._full_run()
-        with tempfile.TemporaryDirectory() as td:
-            loader = ManifestLoader(base_dir=td)
-            loader.save(manifest)
-            loaded = loader.load(resolve_env=False)
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            tm.save_manifest(manifest)
+            loaded = tm.get_manifest(reload=True)
         self.assertEqual(loaded.app.name, manifest.app.name)
         self.assertEqual(loaded.database.mode, manifest.database.mode)
 
@@ -532,7 +533,7 @@ class TestWorkersSchemaCompatibility(unittest.TestCase):
         self.assertIsInstance(result["workers"]["http"][0]["port"], int)
 
     def test_schema_workersconfig_accepts_list_of_instances(self):
-        from toolboxv2.utils.manifest.schema import HTTPWorkerInstance, WSWorkerInstance
+        from toolboxv2.tb_manifest.schema import HTTPWorkerInstance, WSWorkerInstance
         wc = WorkersConfig(
             http=[HTTPWorkerInstance(port=8080)],
             websocket=[WSWorkerInstance(port=8100)],
@@ -542,31 +543,37 @@ class TestWorkersSchemaCompatibility(unittest.TestCase):
 
 
 # =============================================================================
-# G) ManifestLoader.validate() — schema-level validation logic
+# G) tb_manifest.validate() — schema-level validation logic
 # =============================================================================
+
+class _Validator:
+    """Same call shape as the old loader.validate(), on tb_manifest.validate."""
+    def __init__(self, manifest: TBManifest):
+        self._m = manifest
+
+    def validate(self):
+        return tm.validate(self._m)
+
 
 class TestManifestLoaderValidate(unittest.TestCase):
 
-    def _loader_with(self, manifest: TBManifest) -> ManifestLoader:
-        loader = ManifestLoader.__new__(ManifestLoader)
-        loader._manifest = manifest
-        loader._manifest_path = None
-        loader.base_dir = Path(tempfile.mkdtemp())
-        return loader
+    def _loader_with(self, manifest: TBManifest) -> _Validator:
+        return _Validator(manifest)
 
     def test_default_manifest_is_valid(self):
         is_valid, errors = self._loader_with(TBManifest()).validate()
         self.assertTrue(is_valid, f"Unexpected errors: {errors}")
 
-    def test_no_manifest_returns_error(self):
-        loader = self._loader_with(TBManifest())
-        loader._manifest = None
-        is_valid, errors = loader.validate()
-        self.assertFalse(is_valid)
-        self.assertTrue(len(errors) > 0)
+    def test_broken_manifest_file_is_an_error(self):
+        # was: "no manifest -> error". Now a missing file gets a default (§5),
+        # so the failure case is an unreadable file: validate() must raise.
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            tm.manifest_file().write_text("app: [unclosed\n", encoding="utf-8")
+            with self.assertRaises(tm.ManifestError):
+                tm.validate()
 
     def test_duplicate_worker_port_is_detected(self):
-        from toolboxv2.utils.manifest.schema import HTTPWorkerInstance, WSWorkerInstance
+        from toolboxv2.tb_manifest.schema import HTTPWorkerInstance, WSWorkerInstance
         manifest = TBManifest(workers=WorkersConfig(
             http=[HTTPWorkerInstance(port=8000)],
             websocket=[WSWorkerInstance(port=8000)],  # conflict!
@@ -576,7 +583,7 @@ class TestManifestLoaderValidate(unittest.TestCase):
         self.assertTrue(any("8000" in e for e in errors))
 
     def test_ssl_enabled_without_cert_is_error(self):
-        from toolboxv2.utils.manifest.schema import NginxConfig
+        from toolboxv2.tb_manifest.schema import NginxConfig
         manifest = TBManifest(nginx=NginxConfig(
             ssl_enabled=True, ssl_certificate="", ssl_certificate_key="",
         ))

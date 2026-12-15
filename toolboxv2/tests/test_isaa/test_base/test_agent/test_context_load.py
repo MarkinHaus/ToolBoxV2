@@ -224,7 +224,7 @@ class _ContextLoadBase(unittest.IsolatedAsyncioTestCase):
             "IS_OFFLINE_DB": "true",
         }
         if not os.environ.get("TB_TEST_DATA_LOCK"):
-            env["TB_DATA_DIR"] = os.path.join(tmp, "data")
+            env["TB_HOME"] = os.path.join(tmp, "data")
         for d in env.values():
             if d.startswith(tmp):
                 os.makedirs(d, exist_ok=True)

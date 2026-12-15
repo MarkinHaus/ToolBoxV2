@@ -77,18 +77,15 @@ def _from_env() -> Tuple[Optional[str], Optional[int]]:
 
 
 def _from_manifest() -> Tuple[Optional[str], Optional[int]]:
-    try:
-        from toolboxv2 import tb_root_dir
-        from toolboxv2.utils.manifest.loader import ManifestLoader
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(base_dir=str(manifest_base_dir()))
-        if not loader.manifest_path.exists():
-            return None, None
-        manifest = loader.load()
-        mgr = manifest.services.manager
-        return mgr.live_ui_host, int(mgr.live_ui_port)
-    except Exception:
+    from toolboxv2 import tb_manifest as tm
+    if not tm.manifest_file().exists():
         return None, None
+    try:
+        mgr = tm.get_manifest().services.manager
+    except tm.ManifestError as e:
+        print(f"[tb_manifest] {e}", file=sys.stderr)
+        return None, None
+    return mgr.live_ui_host, int(mgr.live_ui_port)
 
 
 def _from_workers_config() -> Tuple[Optional[str], Optional[int]]:
@@ -142,29 +139,22 @@ def local_ui_url(path: str = "") -> str:
 def dist_dir() -> Optional[Path]:
     """Absolute path of the built web bundle, or None if it isn't built yet.
 
-    Manifest `paths.dist_dir` wins; otherwise <tb_root_dir>/dist.
+    Manifest `paths.dist_dir` (relative = below TB_HOME, default ./dist) wins;
+    otherwise the bundle shipped inside the package, <package>/dist.
     """
+    from toolboxv2 import tb_manifest as tm
+    from toolboxv2 import tb_root_dir
     candidates = []
-    env_dist = os.getenv("TB_DIST_DIR")
-    if env_dist:
-        candidates.append(Path(env_dist))
-    try:
-        from toolboxv2 import tb_root_dir
-        root = Path(str(tb_root_dir))
+    if tm.manifest_file().exists():
         try:
-            from toolboxv2._state_dir import manifest_base_dir
-            from toolboxv2.utils.manifest.loader import ManifestLoader
-            loader = ManifestLoader(base_dir=str(manifest_base_dir()))
-            if loader.manifest_path.exists():
-                raw = loader.load().paths.dist_dir
-                if raw and "${" not in raw:
-                    p = Path(raw)
-                    candidates.append(p if p.is_absolute() else (root / raw))
-        except Exception:
-            pass
-        candidates.append(root / "dist")
-    except Exception:
-        pass
+            raw = tm.get_manifest().paths.dist_dir
+        except tm.ManifestError as e:
+            print(f"[tb_manifest] {e}", file=sys.stderr)
+            raw = None
+        if raw:
+            candidates.append(tm.resolve(raw))
+    candidates.append(tm.home() / "dist")
+    candidates.append(Path(str(tb_root_dir)) / "dist")
 
     for c in candidates:
         try:
@@ -209,12 +199,9 @@ def publish_endpoint(host: Optional[str] = None, port: Optional[int] = None,
     }
     # Packaged installs also publish where they live, so the Tauri shell finds
     # <install_dir>/install.manifest even for a custom install path (core update).
-    try:
-        from toolboxv2._state_dir import is_packaged_install, user_state_dir
-        if is_packaged_install():
-            payload["install_dir"] = str(user_state_dir())
-    except Exception:
-        pass
+    from toolboxv2.tb_manifest import is_packaged_install, home
+    if is_packaged_install():
+        payload["install_dir"] = str(home())
     try:
         target = endpoint_file()
         target.parent.mkdir(parents=True, exist_ok=True)

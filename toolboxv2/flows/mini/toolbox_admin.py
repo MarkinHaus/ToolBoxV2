@@ -355,19 +355,16 @@ def _build_docs_tools(app):
 def _build_manifest_tools(app):
     """Build manifest management tools."""
     tools = []
-    from toolboxv2._state_dir import manifest_base_dir
-    manifest_root = manifest_base_dir()
+    from toolboxv2 import tb_manifest as tm
 
     async def manifest_show(section: str = None, as_json: bool = False) -> str:
         """Show manifest content, optionally a specific section."""
         try:
-            from toolboxv2.utils.manifest import ManifestLoader
-            loader = ManifestLoader(manifest_root)
-            if not loader.exists():
+            if not tm.manifest_file().exists():
                 return "No tb-manifest.yaml found. Use manifest_apply or `tb manifest init`."
 
             if as_json or section:
-                manifest = loader.load()
+                manifest = tm.get_manifest(reload=True)
                 if section:
                     section_data = getattr(manifest, section, None)
                     if section_data is None:
@@ -375,7 +372,7 @@ def _build_manifest_tools(app):
                     return json.dumps(section_data.model_dump(), indent=2, default=str, ensure_ascii=False)
                 return json.dumps(manifest.model_dump(), indent=2, default=str, ensure_ascii=False)
             else:
-                with open(loader.manifest_path, "r", encoding="utf-8") as f:
+                with open(tm.manifest_file(), "r", encoding="utf-8") as f:
                     return f.read()
         except Exception as e:
             return f"Manifest show error: {e}"
@@ -384,11 +381,9 @@ def _build_manifest_tools(app):
         """Get a single manifest value by dotted key (e.g. 'database.mode')."""
         try:
             import yaml
-            from toolboxv2.utils.manifest import ManifestLoader
-            loader = ManifestLoader(manifest_root)
-            if not loader.exists():
+            if not tm.manifest_file().exists():
                 return "No tb-manifest.yaml found."
-            with open(loader.manifest_path, encoding="utf-8") as f:
+            with open(tm.manifest_file(), encoding="utf-8") as f:
                 data = yaml.safe_load(f)
             node = data
             for k in key.split("."):
@@ -403,12 +398,10 @@ def _build_manifest_tools(app):
         """Set a manifest value (auto-syncs to .env if mapping exists)."""
         try:
             import yaml
-            from toolboxv2.utils.manifest import ManifestLoader
-            loader = ManifestLoader(manifest_root)
-            if not loader.exists():
+            if not tm.manifest_file().exists():
                 return "No tb-manifest.yaml found."
 
-            with open(loader.manifest_path, encoding="utf-8") as f:
+            with open(tm.manifest_file(), encoding="utf-8") as f:
                 data = yaml.safe_load(f)
 
             # Coerce value
@@ -436,7 +429,7 @@ def _build_manifest_tools(app):
             new_val = _coerce(value)
             node[keys[-1]] = new_val
 
-            with open(loader.manifest_path, "w", encoding="utf-8") as f:
+            with open(tm.manifest_file(), "w", encoding="utf-8") as f:
                 yaml.dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
 
             result = f"{key}: {old_val!r} -> {new_val!r}"
@@ -456,14 +449,13 @@ def _build_manifest_tools(app):
                 "database.minio.secret_key": "MINIO_SECRET_KEY",
                 "database.redis.url": "DB_CONNECTION_URI",
                 "nginx.server_name": "TB_NGINX_SERVER_NAME",
-                "paths.data_dir": "TB_DATA_DIR",
                 "isaa.self_agent.max_iteration": "DEFAULT_MAX_ITERATIONS",
                 "isaa.self_agent.fast_model": "FASTMODEL",
                 "isaa.self_agent.complex_model": "COMPLEXMODEL",
             }
             env_key = _MANIFEST_TO_ENV.get(key)
             if env_key:
-                from toolboxv2._state_dir import env_file as _env_file
+                from toolboxv2.tb_manifest import env_file as _env_file
                 from toolboxv2.utils.clis.config_wizard import load_existing_env, save_env_file
                 env_path = _env_file()
                 env_d = load_existing_env(env_path)
@@ -478,12 +470,9 @@ def _build_manifest_tools(app):
     async def manifest_validate() -> str:
         """Validate manifest schema and semantics."""
         try:
-            from toolboxv2.utils.manifest import ManifestLoader
-            loader = ManifestLoader(manifest_root)
-            if not loader.exists():
+            if not tm.manifest_file().exists():
                 return "No tb-manifest.yaml found."
-            manifest = loader.load()
-            is_valid, errors = loader.validate()
+            is_valid, errors = tm.validate(tm.get_manifest(reload=True))
             if is_valid:
                 return "Validation PASSED (schema + semantics)"
             return "Validation FAILED:\n" + "\n".join(f"  - {e}" for e in errors)
@@ -493,19 +482,16 @@ def _build_manifest_tools(app):
     async def manifest_apply(dry_run: bool = False) -> str:
         """Generate sub-configs from manifest."""
         try:
-            from toolboxv2.utils.manifest import ManifestLoader, ConfigConverter
-            loader = ManifestLoader(manifest_root)
-            if not loader.exists():
+            if not tm.manifest_file().exists():
                 return "No tb-manifest.yaml found."
-            manifest = loader.load()
-            converter = ConfigConverter(manifest, manifest_root)
+            manifest = tm.get_manifest(reload=True)
+            converter = tm.ConfigConverter(manifest)
             if dry_run:
                 return "Dry run - would generate:\n" + "\n".join([
-                    f"  - {manifest_root / '.config.yaml'}",
-                    f"  - {manifest_root / 'bin' / 'config.toml'}",
-                    f"  - {manifest_root / '.info' / 'services.json'}",
-                ] + ([f"  - {manifest_root / 'nginx.conf'}"] if manifest.nginx.enabled else []))
-            generated = converter.apply_all()
+                    f"  - {tm.home() / 'config.yaml'}",
+                    f"  - {tm.info_dir() / 'services.json'}",
+                ] + ([f"  - {app.data_dir}/Agents/<name>/agent.json"] if manifest.isaa and manifest.isaa.enabled else []))
+            generated = converter.apply_all(app_data_dir=app.data_dir)
             return "Generated:\n" + "\n".join(f"  ✓ {p}" for p in generated)
         except Exception as e:
             return f"Manifest apply error: {e}"
@@ -514,7 +500,8 @@ def _build_manifest_tools(app):
         """Manage features: list, enable, disable, files."""
         try:
             from toolboxv2.utils.system.feature_manager import FeatureManager
-            features_dir = manifest_root / "features"
+            from toolboxv2 import tb_root_dir  # features ship inside the package
+            features_dir = tb_root_dir / "features"
             fm = FeatureManager(features_dir=str(features_dir.name))
 
             if action == "list":

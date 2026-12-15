@@ -106,8 +106,8 @@ class Session(metaclass=Singleton):
 
     def _init_storage(self) -> BlobStorage:
         """Initialize BlobStorage for CLI sessions."""
-        # Use TB_DATA_DIR or fallback to relative .data
-        from toolboxv2._state_dir import data_root
+        # <TB_HOME>/.data
+        from toolboxv2.tb_manifest import data_root
         data_dir = str(data_root())
 
         storage_path = Path(data_dir) / "cli_sessions"

@@ -21,7 +21,7 @@ import sys
 exit = sys.exit
 
 from toolboxv2 import tb_root_dir, _feature_enabled
-from toolboxv2._state_dir import info_dir, pids_dir
+from toolboxv2.tb_manifest import info_dir, pids_dir
 from toolboxv2.utils.system.feature_manager import FeatureManager
 
 from toolboxv2.flows import flows_dict as flows_dict_func
@@ -195,17 +195,15 @@ def _get_profile() -> str | None:
     Lese app.profile aus dem Manifest.
     None = Manifest existiert nicht oder profile nicht gesetzt → First-Run.
     """
-    try:
-        from toolboxv2 import tb_root_dir
-        from toolboxv2.utils.manifest import ManifestLoader
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-        if not loader.exists():
-            return None
-        manifest = loader.load()
-        return manifest.app.profile.value if manifest.app.profile else None
-    except Exception:
+    from toolboxv2.tb_manifest import ManifestError, get_manifest, manifest_file
+    if not manifest_file().exists():
         return None
+    try:
+        manifest = get_manifest()
+    except ManifestError as e:
+        print(f"[tb] manifest unreadable ({manifest_file()}): {e}", file=sys.stderr)
+        return None
+    return manifest.app.profile.value if manifest.app.profile else None
 
 
 def _run_server_overview():
@@ -1780,7 +1778,8 @@ async def main(App=TbApp, do_exit=True):
         from toolboxv2 import build_manifest
         from toolboxv2 import tb_root_dir
         m = build_manifest("mini", save=True)
-        tb_app.print(f"Created manifest at {tb_root_dir}/tb-manifest.yaml (profile={m.app.profile.value})")
+        from toolboxv2.tb_manifest import manifest_file
+        tb_app.print(f"Created manifest at {manifest_file()} (profile={m.app.profile.value})")
         await a_save_closing_app()
         exit(0)
     elif args.init == "onboard":

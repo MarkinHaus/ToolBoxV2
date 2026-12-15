@@ -70,8 +70,8 @@ class App(AppType, metaclass=Singleton):
 
         self.bg_tasks = []
 
-        # prefix file lives in <state root>/.data (one rule: _state_dir)
-        from toolboxv2._state_dir import data_root as _data_root_fn
+        # prefix file lives in <TB_HOME>/.data (one rule: tb_manifest.paths)
+        from toolboxv2.tb_manifest import data_root as _data_root_fn
         lapp = str(_data_root_fn())
         _prefix_file = os.path.join(lapp, "last-app-prefix.txt")
 
@@ -106,21 +106,14 @@ class App(AppType, metaclass=Singleton):
 
         identification = self.id
         collective_identification = self.id
-        # ── data root: honor TB_DATA_DIR (writable, user-owned) over the
-        #    package dir. ponytail: one base var, proper os.path.join. Default
-        #    stays start_dir so existing installs are unchanged; the <id> leaf
+        # ── all state lives under TB_HOME (tb_manifest.home()). The <id> leaf
         #    is preserved so downstream `info_dir.replace(app.id, '')` still works.
-        from toolboxv2._state_dir import state_root as _state_root_fn
-        _data_root = str(_state_root_fn())
+        from toolboxv2.tb_manifest import home as _tb_home
+        _data_root = str(_tb_home())
         if "test" in prefix:
-            if self.system_flag == "Darwin" or self.system_flag == "Linux":
-                start_dir = self.start_dir.replace("ToolBoxV2/toolboxv2", "toolboxv2")
-            else:
-                start_dir = self.start_dir.replace("ToolBoxV2\\toolboxv2", "toolboxv2")
-            _root = os.getenv("TB_DATA_DIR") or start_dir
-            self.data_dir = os.path.join(_root, ".data", "test")
-            self.config_dir = os.path.join(_root, ".config", "test")
-            self.info_dir = os.path.join(_root, ".info", "test")
+            self.data_dir = os.path.join(_data_root, ".data", "test")
+            self.config_dir = os.path.join(_data_root, ".config", "test")
+            self.info_dir = os.path.join(_data_root, ".info", "test")
         elif identification.startswith('collective-'):
             collective_identification = identification.split('-')[1]
             self.data_dir = os.path.join(_data_root, ".data", collective_identification)
@@ -148,7 +141,7 @@ class App(AppType, metaclass=Singleton):
 
         self.print(f"Starting ToolBox as {prefix} from :", Style.Bold(Style.CYAN(f"{os.getcwd()}")))
 
-        from toolboxv2._state_dir import info_dir as _info_dir_fn
+        from toolboxv2.tb_manifest import info_dir as _info_dir_fn
         pids_root = os.path.join(str(_info_dir_fn()), "pids")
         pid_file = os.path.join(pids_root, f"{args.modi}-{self.REFIX}.pid")
         app_pid = str(os.getpid())
@@ -158,19 +151,15 @@ class App(AppType, metaclass=Singleton):
             f.write(app_pid)
 
         self.manifest = None
-        from toolboxv2.utils.manifest.loader import ManifestLoader
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(str(manifest_base_dir()))
-        if not loader.exists():
-            self.print("No manifest found — creating minimal default (profile: local)")
+        from toolboxv2 import tb_manifest as _tm
+        if not _tm.manifest_file().exists():
+            self.print(f"No manifest found — creating default at {_tm.manifest_file()}")
 
         try:
-            manifest = loader.load()
-            self.manifest = manifest
-        except Exception as e:
-            self.print("Error loading manifest",e)
-            from toolboxv2.utils.manifest.schema import TBManifest
-            self.manifest = TBManifest()
+            self.manifest = _tm.get_manifest()
+        except _tm.ManifestError as e:
+            self.print("Error loading manifest -- running with schema defaults:", e)
+            self.manifest = _tm.TBManifest()
 
         if args.init and args.init is not None and self.start_dir not in sys.path:
             sys.path.append(self.start_dir)

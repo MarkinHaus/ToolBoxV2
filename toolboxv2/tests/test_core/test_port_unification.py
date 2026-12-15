@@ -18,12 +18,12 @@ def test_ws_worker_config_default():
 
 
 def test_manifest_ws_instance_default():
-    from toolboxv2.utils.manifest.schema import WSWorkerInstance
+    from toolboxv2.tb_manifest.schema import WSWorkerInstance
     assert WSWorkerInstance().port == CANON_WS
 
 
 def test_manifest_live_ui_and_manager_ports():
-    from toolboxv2.utils.manifest.schema import ManagerConfig as ManifestManager
+    from toolboxv2.tb_manifest.schema import ManagerConfig as ManifestManager
     assert ManifestManager().live_ui_port == CANON_LIVE_UI
     assert ManifestManager().web_ui_port == CANON_MANAGER
 

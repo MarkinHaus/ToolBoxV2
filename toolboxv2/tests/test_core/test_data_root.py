@@ -1,57 +1,58 @@
+"""State root = TB_HOME (toolboxv2.tb_manifest.paths, specs.md §2).
+
+Migrated from the _state_dir tests: TB_DATA_DIR / TB_INSTALL_DIR are gone,
+TB_HOME is the only path env.
+"""
 import os, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
 
-class DataRootTest(unittest.TestCase):
-    KEYS = ("TB_DATA_DIR", "TB_INSTALL_DIR")
-
+class _EnvCase(unittest.TestCase):
     def setUp(self):
-        self._saved = {k: os.environ.get(k) for k in self.KEYS}
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
-        for k in self.KEYS:
-            os.environ.pop(k, None)
+        env = mock.patch.dict(os.environ)   # restores the whole env afterwards
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("TB_HOME", None)
 
-    def tearDown(self):
-        for k, v in self._saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-        self._tmp.cleanup()
 
-    def test_tb_data_dir_is_the_state_root(self):
-        """Explicit TB_DATA_DIR (e.g. Docker volume): exactly ONE .data level below it."""
-        import toolboxv2._state_dir as sd
+class DataRootTest(_EnvCase):
+
+    def test_tb_home_is_the_state_root(self):
+        """Explicit TB_HOME (e.g. Docker volume): exactly ONE .data level below it."""
+        from toolboxv2.tb_manifest import paths
         dd = self.tmp / "dockermount"
-        os.environ["TB_DATA_DIR"] = str(dd)
-        self.assertEqual(dd, sd.state_root())
-        self.assertEqual(dd / ".data", sd.data_root())
-        self.assertEqual(dd / ".info", sd.info_dir())
+        os.environ["TB_HOME"] = str(dd)
+        self.assertEqual(dd, paths.home())
+        self.assertEqual(dd / ".data", paths.data_root())
+        self.assertEqual(dd / ".info", paths.info_dir())
 
     def test_packaged_state_root_is_install_dir(self):
-        import toolboxv2._state_dir as sd
+        from toolboxv2.tb_manifest import paths
         install = self.tmp / "install"
-        os.environ["TB_INSTALL_DIR"] = str(install)
-        with mock.patch.object(sd, "is_packaged_install", lambda: True):
-            self.assertEqual(install, sd.state_root())
-            self.assertEqual(install / ".data", sd.data_root())
-            self.assertEqual(install / ".info", sd.info_dir())
+        with mock.patch.object(paths, "is_packaged_install", lambda: True), \
+                mock.patch.object(paths, "_installed_root", lambda: install):
+            self.assertEqual(install, paths.home())
+            self.assertEqual(install / ".data", paths.data_root())
+            self.assertEqual(install / ".info", paths.info_dir())
 
     def test_source_checkout_layout_is_unchanged(self):
         """Source checkout keeps the historic layout: <package dir>/.data, /.info."""
         import toolboxv2
-        import toolboxv2._state_dir as sd
-        with mock.patch.object(sd, "is_packaged_install", lambda: False):
-            self.assertEqual(Path(toolboxv2.tb_root_dir), sd.state_root())
-            self.assertEqual(Path(toolboxv2.tb_root_dir) / ".data", sd.data_root())
-            self.assertEqual(Path(toolboxv2.tb_root_dir) / ".info", sd.info_dir())
+        from toolboxv2.tb_manifest import paths
+        pkg = Path(toolboxv2.tb_root_dir).resolve()
+        with mock.patch.object(paths, "is_packaged_install", lambda: False):
+            self.assertEqual(pkg, paths.home())
+            self.assertEqual(pkg / ".data", paths.data_root())
+            self.assertEqual(pkg / ".info", paths.info_dir())
 
     def test_app_dirs_are_one_level_below_state_root(self):
         """The running App uses <state root>/.data/<id> -- never .data/.data."""
         import toolboxv2
-        import toolboxv2._state_dir as sd
+        os.environ["TB_HOME"] = str(self.tmp / "home")
         app = toolboxv2.get_app("test_data_root")
         for d in (app.data_dir, app.config_dir, app.info_dir):
             parts = Path(d).parts
@@ -61,6 +62,7 @@ class DataRootTest(unittest.TestCase):
         self.assertEqual(".data", Path(app.data_dir).parent.name)
         self.assertEqual(".config", Path(app.config_dir).parent.name)
         self.assertEqual(".info", Path(app.info_dir).parent.name)
+        self.assertEqual(self.tmp / "home" / ".data", Path(app.data_dir).parent)
 
 
 class InstalledRootTest(unittest.TestCase):
@@ -69,11 +71,12 @@ class InstalledRootTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
-        self._saved = os.environ.pop("TB_INSTALL_DIR", None)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("TB_HOME", None)
 
     def tearDown(self):
-        if self._saved is not None:
-            os.environ["TB_INSTALL_DIR"] = self._saved
         self._tmp.cleanup()
 
     def _fake_pkg(self, layout: str, manifest: bool) -> Path:
@@ -82,12 +85,13 @@ class InstalledRootTest(unittest.TestCase):
         pkg.mkdir(parents=True)
         if manifest:
             (install / "install.manifest").write_text("install_mode: uv\n", encoding="utf-8")
-        return pkg / "_state_dir.py"
+        (pkg / "tb_manifest").mkdir()
+        return pkg / "tb_manifest" / "paths.py"
 
     def _root_for(self, fake_file: Path):
-        import toolboxv2._state_dir as sd
-        with mock.patch.object(sd, "__file__", str(fake_file)):
-            return sd._installed_root(), sd.user_state_dir()
+        from toolboxv2.tb_manifest import paths
+        with mock.patch.object(paths, "__file__", str(fake_file)):
+            return paths._installed_root(), paths.home()
 
     def test_uv_layout_unix(self):
         f = self._fake_pkg("uv-tools/toolboxv2/lib/python3.13/site-packages", True)
@@ -105,18 +109,18 @@ class InstalledRootTest(unittest.TestCase):
 
     def test_plain_project_venv_is_not_an_installation(self):
         """No install.manifest -> not ours -> per-user default, never the project dir."""
-        import toolboxv2._state_dir as sd
+        from toolboxv2.tb_manifest import paths
         f = self._fake_pkg(".venv/lib/python3.13/site-packages", False)
         root, usd = self._root_for(f)
         self.assertIsNone(root)
-        self.assertEqual(sd._default_user_dir(), usd)
+        self.assertEqual(paths._default_user_dir(), usd)
 
-    def test_tb_install_dir_wins(self):
-        import toolboxv2._state_dir as sd
+    def test_tb_home_wins(self):
+        from toolboxv2.tb_manifest import paths
         f = self._fake_pkg("uv-tools/toolboxv2/lib/python3.13/site-packages", True)
-        os.environ["TB_INSTALL_DIR"] = str(self.tmp / "forced")
-        with mock.patch.object(sd, "__file__", str(f)):
-            self.assertEqual(self.tmp / "forced", sd.user_state_dir())
+        os.environ["TB_HOME"] = str(self.tmp / "forced")
+        with mock.patch.object(paths, "__file__", str(f)):
+            self.assertEqual(self.tmp / "forced", paths.home())
 
 
 class PublishedInstallDirTest(unittest.TestCase):
@@ -124,28 +128,29 @@ class PublishedInstallDirTest(unittest.TestCase):
 
     def test_packaged_core_publishes_install_dir(self):
         import json
-        import toolboxv2._state_dir as sd
+        from toolboxv2.tb_manifest import paths
+        import toolboxv2.tb_manifest as tm
         from toolboxv2.utils.workers.fast import endpoint
-        saved = os.environ.get("TB_INSTALL_DIR")
+        saved = os.environ.get("TB_HOME")
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / "local_ui.json"
-            os.environ["TB_INSTALL_DIR"] = str(Path(d) / "my install")
+            os.environ["TB_HOME"] = str(Path(d) / "my install")
             try:
-                with mock.patch.object(sd, "is_packaged_install", lambda: True), \
+                with mock.patch.object(tm, "is_packaged_install", lambda: True), \
                         mock.patch.object(endpoint, "endpoint_file", lambda: target):
                     self.assertEqual(target, endpoint.publish_endpoint("127.0.0.1", 8467))
                 data = json.loads(target.read_text(encoding="utf-8"))
                 self.assertEqual(str(Path(d) / "my install"), data["install_dir"])
                 self.assertEqual(8467, data["port"])
-                with mock.patch.object(sd, "is_packaged_install", lambda: False), \
+                with mock.patch.object(tm, "is_packaged_install", lambda: False), \
                         mock.patch.object(endpoint, "endpoint_file", lambda: target):
                     endpoint.publish_endpoint("127.0.0.1", 8467)
                 self.assertNotIn("install_dir", json.loads(target.read_text(encoding="utf-8")),
                                  "a source checkout is not an installation")
             finally:
-                os.environ.pop("TB_INSTALL_DIR", None)
+                os.environ.pop("TB_HOME", None)
                 if saved is not None:
-                    os.environ["TB_INSTALL_DIR"] = saved
+                    os.environ["TB_HOME"] = saved
                 for k in ("TB_LOCAL_UI_HOST", "TB_LOCAL_UI_PORT"):
                     os.environ.pop(k, None)
 
@@ -153,23 +158,12 @@ class PublishedInstallDirTest(unittest.TestCase):
 class SitePackagesCleanTest(unittest.TestCase):
     """R2: packaged code must not write .data/.config/.info into site-packages."""
 
-    def _pkg(self):
-        import toolboxv2._state_dir as sd
-        install = Path(os.environ["TB_INSTALL_DIR"])
-        return mock.patch.object(sd, "is_packaged_install", lambda: True)
-
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        install = self._tmp.name
-        os.environ["TB_INSTALL_DIR"] = install
-        self.install = Path(install)
-        for k in ("TB_DATA_DIR",):
-            self._old = os.environ.pop(k, None)
+        self.install = Path(self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()
-        if self._old is not None:
-            os.environ["TB_DATA_DIR"] = self._old
 
     def test_blob_storage_default_goes_to_data_dir(self):
         import inspect
@@ -198,14 +192,14 @@ class SitePackagesCleanTest(unittest.TestCase):
 
 
 class NoStateInPackageDirTest(unittest.TestCase):
-    """Writers of local state go through _state_dir, not through tb_root_dir."""
+    """Writers of local state go through tb_manifest (TB_HOME), not through tb_root_dir."""
 
-    def test_file_handler_default_base_is_state_root(self):
-        import inspect
+    def test_file_handler_default_base_is_tb_home(self):
         import toolboxv2.utils.system.file_handler as fh
-        src = inspect.getsource(fh.FileHandlerV2._get_default_base_path)
-        self.assertIn("state_root", src)
-        self.assertNotIn("tb_root_dir", src)
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {"TB_HOME": d}):
+            base = fh.FileHandlerV2._get_default_base_path(None)
+        self.assertEqual(Path(d), base)
 
 
 if __name__ == "__main__":

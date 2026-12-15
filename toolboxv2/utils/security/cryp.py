@@ -38,7 +38,7 @@ def get_or_create_device_key():
     DEVICE_KEY_DIR = os.getenv("DEVICE_KEY_DIR", None)
     if DEVICE_KEY_DIR is None:
         from toolboxv2 import tb_root_dir
-        from toolboxv2._state_dir import info_dir
+        from toolboxv2.tb_manifest import info_dir
         DEVICE_KEY_DIR = str(info_dir())
     DEVICE_KEY_PATH = os.path.join(DEVICE_KEY_DIR, "device.enc")
 

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tb-manifest"
+version = "0.1.29"   # = toolboxv2 version (specs.md E4)
+description = "ToolBoxV2 manifest: TB_HOME paths, tb-manifest.yaml, remote master, instances"
+readme = "README.MD"
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.11.7",
+    "pyyaml>=6.0.2",
+]
+
+# Import name is toolboxv2.tb_manifest (shipped inside the toolboxv2 wheel).
+# Built standalone, `toolboxv2` is an implicit namespace package, so
+# `import toolboxv2.tb_manifest` works without the rest of toolboxv2.
+[tool.setuptools]
+package-dir = { "toolboxv2.tb_manifest" = "." }
+packages = ["toolboxv2.tb_manifest"]

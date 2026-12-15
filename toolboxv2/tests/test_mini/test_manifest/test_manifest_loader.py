@@ -1,6 +1,9 @@
 """
-Tests for toolboxv2.utils.manifest.loader
-==========================================
+Tests for toolboxv2.tb_manifest.loader
+=======================================
+
+Migrated from the ManifestLoader tests: the manifest location is TB_HOME,
+each test points TB_HOME at its temp dir.
 """
 
 import os
@@ -10,12 +13,18 @@ from pathlib import Path
 import pytest
 import yaml
 
-from toolboxv2.utils.manifest.loader import (
-    ManifestLoader,
+from unittest import mock
+
+from toolboxv2 import tb_manifest as tm
+from toolboxv2.tb_manifest.loader import (
     resolve_env_vars,
     ENV_VAR_PATTERN,
 )
-from toolboxv2.utils.manifest.schema import TBManifest, DatabaseMode
+from toolboxv2.tb_manifest.schema import TBManifest, DatabaseMode
+
+
+def _home(tmpdir):
+    return mock.patch.dict(os.environ, {"TB_HOME": str(tmpdir)})
 
 
 class TestResolveEnvVars:
@@ -62,27 +71,25 @@ class TestResolveEnvVars:
 
 
 class TestManifestLoader:
-    """Tests for ManifestLoader class."""
+    """Tests for the tb_manifest load/save/validate API."""
 
     def test_exists_false_when_no_file(self):
-        """Test exists() returns False when no manifest file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            loader = ManifestLoader(tmpdir)
-            assert loader.exists() is False
+        """No manifest file in a fresh TB_HOME."""
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            assert tm.manifest_file().exists() is False
 
     def test_create_default_manifest(self):
-        """Test creating default manifest."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            loader = ManifestLoader(tmpdir)
-            manifest = loader.create_default(save=True)
+        """get_manifest() creates the default manifest file."""
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            manifest = tm.get_manifest(reload=True)
 
             assert manifest.manifest_version == "1.0.0"
             assert manifest.app.name == "ToolBoxV2"
-            assert loader.exists() is True
+            assert tm.manifest_file().exists() is True
 
     def test_load_manifest(self):
         """Test loading manifest from file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
             # Create a manifest file
             manifest_path = Path(tmpdir) / "tb-manifest.yaml"
             manifest_data = {
@@ -98,37 +105,28 @@ class TestManifestLoader:
             with open(manifest_path, "w") as f:
                 yaml.dump(manifest_data, f)
 
-            loader = ManifestLoader(tmpdir)
-            manifest = loader.load()
+            manifest = tm.get_manifest(reload=True)
 
             assert manifest.app.name == "TestApp"
             assert manifest.database.mode == DatabaseMode.CB
 
-    def test_load_nonexistent_raises(self):
-        """Test loading nonexistent manifest raises FileNotFoundError."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            loader = ManifestLoader(tmpdir)
-            with pytest.raises(FileNotFoundError):
-                loader.load()
-
-    def test_load_or_create_default(self):
-        """Test load_or_create_default creates when missing."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            loader = ManifestLoader(tmpdir)
-            manifest = loader.load_or_create_default()
-
-            assert manifest is not None
-            assert loader.exists() is True
+    def test_load_broken_yaml_raises(self):
+        """Was: missing file raises. Now a missing file gets a default (specs §5);
+        a broken file must raise loudly and stay untouched (P7)."""
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            tm.manifest_file().write_text("app: [unclosed\n", encoding="utf-8")
+            with pytest.raises(tm.ManifestError):
+                tm.get_manifest(reload=True)
+            assert tm.manifest_file().read_text(encoding="utf-8") == "app: [unclosed\n"
 
     def test_save_manifest(self):
         """Test saving manifest to file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            loader = ManifestLoader(tmpdir)
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
             manifest = TBManifest(
                 app={"name": "SavedApp"}
             )
 
-            path = loader.save(manifest)
+            path = tm.save_manifest(manifest)
 
             assert path.exists()
             with open(path, encoding="utf-8") as f:
@@ -137,45 +135,33 @@ class TestManifestLoader:
 
     def test_validate_valid_manifest(self):
         """Test validation of valid manifest."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            loader = ManifestLoader(tmpdir)
-            loader.create_default(save=False)
-
-            is_valid, errors = loader.validate()
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            is_valid, errors = tm.validate(tm.get_manifest(reload=True))
             assert is_valid is True
             assert errors == []
 
     def test_validate_missing_dependency(self):
         """Test validation catches missing dependencies."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            loader = ManifestLoader(tmpdir)
-            manifest = TBManifest(
-                mods={
-                    "installed": {"ModA": "^1.0.0"},
-                    "dependencies": {"ModA": ["ModB>=1.0.0"]},  # ModB not installed
-                }
-            )
-            loader._manifest = manifest
-
-            is_valid, errors = loader.validate()
-            assert is_valid is False
-            assert any("ModB" in e for e in errors)
+        manifest = TBManifest(
+            mods={
+                "installed": {"ModA": "^1.0.0"},
+                "dependencies": {"ModA": ["ModB>=1.0.0"]},  # ModB not installed
+            }
+        )
+        is_valid, errors = tm.validate(manifest)
+        assert is_valid is False
+        assert any("ModB" in e for e in errors)
 
     def test_validate_duplicate_ports(self):
         """Test validation catches duplicate ports."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            loader = ManifestLoader(tmpdir)
-            manifest = TBManifest(
-                workers={
-                    "http": [
-                        {"name": "http1", "port": 8000},
-                        {"name": "http2", "port": 8000},  # Duplicate!
-                    ]
-                }
-            )
-            loader._manifest = manifest
-
-            is_valid, errors = loader.validate()
-            assert is_valid is False
-            assert any("Duplicate port" in e for e in errors)
-
+        manifest = TBManifest(
+            workers={
+                "http": [
+                    {"name": "http1", "port": 8000},
+                    {"name": "http2", "port": 8000},  # Duplicate!
+                ]
+            }
+        )
+        is_valid, errors = tm.validate(manifest)
+        assert is_valid is False
+        assert any("Duplicate port" in e for e in errors)

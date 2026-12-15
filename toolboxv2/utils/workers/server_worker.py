@@ -1691,9 +1691,8 @@ class HTTPWorker:
 
     def _trust_stamp(self):
         """Inputs of local_trust_provider: device_owner.json and the manifest (profile)."""
-        from toolboxv2._state_dir import manifest_base_dir
+        from toolboxv2.tb_manifest import manifest_file
         from toolboxv2.mods.CloudM.auth.device_account import device_owner_file
-        from toolboxv2.utils.manifest import ManifestLoader
 
         def _mtime(path):
             try:
@@ -1701,7 +1700,7 @@ class HTTPWorker:
             except OSError:
                 return None  # file absent
         return (_mtime(device_owner_file(self._app)),
-                _mtime(ManifestLoader(manifest_base_dir()).manifest_path))
+                _mtime(manifest_file()))
 
     def _apply_device_trust(self):
         """THE one place that switches device trust and account-sync on or off

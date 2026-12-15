@@ -48,7 +48,7 @@
 
 ### Regel 1 – Echt vor Fake vor Stub vor Mock
 
-Wenn möglich die **echte** Implementierung verwenden: echte Dateien im Temp-Ordner, echte `BlobStorage`, echte App-Instanz mit `TB_DATA_DIR` im Temp-Ordner, echter Worker auf einem freien Port. Geht das nicht (Netz, Kosten, Zeit), dann ein **Fake**: eine kleine, funktionierende In-Memory-Implementierung derselben Schnittstelle. Stubs (feste Rückgabe) und Mocks (Aufrufprüfung) nur, wenn weder echt noch Fake geht. So empfiehlt es *Software Engineering at Google*, Kapitel 13 („prefer realism over isolation“), und der Google Testing Blog warnt, dass Mocks die Logik des Codes doppeln und Refactoring erschweren.
+Wenn möglich die **echte** Implementierung verwenden: echte Dateien im Temp-Ordner, echte `BlobStorage`, echte App-Instanz mit `TB_HOME` im Temp-Ordner, echter Worker auf einem freien Port. Geht das nicht (Netz, Kosten, Zeit), dann ein **Fake**: eine kleine, funktionierende In-Memory-Implementierung derselben Schnittstelle. Stubs (feste Rückgabe) und Mocks (Aufrufprüfung) nur, wenn weder echt noch Fake geht. So empfiehlt es *Software Engineering at Google*, Kapitel 13 („prefer realism over isolation“), und der Google Testing Blog warnt, dass Mocks die Logik des Codes doppeln und Refactoring erschweren.
 
 ### Regel 2 – Doubles nur an der Prozessgrenze
 
@@ -104,7 +104,7 @@ cd /tmp && /tmp/tbvenv/bin/python -I -c "import toolboxv2.mods.CloudM.LiveSync.d
 
 ### Regel 9 – Betriebstests für die Ziele
 
-Für jedes Produktziel gibt es mindestens einen Test, der den echten Ablauf fährt: isolierte Umgebung (`HOME`, `TB_DATA_DIR`, `LOCALAPPDATA`/`APPDATA` umgebogen), `tb workers start` bzw. der Worker auf freiem Port, HTTP-Anfragen von außen, Prüfung des Ergebnisses, sauberes Stoppen. Kontopflicht z. B.: ohne Kontodatei liefert **jede** geschützte Route 403/Weiterleitung, nicht nur `/`. Diese Tests sind langsam; sie laufen in der CI in einem eigenen Schritt.
+Für jedes Produktziel gibt es mindestens einen Test, der den echten Ablauf fährt: isolierte Umgebung (`HOME`, `TB_HOME`, `LOCALAPPDATA`/`APPDATA` umgebogen), `tb workers start` bzw. der Worker auf freiem Port, HTTP-Anfragen von außen, Prüfung des Ergebnisses, sauberes Stoppen. Kontopflicht z. B.: ohne Kontodatei liefert **jede** geschützte Route 403/Weiterleitung, nicht nur `/`. Diese Tests sind langsam; sie laufen in der CI in einem eigenen Schritt.
 
 ### Regel 10 – Fakes werden selbst geprüft
 

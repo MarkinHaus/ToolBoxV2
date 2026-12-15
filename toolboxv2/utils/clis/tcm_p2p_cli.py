@@ -53,7 +53,7 @@ except ImportError as e:
 
 # Configuration
 EXECUTABLE_NAME = "tcm.exe" if platform.system() == "Windows" else "tcm"
-from toolboxv2._state_dir import info_dir as _r2_info_dir
+from toolboxv2.tb_manifest import info_dir as _r2_info_dir
 
 INSTANCES_ROOT_DIR = _r2_info_dir() / "p2p_instances"
 CHAT_ROOMS_DIR = _r2_info_dir() / "p2p_chat_rooms"

@@ -14,7 +14,6 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from toolboxv2 import tb_root_dir
 from toolboxv2.utils.extras.blobs import BlobFile
 from toolboxv2.utils.workers.fast.live_proxy import _ensure_local
 
@@ -42,14 +41,10 @@ def _save_session(sess: Dict[str, Any]) -> None:
 
 def _manifest_data() -> Dict[str, Any]:
     """Manifest als editierbares dict (model_dump), default falls nicht vorhanden."""
-    from toolboxv2.utils.manifest.loader import ManifestLoader
-    from toolboxv2.utils.manifest.schema import TBManifest
-
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(manifest_base_dir())
-    if loader.exists():
-        return loader.load().model_dump()
-    return TBManifest().model_dump()
+    from toolboxv2 import tb_manifest as tm
+    if tm.manifest_file().exists():
+        return tm.get_manifest(reload=True).model_dump()
+    return tm.TBManifest().model_dump()
 
 
 def _current_profile(draft: Dict[str, Any], sess: Dict[str, Any]) -> Optional[str]:
@@ -139,39 +134,39 @@ def register_wizard_routes(app) -> None:
         err = _ensure_local(request)
         if err is not None:
             return err
-        from toolboxv2.utils.manifest.loader import ManifestLoader
-        from toolboxv2.utils.manifest.schema import TBManifest
+        from toolboxv2 import tb_manifest as tm
         from toolboxv2.utils.clis.config_wizard import save_env_file
         sess = _load_session()
         draft = sess.get("draft") or _manifest_data()
         try:
-            manifest = TBManifest(**draft)
+            manifest = tm.TBManifest(**draft)
         except Exception as e:
             return 400, {"error": f"invalid manifest draft: {e}"}
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-        loader.save(manifest)
+        manifest_path = tm.save_manifest(manifest)
 
         env_out = {}
         if sess.get("env"):
             from toolboxv2.utils.clis.config_wizard import load_existing_env
-            from toolboxv2._state_dir import env_file as _env_file
+            from toolboxv2.tb_manifest import env_file as _env_file
             _ep = _env_file()
             env_out = load_existing_env(_ep)
             env_out.update(sess["env"])
             save_env_file(_ep, env_out)
 
         generated: List[str] = []
+        skipped: Dict[str, str] = {}
         data = _json(request)
         if data.get("apply", True):
-            from toolboxv2.utils.manifest.converter import ConfigConverter
-            generated = [str(p) for p in ConfigConverter(manifest, tb_root_dir).apply_all()]
+            converter = tm.ConfigConverter(manifest)
+            generated = [str(p) for p in converter.apply_all()]
+            skipped = dict(converter.skipped)
 
         # first-run state = manifest app.profile (onboarding_state), nothing else
         profile = _current_profile(draft, sess)
         _save_session({"draft": draft, "env": {}, "profile": profile})
-        return {"ok": True, "manifest": str(loader.manifest_path),
+        return {"ok": True, "manifest": str(manifest_path),
                 "env_saved": bool(env_out), "generated": generated,
+                "skipped": skipped,
                 "profile": profile, "first_run": False}
     # --- Account link (WP1 K3) ------------------------------------------------
     # --- Account link (WP1 K3) ------------------------------------------------

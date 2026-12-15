@@ -314,9 +314,11 @@ def load_config(config_path: Optional[str] = None) -> Config:
     """
     config_data = {}
 
+    from toolboxv2.tb_manifest import home as _tb_home
     search_paths = [
         config_path,
         os.environ.get("TB_CONFIG"),
+        _tb_home() / "config.yaml",   # written by tb_manifest.ConfigConverter
         Path.cwd() / "config.yaml",
         Path.cwd() / "config.yml",
         Path.cwd() / "toolbox.yaml",
@@ -401,13 +403,8 @@ def load_config(config_path: Optional[str] = None) -> Config:
             config_data.setdefault("session", {})["cookie_secret"] = ensure_secret()
 
     if not config_data.get("data_dir"):
-        if env_mode == "tauri":
-            config_data["data_dir"] = str(Path.home() / ".toolboxv2")
-        else:
-            config_data["data_dir"] = os.environ.get(
-                "TB_DATA_DIR",
-                str(Path.home() / ".toolboxv2")
-            )
+        from toolboxv2.tb_manifest import data_root
+        config_data["data_dir"] = str(data_root())   # <TB_HOME>/.data
 
     data_dir = Path(config_data["data_dir"])
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -439,7 +436,7 @@ def get_default_config_yaml() -> str:
 environment: "${TB_ENV:development}"
 debug: false
 log_level: "INFO"
-data_dir: "${TB_DATA_DIR:}"
+data_dir: ""   # empty = <TB_HOME>/.data
 
 # ZeroMQ IPC Configuration
 zmq:
@@ -531,9 +528,7 @@ manager:
   web_ui_enabled: true
   web_ui_host: "127.0.0.1"
   web_ui_port: 9010
-  control_socket: "${TB_DATA_DIR:~/.toolboxv2}/manager.sock"
-  pid_file: "${TB_DATA_DIR:~/.toolboxv2}/manager.pid"
-  log_file: "${TB_DATA_DIR:~/.toolboxv2}/logs/manager.log"
+  # control_socket / pid_file / log_file: empty = below data_dir
   health_check_interval: 10
   restart_delay: 2
   max_restart_attempts: 5

@@ -25,10 +25,8 @@ _SAVED_ENV = None
 
 def _env_enter():
     global _SAVED_ENV
-    _SAVED_ENV = {k: os.environ.get(k)
-                  for k in ("TB_DATA_DIR", "TB_MANIFEST_DIR")}
-    os.environ["TB_DATA_DIR"] = str(_T)
-    os.environ["TB_MANIFEST_DIR"] = str(_T)
+    _SAVED_ENV = {k: os.environ.get(k) for k in ("TB_HOME",)}
+    os.environ["TB_HOME"] = str(_T)   # state + manifest + .env (tb_manifest.paths)
 
 
 def _env_exit():
@@ -143,7 +141,7 @@ class TestA4Row2_WheelHasMultipart(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(work), True)
         whl_dir = work / "whl"
         env = dict(os.environ, HOME=str(work / "home"),
-                   USERPROFILE=str(work / "home"), TB_DATA_DIR=str(work / "data"),
+                   USERPROFILE=str(work / "home"), TB_HOME=str(work / "data"),
                    MOCK_EXTERNAL_SERVICES="true", IS_OFFLINE_DB="true")
         # Der Checkout darf nicht ueber PYTHONPATH in die frische venv lecken
         # (pip wuerde "toolboxv2" dort schon als installiert sehen).

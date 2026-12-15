@@ -8,29 +8,34 @@ from unittest.mock import AsyncMock, patch
 
 class TestProfileType(unittest.TestCase):
     def test_local_profile_exists(self):
-        from toolboxv2.utils.manifest.schema import ProfileType
+        from toolboxv2.tb_manifest.schema import ProfileType
         self.assertEqual(ProfileType.LOCAL.value, "local")
 
 
 class TestManifestAutoInit(unittest.TestCase):
-    def test_create_default_sets_local_profile(self):
-        from toolboxv2.utils.manifest.loader import ManifestLoader
-        with tempfile.TemporaryDirectory() as tmp:
-            loader = ManifestLoader(tmp)
-            self.assertFalse(loader.exists())
-            manifest = loader.load_or_create_default()
-            self.assertTrue(loader.exists())
-            self.assertEqual(manifest.app.profile.value, "local")
+    def test_create_default_keeps_first_run(self):
+        # tb_manifest: get_manifest() creates the default file, but WITHOUT
+        # app.profile, so onboarding (first run) still happens. The old
+        # ManifestLoader.load_or_create_default() wrote profile "local"; no
+        # product path used it (App start fell back to an in-memory TBManifest).
+        import os
+        from toolboxv2 import tb_manifest as tm
+        from toolboxv2.utils.clis.first_run import onboarding_state
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"TB_HOME": tmp}):
+            self.assertFalse(tm.manifest_file().exists())
+            manifest = tm.get_manifest(reload=True)
+            self.assertTrue(tm.manifest_file().exists())
+            self.assertIsNone(manifest.app.profile)
+            self.assertTrue(onboarding_state(app=None)["first_run"])
 
     def test_existing_manifest_untouched(self):
-        from toolboxv2.utils.manifest.loader import ManifestLoader
-        with tempfile.TemporaryDirectory() as tmp:
-            loader = ManifestLoader(tmp)
-            loader.create_default(save=True)
-            mtime = Path(loader.manifest_path).stat().st_mtime_ns
-            loader2 = ManifestLoader(tmp)
-            loader2.load_or_create_default()
-            self.assertEqual(Path(loader2.manifest_path).stat().st_mtime_ns, mtime)
+        import os
+        from toolboxv2 import tb_manifest as tm
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"TB_HOME": tmp}):
+            tm.get_manifest(reload=True)              # creates the default
+            mtime = tm.manifest_file().stat().st_mtime_ns
+            tm.get_manifest(reload=True)
+            self.assertEqual(tm.manifest_file().stat().st_mtime_ns, mtime)
 
 
 class TestEnsureLocalAdmin(unittest.TestCase):

@@ -15,8 +15,8 @@ class CliVersionTest(unittest.TestCase):
 
     def _run(self, flag):
         with tempfile.TemporaryDirectory() as tmp:
-            env = {**os.environ, "TB_DATA_DIR": tmp, "HOME": tmp, "USERPROFILE": tmp}
-            for k in ("TOOLBOXV2_REMOTE_BASE", "TB_INSTALL_DIR"):
+            env = {**os.environ, "TB_HOME": tmp, "HOME": tmp, "USERPROFILE": tmp}
+            for k in ("TOOLBOXV2_REMOTE_BASE",):
                 env.pop(k, None)
             return subprocess.run(
                 [sys.executable, "-m", "toolboxv2", flag],

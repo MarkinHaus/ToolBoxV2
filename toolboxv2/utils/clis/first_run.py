@@ -13,7 +13,7 @@ import sys
 from typing import Optional
 
 from .cli_printing import print_box_header, print_box_footer, print_status, c_print, Colors
-from toolboxv2.utils.manifest.schema import ProfileType, PROFILE_DEFAULTS, PROFILE_ALIASES
+from toolboxv2.tb_manifest.schema import ProfileType, PROFILE_DEFAULTS, PROFILE_ALIASES
 
 PROFILES = {
     "local":     ("👤 Local",     "Ich nutze die Toolbox für mich auf diesem Rechner."),
@@ -112,7 +112,7 @@ def onboarding_state(app=None) -> dict:
     """Single source for "first run?" (CLI, local web UI, wizard API):
     onboarding is done iff the manifest has app.profile.
 
-    WP3 A6: Kontodatei ueber die App bzw. _state_dir.data_root lesen,
+    WP3 A6: Kontodatei ueber die App bzw. tb_manifest.data_root lesen,
     nie relativ (get_app-Fallback wie in _start_account_link)."""
     if app is None:
         try:
@@ -120,14 +120,14 @@ def onboarding_state(app=None) -> dict:
             app = get_app("first_run.onboarding")
         except Exception:
             app = None
-    try:
-        from toolboxv2.utils.manifest import ManifestLoader
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-        profile = loader.load().app.profile if loader.exists() else None
+    from toolboxv2.tb_manifest import ManifestError, get_manifest, manifest_file
+    profile = None
+    if manifest_file().exists():
+        try:
+            profile = get_manifest().app.profile
+        except ManifestError as e:
+            print(f"[first_run] manifest unreadable ({manifest_file()}): {e}", file=sys.stderr)
         profile = profile.value if profile is not None else None
-    except Exception:
-        profile = None
     owner = _read_device_owner(app)
     return {"installed": True, "first_run": profile is None, "profile": profile,
             "needs_account": profile in ("local", "developer") and owner is None,
@@ -137,18 +137,15 @@ def onboarding_state(app=None) -> dict:
 def apply_profile(profile: str) -> dict:
     """Persist profile + its manifest defaults. No prompts. Idempotent."""
     import yaml
-    from toolboxv2 import tb_root_dir
-    from toolboxv2.utils.manifest import ManifestLoader
-    from toolboxv2.utils.manifest.schema import TBManifest
+    from toolboxv2.tb_manifest import manifest_file, save_manifest
+    from toolboxv2.tb_manifest.schema import TBManifest
 
     chosen = normalize_profile(profile)
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(manifest_base_dir())
-    if not loader.exists():
-        loader.save(TBManifest())
+    path = manifest_file()
+    if not path.exists():
+        save_manifest(TBManifest())
 
     # Typed write (not manifest_cli.cmd_set: it stringifies lists).
-    path = loader.manifest_path
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     for dotted, value in {**PROFILE_DEFAULTS.get(chosen, {}), "app.profile": chosen}.items():
         node = data

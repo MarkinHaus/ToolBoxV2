@@ -9,7 +9,8 @@ HOSTNAME="localhost"
 TOOLBOX_LOGGING_LEVEL="INFO"                # "DEBUG", "INFO", "NOTSET"
 GUI_COMMAND="wt new-tab powershell -NoExit -Command"
 ICON_FILE="./favicon.ico"
-TB_DATA_DIR=                                # Override data directory (default: repo root)
+# TB_HOME is NOT set here (it must be known before .env is read). Set it in the
+# shell/service env to move all state; default: checkout -> toolboxv2/, install -> install dir.
 
 # --- Network & Base URLs ---
 TOOLBOXV2_BASE="localhost"

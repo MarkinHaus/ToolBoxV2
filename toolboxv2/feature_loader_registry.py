@@ -66,32 +66,24 @@ def _get_registry_url() -> str:
         return url
 
     # 2. Manifest
-    try:
-        from toolboxv2.utils.manifest.loader import ManifestLoader
-        from toolboxv2 import tb_root_dir
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-        if loader.exists():
-            manifest = loader.load(resolve_env=True)
-            return manifest.registry.url
-    except Exception:
-        pass
+    from toolboxv2.tb_manifest import ManifestError, get_manifest, manifest_file
+    if manifest_file().exists():
+        try:
+            return get_manifest().registry.url
+        except ManifestError as e:
+            print(f"[registry] manifest unreadable, using default URL: {e}", file=sys.stderr)
 
     return "https://registry.simplecore.app"
 
 
 def _get_cache_dir() -> Path:
-    """Cache-Verzeichnis aus Manifest oder Default."""
-    try:
-        from toolboxv2.utils.manifest.loader import ManifestLoader
-        from toolboxv2 import tb_root_dir
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-        if loader.exists():
-            manifest = loader.load(resolve_env=True)
-            return Path(manifest.paths.registry_cache_dir)
-    except Exception:
-        pass
+    """Cache-Verzeichnis aus Manifest (relativ zu TB_HOME) oder Default."""
+    from toolboxv2.tb_manifest import ManifestError, get_manifest, manifest_file, resolve
+    if manifest_file().exists():
+        try:
+            return resolve(get_manifest().paths.registry_cache_dir)
+        except ManifestError as e:
+            print(f"[registry] manifest unreadable, using default cache: {e}", file=sys.stderr)
     return Path.home() / ".tb-registry" / "cache"
 
 
@@ -138,7 +130,9 @@ def _get_features_packed_dir() -> Path:
         or "__compiled__" in globals()
     )
     if frozen:
-        base = Path(os.getenv("TB_DATA_DIR") or Path.home() / ".toolboxv2")
+        # frozen: the package dir is a temp dir -> only an explicit TB_HOME counts
+        from toolboxv2.tb_manifest import data_root
+        base = data_root() if os.getenv("TB_HOME", "").strip() else Path.home() / ".toolboxv2"
         d = base / "features_packed"
         d.mkdir(parents=True, exist_ok=True)
         return d

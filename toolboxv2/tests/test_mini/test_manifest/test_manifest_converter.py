@@ -1,6 +1,9 @@
 """
-Tests for toolboxv2.utils.manifest.converter
-=============================================
+Tests for toolboxv2.tb_manifest.converter
+==========================================
+
+Targets live under TB_HOME (tb_manifest specs §7): config.yaml and
+.info/services.json. Each test points TB_HOME at its temp dir.
 """
 
 import json
@@ -11,8 +14,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from toolboxv2.utils.manifest.converter import ConfigConverter
-from toolboxv2.utils.manifest.schema import TBManifest, DatabaseMode
+from unittest import mock
+
+from toolboxv2.tb_manifest.converter import ConfigConverter
+from toolboxv2.tb_manifest.schema import TBManifest, DatabaseMode
+
+
+def _home(tmpdir):
+    return mock.patch.dict(os.environ, {"TB_HOME": str(tmpdir)})
 
 
 class TestConfigConverter:
@@ -42,13 +51,13 @@ class TestConfigConverter:
 
     def test_apply_all_generates_files(self, manifest):
         """Test apply_all generates all config files."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            converter = ConfigConverter(manifest, Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            converter = ConfigConverter(manifest)
             generated = converter.apply_all()
 
             assert len(generated) >= 2
 
-            # Check .config.yaml exists
+            # Check config.yaml exists (TB_HOME/config.yaml)
             config_yaml = Path(tmpdir) / "config.yaml"
             assert config_yaml.exists()
 
@@ -56,14 +65,14 @@ class TestConfigConverter:
             # config_toml = Path(tmpdir) / "bin" / "config.toml"
             # assert config_toml.exists()
 
-            # Check services.json exists
-            services_json = Path(tmpdir) / "services.json"
+            # Check services.json exists (TB_HOME/.info/services.json)
+            services_json = Path(tmpdir) / ".info" / "services.json"
             assert services_json.exists()
 
     def test_worker_config_content(self, manifest):
         """Test .config.yaml content is correct."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            converter = ConfigConverter(manifest, Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            converter = ConfigConverter(manifest)
             converter.apply_all()
 
             config_path = Path(tmpdir) / "config.yaml"
@@ -83,11 +92,11 @@ class TestConfigConverter:
 
     def test_services_json_content(self, manifest):
         """Test services.json content is correct."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            converter = ConfigConverter(manifest, Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            converter = ConfigConverter(manifest)
             converter.apply_all()
 
-            services_path = Path(tmpdir) / "services.json"
+            services_path = Path(tmpdir) / ".info" / "services.json"
             with open(services_path) as f:
                 services = json.load(f)
 
@@ -103,8 +112,8 @@ class TestConfigConverter:
 
         manifest = TBManifest(database={"mode": "LR"})
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            converter = ConfigConverter(manifest, Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            converter = ConfigConverter(manifest)
             suggestions = converter._suggest_env_vars()
 
             assert "DB_CONNECTION_URI" in suggestions
@@ -118,8 +127,8 @@ class TestConfigConverter:
 
         manifest = TBManifest(database={"mode": "CB"})
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            converter = ConfigConverter(manifest, Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            converter = ConfigConverter(manifest)
             suggestions = converter._suggest_env_vars()
 
             assert "MINIO_ENDPOINT" in suggestions
@@ -135,8 +144,8 @@ class TestConfigConverter:
 
         manifest = TBManifest(database={"mode": "CB"})
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            converter = ConfigConverter(manifest, Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            converter = ConfigConverter(manifest)
             added = converter.append_missing_env_vars(Path(tmpdir) / ".env")
 
             env_path = Path(tmpdir) / ".env"
@@ -147,13 +156,13 @@ class TestConfigConverter:
         """Test append_missing_env_vars doesn't overwrite existing values."""
         manifest = TBManifest(database={"mode": "CB"})
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
             # Create existing .env with a value
             env_path = Path(tmpdir) / ".env"
             with open(env_path, "w") as f:
                 f.write("MINIO_ENDPOINT=my-custom-endpoint\n")
 
-            converter = ConfigConverter(manifest, Path(tmpdir))
+            converter = ConfigConverter(manifest)
             added = converter.append_missing_env_vars(Path(tmpdir) / ".env")
 
             # MINIO_ENDPOINT should NOT be in added (it already exists)
@@ -168,14 +177,14 @@ class TestConfigConverter:
         """Test that .env is NEVER completely overwritten."""
         manifest = TBManifest()
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
             # Create .env with custom content
             env_path = Path(tmpdir) / ".env"
             original_content = "MY_CUSTOM_VAR=my_value\nANOTHER_VAR=another\n"
             with open(env_path, "w") as f:
                 f.write(original_content)
 
-            converter = ConfigConverter(manifest, Path(tmpdir))
+            converter = ConfigConverter(manifest)
             converter.apply_all()
             converter.append_missing_env_vars(Path(tmpdir) / ".env")
 

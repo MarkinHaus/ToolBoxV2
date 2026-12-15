@@ -205,7 +205,7 @@ def translate_manifest_for_container(
     }
     source values: "docker" | "host" | "external" | "none"
     """
-    from toolboxv2.utils.manifest.schema import TBManifest
+    from toolboxv2.tb_manifest.schema import TBManifest
 
     data = host_manifest.model_dump()
 
@@ -314,8 +314,8 @@ def write_container_manifest(manifest, container_name: str, base_dir: Path = Non
     This file is bind-mounted into the container at /app/tb-manifest.yaml.
     """
     if base_dir is None:
-        from toolboxv2 import tb_root_dir
-        base_dir = tb_root_dir
+        from toolboxv2.tb_manifest import home
+        base_dir = home()
 
     config_dir = base_dir / CONTAINER_CONFIG_DIR / container_name
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -337,18 +337,12 @@ def write_container_manifest(manifest, container_name: str, base_dir: Path = Non
 
 def load_host_manifest():
     """Load the host's TBManifest. Returns (manifest, error_string)."""
-    from toolboxv2.utils.manifest.loader import ManifestLoader
+    from toolboxv2.tb_manifest import ManifestError, get_manifest, manifest_file
+    if not manifest_file().exists():
+        return None, f"No tb-manifest.yaml found on host ({manifest_file()})"
     try:
-        from toolboxv2 import tb_root_dir
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-    except Exception:
-        loader = ManifestLoader()
-    if not loader.exists():
-        return None, "No tb-manifest.yaml found on host"
-    try:
-        return loader.load(resolve_env=True), None
-    except Exception as e:
+        return get_manifest(), None
+    except ManifestError as e:
         return None, f"Failed to load host manifest: {e}"
 
 
@@ -691,7 +685,7 @@ async def create_container(
         if manifest_yaml:
             # User provided explicit manifest YAML — validate as TBManifest
             try:
-                from toolboxv2.utils.manifest.schema import TBManifest
+                from toolboxv2.tb_manifest.schema import TBManifest
                 parsed = yaml.safe_load(manifest_yaml)
                 if not isinstance(parsed, dict):
                     return err("Manifest YAML must be a mapping")
@@ -1406,8 +1400,8 @@ async def update_container(
     # Re-mount manifest file if it exists on host
     if is_tb:
         try:
-            from toolboxv2 import tb_root_dir
-            manifest_path = tb_root_dir / CONTAINER_CONFIG_DIR / spec.container_name / "tb-manifest.yaml"
+            from toolboxv2.tb_manifest import home
+            manifest_path = home() / CONTAINER_CONFIG_DIR / spec.container_name / "tb-manifest.yaml"
         except Exception:
             manifest_path = Path(".data/container-configs") / spec.container_name / "tb-manifest.yaml"
         if manifest_path.exists():
@@ -1644,8 +1638,8 @@ async def export_container_config(
         # Read manifest YAML if file exists
         manifest_yaml = None
         try:
-            from toolboxv2 import tb_root_dir
-            mf_path = tb_root_dir / CONTAINER_CONFIG_DIR / spec.container_name / "tb-manifest.yaml"
+            from toolboxv2.tb_manifest import home
+            mf_path = home() / CONTAINER_CONFIG_DIR / spec.container_name / "tb-manifest.yaml"
             if mf_path.exists():
                 manifest_yaml = mf_path.read_text(encoding="utf-8")
         except Exception:

@@ -58,13 +58,9 @@ if sys.platform == "win32":
 
 
 # State + environment first, before any toolboxv2 submodule is imported:
-#  1. packaged installs keep user state outside site-packages,
-#  2. THE one .env is loaded exactly once, here (see _state_dir.env_file()).
-from ._state_dir import ensure_user_data_env, env_file as _env_file
-try:
-    ensure_user_data_env()
-except Exception:
-    pass
+# all state lives under TB_HOME (tb_manifest.paths, stdlib only), and
+# THE one .env (TB_HOME/.env) is loaded exactly once, here.
+from .tb_manifest.paths import env_file as _env_file
 from dotenv import load_dotenv
 load_dotenv(str(_env_file()))
 
@@ -235,16 +231,14 @@ def _should_auto_install(feature_name: str) -> bool:
       2. manifest.features.auto_install_deps     (global)
       3. Fallback: False
     """
+    from .tb_manifest import ManifestError, get_manifest, manifest_file
+    if not manifest_file().exists():
+        return False
     try:
-        from .utils.manifest.loader import ManifestLoader
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-        if loader.exists():
-            manifest = loader.load(resolve_env=False)
-            return manifest.features.should_auto_install(feature_name)
-    except Exception:
-        pass
-    return False
+        return get_manifest().features.should_auto_install(feature_name)
+    except ManifestError as e:
+        print(f"[toolboxv2] manifest unreadable, auto-install off: {e}", file=sys.stderr)
+        return False
 
 
 # =============================================================================

@@ -95,7 +95,7 @@ class _Server:
             os.environ,
             MOCK_EXTERNAL_SERVICES="true", IS_OFFLINE_DB="true",
             HOME=str(self.home), USERPROFILE=str(self.home),
-            TB_DATA_DIR=str(self.data),
+            TB_HOME=str(self.data),
             TB_JWT_SECRET=secrets.token_hex(24),   # zufaellig, nur dieser Lauf
             PYTHONPATH=str(REPO),
         )
@@ -173,7 +173,7 @@ class _DeviceCase(unittest.IsolatedAsyncioTestCase):
         (root / "data").mkdir()
         (root / "home").mkdir()
         env = patch.dict(os.environ, {
-            "TB_DATA_DIR": str(root / "data"), "HOME": str(root / "home"),
+            "TB_HOME": str(root / "data"), "HOME": str(root / "home"),
             "USERPROFILE": str(root / "home"),
             "MOCK_EXTERNAL_SERVICES": "true", "IS_OFFLINE_DB": "true",
             "TOOLBOXV2_REMOTE_BASE": server.base})   # Ziel von link_account

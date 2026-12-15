@@ -8,7 +8,7 @@ import time
 from ..extras.Style import Style
 from .tb_logger import get_logger
 from .types import AppArgs, AppType
-from toolboxv2._state_dir import pids_dir
+from toolboxv2.tb_manifest import pids_dir
 
 registered_apps: list[AppType | None] = [None]
 

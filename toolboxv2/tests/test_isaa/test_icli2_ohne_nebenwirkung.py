@@ -6,7 +6,7 @@
    Modulebene -> App mit echtem Profil, bevor ein Test seine Umgebung umbiegen konnte.
 2. Der Mod-Lader findet isaa trotzdem (Tools/tools/version ueber das Paket).
 3. Der Schreibschutz der Betriebstests erkennt jede Aenderung in geschuetzten Ordnern.
-Kindprozesse mit eigener, umgebogener Umgebung (HOME, XDG_*, TB_DATA_DIR) - wie ein frischer Start.
+Kindprozesse mit eigener, umgebogener Umgebung (HOME, XDG_*, TB_HOME) - wie ein frischer Start.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ pytestmark = [pytest.mark.icli2_betrieb, pytest.mark.timeout(120)]
 
 
 def _python(code: str, root: Path) -> str:
-    env = {**os.environ, "TB_DATA_DIR": str(root), "HOME": str(root / "home"),
+    env = {**os.environ, "TB_HOME": str(root), "HOME": str(root / "home"),
            "XDG_CONFIG_HOME": str(root / "cfg"), "XDG_DATA_HOME": str(root / "share"),
            "APPDATA": str(root / "appdata"), "LOCALAPPDATA": str(root / "localappdata")}
     code = "import sys\nsys.modules['litellm'] = None\n" + code     # litellm gesperrt, eigener Prozess

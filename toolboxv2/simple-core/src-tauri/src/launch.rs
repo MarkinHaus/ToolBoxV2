@@ -164,7 +164,7 @@ pub fn install_dir_candidates() -> Vec<PathBuf> {
     if let Some(p) = crate::worker_manager::published_install_dir() {
         v.push(p);
     }
-    if let Ok(p) = std::env::var("TB_INSTALL_DIR") {
+    if let Ok(p) = std::env::var("TB_HOME") {
         if !p.trim().is_empty() {
             v.push(PathBuf::from(p));
         }

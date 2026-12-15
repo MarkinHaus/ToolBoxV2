@@ -333,7 +333,7 @@ def test_10_icli2_prozess_widget_rundweg():
     with Betrieb.llm_only() as llm_env:
         env = {**os.environ, **llm_env}
         proc = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True,
-                              timeout=TIMEOUT - 10, cwd=env["TB_DATA_DIR"])
+                              timeout=TIMEOUT - 10, cwd=env["TB_HOME"])
     out = proc.stdout + proc.stderr
     marks = [l for l in out.splitlines() if l.startswith("BETRIEB ")]
     assert "BETRIEB modal" in marks, out[-3000:]

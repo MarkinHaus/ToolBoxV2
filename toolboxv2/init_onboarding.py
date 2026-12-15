@@ -63,8 +63,8 @@ _SECRET_KEYS = ("TB_JWT_SECRET", "TB_COOKIE_SECRET")
 
 
 def _writable_env_path() -> Path:
-    """R1 (V3): the one .env location -- delegate to _state_dir.env_file()."""
-    from toolboxv2._state_dir import env_file
+    """R1 (V3): the one .env location -- TB_HOME/.env (tb_manifest.env_file)."""
+    from toolboxv2.tb_manifest import env_file
     return env_file()
 
 
@@ -134,14 +134,13 @@ def _resolve_preset(profile: str) -> dict:
     return _PROFILE_PRESETS[p]
 
 
-def build_manifest(profile: str = "mini", save: bool = True,
-                   path: Optional[Union[str, Path]] = None, onboarded: bool = True):
+def build_manifest(profile: str = "mini", save: bool = True, onboarded: bool = True):
     """Create (and optionally save) a profile manifest. Returns the TBManifest.
 
     onboarded=False leaves app.profile unset, so the first bare 'tb' still
     runs the interactive onboarding (used by the silent get_app fail-safe).
     """
-    from toolboxv2.utils.manifest import ManifestLoader, TBManifest
+    from toolboxv2.tb_manifest import TBManifest, save_manifest
 
     preset = _resolve_preset(profile)
     manifest = TBManifest(
@@ -157,11 +156,7 @@ def build_manifest(profile: str = "mini", save: bool = True,
         services={"enabled": preset["services"]},
     )
     if save:
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(str(path) if path else str(manifest_base_dir()))
-        if path:
-            loader._manifest_path = Path(path)
-        loader.save(manifest)
+        save_manifest(manifest)
     return manifest
 
 
@@ -169,8 +164,9 @@ _FAILSAFE_DONE = False
 
 
 def manifest_exists() -> bool:
-    """True if a real tb-manifest.yaml is present at the active location."""
-    return (tb_root_dir / "tb-manifest.yaml").exists()
+    """True if a real tb-manifest.yaml is present at the active location (TB_HOME)."""
+    from toolboxv2.tb_manifest import manifest_file
+    return manifest_file().exists()
 
 
 def prepare_mini_failsafe() -> bool:
@@ -340,15 +336,15 @@ def init(profile: str = "mini",
             os.environ.setdefault(k, str(v))
 
     # 3) manifest: custom or profile default.
-    from toolboxv2.utils.manifest import ManifestLoader, TBManifest
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(str(manifest_base_dir()))
+    import yaml
+    from toolboxv2.tb_manifest import TBManifest, save_manifest
     if isinstance(manifest, dict):
-        loader.save(TBManifest.model_validate(manifest))
+        save_manifest(TBManifest.model_validate(manifest))
     elif manifest:
         # caller-provided file: load + re-save into the active location.
-        loader.save(loader.load(str(manifest)))
-    elif not (tb_root_dir / "tb-manifest.yaml").exists():
+        data = yaml.safe_load(Path(manifest).read_text(encoding="utf-8")) or {}
+        save_manifest(TBManifest.model_validate(data))
+    elif not manifest_exists():
         build_manifest(profile, save=True, onboarded=onboarded)
 
     if not create_app:
@@ -375,11 +371,7 @@ def _demo() -> None:
 
     # isolate: ephemeral data dir, clean secret env
     tmp = tempfile.mkdtemp(prefix="tb_init_demo_")
-    from unittest import mock
-    import toolboxv2._state_dir as _sd
-    os.environ["TB_INSTALL_DIR"] = tmp
-    _pkg_patch = mock.patch.object(_sd, "is_packaged_install", lambda: True)
-    _pkg_patch.start()  # R1 (V3): demo must not touch the real repo .env
+    os.environ["TB_HOME"] = tmp  # R1 (V3): demo must not touch the real repo .env
     for k in _SECRET_KEYS:
         os.environ.pop(k, None)
 
@@ -399,7 +391,6 @@ def _demo() -> None:
     os.environ.pop("TB_JWT_SECRET"); os.environ.pop("TB_COOKIE_SECRET", None)
     s2 = ensure_secret(persist=True)
     assert s2 == s1, "secret must be stable across calls"
-    _pkg_patch.stop()
 
     # env layering: profile offline flag applied, caller override wins
     init(profile="colab", create_app=False, env={"APP_BASE_URL": "http://x:1"},

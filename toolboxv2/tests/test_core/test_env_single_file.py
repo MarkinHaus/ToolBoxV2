@@ -1,8 +1,9 @@
 """R1 (V3): Genau eine .env - ein Pfad, ein Leser, ein Schreiber.
 
-Regelwerk 2026-11-11 Version 3, R1:
-- Pfadregel liegt in _state_dir.env_file() (packaged -> user_state_dir()/.env,
-  source -> Repo-Root .env). TB_DATA_DIR ist KEIN .env-Kandidat mehr.
+Regelwerk 2026-11-11 Version 3, R1, seit tb_manifest (specs.md §2):
+- Pfadregel liegt in tb_manifest.env_file() = <TB_HOME>/.env
+  (Installation -> Installationsordner, Checkout -> Paketordner toolboxv2/).
+  Die alten Pfad-Envs (TB_DATA_DIR, TB_INSTALL_DIR, ...) wirken nicht mehr.
 - save_env_file ist der einzige Schreiber, load_existing_env der einzige Leser.
 """
 import os
@@ -13,61 +14,50 @@ from unittest import mock
 
 
 class EnvFileRuleTest(unittest.TestCase):
-    KEYS = ("TB_INSTALL_DIR", "TB_DATA_DIR")
 
     def setUp(self):
-        self._saved = {k: os.environ.get(k) for k in self.KEYS}
-        for k in self.KEYS:
-            os.environ.pop(k, None)
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
+        env = mock.patch.dict(os.environ)   # restores the whole env afterwards
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(self._tmp.cleanup)
 
-    def tearDown(self):
-        for k, v in self._saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-        self._tmp.cleanup()
+    def _home(self, install_dir):
+        os.environ["TB_HOME"] = str(install_dir)
 
-    def _packaged(self, install_dir):
-        import toolboxv2._state_dir as sd
-        os.environ["TB_INSTALL_DIR"] = str(install_dir)
-        return mock.patch.object(sd, "is_packaged_install", lambda: True)
-
-    def test_packaged_uses_install_dir_not_data_dir(self):
-        from toolboxv2 import _state_dir
-        with self._packaged(self.tmp / "install"):
-            os.environ["TB_DATA_DIR"] = str(self.tmp / "elsewhere")
-            p = _state_dir.env_file()
+    def test_env_file_is_tb_home_dot_env(self):
+        from toolboxv2 import tb_manifest
+        self._home(self.tmp / "install")
+        p = tb_manifest.env_file()
         self.assertEqual(Path(self.tmp) / "install" / ".env", Path(p))
-        self.assertNotIn("elsewhere", str(p))
 
-    def test_source_checkout_uses_repo_root(self):
-        from toolboxv2 import _state_dir
-        with mock.patch.object(_state_dir, "is_packaged_install", lambda: False):
-            p = _state_dir.env_file()
+    def test_source_checkout_uses_package_dir(self):
+        from toolboxv2.tb_manifest import paths
+        os.environ.pop("TB_HOME", None)
+        with mock.patch.object(paths, "is_packaged_install", lambda: False):
+            p = paths.env_file()
         self.assertEqual(
-            Path(_state_dir.__file__).resolve().parent.parent / ".env",
+            Path(paths.__file__).resolve().parent.parent / ".env",   # .../toolboxv2/.env
             Path(p).resolve())
 
     def test_writable_env_path_delegates_to_env_file(self):
-        from toolboxv2 import _state_dir
+        from toolboxv2 import tb_manifest
         import toolboxv2.init_onboarding as io_mod
-        with self._packaged(self.tmp / "install"):
-            self.assertEqual(_state_dir.env_file(), Path(io_mod._writable_env_path()))
+        self._home(self.tmp / "install")
+        self.assertEqual(tb_manifest.env_file(), Path(io_mod._writable_env_path()))
 
     def test_no_second_writer_or_reader_in_onboarding(self):
         import toolboxv2.init_onboarding as io_mod
         self.assertFalse(hasattr(io_mod, "_append_env"), "R1: _append_env must be gone")
         self.assertFalse(hasattr(io_mod, "_read_env_file"), "R1: _read_env_file must be gone")
 
-    def test_tb_data_dir_alone_never_creates_env(self):
-        from toolboxv2 import _state_dir
-        os.environ["TB_DATA_DIR"] = str(self.tmp / "data")
-        with mock.patch.object(_state_dir, "is_packaged_install", lambda: False):
-            p = _state_dir.env_file()
-        self.assertNotEqual(Path(self.tmp) / "data" / ".env", Path(p))
+    def test_removed_path_envs_never_move_env(self):
+        from toolboxv2 import tb_manifest
+        self._home(self.tmp / "home")
+        for k in ("TB_DATA_DIR", "TB_INSTALL_DIR", "TB_MANIFEST_DIR", "TOOLBOX_HOME"):
+            os.environ[k] = str(self.tmp / "elsewhere")
+        self.assertEqual(Path(self.tmp) / "home" / ".env", Path(tb_manifest.env_file()))
 
 
 class SaveLoadRoundtripTest(unittest.TestCase):
@@ -119,25 +109,23 @@ class InlineCommentTest(unittest.TestCase):
         """Regression: the comment text must never become the cookie/JWT secret."""
         import re
         from toolboxv2.init_onboarding import ensure_secret
-        import toolboxv2._state_dir as sd
-        saved = {k: os.environ.pop(k, None) for k in ("TB_JWT_SECRET", "TB_COOKIE_SECRET", "TB_INSTALL_DIR")}
+        saved = {k: os.environ.pop(k, None) for k in ("TB_JWT_SECRET", "TB_COOKIE_SECRET", "TB_HOME")}
         try:
             with tempfile.TemporaryDirectory() as d:
                 env = Path(d) / ".env"
                 env.write_text('TB_ENV="production"\n' + self.OLD_INSTALLER_LINE + "\n"
                                "TB_COOKIE_SECRET=                 # REQUIRED: set before production use\n",
                                encoding="utf-8")
-                os.environ["TB_INSTALL_DIR"] = d
-                with mock.patch.object(sd, "is_packaged_install", lambda: True):
-                    s1 = ensure_secret(persist=True)
-                    self.assertRegex(s1, r"^[0-9a-f]{128}$")
-                    text = env.read_text(encoding="utf-8")
-                    self.assertIn(f"TB_JWT_SECRET={s1}", text)
-                    self.assertIn(f"TB_COOKIE_SECRET={s1}", text)
-                    self.assertNotIn("REQUIRED", text)
-                    os.environ.pop("TB_JWT_SECRET", None)
-                    os.environ.pop("TB_COOKIE_SECRET", None)
-                    self.assertEqual(s1, ensure_secret(persist=True))
+                os.environ["TB_HOME"] = d
+                s1 = ensure_secret(persist=True)
+                self.assertRegex(s1, r"^[0-9a-f]{128}$")
+                text = env.read_text(encoding="utf-8")
+                self.assertIn(f"TB_JWT_SECRET={s1}", text)
+                self.assertIn(f"TB_COOKIE_SECRET={s1}", text)
+                self.assertNotIn("REQUIRED", text)
+                os.environ.pop("TB_JWT_SECRET", None)
+                os.environ.pop("TB_COOKIE_SECRET", None)
+                self.assertEqual(s1, ensure_secret(persist=True))
         finally:
             for k, v in saved.items():
                 os.environ.pop(k, None)

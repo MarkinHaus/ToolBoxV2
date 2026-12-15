@@ -248,7 +248,7 @@ PROFILE_CORE_DEFAULTS: Dict[str, dict] = {
 
 def get_profile_defaults(profile: Optional[str]) -> dict:
     """Return core env defaults for the given profile."""
-    from toolboxv2.utils.manifest.schema import PROFILE_ALIASES
+    from toolboxv2.tb_manifest.schema import PROFILE_ALIASES
     profile = PROFILE_ALIASES.get(profile or "local", profile or "local")
     return PROFILE_CORE_DEFAULTS.get(profile, PROFILE_CORE_DEFAULTS["local"])
 
@@ -1140,15 +1140,12 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
 
     try:
         # Load existing manifest or create default
-        from toolboxv2.utils.manifest.loader import ManifestLoader
-        from toolboxv2.utils.manifest.schema import TBManifest
+        from toolboxv2 import tb_manifest as tm
+        from toolboxv2.tb_manifest.schema import TBManifest
 
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-
-        if loader.exists():
-            manifest = loader.load()
-            print_status(f"Loaded existing manifest: {loader.manifest_path}", "success")
+        if tm.manifest_file().exists():
+            manifest = tm.get_manifest(reload=True)
+            print_status(f"Loaded existing manifest: {tm.manifest_file()}", "success")
         else:
             manifest = TBManifest()
             print_status("Creating new manifest configuration", "info")
@@ -1184,7 +1181,7 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
         section_header("LLM Provider Setup", 3, total_steps)
 
         template_path = root_dir / "env-template"
-        from toolboxv2._state_dir import env_file as _env_file
+        from toolboxv2.tb_manifest import env_file as _env_file
         env_path = _env_file()
         existing_env = load_existing_env(env_path)
 
@@ -1252,7 +1249,7 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
         section_header("Environment Variables", 6, total_steps)
 
         template_path = root_dir / "env-template"
-        from toolboxv2._state_dir import env_file as _env_file
+        from toolboxv2.tb_manifest import env_file as _env_file
         env_path = _env_file()
 
         template_vars = parse_env_template(template_path)
@@ -1278,17 +1275,18 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
 
         # Update manifest
         manifest = TBManifest(**manifest_data)
-        loader.save(manifest)
-        print_status(f"Saved manifest: {loader.manifest_path}", "success")
+        tm.save_manifest(manifest)
+        print_status(f"Saved manifest: {tm.manifest_file()}", "success")
 
         # Ask to apply
         if prompt_bool("Generate sub-config files now?", default=True):
-            from toolboxv2.utils.manifest.converter import ConfigConverter
-            converter = ConfigConverter(manifest, root_dir)
+            converter = tm.ConfigConverter(manifest)
             results = converter.apply_all()
 
             for path in results:
                 print_status(f"Generated: {path}", "success")
+            for name, why in converter.skipped.items():
+                print_status(f"Skipped {name}: {why}", "info")
 
         # Done
         print()
