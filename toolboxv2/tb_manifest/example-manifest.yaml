@@ -49,7 +49,7 @@ mods:
     DB: "^0.0.3"
     # isaa: "^0.1.0"  # Uncomment to enable ISAA
 
-  dependencies:
+  dependencies: {}
     # isaa:
     #   - "CloudM>=0.1.0"
 
@@ -176,13 +176,13 @@ auth:
 # Paths Configuration
 # =============================================================================
 paths:
-  data_dir: "${TB_DATA_DIR:./.data}"
+  data_dir: "./.data"   # relative = below TB_HOME
   config_dir: "./.config"
   logs_dir: "./logs"
   mods_dir: "./mods"
   mods_dev_dir: "./mods_dev"
   mods_storage_dir: "./mods_sto"
-  dist_dir: "${TB_DIST_DIR:./dist}"
+  dist_dir: "./dist"    # relative = below TB_HOME
   web_dir: "./web"
   registry_cache_dir: "./.tb-registry/cache"
 

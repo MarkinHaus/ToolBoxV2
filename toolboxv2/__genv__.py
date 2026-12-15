@@ -5,12 +5,16 @@ Kompatibel mit installer.sh v1.0.0+ und installer.ps1 v1.0.0+
 
 Erkennt & verwaltet:
   Linux/macOS:
-    • installer.sh-Block  (# ToolBoxV2 / TOOLBOX_HOME / PATH)
+    • installer.sh-Block  (# ToolBoxV2 / PATH; alt: + TOOLBOX_HOME)
     • Eigener Marker-Block (# >>> ToolBoxV2 PATH >>>)
     • Symlinks in /usr/local/bin/tb, ~/.local/bin/tb
   Windows:
     • PATH-Eintrag  (HKCU\\Environment\\PATH)  — installer.ps1 & eigener
-    • TOOLBOX_HOME  (HKCU\\Environment\\TOOLBOX_HOME)  — installer.ps1
+    • TOOLBOX_HOME  (HKCU\\Environment\\TOOLBOX_HOME)  — nur Altlast < 0.1.29, wird entfernt
+
+TB_HOME wird nie global gesetzt: die Installation wird über install.manifest
+gefunden (toolboxv2.tb_manifest.paths), ein globales TB_HOME würde auch einen
+Source-Checkout umleiten.
 
 Usage:
     python tb_env.py install
@@ -59,7 +63,6 @@ SHELL_FILES = [
 MY_MARKER = "# >>> ToolBoxV2 PATH >>>"
 MY_MARKER_END = "# <<< ToolBoxV2 PATH <<<"
 MY_BLOCK = f"""{MY_MARKER}
-export TOOLBOX_HOME="{SCRIPT_DIR}"
 export PATH="{BIN_DIR}:$PATH"
 {MY_MARKER_END}"""
 
@@ -78,10 +81,10 @@ def _yaml_get(path: str, key: str, default: str = "") -> str:
 
 def find_manifests() -> list[dict]:
     results, seen = [], set()
-    # Auch TOOLBOX_HOME / TB_INSTALL_DIR aus aktueller Env prüfen
+    # Auch TB_HOME (und Altlast TOOLBOX_HOME) aus aktueller Env prüfen
     extra = [
-        os.path.join(os.environ.get("TOOLBOX_HOME", ""), "install.manifest"),
-        os.path.join(os.environ.get("TB_INSTALL_DIR", ""), "install.manifest"),
+        os.path.join(os.environ["TB_HOME"], "install.manifest") if os.environ.get("TB_HOME") else "",
+        os.path.join(os.environ["TOOLBOX_HOME"], "install.manifest") if os.environ.get("TOOLBOX_HOME") else "",
     ]
     for mp in MANIFEST_SEARCH + extra:
         if not mp:
@@ -167,7 +170,8 @@ def _my_block_present(content: str) -> bool:
 
 
 def _installer_block_present(content: str) -> bool:
-    return bool(re.search(r'#\s*ToolBoxV2\s*\n\s*export TOOLBOX_HOME=', content))
+    # neu: "# ToolBoxV2" + PATH; alt (< 0.1.29): "# ToolBoxV2" + TOOLBOX_HOME + PATH
+    return bool(re.search(r'#\s*ToolBoxV2\s*\n\s*export (TOOLBOX_HOME|PATH)=', content))
 
 
 def _remove_my_block(content: str) -> str:
@@ -185,7 +189,7 @@ def _remove_my_block(content: str) -> str:
 def _remove_installer_block(content: str) -> str:
     return re.sub(
         r'\n?[ \t]*#\s*ToolBoxV2\s*\n'
-        r'[ \t]*export TOOLBOX_HOME=[^\n]*\n'
+        r'(?:[ \t]*export TOOLBOX_HOME=[^\n]*\n)?'   # Altlast < 0.1.29
         r'[ \t]*export PATH=[^\n]*\n?',
         '\n',
         content,
@@ -219,13 +223,10 @@ def install() -> None:
             _win_path_add(BIN_DIR)
             print(f"[OK] PATH ← {BIN_DIR}")
             changed = True
-        # TOOLBOX_HOME
-        current_home = _win_get_env("TOOLBOX_HOME")
-        if current_home and os.path.normcase(current_home) == os.path.normcase(SCRIPT_DIR):
-            print(f"[SKIP] TOOLBOX_HOME bereits gesetzt: {current_home}")
-        else:
-            _win_set_env("TOOLBOX_HOME", SCRIPT_DIR)
-            print(f"[OK] TOOLBOX_HOME ← {SCRIPT_DIR}")
+        # Altlast TOOLBOX_HOME (< 0.1.29) entfernen; TB_HOME wird nie global gesetzt
+        if _win_get_env("TOOLBOX_HOME"):
+            _win_set_env("TOOLBOX_HOME", None)
+            print("[OK] Altlast TOOLBOX_HOME aus User-Umgebung entfernt.")
             changed = True
         if changed:
             print("     Neues Terminal öffnen um `tb` zu nutzen.")
@@ -269,7 +270,7 @@ def uninstall() -> None:
         else:
             print("[INFO] Kein TB-Eintrag in PATH — nichts zu tun.")
 
-        # TOOLBOX_HOME entfernen (installer.ps1 setzt es, wir räumen es auf)
+        # Altlast TOOLBOX_HOME entfernen (installer.ps1 < 0.1.29 setzte es)
         if _win_get_env("TOOLBOX_HOME"):
             _win_set_env("TOOLBOX_HOME", None)
             print("[OK] TOOLBOX_HOME aus User-Umgebung entfernt.")
@@ -358,7 +359,7 @@ def status() -> None:
             print("  [ ] Kein TB-Eintrag gefunden")
 
         # ── TOOLBOX_HOME ──────────────────────────────────────
-        print(f"\n[TOOLBOX_HOME (User-Env)]")
+        print(f"\n[TOOLBOX_HOME (User-Env, Altlast < 0.1.29)]")
         th = _win_get_env("TOOLBOX_HOME")
         if th:
             src = "← installer.ps1" if any(

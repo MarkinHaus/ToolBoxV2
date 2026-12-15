@@ -200,7 +200,7 @@ class TestFeatureManagerStateSync(unittest.TestCase):
   "setup_helper.py",
   # ── System ─────────────────────────────────────────────────
   "utils/system/*",
-  "utils/manifest/*",
+  "tb_manifest/*",
   "utils/security/*",
   "utils/tbx/*",
   "utils/brodcast/*",
@@ -330,7 +330,7 @@ class TestFeatureManagerPackUnpack(unittest.TestCase):
   "setup_helper.py",
   # ── System ─────────────────────────────────────────────────
   "utils/system/*",
-  "utils/manifest/*",
+  "tb_manifest/*",
   "utils/security/*",
   "utils/tbx/*",
   "utils/brodcast/*",

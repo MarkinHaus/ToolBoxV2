@@ -210,7 +210,7 @@ class TestCoreUpdateInPlace(unittest.TestCase):
         cls.wheel = wheel
         env = _subenv(HOME=str(cls.tmp / "home"), TB_WHEEL=str(wheel),
                TB_CORE_BUILD="new-build")
-        for k in ("TB_INSTALL_DIR", "TOOLBOX_HOME"):
+        for k in ("TB_HOME", "TOOLBOX_HOME"):   # installer scans both
             env.pop(k, None)
         cls.proc = subprocess.run(
             [BASH, str(INSTALLER), "--json-output", "--update", "--yes", "--path", str(cls.install)],

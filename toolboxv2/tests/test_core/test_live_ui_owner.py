@@ -190,13 +190,17 @@ class TestSingleLocalWsPort(unittest.TestCase):
         import yaml
         from toolboxv2 import tb_root_dir
         from toolboxv2.utils.workers.config import WSWorkerConfig
-        from toolboxv2.utils.manifest.schema import WSWorkerInstance
+        from toolboxv2.tb_manifest.schema import TBManifest, WSWorkerInstance
         port = WSWorkerConfig().port
         self.assertEqual(port, 8468)
         self.assertEqual(WSWorkerInstance().port, port)
-        shipped = yaml.safe_load((tb_root_dir / "tb-manifest.yaml").read_text(encoding="utf-8"))
-        self.assertEqual(shipped["ws_worker"]["port"], port)
-        example = yaml.safe_load((tb_root_dir / "utils/manifest/example-manifest.yaml").read_text(encoding="utf-8"))
+        # Shipped manifest holds manifest keys only (OODA 5): the ws port is
+        # what the schema makes of it, not a worker-config key.
+        shipped = TBManifest.model_validate(yaml.safe_load(
+            (tb_root_dir / "tb-manifest.yaml").read_text(encoding="utf-8")))
+        self.assertTrue(shipped.workers.websocket)
+        self.assertEqual({w.port for w in shipped.workers.websocket}, {port})
+        example = yaml.safe_load((tb_root_dir / "tb_manifest/example-manifest.yaml").read_text(encoding="utf-8"))
         self.assertEqual(example["workers"]["websocket"][0]["port"], port)
         for rel in ("mods/isaa/ui/static/ws.js", "mods/isaa/extras/live_obs_server.py",
                     "utils/workers/fast_tb.py", "exotic/tb_browser/src/background.js"):

@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -692,12 +693,9 @@ class FileHandlerV2:
         return backend
 
     def _get_default_base_path(self) -> Path:
-        """Get default base path for local storage."""
-        try:
-            from toolboxv2._state_dir import state_root
-            return state_root()
-        except ImportError:
-            return Path.cwd()
+        """Get default base path for local storage: TB_HOME."""
+        from toolboxv2.tb_manifest import home
+        return home()
 
     def _get_backend(self) -> StorageBackendInterface:
         """Get or create the storage backend."""
@@ -709,16 +707,14 @@ class FileHandlerV2:
 
         if self.backend_type == StorageBackend.AUTO:
             # Auto-detect from manifest
-            try:
-                from toolboxv2.utils.manifest.loader import ManifestLoader
-                from toolboxv2._state_dir import manifest_base_dir
-                loader = ManifestLoader(manifest_base_dir())
-                if loader.exists():
-                    manifest = loader.load()
+            from toolboxv2 import tb_manifest as tm
+            if tm.manifest_file().exists():
+                try:
+                    manifest = tm.get_manifest()
                     # Use cloud for CB (CLUSTER_BLOB) mode
                     use_cloud = manifest.database.mode.value == "CB"
-            except Exception:
-                pass
+                except tm.ManifestError as e:
+                    print(f"[tb_manifest] {e} -- using local storage", file=sys.stderr)
 
             # Config files always local
             if self.is_config:

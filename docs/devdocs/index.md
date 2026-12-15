@@ -2,6 +2,8 @@
 
 Reference documentation for ToolBoxV2 core utilities and infrastructure.
 
+**Wie hier gebaut wird:** [Der TB-Weg](tb_way/README.md) (für Menschen) · [Agent-Kurzfassung](tb_way/AGENTS.md)
+
 ## Core Types
 
 | Doc | Source File | Description |

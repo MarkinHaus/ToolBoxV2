@@ -2,7 +2,7 @@
 
 Regelwerk 2026-11-11 Version 3, Task R1: load_config must never crash in
 production without a secret; the secret lives in the ONE .env at
-_state_dir.env_file() (packaged: TB_INSTALL_DIR/.env); empty
+tb_manifest.env_file() (= <TB_HOME>/.env, the install dir); empty
 `TB_JWT_SECRET=` lines (installer .env) must be filled in place by the
 single writer save_env_file.
 """
@@ -14,14 +14,13 @@ from unittest import mock
 
 
 def _packaged(install_dir):
-    import toolboxv2._state_dir as sd
-    os.environ["TB_INSTALL_DIR"] = str(install_dir)
-    return mock.patch.object(sd, "is_packaged_install", lambda: True)
+    """The install dir is TB_HOME (tb_manifest.paths); no other path env exists."""
+    return mock.patch.dict(os.environ, {"TB_HOME": str(install_dir)})
 
 
 class SecretAutogenTest(unittest.TestCase):
     KEYS = ("TB_ENV", "TAURI_ENV", "TB_JWT_SECRET", "TB_COOKIE_SECRET",
-            "TB_CONFIG", "TB_DATA_DIR", "TB_INSTALL_DIR")
+            "TB_CONFIG")
 
     def setUp(self):
         self._saved = {k: os.environ.get(k) for k in self.KEYS}
@@ -29,9 +28,7 @@ class SecretAutogenTest(unittest.TestCase):
             os.environ.pop(k, None)
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
-        self.install = self.tmp / "install"          # TB_INSTALL_DIR (.env lives HERE)
-        self.data = self.tmp / "data"                # TB_DATA_DIR (no .env allowed)
-        os.environ["TB_DATA_DIR"] = str(self.data)
+        self.install = self.tmp / "install"          # TB_HOME (.env lives HERE)
         (self.tmp / "empty.yaml").write_text("{}\n", encoding="utf-8")
         os.environ["TB_CONFIG"] = str(self.tmp / "empty.yaml")
 
@@ -64,8 +61,8 @@ class SecretAutogenTest(unittest.TestCase):
             self.assertTrue(env_file.exists(), "secret must be persisted to the one .env")
             content = env_file.read_text(encoding="utf-8", errors="surrogateescape")
             self.assertIn(f"TB_JWT_SECRET={secret1}", content)
-            self.assertFalse((self.data / ".env").exists(),
-                             "TB_DATA_DIR must never get a second .env")
+            self.assertEqual([env_file], sorted(self.tmp.rglob(".env")),
+                             "there must never be a second .env")
 
     def test_empty_env_lines_do_not_block_persistence(self):
         from toolboxv2.init_onboarding import ensure_secret

@@ -3,7 +3,7 @@
 setup_app/main (__main__.py) bauten info_folder aus dem Paket-abspath ->
 bei Wheel-Installationen landete .info/pids in site-packages (V6-FAIL).
 
-Fix: _state_dir.pids_dir() als eine Quelle; __main__ nutzt sie.
+Fix: tb_manifest.pids_dir() (= <TB_HOME>/.info/pids) als eine Quelle; __main__ nutzt sie.
 
 Run: python -m unittest toolboxv2.tests.test_core.test_state_dir_pids -v
 """
@@ -18,10 +18,8 @@ class TestPidsDir(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self._old = {k: os.environ.get(k)
-                     for k in ("TB_INSTALL_DIR", "TB_DATA_DIR")}
-        os.environ.pop("TB_INSTALL_DIR", None)
-        os.environ.pop("TB_DATA_DIR", None)
+        self._old = {k: os.environ.get(k) for k in ("TB_HOME",)}
+        os.environ.pop("TB_HOME", None)
         self.addCleanup(self._restore)
 
     def _restore(self):
@@ -31,18 +29,17 @@ class TestPidsDir(unittest.TestCase):
             else:
                 os.environ[k] = v
 
-    def test_pids_dir_under_tb_data_dir(self):
-        from toolboxv2 import _state_dir
-        os.environ["TB_DATA_DIR"] = self._tmp.name
-        self.assertEqual(_state_dir.pids_dir(),
+    def test_pids_dir_under_tb_home(self):
+        from toolboxv2.tb_manifest import paths
+        os.environ["TB_HOME"] = self._tmp.name
+        self.assertEqual(paths.pids_dir(),
                          Path(self._tmp.name) / ".info" / "pids")
 
     def test_pids_dir_under_packaged_install_dir(self):
-        from toolboxv2 import _state_dir
-        os.environ["TB_INSTALL_DIR"] = self._tmp.name
-        with mock.patch.object(_state_dir, "is_packaged_install",
-                               return_value=True):
-            self.assertEqual(_state_dir.pids_dir(),
+        from toolboxv2.tb_manifest import paths
+        with mock.patch.object(paths, "is_packaged_install", return_value=True), \
+             mock.patch.object(paths, "_installed_root", return_value=Path(self._tmp.name)):
+            self.assertEqual(paths.pids_dir(),
                              Path(self._tmp.name) / ".info" / "pids")
 
     def test_main_uses_state_dir_helper(self):

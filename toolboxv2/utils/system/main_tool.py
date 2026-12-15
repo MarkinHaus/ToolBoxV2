@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import os
+import sys
 from collections.abc import Callable
 
 from toolboxv2.utils.extras import Style
@@ -31,10 +32,13 @@ def get_version_from_pyproject(pyproject_path='../pyproject.toml'):
 
         return version
     else:
-        from ..manifest.loader import ManifestLoader
+        from toolboxv2 import tb_manifest as tm
+        if not tm.manifest_file().exists():
+            return "x.x.x"
         try:
-            return ManifestLoader().load().app.version
-        except FileNotFoundError:
+            return tm.get_manifest().app.version
+        except tm.ManifestError as e:
+            print(f"[tb_manifest] {e}", file=sys.stderr)
             return "x.x.x"
 
 

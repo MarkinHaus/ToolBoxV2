@@ -12,14 +12,15 @@ import pytest
 import sys
 
 
-# HARD ISOLATION: the test suite must NEVER touch real user data (.data / global VFS / appdata).
+# HARD ISOLATION: the test suite must NEVER touch real user data (.data / global VFS / appdata,
+# tb-manifest.yaml, .env). TB_HOME moves all of them (tb_manifest.paths).
 # Set at conftest import time — before the first get_app() resolves data_dir and appdata.
 # appdata kommt aus XDG_CONFIG_HOME (Linux/macOS) bzw. APPDATA (Windows), siehe utils/toolbox.py.
 from toolboxv2.tests.schreibschutz import Schreibschutz  # noqa: E402
 
 _SCHREIBSCHUTZ = Schreibschutz()          # echte Ordner, bestimmt VOR dem Umbiegen
 if not os.environ.get("TB_TEST_DATA_LOCK"):
-    os.environ["TB_DATA_DIR"] = tempfile.mkdtemp(prefix="tb_test_data_")
+    os.environ["TB_HOME"] = tempfile.mkdtemp(prefix="tb_test_home_root_")
     _iso = tempfile.mkdtemp(prefix="tb_test_home_")
     for _var, _sub in (("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "share"),
                        ("XDG_STATE_HOME", "state"), ("APPDATA", "appdata"), ("LOCALAPPDATA", "local")):

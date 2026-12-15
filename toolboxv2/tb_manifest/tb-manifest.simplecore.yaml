@@ -209,13 +209,13 @@ auth:
 # Paths Configuration
 # =============================================================================
 paths:
-  data_dir: "${TB_DATA_DIR:/opt/toolboxv2/.data}"
+  data_dir: "./.data"   # TB_HOME=/opt/toolboxv2 -> /opt/toolboxv2/.data
   config_dir: "/opt/toolboxv2/.config"
   logs_dir: "/var/log/toolboxv2"
   mods_dir: "/opt/toolboxv2/mods"
   mods_dev_dir: "/opt/toolboxv2/mods_dev"
   mods_storage_dir: "/opt/toolboxv2/mods_sto"
-  dist_dir: "${TB_DIST_DIR:/opt/toolboxv2/dist}"
+  dist_dir: "./dist"    # TB_HOME=/opt/toolboxv2 -> /opt/toolboxv2/dist
   web_dir: "/opt/toolboxv2/web"
   registry_cache_dir: "/opt/toolboxv2/.tb-registry/cache"
 

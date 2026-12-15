@@ -1193,17 +1193,7 @@ async def interactive_user_dashboard():
 
         async def show_config_manager(self):
             """Show tb-manifest.yaml configuration manager."""
-            from pathlib import Path
-
-            try:
-                from toolboxv2.utils.manifest import ManifestLoader, ConfigConverter
-            except ImportError:
-                print_status("Manifest system not available", "error")
-                print_status("Press any key to continue...", "info")
-                get_key()
-                return
-
-            loader = ManifestLoader()
+            from toolboxv2 import tb_manifest as tm
 
             actions = [
                 ("📄", "View Manifest", "view"),
@@ -1221,10 +1211,10 @@ async def interactive_user_dashboard():
                 print_box_header("Config Manager (tb-manifest.yaml)", "📋")
 
                 # Check if manifest exists
-                if loader.exists():
-                    print_box_content(f"Manifest: {loader.manifest_path}", "success")
+                if tm.manifest_file().exists():
+                    print_box_content(f"Manifest: {tm.manifest_file()}", "success")
                     try:
-                        manifest = loader.load()
+                        manifest = tm.get_manifest(reload=True)
                         print_box_content(f"Version: {manifest.manifest_version}", "info")
                         print_box_content(f"Environment: {manifest.app.environment.value}", "info")
                         print_box_content(f"DB Mode: {manifest.database.mode.value}", "info")
@@ -1264,24 +1254,25 @@ async def interactive_user_dashboard():
                     if action == "back":
                         return
                     elif action == "view":
-                        await self._config_manager_view(loader)
+                        await self._config_manager_view()
                     elif action == "validate":
-                        await self._config_manager_validate(loader)
+                        await self._config_manager_validate()
                     elif action == "apply":
-                        await self._config_manager_apply(loader)
+                        await self._config_manager_apply()
                     elif action == "create":
-                        await self._config_manager_create(loader)
+                        await self._config_manager_create()
 
-        async def _config_manager_view(self, loader):
+        async def _config_manager_view(self):
             """View the current manifest."""
             print('\033[2J\033[H')
             print_box_header("View tb-manifest.yaml", "📄")
+            from toolboxv2 import tb_manifest as tm
 
-            if not loader.exists():
+            if not tm.manifest_file().exists():
                 print_status("No manifest file found", "error")
             else:
                 try:
-                    with open(loader.manifest_path, "r") as f:
+                    with open(tm.manifest_file(), "r", encoding="utf-8") as f:
                         content = f.read()
                     print_code_block(content[:3000], "yaml", show_line_numbers=True)
                     if len(content) > 3000:
@@ -1293,17 +1284,17 @@ async def interactive_user_dashboard():
             print_status("Press any key to continue...", "info")
             get_key()
 
-        async def _config_manager_validate(self, loader):
+        async def _config_manager_validate(self):
             """Validate the manifest."""
             print('\033[2J\033[H')
             print_box_header("Validate Manifest", "✅")
+            from toolboxv2 import tb_manifest as tm
 
-            if not loader.exists():
+            if not tm.manifest_file().exists():
                 print_status("No manifest file found", "error")
             else:
                 try:
-                    loader.load()
-                    is_valid, errors = loader.validate()
+                    is_valid, errors = tm.validate(tm.get_manifest(reload=True))
 
                     if is_valid:
                         print_status("Manifest is valid!", "success")
@@ -1318,27 +1309,29 @@ async def interactive_user_dashboard():
             print_status("Press any key to continue...", "info")
             get_key()
 
-        async def _config_manager_apply(self, loader):
+        async def _config_manager_apply(self):
             """Apply manifest to generate sub-configs."""
-            from toolboxv2.utils.manifest import ConfigConverter
+            from toolboxv2 import tb_manifest as tm
 
             print('\033[2J\033[H')
             print_box_header("Apply Manifest", "🔄")
 
-            if not loader.exists():
+            if not tm.manifest_file().exists():
                 print_status("No manifest file found", "error")
             else:
                 try:
-                    manifest = loader.load()
-                    converter = ConfigConverter(manifest, loader.base_dir)
+                    manifest = tm.get_manifest(reload=True)
+                    converter = tm.ConfigConverter(manifest)
 
                     print_status("Generating configs...", "progress")
-                    generated = converter.apply_all()
+                    generated = converter.apply_all(app_data_dir=get_app().data_dir)
 
                     print()
                     print_status("Generated files:", "success")
                     for path in generated:
                         print(f"  ✓ {path}")
+                    for name, why in converter.skipped.items():
+                        print(f"  - skipped {name}: {why}")
 
                     # Suggest missing env vars
                     suggestions = converter._suggest_env_vars()
@@ -1369,12 +1362,14 @@ async def interactive_user_dashboard():
             print_status("Press any key to continue...", "info")
             get_key()
 
-        async def _config_manager_create(self, loader):
+        async def _config_manager_create(self):
             """Create a default manifest."""
             print('\033[2J\033[H')
             print_box_header("Create Default Manifest", "📝")
+            from toolboxv2 import tb_manifest as tm
+            from toolboxv2.tb_manifest.loader import default_manifest_data
 
-            if loader.exists():
+            if tm.manifest_file().exists():
                 # Restore terminal for input
                 if system() != "Windows":
                     import termios
@@ -1390,8 +1385,8 @@ async def interactive_user_dashboard():
                     return
 
             try:
-                manifest = loader.create_default(save=True)
-                print_status(f"Created: {loader.manifest_path}", "success")
+                path = tm.save_manifest(tm.TBManifest.model_validate(default_manifest_data()))
+                print_status(f"Created: {path}", "success")
                 print()
                 print("  Next steps:")
                 print("  1. Edit tb-manifest.yaml to customize your config")
@@ -1577,7 +1572,7 @@ async def interactive_user_dashboard():
             print_box_header("Save to .env File", "💾")
             print_box_footer()
 
-            from toolboxv2._state_dir import env_file as _env_file
+            from toolboxv2.tb_manifest import env_file as _env_file
             env_file = _env_file()
 
             print()
@@ -1626,7 +1621,7 @@ async def interactive_user_dashboard():
             print_box_header("Reload from .env", "🔄")
             print_box_footer()
 
-            from toolboxv2._state_dir import env_file as _env_file
+            from toolboxv2.tb_manifest import env_file as _env_file
             env_file = _env_file()
 
             print()
@@ -1709,7 +1704,9 @@ async def interactive_user_dashboard():
             print_box_content(f"System: {system()}", "info")
             print_box_content(f"Python: {sys.version.split()[0]}", "info")
             print_separator("─")
-            print_box_content(f"Home: {tb_root_dir}", "info")
+            from toolboxv2.tb_manifest import home as _tb_home
+            print_box_content(f"Package: {tb_root_dir}", "info")
+            print_box_content(f"TB_HOME: {_tb_home()}", "info")
             print_box_content(f"Start: {init_cwd}", "info")
             print(f"  A powerful, modular Python framework")
             print(f"  for building and managing tools.")

@@ -40,7 +40,7 @@ AUTH_MODULE = "CloudM.Auth"
 
 def _get_cli_session_storage_dir():
     """Get unified storage directory for CLI sessions."""
-    from toolboxv2._state_dir import data_root
+    from toolboxv2.tb_manifest import data_root
 
     # R2 (V3): session storage lives in the one data root
     storage_dir = data_root() / "cli_sessions"

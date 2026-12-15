@@ -1,7 +1,8 @@
 """RT1: ensure_secret must survive a cp1252-encoded installer .env (en-dash header).
 
-R1 (V3): the installer .env lives in the installation folder
-(TB_INSTALL_DIR/.env for packaged installs), not in TB_DATA_DIR.
+R1 (V3): the installer .env lives in the installation folder = TB_HOME
+(tb_manifest.env_file()). The TOOLBOX_HOME line below is what installers
+before 0.1.29 wrote; such files must keep working.
 """
 import os
 import tempfile
@@ -11,7 +12,7 @@ from unittest import mock
 
 
 class Cp1252EnvTest(unittest.TestCase):
-    KEYS = ("TB_JWT_SECRET", "TB_COOKIE_SECRET", "TB_DATA_DIR", "TB_INSTALL_DIR")
+    KEYS = ("TB_JWT_SECRET", "TB_COOKIE_SECRET")
 
     def setUp(self):
         self._saved = {k: os.environ.get(k) for k in self.KEYS}
@@ -38,10 +39,8 @@ class Cp1252EnvTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_ensure_secret_survives_cp1252_env(self):
-        import toolboxv2._state_dir as sd
         from toolboxv2.init_onboarding import ensure_secret
-        os.environ["TB_INSTALL_DIR"] = str(self.install)
-        with mock.patch.object(sd, "is_packaged_install", lambda: True):
+        with mock.patch.dict(os.environ, {"TB_HOME": str(self.install)}):
             s1 = ensure_secret(persist=True)   # must not raise UnicodeDecodeError
         self.assertTrue(s1 and len(s1) >= 64)
         raw = (self.install / ".env").read_bytes()

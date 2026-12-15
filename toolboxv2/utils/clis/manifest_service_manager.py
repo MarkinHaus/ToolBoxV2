@@ -3,14 +3,17 @@ ManifestServiceManager - Service management based on tb-manifest.yaml
 
 Extends the existing ServiceManager to work with the manifest system.
 Provides synchronization between manifest configuration and running services.
+Not part of tb_manifest (specs E2): the manifest comes from
+toolboxv2.tb_manifest.get_manifest(), i.e. <TB_HOME>/tb-manifest.yaml.
 """
 
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
 
-from .schema import TBManifest, AutostartConfig
-from .loader import ManifestLoader
+from toolboxv2 import tb_manifest as tm
+from toolboxv2.tb_manifest.schema import TBManifest, AutostartConfig
 
 
 @dataclass
@@ -30,28 +33,23 @@ class ManifestServiceManager:
     Wraps the existing ServiceManager and adds manifest-aware functionality.
     """
 
-    def __init__(self, base_dir: Optional[Path] = None):
-        """
-        Initialize with optional base directory.
-
-        Args:
-            base_dir: Directory containing tb-manifest.yaml. Defaults to tb_root_dir.
-        """
-        from toolboxv2 import tb_root_dir
-        self.base_dir = Path(base_dir) if base_dir else tb_root_dir
-        self.loader = ManifestLoader(self.base_dir)
-
+    def __init__(self):
+        """The manifest location is TB_HOME (toolboxv2.tb_manifest.home())."""
         # Import existing ServiceManager
         from toolboxv2.utils.clis.service_manager import ServiceManager
         self.service_manager = ServiceManager()
 
     def get_manifest(self) -> Optional[TBManifest]:
-        """Load and return the manifest, or None if not found."""
-        if not self.loader.exists():
+        """Load and return the manifest, or None if there is none.
+
+        A broken manifest is reported on stderr (never silently ignored).
+        """
+        if not tm.manifest_file().exists():
             return None
         try:
-            return self.loader.load()
-        except Exception:
+            return tm.get_manifest()
+        except tm.ManifestError as e:
+            print(f"[tb_manifest] {e}", file=sys.stderr)
             return None
 
     def get_autostart_config(self) -> AutostartConfig:

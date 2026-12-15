@@ -164,7 +164,7 @@ pub fn install_dir_candidates() -> Vec<PathBuf> {
     if let Some(p) = crate::worker_manager::published_install_dir() {
         v.push(p);
     }
-    if let Ok(p) = std::env::var("TB_INSTALL_DIR") {
+    if let Ok(p) = std::env::var("TB_HOME") {
         if !p.trim().is_empty() {
             v.push(PathBuf::from(p));
         }
@@ -279,6 +279,20 @@ mod tests {
         assert_eq!(find_installation_in(&[empty.clone(), real.clone()]), None);
         std::fs::write(real.join("install.manifest"), "install_mode: \"uv\"\n").unwrap();
         assert_eq!(find_installation_in(&[empty, real.clone()]), Some(real));
+    }
+
+    #[test]
+    fn candidates_follow_tb_home_not_removed_envs() {
+        // tb_manifest: TB_HOME is the only path env; TB_INSTALL_DIR is gone.
+        let home = std::env::temp_dir().join("tb_home_candidate_7c2e");
+        let old = std::env::temp_dir().join("tb_install_dir_removed_7c2e");
+        std::env::set_var("TB_HOME", &home);
+        std::env::set_var("TB_INSTALL_DIR", &old);
+        let c = install_dir_candidates();
+        std::env::remove_var("TB_HOME");
+        std::env::remove_var("TB_INSTALL_DIR");
+        assert!(c.contains(&home), "TB_HOME must be a candidate: {:?}", c);
+        assert!(!c.contains(&old), "TB_INSTALL_DIR must not be read: {:?}", c);
     }
 
     #[test]

@@ -79,7 +79,8 @@ RUN apt-get update && \
 COPY --from=py-builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    TB_HOME=/data
 
 # Create user
 RUN useradd -m -s /bin/sh toolbox && \
@@ -94,8 +95,9 @@ COPY --chown=toolbox:toolbox toolboxv2/ ./toolboxv2/
 # Copy built web assets from node builder
 COPY --from=node-builder /app/toolboxv2/dist/ ./toolboxv2/dist/
 
-# Copy manifest (optional — glob pattern won't fail if missing)
-COPY tb-manifest.yaml* ./
+# Copy manifest into TB_HOME (optional — glob pattern won't fail if missing).
+# A named volume starts with it; a bind mount hides it (tb then writes a default).
+COPY --chown=toolbox:toolbox tb-manifest.yaml* /data/
 
 # Install TB itself (no-deps — venv already has everything)
 RUN pip install --no-build-isolation --no-deps -e . && \

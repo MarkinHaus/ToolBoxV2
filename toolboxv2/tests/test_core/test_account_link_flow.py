@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-HOSTS = ("toolboxv2._state_dir.user_state_dir",
+HOSTS = ("toolboxv2.tb_manifest.home",
          "toolboxv2.mods.CloudM.auth.device_account.device_owner_file")
 
 
@@ -82,9 +82,9 @@ class AccountFlowTest(unittest.TestCase):
             mock.patch.object(fr, "_start_account_link",
                               lambda a=None, method=None, timeout=180.0: self._link(method)),
         ]
-        import toolboxv2._state_dir as sd
-        self._patches.append(
-            mock.patch.object(sd, "manifest_base_dir", lambda: self.tmp))
+        import os
+        self._patches.append(   # manifest under TB_HOME = self.tmp
+            mock.patch.dict(os.environ, {"TB_HOME": str(self.tmp)}))
         for p in self._patches:
             p.start()
             self.addCleanup(p.stop)

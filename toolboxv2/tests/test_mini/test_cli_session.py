@@ -36,7 +36,7 @@ class TestSessionTokenStorage(unittest.TestCase):
     def setUp(self):
         _reset_session_singleton()
         self.tmpdir = tempfile.mkdtemp()
-        self._env_patcher = patch.dict(os.environ, {"TB_DATA_DIR": self.tmpdir})
+        self._env_patcher = patch.dict(os.environ, {"TB_HOME": self.tmpdir})
         self._env_patcher.start()
 
     def tearDown(self):
@@ -102,7 +102,7 @@ class TestSessionPathSafety(unittest.TestCase):
     def setUp(self):
         _reset_session_singleton()
         self.tmpdir = tempfile.mkdtemp()
-        self._env_patcher = patch.dict(os.environ, {"TB_DATA_DIR": self.tmpdir})
+        self._env_patcher = patch.dict(os.environ, {"TB_HOME": self.tmpdir})
         self._env_patcher.start()
 
     def tearDown(self):
@@ -158,7 +158,7 @@ class TestSessionAuthHeaders(unittest.TestCase):
     def setUp(self):
         _reset_session_singleton()
         self.tmpdir = tempfile.mkdtemp()
-        self._env_patcher = patch.dict(os.environ, {"TB_DATA_DIR": self.tmpdir})
+        self._env_patcher = patch.dict(os.environ, {"TB_HOME": self.tmpdir})
         self._env_patcher.start()
 
     def tearDown(self):

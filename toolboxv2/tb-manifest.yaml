@@ -1,56 +1,3 @@
-environment: ${TB_ENV:development}
-debug: false
-log_level: INFO
-data_dir: ${TB_DATA_DIR:}
-zmq:
-  pub_endpoint: tcp://127.0.0.1:5555
-  sub_endpoint: tcp://127.0.0.1:5556
-  req_endpoint: tcp://127.0.0.1:5557
-  rep_endpoint: tcp://127.0.0.1:5557
-  http_to_ws_endpoint: tcp://127.0.0.1:5558
-  hwm_send: 10000
-  hwm_recv: 10000
-  reconnect_interval: 1000
-  heartbeat_interval: 5000
-session:
-  cookie_name: tb_session
-  cookie_secret: ${TB_COOKIE_SECRET:}
-  cookie_max_age: 604800
-  cookie_secure: true
-  cookie_httponly: true
-  cookie_samesite: Lax
-  payload_fields:
-  - user_id
-  - session_id
-  - level
-  - spec
-  - user_name
-  - exp
-auth:
-  jwt_algorithm: HS256
-  jwt_access_expiry: 900
-  jwt_refresh_expiry: 604800
-  jwt_secret: ${TB_JWT_SECRET:}
-  api_key_header: X-API-Key
-  bearer_header: Authorization
-http_worker:
-  host: 127.0.0.1
-  port: 8000
-  workers: 1
-  max_concurrent: 100
-  timeout: 30
-  keepalive: 65
-  backlog: 2048
-  instance_prefix: http
-ws_worker:
-  host: 127.0.0.1
-  port: 8468
-  max_connections: 10000
-  ping_interval: 30
-  ping_timeout: 10
-  max_message_size: 1048576
-  compression: true
-  instance_prefix: ws
 database:
   mode: CB
   local:
@@ -70,45 +17,19 @@ database:
     default_name: cloud
 nginx:
   enabled: true
-  config_path: /etc/nginx/sites-available/toolboxv2
-  symlink_path: /etc/nginx/sites-enabled/toolboxv2
-  pid_file: /run/nginx.pid
-  access_log: /var/log/nginx/toolboxv2_access.log
-  error_log: /var/log/nginx/toolboxv2_error.log
   server_name: ${TB_NGINX_SERVER_NAME:localhost}
   listen_port: 80
   listen_ssl_port: 443
   ssl_enabled: false
   ssl_certificate: ''
   ssl_certificate_key: ''
-  static_root: ${TB_STATIC_ROOT:./dist}
   static_enabled: true
   rate_limit_enabled: true
   rate_limit_zone: tb_limit
   rate_limit_rate: 10r/s
   rate_limit_burst: 20
-  upstream_http: tb_http_backend
-  upstream_ws: tb_ws_backend
-manager:
-  web_ui_enabled: true
-  web_ui_host: 127.0.0.1
-  web_ui_port: 9010
-  live_ui_host: 127.0.0.1
-  live_ui_port: 8467
-  control_socket: ''
-  pid_file: ''
-  log_file: ''
-  health_check_interval: 10
-  restart_delay: 2
-  max_restart_attempts: 5
-  rolling_update_delay: 5
 toolbox:
-  instance_id: tbv2_worker
-  modules_preload: []
   api_prefix: /api
-  api_allowed_mods: []
-  auth_module: CloudM.Auth
-  verify_session_func: validate_session
 observability:
   sync:
     enabled: true

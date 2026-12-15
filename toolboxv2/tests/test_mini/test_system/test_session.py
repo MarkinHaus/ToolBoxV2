@@ -26,7 +26,7 @@ class TestSessionStorage(unittest.TestCase):
 
     def setUp(self):
         _reset_session_singleton()
-        self.env_patcher = patch.dict(os.environ, {"TB_DATA_DIR": _TEST_DATA_DIR})
+        self.env_patcher = patch.dict(os.environ, {"TB_HOME": _TEST_DATA_DIR})
         self.env_patcher.start()
         self.addCleanup(self.env_patcher.stop)
 
@@ -133,7 +133,7 @@ class TestSessionAuth(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         _reset_session_singleton()
-        self.env_patcher = patch.dict(os.environ, {"TB_DATA_DIR": _TEST_DATA_DIR})
+        self.env_patcher = patch.dict(os.environ, {"TB_HOME": _TEST_DATA_DIR})
         self.env_patcher.start()
         self.addCleanup(self.env_patcher.stop)
 

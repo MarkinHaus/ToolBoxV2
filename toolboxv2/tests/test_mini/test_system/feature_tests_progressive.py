@@ -578,11 +578,8 @@ class TestAutoInstall:
         import toolboxv2 as tbv2
 
         # _should_auto_install ohne Manifest → False
-        # ManifestLoader.exists() → False
-        monkeypatch.setattr(
-            "toolboxv2.utils.manifest.loader.ManifestLoader.exists",
-            lambda self: False,
-        )
+        # TB_HOME = leerer Temp-Ordner → kein tb-manifest.yaml
+        monkeypatch.setenv("TB_HOME", str(tmp_path))
         result = tbv2._should_auto_install("web")
         assert result is False, "auto_install sollte default=False sein"
 

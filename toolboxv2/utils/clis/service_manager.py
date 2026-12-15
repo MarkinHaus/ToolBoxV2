@@ -229,7 +229,7 @@ class ServiceManager:
     """
 
     def __init__(self):
-        from toolboxv2._state_dir import info_dir
+        from toolboxv2.tb_manifest import info_dir
         self.pids_dir = info_dir() / "pids"
         self.config_path = info_dir() / "services.json"
         self.pids_dir.mkdir(parents=True, exist_ok=True)

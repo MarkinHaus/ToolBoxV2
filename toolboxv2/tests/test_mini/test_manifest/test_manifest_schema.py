@@ -1,12 +1,12 @@
 """
-Tests for toolboxv2.utils.manifest.schema
+Tests for toolboxv2.tb_manifest.schema
 ==========================================
 """
 
 import pytest
 from pydantic import ValidationError
 
-from toolboxv2.utils.manifest.schema import (
+from toolboxv2.tb_manifest.schema import (
     TBManifest,
     AppConfig,
     AutostartConfig,

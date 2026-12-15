@@ -21,7 +21,7 @@ import sys
 exit = sys.exit
 
 from toolboxv2 import tb_root_dir, _feature_enabled
-from toolboxv2._state_dir import info_dir, pids_dir
+from toolboxv2.tb_manifest import info_dir, pids_dir
 from toolboxv2.utils.system.feature_manager import FeatureManager
 
 from toolboxv2.flows import flows_dict as flows_dict_func
@@ -195,17 +195,15 @@ def _get_profile() -> str | None:
     Lese app.profile aus dem Manifest.
     None = Manifest existiert nicht oder profile nicht gesetzt → First-Run.
     """
-    try:
-        from toolboxv2 import tb_root_dir
-        from toolboxv2.utils.manifest import ManifestLoader
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-        if not loader.exists():
-            return None
-        manifest = loader.load()
-        return manifest.app.profile.value if manifest.app.profile else None
-    except Exception:
+    from toolboxv2.tb_manifest import ManifestError, get_manifest, manifest_file
+    if not manifest_file().exists():
         return None
+    try:
+        manifest = get_manifest()
+    except ManifestError as e:
+        print(f"[tb] manifest unreadable ({manifest_file()}): {e}", file=sys.stderr)
+        return None
+    return manifest.app.profile.value if manifest.app.profile else None
 
 
 def _run_server_overview():
@@ -1482,9 +1480,7 @@ async def setup_app(ov_name=None, App=TbApp):
 
     data_folder = abspath + "\\.data\\"
     config_folder = abspath + "\\.config\\"
-    info_folder = str(info_dir()) + "\\"
-
-    os.makedirs(info_folder, exist_ok=True)
+    os.makedirs(info_dir(), exist_ok=True)
 
     app_config_file = config_folder + identification
     app_data_folder = data_folder + identification
@@ -1528,7 +1524,7 @@ async def setup_app(ov_name=None, App=TbApp):
         )
 
     abspath = os.path.dirname(os.path.abspath(__file__))
-    info_folder = str(pids_dir()) + "\\"
+    info_folder = pids_dir()
     os.makedirs(info_folder, exist_ok=True)
     if not args.sysPrint and not (
         args.debug or args.background_application_runner or args.install or args.kill
@@ -1646,13 +1642,13 @@ async def setup_app(ov_name=None, App=TbApp):
                 tb_app.sprint("Already in background runner mode, not spawning again")
             else:
                 print(f"Spawning background process...")
-                start(args.name, sys.argv, filename=f"{info_folder}bg-{args.name}.pid")
+                start(args.name, sys.argv, filename=str(info_folder / f"bg-{args.name}.pid"))
                 # NEU: Parent-Prozess sollte hier beenden
                 print(f"Background process spawned. Exiting parent.")
                 os._exit(0)
                 return tb_app, args
         else:
-            pid_file = f"{info_folder}bg-{args.name}.pid"
+            pid_file = str(info_folder / f"bg-{args.name}.pid")
             if not os.path.exists(pid_file):
                 print(f"NO background process running for {args.name}")
             else:
@@ -1752,8 +1748,7 @@ async def main(App=TbApp, do_exit=True):
     __version__ = get_version_from_pyproject()
 
     abspath = os.path.dirname(os.path.abspath(__file__))
-    info_folder = str(pids_dir()) + "\\"
-    pid_file = f"{info_folder}{args.modi}-{args.name}.pid"
+    pid_file = str(pids_dir() / f"{args.modi}-{args.name}.pid")
 
     # =================== FIX: Manifest-Aware Auto-Login ===================
     from toolboxv2.mods.CloudM.LogInSystem import auto_login_from_blob
@@ -1780,7 +1775,8 @@ async def main(App=TbApp, do_exit=True):
         from toolboxv2 import build_manifest
         from toolboxv2 import tb_root_dir
         m = build_manifest("mini", save=True)
-        tb_app.print(f"Created manifest at {tb_root_dir}/tb-manifest.yaml (profile={m.app.profile.value})")
+        from toolboxv2.tb_manifest import manifest_file
+        tb_app.print(f"Created manifest at {manifest_file()} (profile={m.app.profile.value})")
         await a_save_closing_app()
         exit(0)
     elif args.init == "onboard":

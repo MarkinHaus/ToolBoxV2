@@ -344,7 +344,7 @@ def get_engine_config(refresh: bool = False):
     if _ENGINE_CFG is not None and not refresh:
         return _ENGINE_CFG
 
-    from toolboxv2.utils.manifest.schema import IsaaEngineConfig
+    from toolboxv2.tb_manifest.schema import IsaaEngineConfig
 
     base = None
     try:

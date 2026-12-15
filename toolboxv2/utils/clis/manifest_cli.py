@@ -127,20 +127,16 @@ def create_parser() -> argparse.ArgumentParser:
 
 def cmd_show(args) -> int:
     """Show manifest content."""
-    from toolboxv2.utils.manifest import ManifestLoader
-    from toolboxv2 import tb_root_dir
+    from toolboxv2 import tb_manifest as tm
 
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(manifest_base_dir())
-
-    if not loader.exists():
+    if not tm.manifest_file().exists():
         print_status("No tb-manifest.yaml found", "error")
         print_status("Create one with: tb manifest init", "info")
         return 1
 
     try:
         if args.json:
-            manifest = loader.load()
+            manifest = tm.get_manifest(reload=True)
             import json
             if args.section:
                 section_data = getattr(manifest, args.section, None)
@@ -152,7 +148,7 @@ def cmd_show(args) -> int:
                 print(json.dumps(manifest.model_dump(), indent=2, default=str))
         else:
             # Show raw YAML
-            with open(loader.manifest_path, "r", encoding="utf-8") as f:
+            with open(tm.manifest_file(), "r", encoding="utf-8") as f:
                 content = f.read()
 
             if args.section:
@@ -176,26 +172,22 @@ def cmd_show(args) -> int:
 
 def cmd_validate(args) -> int:
     """Validate manifest."""
-    from toolboxv2.utils.manifest import ManifestLoader
-    from toolboxv2 import tb_root_dir
-
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(manifest_base_dir())
+    from toolboxv2 import tb_manifest as tm
 
     print_box_header("Manifest Validation", "✅")
 
-    if not loader.exists():
+    if not tm.manifest_file().exists():
         print_status("No tb-manifest.yaml found", "error")
         print_box_footer()
         return 1
 
     try:
         # Try to load (validates schema)
-        manifest = loader.load()
+        manifest = tm.get_manifest(reload=True)
         print_status("Schema validation: PASSED", "success")
 
-        # Semantic validation
-        is_valid, errors = loader.validate()
+        # Semantic validation (ERROR:/WARN: messages)
+        is_valid, errors = tm.validate(manifest)
 
         if is_valid:
             print_status("Semantic validation: PASSED", "success")
@@ -216,34 +208,29 @@ def cmd_validate(args) -> int:
 
 def cmd_apply(args) -> int:
     """Apply manifest to generate sub-configs."""
-    from toolboxv2.utils.manifest import ManifestLoader, ConfigConverter
-    from toolboxv2 import tb_root_dir
-
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(manifest_base_dir())
+    from toolboxv2 import tb_manifest as tm
 
     print_box_header("Apply Manifest", "🔄")
 
-    if not loader.exists():
+    if not tm.manifest_file().exists():
         print_status("No tb-manifest.yaml found", "error")
         print_status("Create one with: tb manifest init", "info")
         print_box_footer()
         return 1
 
     try:
-        manifest = loader.load()
-        converter = ConfigConverter(manifest, tb_root_dir)
+        manifest = tm.get_manifest(reload=True)
+        converter = tm.ConfigConverter(manifest)
+        wants_agent = bool(manifest.isaa and manifest.isaa.enabled)
 
         if args.dry_run:
             print_status("Dry run - no files will be written", "info")
             print()
             print("Would generate:")
-            print(f"  • {tb_root_dir / '.config.yaml'}")
-            print(f"  • {tb_root_dir / 'bin' / 'config.toml'}")
-            print(f"  • {tb_root_dir / '.info' / 'services.json'}")
-
-            if manifest.nginx.enabled:
-                print(f"  • {tb_root_dir / 'nginx.conf'}")
+            print(f"  • {tm.home() / 'config.yaml'}")
+            print(f"  • {tm.info_dir() / 'services.json'}")
+            if wants_agent:
+                print("  • <app data dir>/Agents/<name>/agent.json")
 
             if args.env:
                 suggestions = converter._suggest_env_vars()
@@ -254,7 +241,11 @@ def cmd_apply(args) -> int:
                         print(f"  • {var}={default or '(needs value)'}")
         else:
             print_status("Generating configuration files...", "progress")
-            generated = converter.apply_all()
+            app_data_dir = None
+            if wants_agent:
+                from toolboxv2 import get_app
+                app_data_dir = get_app("manifest.apply").data_dir
+            generated = converter.apply_all(app_data_dir=app_data_dir)
 
             print()
             print_status("Generated files:", "success")
@@ -287,16 +278,12 @@ def cmd_apply(args) -> int:
 
 def cmd_init(args) -> int:
     """Create default manifest."""
-    from toolboxv2.utils.manifest import ManifestLoader, TBManifest
-    from toolboxv2.utils.manifest.schema import Environment
-    from toolboxv2 import tb_root_dir
-
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(manifest_base_dir())
+    from toolboxv2 import tb_manifest as tm
+    from toolboxv2.tb_manifest.schema import Environment, ExternalKeyMode, TBManifest
 
     print_box_header("Initialize Manifest", "📝")
 
-    if loader.exists() and not args.force:
+    if tm.manifest_file().exists() and not args.force:
         print_status("tb-manifest.yaml already exists", "warning")
         print_status("Use --force to overwrite", "info")
         print_box_footer()
@@ -311,12 +298,13 @@ def cmd_init(args) -> int:
         }
 
         manifest = TBManifest(
+            external_key_mode=ExternalKeyMode.STRICT,   # E6: init writes strict
             app={"environment": env_map[args.env]}
         )
 
-        loader.save(manifest)
+        path = tm.save_manifest(manifest)
 
-        print_status(f"Created: {loader.manifest_path}", "success")
+        print_status(f"Created: {path}", "success")
         print_status(f"Environment: {args.env}", "info")
         print()
         print("  Next steps:")
@@ -335,7 +323,7 @@ def cmd_init(args) -> int:
 
 def cmd_status(args) -> int:
     """Show service status vs manifest."""
-    from toolboxv2.utils.manifest import ManifestServiceManager
+    from toolboxv2.utils.clis.manifest_service_manager import ManifestServiceManager
 
     manager = ManifestServiceManager()
     manifest = manager.get_manifest()
@@ -391,7 +379,7 @@ def cmd_status(args) -> int:
 
 def cmd_sync(args) -> int:
     """Sync running services with manifest."""
-    from toolboxv2.utils.manifest import ManifestServiceManager
+    from toolboxv2.utils.clis.manifest_service_manager import ManifestServiceManager
 
     manager = ManifestServiceManager()
 
@@ -883,7 +871,6 @@ _MANIFEST_TO_ENV = {
     "database.minio.secret_key": "MINIO_SECRET_KEY",
     "database.redis.url": "DB_CONNECTION_URI",
     "nginx.server_name": "TB_NGINX_SERVER_NAME",
-    "paths.data_dir": "TB_DATA_DIR",
     "isaa.self_agent.max_iteration": "DEFAULT_MAX_ITERATIONS",
     "isaa.self_agent.verbose_logging": "AGENT_VERBOSE",
     "isaa.self_agent.coder_stream": "CODER_STREAM",
@@ -915,41 +902,44 @@ def _coerce(value: str):
 
 
 def cmd_set(args) -> int:
-    """Set a manifest key and optionally sync to .env."""
-    import yaml
-    from toolboxv2 import tb_root_dir
-    from toolboxv2.utils.manifest import ManifestLoader
+    """Set a manifest key and optionally sync to .env.
 
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(manifest_base_dir())
-    if not loader.exists():
+    Works on the raw file (keeps ${VAR} placeholders and unknown keys). The
+    result is validated before it is written; an invalid value writes nothing.
+    """
+    from toolboxv2 import tb_manifest as tm
+    from toolboxv2.tb_manifest._fileio import file_lock
+    from toolboxv2.tb_manifest.loader import build_manifest, read_raw, write_raw
+
+    path = tm.manifest_file()
+    if not path.exists():
         print_status("No tb-manifest.yaml found — run 'tb manifest init' first", "error")
         return 1
 
     try:
-        with open(loader.manifest_path, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
+        with file_lock(path):
+            data = read_raw(path)
 
-        keys = args.key.split(".")
-        node = data
-        for k in keys[:-1]:
-            if k not in node or not isinstance(node[k], dict):
-                node[k] = {}
-            node = node[k]
+            keys = args.key.split(".")
+            node = data
+            for k in keys[:-1]:
+                if k not in node or not isinstance(node[k], dict):
+                    node[k] = {}
+                node = node[k]
 
-        old_val = node.get(keys[-1], "<unset>")
-        new_val = _coerce(args.value)
-        node[keys[-1]] = new_val
+            old_val = node.get(keys[-1], "<unset>")
+            new_val = _coerce(args.value)
+            node[keys[-1]] = new_val
 
-        with open(loader.manifest_path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+            build_manifest(data, str(path))   # raises on invalid result
+            write_raw(path, data)
 
         print_status(f"{args.key}: {old_val!r} → {new_val!r}", "success")
 
         # Sync to .env if mapping exists
         env_key = _MANIFEST_TO_ENV.get(args.key)
         if env_key:
-            from toolboxv2._state_dir import env_file as _env_file
+            from toolboxv2.tb_manifest import env_file as _env_file
             from toolboxv2.utils.clis.config_wizard import load_existing_env, save_env_file
             env_path = _env_file()
             env_d = load_existing_env(env_path)
@@ -965,20 +955,17 @@ def cmd_set(args) -> int:
 
 
 def cmd_get(args) -> int:
-    """Get a manifest key value."""
-    import yaml
-    from toolboxv2 import tb_root_dir
-    from toolboxv2.utils.manifest import ManifestLoader
+    """Get a manifest key value (raw file value, placeholders unresolved)."""
+    from toolboxv2 import tb_manifest as tm
+    from toolboxv2.tb_manifest.loader import read_raw
 
-    from toolboxv2._state_dir import manifest_base_dir
-    loader = ManifestLoader(manifest_base_dir())
-    if not loader.exists():
+    path = tm.manifest_file()
+    if not path.exists():
         print_status("No tb-manifest.yaml found", "error")
         return 1
 
     try:
-        with open(loader.manifest_path, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
+        data = read_raw(path)
 
         node = data
         for k in args.key.split("."):

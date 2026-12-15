@@ -211,8 +211,8 @@ COPY macros/ /home/tbuser/.local/share/ToolBoxV2/features/macros/
 
 USER tbuser
 
-# Data dir per container (macros, history, context persist in volume)
-ENV TB_DATA_DIR=/home/tbuser/.local/share/ToolBoxV2/.data
+# TB_HOME per container; its .data/ (macros, history, context) is the volume
+ENV TB_HOME=/home/tbuser/.local/share/ToolBoxV2
 
 CMD ["tb", "cli"]
 ```
@@ -233,8 +233,8 @@ docker run -it --rm \
 ```
 
 Each container gets its own `cli/macros.json` and `cli/context.c` via the
-named volume. `BlobFile` writes to `TB_DATA_DIR` — so volumes cleanly isolate
-all state.
+named volume. `BlobFile` writes to `<TB_HOME>/.data` — so volumes cleanly
+isolate all state.
 
 ### Execute a macro non-interactively
 ```bash
@@ -248,13 +248,13 @@ docker run --rm \
 ### Multiple sessions on the same machine (no Docker)
 ```bash
 # Session 1: default workspace
-TB_DATA_DIR=~/.tb/workspace_a tb cli
+TB_HOME=~/.tb/workspace_a tb cli
 
-# Session 2: different data dir → completely separate macro set
-TB_DATA_DIR=~/.tb/workspace_b tb cli
+# Session 2: different TB_HOME → completely separate macro set (and manifest, .env)
+TB_HOME=~/.tb/workspace_b tb cli
 ```
 
-`BlobFile("cli/macros.json", ...)` resolves relative to `TB_DATA_DIR`, so
+`BlobFile("cli/macros.json", ...)` resolves relative to `<TB_HOME>/.data`, so
 this cleanly separates all state without Docker overhead.
 
 ---

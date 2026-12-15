@@ -75,9 +75,12 @@ class AISemanticMemory(metaclass=Singleton):
         try:
             _data_dir = get_app().data_dir
         except Exception:
-            # Standalone (tb_atomic pack): no live framework -> env or home fallback
-            _data_dir = os.getenv("TB_DATA_DIR") or os.path.join(
-                os.path.expanduser("~"), ".tbv", "data")
+            # Standalone (tb_atomic pack): no live framework -> TB_HOME or home fallback
+            if os.getenv("TB_HOME", "").strip():
+                from toolboxv2.tb_manifest import data_root
+                _data_dir = str(data_root())
+            else:
+                _data_dir = os.path.join(os.path.expanduser("~"), ".tbv", "data")
         self.base_path: str = os.path.join(_data_dir, base_path.lstrip('/'))
         os.makedirs(self.base_path, exist_ok=True)
 

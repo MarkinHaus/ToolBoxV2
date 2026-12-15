@@ -103,7 +103,8 @@ def test_browser_onboarding_flow_over_http():
 
     tmp = Path(tempfile.mkdtemp(prefix="tb_onb_"))
     session = {}
-    with patch("toolboxv2.tb_root_dir", tmp), patch.object(wa, "tb_root_dir", tmp), \
+    import os
+    with patch.dict(os.environ, {"TB_HOME": str(tmp)}), \
          patch.object(wa, "_load_session", lambda: dict(session)), \
          patch.object(wa, "_save_session", lambda s: (session.clear(), session.update(s))), \
          _Server() as srv:

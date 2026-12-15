@@ -9,7 +9,7 @@ Ohne litellm: Das Modell heisst `openai/fake` (wie im Betrieb konfiguriert) und 
 OpenAICompatAdapter des CompletionRouter laufen (aiohttp, `OPENAI_API_BASE`). `litellm` ist im Testprozess gesperrt
 (sys.modules["litellm"] = None): jeder Versuch, es zu laden, scheitert - auch wenn es installiert ist.
 
-Schreibschutz: HOME, XDG_*, APPDATA, LOCALAPPDATA und TB_DATA_DIR zeigen in den Temp-Ordner. Zusaetzlich
+Schreibschutz: HOME, XDG_*, APPDATA, LOCALAPPDATA und TB_HOME zeigen in den Temp-Ordner. Zusaetzlich
 vergleicht `Schreibschutz` die echten Zustandsordner (Profil, .data/.info/.config des Checkouts) vor und
 nach dem Test; jede Aenderung dort laesst den Test scheitern.
 """
@@ -71,7 +71,7 @@ class Betrieb:
         return dict(OPENAI_API_BASE=self.llm.base, OPENAI_API_KEY="x",
                     NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
                     FASTMODEL=MODEL, COMPLEXMODEL=MODEL, BLITZMODEL=MODEL, SUMMARYMODEL=MODEL,
-                    TB_DATA_DIR=self.root, HOME=str(root / "home"),
+                    TB_HOME=self.root, HOME=str(root / "home"),
                     XDG_CONFIG_HOME=str(root / "cfg"), XDG_DATA_HOME=str(root / "share"),
                     XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"),
                     APPDATA=str(root / "appdata"), LOCALAPPDATA=str(root / "localappdata"),

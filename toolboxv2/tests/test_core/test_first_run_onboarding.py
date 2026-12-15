@@ -12,11 +12,11 @@ import yaml
 
 class TestProfileSchema(unittest.TestCase):
     def test_only_three_profiles(self):
-        from toolboxv2.utils.manifest.schema import ProfileType
+        from toolboxv2.tb_manifest.schema import ProfileType
         self.assertEqual({p.value for p in ProfileType}, {"local", "server", "developer"})
 
     def test_legacy_values_map_to_current(self):
-        from toolboxv2.utils.manifest.schema import ProfileType
+        from toolboxv2.tb_manifest.schema import ProfileType
         self.assertIs(ProfileType("consumer"), ProfileType.LOCAL)
         self.assertIs(ProfileType("homelab"), ProfileType.LOCAL)
         self.assertIs(ProfileType("business"), ProfileType.SERVER)
@@ -24,12 +24,12 @@ class TestProfileSchema(unittest.TestCase):
             ProfileType("nope")
 
     def test_legacy_manifest_still_validates(self):
-        from toolboxv2.utils.manifest.schema import TBManifest
+        from toolboxv2.tb_manifest.schema import TBManifest
         m = TBManifest.model_validate({"app": {"profile": "consumer"}})
         self.assertEqual(m.app.profile.value, "local")
 
     def test_every_profile_has_defaults_and_ui_label(self):
-        from toolboxv2.utils.manifest.schema import ProfileType, PROFILE_DEFAULTS
+        from toolboxv2.tb_manifest.schema import ProfileType, PROFILE_DEFAULTS
         from toolboxv2.utils.clis.first_run import PROFILES
         for p in ProfileType:
             self.assertIn(p.value, PROFILE_DEFAULTS)
@@ -37,11 +37,11 @@ class TestProfileSchema(unittest.TestCase):
 
 
 class TestApplyProfile(unittest.TestCase):
-    """apply_profile writes a valid, typed manifest into tb_root_dir."""
+    """apply_profile writes a valid, typed manifest into TB_HOME."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tb_onboard_"))
-        self.patch = mock.patch("toolboxv2.tb_root_dir", self.tmp)
+        self.patch = mock.patch.dict("os.environ", {"TB_HOME": str(self.tmp)})
         self.patch.start()
 
     def tearDown(self):
@@ -104,7 +104,7 @@ class TestFailsafeKeepsOnboardingOpen(unittest.TestCase):
 
     def test_presets_point_to_valid_profiles(self):
         from toolboxv2.init_onboarding import _PROFILE_PRESETS
-        from toolboxv2.utils.manifest.schema import ProfileType
+        from toolboxv2.tb_manifest.schema import ProfileType
         for name, preset in _PROFILE_PRESETS.items():
             ProfileType(preset["profile"])  # raises if invalid
 

@@ -1,0 +1,37 @@
+# TB-Weg — Agent-Kurzfassung
+
+Langfassung für Menschen: [`README.md`](README.md). Bei Widerspruch gilt die `specs.md` des Bausteins.
+
+## Ablauf (Gate = Owner-Freigabe, nie überspringen)
+
+1. **Analyse** → `OODA1_analyse.md` + Fragen an den Owner
+2. **Specs** → `specs.md` (Source of Truth, Entscheidungen E1…)
+3. **Tests** → `tests/` im Paketordner; nach Freigabe **eingefroren**, ändern nur mit ausdrücklichem OK
+4. **Bauen** → Tests grün, Aufrufer umstellen, Altes löschen → `OODA4_bericht.md`
+5. **Betrieb** → Wheel, Installer, Tauri, Docker, Bestandsnutzer echt ausführen → `OODA5_bericht.md`
+
+Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger Stand> HEAD`. Im sauberen Worktree prüfen: `git apply --check`, der Baum ist identisch mit HEAD, die Tests laufen. Dann committen, pushen und Patch + Bericht übergeben.
+
+## Pflichten
+
+- Jeder Text muss in 2–6 Minuten lesbar sein: Tabellen, keine Prosa.
+- Bei Unklarheit fragen, mit Optionen und Empfehlung. Nicht raten.
+- Zu jeder Prüfung gehört eine Gegenprobe (Code brechen → Test rot).
+- Fehler laut machen: kein `except Exception: pass`.
+- Pfade nur über `tb_manifest`. Einzige Pfad-Env ist `TB_HOME`.
+- Neue Tests außerhalb eines eingefrorenen Ordners schreiben.
+- Funde außerhalb des Auftrags melden, nicht still beheben.
+- Der Bericht nennt „blockiert“ mit Grund.
+- Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.
+- Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
+
+## Bausteine
+
+| Baustein | Lesen vor dem Ändern |
+|---|---|
+| `tb_manifest` | [Aufbau](tb_manifest/01_aufbau.md) → [Entwickeln & Testen](tb_manifest/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_manifest/03_verwendung.md) |
+
+## Weitere Regeln
+
+- [`../testing_guide.md`](../testing_guide.md): Testregeln 1–12
+- [`../agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung

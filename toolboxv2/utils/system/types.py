@@ -25,7 +25,7 @@ except ImportError:
 import requests
 from pydantic import BaseModel
 
-from toolboxv2.utils.manifest import TBManifest
+from toolboxv2.tb_manifest.schema import TBManifest
 from toolboxv2.utils.system.tb_logger import AuditLogger
 from ..extras import generate_test_cases
 from ..extras.blobs import BlobStorage

@@ -1,27 +1,32 @@
 # tb_manifest
 
-Das Manifest ist die **einzige Referenz aufs Daten-System** (Config, Instanzen, Services).
+Die **einzige Referenz auf das Daten-System** der ToolBox: wo alles liegt (`TB_HOME`), was konfiguriert ist (Manifest), wer läuft (Instanzen).
 
 ## Aufgabengebiet
 
-- Findet das Manifest unter `TB_HOME` (einzige Env-Variable) oder im AppData-Fallback (cross-plattform).
-- **Remote-Manifest**: im lokalen Manifest stehen `url` (später auch eine tb_com-URL) + `access_code` → Manifest wird von remote geholt, lokal gecacht.
-- **Leader/Follower**: jede laufende Instanz trägt sich mit com-Adresse im Manifest ein und raus, wenn sie stoppt.
-  → Haupt-PC = Leader, PC2 = Follower: beide als Home-Server nutzbar, direkt miteinander verbunden.
+- **Pfade**: einzige Env `TB_HOME`. Ohne die Env gilt: Checkout → `toolboxv2/`, Installation → Installer-Ordner, sonst AppData. Ersetzt `_state_dir.py`.
+- **Manifest**: `tb-manifest.yaml` laden, validieren, atomar speichern. `external_key_mode: open|strict` legt fest, wie unbekannte Keys behandelt werden.
+- **Remote**: `remote.url` + `access_code` → Manifest von remote holen. Ist remote nicht erreichbar, gilt der lokale Cache.
+- **Instanzen**: Leader/Follower tragen sich mit ihrer com-Adresse ein und wieder aus.
+- **Converter**: erzeugt `config.yaml`, `services.json`, `agent.json` aus dem Manifest.
 
-## Public API
+Nicht hier: ServiceManager (`utils/clis/`), Heartbeat-Takt (tb_core), Remote-Server (tb_web/tb_com).
 
-| Funktion | Zweck |
-|---|---|
-| `get_manifest()` | effektives Manifest: remote > Cache > lokal |
-| `register_instance(id, com_address, role)` | Instanz eintragen + Heartbeat |
-| `unregister_instance(id)` | Instanz austragen |
-| `validate()` | Schema-Check |
+## Public API (Kurzform)
+
+```python
+from toolboxv2 import tb_manifest as tm
+tm.home(); tm.env_file(); tm.data_root(); tm.resolve("./dist")
+m = tm.get_manifest(); tm.save_manifest(m); ok, msgs = tm.validate()
+tm.register_instance("main-pc", "192.168.0.44:9000", "leader"); tm.heartbeat("main-pc")
+tm.list_instances(); tm.unregister_instance("main-pc")
+```
 
 ## Status
 
-- [x] README + Specs (Review: Markin)
-- [ ] Tests
-- [ ] Migration von `toolboxv2/utils/manifest/` → `tb_manifest`, anpassen, altes Paket löschen
-
-Details: [specs.md](specs.md)
+- [x] OODA 1 Analyse — [OODA1_analyse.md](OODA1_analyse.md)
+- [x] OODA 2 Specs — [specs.md](specs.md) (Review: Markin)
+- [x] OODA 3 Tests — `tests/` (eingefroren, Änderungen nur mit OK)
+  `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
+- [x] OODA 4 Implementierung + Migration, `utils/manifest/` und `_state_dir.py` gelöscht — [OODA4_bericht.md](OODA4_bericht.md)
+- [x] OODA 5 Betriebsvalidierung (Wheel, Installer, Tauri, Docker), Altnutzer-Warnung — [OODA5_bericht.md](OODA5_bericht.md)

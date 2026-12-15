@@ -33,7 +33,7 @@ async def main() -> None:
 
     app = get_app("isaa-host")
     import os
-    if not str(Path(app.appdata).resolve()).startswith(str(Path(os.environ["TB_DATA_DIR"]).resolve())):
+    if not str(Path(app.appdata).resolve()).startswith(str(Path(os.environ["TB_HOME"]).resolve())):
         mark(f"nicht isoliert: {app.appdata}")          # nie ins echte Profil schreiben (Regel 6)
         return
     engine, ui = build(app)

@@ -58,15 +58,35 @@ if sys.platform == "win32":
 
 
 # State + environment first, before any toolboxv2 submodule is imported:
-#  1. packaged installs keep user state outside site-packages,
-#  2. THE one .env is loaded exactly once, here (see _state_dir.env_file()).
-from ._state_dir import ensure_user_data_env, env_file as _env_file
-try:
-    ensure_user_data_env()
-except Exception:
-    pass
+# all state lives under TB_HOME (tb_manifest.paths, stdlib only), and
+# THE one .env (TB_HOME/.env) is loaded exactly once, here.
+from .tb_manifest.paths import env_file as _env_file
 from dotenv import load_dotenv
 load_dotenv(str(_env_file()))
+
+
+# Removed path envs: no effect any more, all state follows TB_HOME.
+# Warn once per process tree (set in the shell or in an old .env);
+# the value is never taken over.
+_LEGACY_PATH_ENVS = ("TB_DATA_DIR", "TB_INSTALL_DIR", "TB_MANIFEST_DIR",
+                     "TB_DIST_DIR", "TOOLBOX_HOME")
+
+
+def _warn_legacy_path_envs() -> None:
+    if os.environ.get("_TB_LEGACY_ENV_WARNED"):
+        return
+    found = [k for k in _LEGACY_PATH_ENVS if os.environ.get(k)]
+    if not found:
+        return
+    from .tb_manifest.paths import home as _home
+    for k in found:
+        print(f"[toolboxv2] {k} has no effect any more, use TB_HOME=... "
+              f"(active TB_HOME: {_home()}; remove {k} from your shell "
+              f"profile or {_env_file()})", file=sys.stderr)
+    os.environ["_TB_LEGACY_ENV_WARNED"] = "1"
+
+
+_warn_legacy_path_envs()
 
 try:
     from .utils.system.main_tool import MainTool, get_version_from_pyproject
@@ -235,16 +255,14 @@ def _should_auto_install(feature_name: str) -> bool:
       2. manifest.features.auto_install_deps     (global)
       3. Fallback: False
     """
+    from .tb_manifest import ManifestError, get_manifest, manifest_file
+    if not manifest_file().exists():
+        return False
     try:
-        from .utils.manifest.loader import ManifestLoader
-        from toolboxv2._state_dir import manifest_base_dir
-        loader = ManifestLoader(manifest_base_dir())
-        if loader.exists():
-            manifest = loader.load(resolve_env=False)
-            return manifest.features.should_auto_install(feature_name)
-    except Exception:
-        pass
-    return False
+        return get_manifest().features.should_auto_install(feature_name)
+    except ManifestError as e:
+        print(f"[toolboxv2] manifest unreadable, auto-install off: {e}", file=sys.stderr)
+        return False
 
 
 # =============================================================================

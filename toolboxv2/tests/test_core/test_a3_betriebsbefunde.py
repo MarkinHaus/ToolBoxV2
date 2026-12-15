@@ -3,7 +3,7 @@ Betriebstests WP3 Auftrag 3 - Konto und Sicherheit (8 Tests, Tabelle Nr. 1-8).
 
 Belegt die 8 Betrieberbefunde aus WP3_ordnung_und_betriebstests_2026-11.md.
 Nr. 1, 3, 5, 6 laufen gegen echte Worker-Prozesse (eigener Unterprozess,
-eigener TB_DATA_DIR/HOME/TB_MANIFEST_DIR, freie Ports, HTTP/WS von aussen).
+eigener TB_HOME/HOME, freie Ports, HTTP/WS von aussen).
 Doubles gibt es nur fuer das Netz zu simplecore.app - und die brauchen diese
 Tests nicht, weil keiner von ihnen das Netz beruehrt.
 """
@@ -127,12 +127,12 @@ class _Proc:
         env.update({
             "HOME": str(self.tmp / "home"), "USERPROFILE": str(self.tmp / "home"),
             "APPDATA": str(self.tmp / "appdata"), "LOCALAPPDATA": str(self.tmp / "local"),
-            "TB_DATA_DIR": str(self.tmp / "data"), "TB_MANIFEST_DIR": str(self.tmp),
+            "TB_HOME": str(self.tmp),   # manifest + .data/.info/.config + .env
             "MOCK_EXTERNAL_SERVICES": "true", "IS_OFFLINE_DB": "true",
             "PYTHONPATH": os.pathsep.join(
                 [str(_REPO)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])),
         })
-        for k in ("TB_INSTALL_DIR", "TB_CORS_ORIGINS", "TOOLBOXV2_REMOTE_BASE",
+        for k in ("TB_CORS_ORIGINS", "TOOLBOXV2_REMOTE_BASE",
                   "LIVE_DASHBOARD_KEY"):
             env.pop(k, None)
         self.env = env
@@ -541,7 +541,7 @@ class TestA3Row3_WsOriginUnchecked(unittest.TestCase):
 
 
 class TestA3Row4_OnboardingVsAccountState(unittest.TestCase):
-    """Nr. 4: Echte App (get_app) mit TB_DATA_DIR in einem Temp-Ordner,
+    """Nr. 4: Echte App (get_app) mit TB_HOME in einem Temp-Ordner,
     device_owner.json im app.data_dir, Profil local, Arbeitsordner = ein ANDERER
     Ordner. Aufruf wie im Betrieb OHNE app (local_ui.get_installation_state)."""
 
@@ -551,12 +551,11 @@ class TestA3Row4_OnboardingVsAccountState(unittest.TestCase):
 
         tmp = Path(tempfile.mkdtemp(prefix="tb_a3_row4_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        for d in ("data", "cwd", "manifest"):
+        for d in ("home", "cwd"):
             (tmp / d).mkdir()
-        (tmp / "manifest" / "tb-manifest.yaml").write_text(
+        (tmp / "home" / "tb-manifest.yaml").write_text(
             "app:\n  profile: local\n", encoding="utf-8")
-        env = patch.dict(os.environ, {"TB_DATA_DIR": str(tmp / "data"),
-                                      "TB_MANIFEST_DIR": str(tmp / "manifest")})
+        env = patch.dict(os.environ, {"TB_HOME": str(tmp / "home")})
         env.start()
         self.addCleanup(env.stop)
         old_cwd = os.getcwd()
@@ -567,7 +566,7 @@ class TestA3Row4_OnboardingVsAccountState(unittest.TestCase):
 
         from toolboxv2 import get_app
         app = get_app("a3.row4")
-        self.assertTrue(str(app.data_dir).startswith(str(tmp / "data")), app.data_dir)
+        self.assertTrue(str(app.data_dir).startswith(str(tmp / "home" / ".data")), app.data_dir)
         owner_file = da.device_owner_file(app)
         self.assertNotEqual(Path(owner_file).parent.resolve(), Path.cwd().resolve())
         owner_file.parent.mkdir(parents=True, exist_ok=True)

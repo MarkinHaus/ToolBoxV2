@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Set, Any
 import subprocess
 import sys
 
-from toolboxv2.utils.manifest.schema import FeatureSpec
+from toolboxv2.tb_manifest.schema import FeatureSpec
 from toolboxv2.utils.singelton_class import Singleton
 
 if TYPE_CHECKING:
@@ -147,31 +147,15 @@ class FeatureManager(metaclass=Singleton):
     def _load_from_manifest(self):
         """Lade Features aus tb-manifest.yaml"""
         try:
-            import yaml
-            from pathlib import Path
+            from toolboxv2 import tb_manifest as tm
+            from toolboxv2.tb_manifest.loader import read_raw
 
-            # Suche tb-manifest.yaml im Root-Verzeichnis
-            manifest_paths = [
-                Path("tb-manifest.yaml"),
-                Path.cwd() / "tb-manifest.yaml",
-            ]
-
-            if self.app:
-                manifest_paths.insert(0, Path(self.app.start_dir) / "tb-manifest.yaml")
-
-            manifest_path = None
-            for p in manifest_paths:
-                if p.exists():
-                    manifest_path = p
-                    break
-
-            if not manifest_path:
-
+            manifest_path = tm.manifest_file()
+            if not manifest_path.exists():
                 self._log("debug", "No tb-manifest.yaml found for feature loading")
                 return
 
-            with open(manifest_path, encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
+            data = read_raw(manifest_path)
 
             features_data = data.get("features", {})
             for feature_name, feature_config in features_data.items():
@@ -290,38 +274,9 @@ class FeatureManager(metaclass=Singleton):
             return False
 
         try:
-            import yaml
-            from pathlib import Path
-
-            # Manifest finden (gleiche Suchlogik wie _load_from_manifest)
-            manifest_paths = [
-                self.features_dir.parent / "tb-manifest.yaml",
-                Path.cwd() / "tb-manifest.yaml",
-            ]
-            if self.app:
-                manifest_paths.insert(
-                    0,
-                    Path(self.app.start_dir) / "tb-manifest.yaml",
-                )
-
-            manifest_path = next((p for p in manifest_paths if p.exists()), None)
-            if not manifest_path:
+            if not self._write_feature_enabled(feature_name, feature.enabled):
                 self._log("debug", "No tb-manifest.yaml found, skipping manifest sync")
                 return False
-
-            with open(manifest_path, encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
-
-            # features.{name}.enabled setzen — Manifest-Struktur aufbauen wenn nötig
-            if "features" not in data:
-                data["features"] = {}
-            if feature_name not in data["features"]:
-                data["features"][feature_name] = {}
-
-            data["features"][feature_name]["enabled"] = feature.enabled
-
-            with open(manifest_path, "w", encoding="utf-8") as f:
-                yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
 
             self._log("debug",
                 f"Synced feature '{feature_name}' to manifest: enabled={feature.enabled}")
@@ -467,46 +422,40 @@ class FeatureManager(metaclass=Singleton):
         """Markiere Feature als geladen"""
         self.loaded_features.add(feature_name)
 
+    @staticmethod
+    def _write_feature_enabled(feature_name: str, enabled: bool) -> bool:
+        """Set features.<name>.enabled in <TB_HOME>/tb-manifest.yaml.
+
+        Raw read-modify-write under the manifest lock: ${VAR} placeholders and
+        unknown keys stay as written. The result is validated first; an
+        invalid result raises (ManifestError) and writes nothing.
+        False when there is no manifest file.
+        """
+        from toolboxv2 import tb_manifest as tm
+        from toolboxv2.tb_manifest._fileio import file_lock
+        from toolboxv2.tb_manifest.loader import build_manifest, read_raw, write_raw
+
+        manifest_path = tm.manifest_file()
+        if not manifest_path.exists():
+            return False
+        with file_lock(manifest_path):
+            data = read_raw(manifest_path)
+            features = data.setdefault("features", {})
+            if not isinstance(features.get(feature_name), dict):
+                features[feature_name] = {}
+            features[feature_name].setdefault("name", feature_name)   # FeatureSpec.name is required
+            features[feature_name]["enabled"] = enabled
+            build_manifest(data, str(manifest_path))
+            write_raw(manifest_path, data)
+        return True
+
     def save_to_manifest(self, feature_name: str):
         """Speichere Feature-Status in tb-manifest.yaml"""
         try:
-            import yaml
-            from pathlib import Path
-
-            manifest_paths = [
-                Path("tb-manifest.yaml"),
-                Path.cwd() / "tb-manifest.yaml",
-            ]
-
-            if self.app:
-                manifest_paths.insert(0, Path(self.app.start_dir) / "tb-manifest.yaml")
-
-            manifest_path = None
-            for p in manifest_paths:
-                if p.exists():
-                    manifest_path = p
-                    break
-
-            if not manifest_path:
-                return False
-
-            with open(manifest_path, encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
-
-            if "features" not in data:
-                data["features"] = {}
-
-            if feature_name not in data["features"]:
-                data["features"][feature_name] = {}
-
             feature = self.features.get(feature_name)
-            if feature:
-                data["features"][feature_name]["enabled"] = feature.enabled
-
-            with open(manifest_path, "w", encoding="utf-8") as f:
-                yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
-
-            return True
+            if not feature:
+                return False
+            return self._write_feature_enabled(feature_name, feature.enabled)
         except Exception as e:
             self._log("error", f"Failed to save feature to manifest: {e}")
             return False

@@ -2,11 +2,12 @@
 ConfigConverter - Generate sub-configs from tb-manifest.yaml
 =============================================================
 
-Generates:
-- .config.yaml (Python workers)
-- bin/config.toml (Rust server)
-- services.json (auto-start services)
-- nginx site config
+Moved from toolboxv2/utils/manifest/converter.py. Targets (specs.md §7):
+- TB_HOME/config.yaml                 (Python workers)
+- TB_HOME/.info/services.json         (read by the ServiceManager)
+- <app_data_dir>/Agents/<name>/agent.json, only when app_data_dir is given
+The Rust config generator was removed (no Rust server). Relative manifest
+paths are written resolved against TB_HOME.
 
 IMPORTANT: NEVER generates or overwrites .env!
 Only appends missing values to .env if they don't exist.
@@ -22,6 +23,7 @@ from typing import Any, Dict, List, Optional, Set
 
 import yaml
 
+from . import paths
 from .schema import TBManifest, DatabaseMode
 
 
@@ -33,40 +35,42 @@ class ConfigConverter:
     Only missing values can be appended.
     """
 
-    def __init__(self, manifest: TBManifest, base_dir: Optional[Path] = None):
+    def __init__(self, manifest: TBManifest):
         """
-        Initialize converter.
-
         Args:
-            manifest: The loaded TBManifest
-            base_dir: Base directory for output files
+            manifest: The loaded TBManifest. Output goes below TB_HOME.
         """
         self.manifest = manifest
-        self.base_dir = base_dir or Path.cwd()
         self._generated_files: List[Path] = []
+        self.skipped: Dict[str, str] = {}
 
     @property
     def generated_files(self) -> List[Path]:
         """List of files generated in last apply() call."""
         return self._generated_files
 
-    def apply_all(self) -> List[Path]:
+    def apply_all(self, app_data_dir: Optional[Path] = None) -> List[Path]:
         """
         Apply manifest to all sub-configs.
+
+        Args:
+            app_data_dir: the app's data dir (app.data_dir). agent.json is only
+                written when it is given; otherwise self.skipped says why.
 
         Returns:
             List of generated/updated file paths
         """
         self._generated_files = []
+        self.skipped = {}
 
-        # Generate each config
         self._generate_worker_config()
-        # self._generate_rust_config() # no rust server !
         self._generate_services_json()
 
-        # Generate ISAA agent config if enabled
         if self.manifest.isaa and self.manifest.isaa.enabled:
-            self._generate_agent_config()
+            if app_data_dir is None:
+                self.skipped["agent.json"] = "no app_data_dir given"
+            else:
+                self._generate_agent_config(Path(app_data_dir))
 
         # Only suggest missing env vars, never overwrite
         self._suggest_env_vars()
@@ -85,7 +89,7 @@ class ConfigConverter:
             "environment": m.app.environment.value,
             "debug": m.app.debug,
             "log_level": m.app.log_level.value,
-            "data_dir": m.paths.data_dir,
+            "data_dir": str(paths.resolve(m.paths.data_dir)),
 
             "zmq": {
                 "pub_endpoint": m.services.zmq.pub_endpoint,
@@ -139,7 +143,7 @@ class ConfigConverter:
             "server_name": m.nginx.server_name,
             "listen_port": m.nginx.listen_port,
             "ssl_enabled": m.nginx.ssl_enabled,
-            "static_root": m.paths.dist_dir,  # Use dist_dir from paths!
+            "static_root": str(paths.resolve(m.paths.dist_dir)),
             "static_enabled": m.nginx.static_enabled,
             "rate_limit_enabled": m.nginx.rate_limit_enabled,
             "rate_limit_zone": m.nginx.rate_limit_zone,
@@ -176,7 +180,8 @@ class ConfigConverter:
         }
 
         # Write file
-        output_path = self.base_dir / "config.yaml"
+        output_path = paths.home() / "config.yaml"
+        output_path.parent.mkdir(parents=True, exist_ok=True)
 
         header = "# AUTO-GENERATED from tb-manifest.yaml - DO NOT EDIT DIRECTLY\n"
         header += "# Regenerate with: tb manifest apply\n\n"
@@ -184,54 +189,6 @@ class ConfigConverter:
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(header)
             yaml.dump(config, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
-
-        self._generated_files.append(output_path)
-        return output_path
-
-    def _generate_rust_config(self) -> Path:
-        """Generate bin/config.toml for Rust server."""
-        m = self.manifest
-
-        # Resolve dist_dir to absolute path
-        dist_dir = m.paths.dist_dir
-        if dist_dir.startswith("${"):
-            # Keep env var reference
-            pass
-        elif not os.path.isabs(dist_dir):
-            dist_dir = str((self.base_dir / dist_dir).resolve())
-
-        # Build TOML content manually for better formatting
-        lines = [
-            "# AUTO-GENERATED from tb-manifest.yaml - DO NOT EDIT DIRECTLY",
-            "# Regenerate with: tb manifest apply",
-            "",
-            "[server]",
-            f'ip = "0.0.0.0"',
-            f'port = 8080',
-            f'dist_path = "{dist_dir}"',
-            f'open_modules = {json.dumps(m.mods.open_modules)}',
-            f'init_modules = {json.dumps(m.mods.init_modules)}',
-            f'watch_modules = {json.dumps(m.mods.watch_modules)}',
-            "",
-            "[toolbox]",
-            f'client_prefix = "{m.toolbox.client_prefix}"',
-            f'timeout_seconds = {m.toolbox.timeout_seconds}',
-            f'max_instances = {m.toolbox.max_instances}',
-            "",
-            "[session]",
-            f'secret_key = "{m.auth.session.cookie_secret}"',
-            f'duration_minutes = {m.auth.session.cookie_max_age // 60}',
-            "",
-        ]
-
-        content = "\n".join(lines)
-
-        # Write to bin/config.toml
-        output_path = self.base_dir / "bin" / "config.toml"
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(content)
 
         self._generated_files.append(output_path)
         return output_path
@@ -276,7 +233,8 @@ class ConfigConverter:
             },
         }
 
-        output_path = self.base_dir / "services.json"
+        output_path = paths.info_dir() / "services.json"
+        output_path.parent.mkdir(parents=True, exist_ok=True)
 
         with open(output_path, "w", encoding="utf-8") as f:
             json.dump(services_config, f, indent=2)
@@ -284,12 +242,11 @@ class ConfigConverter:
         self._generated_files.append(output_path)
         return output_path
 
-    def _generate_agent_config(self) -> Path:
+    def _generate_agent_config(self, app_data_dir: Path) -> Path:
         """
         Generate agent.json for ISAA FlowAgent.
 
-        This creates the agent configuration in the standard location:
-        .data/{app_id}/Agents/{agent_name}/agent.json
+        Location: <app_data_dir>/Agents/{agent_name}/agent.json
         """
         m = self.manifest
         isaa = m.isaa
@@ -367,15 +324,7 @@ class ConfigConverter:
             "rule_config_path": None,
         }
 
-        # Determine output path - use .data directory structure
-        # Try to get app data_dir, fallback to .data/main
-        try:
-            from toolboxv2 import get_app
-            data_dir = Path(get_app().data_dir)
-        except Exception:
-            data_dir = self.base_dir / ".data" / "main"
-
-        agents_dir = data_dir / "Agents" / agent.name
+        agents_dir = app_data_dir / "Agents" / agent.name
         agents_dir.mkdir(parents=True, exist_ok=True)
 
         output_path = agents_dir / "agent.json"
@@ -437,14 +386,13 @@ class ConfigConverter:
         It only appends new variables that don't exist.
 
         Args:
-            env_path: Path to .env file. Defaults to base_dir/.env
+            env_path: Path to .env file. Defaults to tb_manifest.env_file()
 
         Returns:
             List of variable names that were added
         """
         if env_path is None:
-            from toolboxv2._state_dir import env_file
-            env_path = env_file()
+            env_path = paths.env_file()
 
         # Get suggestions
         suggestions = self._suggest_env_vars()
