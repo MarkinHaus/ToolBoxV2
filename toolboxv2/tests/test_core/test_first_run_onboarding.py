@@ -37,11 +37,11 @@ class TestProfileSchema(unittest.TestCase):
 
 
 class TestApplyProfile(unittest.TestCase):
-    """apply_profile writes a valid, typed manifest into tb_root_dir."""
+    """apply_profile writes a valid, typed manifest into TB_HOME."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tb_onboard_"))
-        self.patch = mock.patch("toolboxv2.tb_root_dir", self.tmp)
+        self.patch = mock.patch.dict("os.environ", {"TB_HOME": str(self.tmp)})
         self.patch.start()
 
     def tearDown(self):

@@ -28,5 +28,5 @@ tm.list_instances(); tm.unregister_instance("main-pc")
 - [x] OODA 2 Specs — [specs.md](specs.md) (Review: Markin)
 - [x] OODA 3 Tests — `tests/` (eingefroren, Änderungen nur mit OK)
   `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
-- [ ] OODA 4 Implementierung + Migration, `utils/manifest/` und `_state_dir.py` löschen
+- [x] OODA 4 Implementierung + Migration, `utils/manifest/` und `_state_dir.py` gelöscht — [OODA4_bericht.md](OODA4_bericht.md)
 - [ ] OODA 5 Betriebsvalidierung (Wheel, Installer, Tauri, Docker)

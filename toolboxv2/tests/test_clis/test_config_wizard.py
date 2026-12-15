@@ -331,32 +331,30 @@ class TestManifestLoaderRoundtrip(unittest.TestCase):
             self.assertTrue(str(saved).startswith(td))
 
     def test_save_path_is_path_object(self):
-        with tempfile.TemporaryDirectory() as td:
-            result = self._loader(td).save(TBManifest())
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            result = tm.save_manifest(TBManifest())
         self.assertIsInstance(result, Path)
 
     def test_load_or_create_returns_default_when_missing(self):
-        with tempfile.TemporaryDirectory() as td:
-            m = self._loader(td).load_or_create_default(resolve_env=False)
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            m = tm.get_manifest(reload=True)
         self.assertIsInstance(m, TBManifest)
 
     def test_load_or_create_loads_existing(self):
-        with tempfile.TemporaryDirectory() as td:
-            loader = self._loader(td)
-            loader.save(TBManifest(app=AppConfig(name="Existing")))
-            m = loader.load_or_create_default(resolve_env=False)
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            tm.save_manifest(TBManifest(app=AppConfig(name="Existing")))
+            m = tm.get_manifest(reload=True)
         self.assertEqual(m.app.name, "Existing")
 
     def test_saved_yaml_is_valid_utf8(self):
-        with tempfile.TemporaryDirectory() as td:
-            loader = self._loader(td)
-            loader.save(TBManifest(app=AppConfig(name="Ümlauts-Ä")))
-            content = loader.manifest_path.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            tm.save_manifest(TBManifest(app=AppConfig(name="Ümlauts-Ä")))
+            content = tm.manifest_file().read_text(encoding="utf-8")
         self.assertIn("mlauts", content)  # byte-safe check
 
     def test_manifest_path_name_contains_manifest(self):
-        with tempfile.TemporaryDirectory() as td:
-            path = self._loader(td).manifest_path
+        with tempfile.TemporaryDirectory() as td, _home(td):
+            path = tm.manifest_file()
         self.assertIn("manifest", path.name)
 
 
