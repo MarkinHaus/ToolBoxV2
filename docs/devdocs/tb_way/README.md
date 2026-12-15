@@ -49,6 +49,8 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 
 **Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
 
+**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md). Sie werden in eine neue Session kopiert.
+
 ## 6. Siehe auch
 
 - [`testing_guide.md`](../testing_guide.md): wie Tests aussehen müssen (Regeln 1–12)
