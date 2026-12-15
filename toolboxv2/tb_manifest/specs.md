@@ -58,7 +58,8 @@ Relative Pfade im Manifest (`paths.*`) gelten relativ zu `TB_HOME`, nie relativ 
 | `is_packaged_install() -> bool` | wie heute |
 | `resolve(p) -> Path` | relativ → `home()/p`; absolut bleibt |
 | `get_manifest(reload=False) -> TBManifest` | §5; Prozess-Cache, neu laden bei geänderter mtime oder `reload=True` |
-| `save_manifest(m)` | atomar (tmp + `os.replace`) unter Lock `tb-manifest.yaml.lock`; erhält unbekannte Keys im Modus `open` |
+| `save_manifest(m, path=None, template_from=None)` | atomar (tmp + `os.replace`) unter Lock `<path>.lock`; erhält unbekannte Keys im Modus `open`; schreibt `${VAR}` zurück (P9). `path` Default `manifest_file()`, `template_from` Default `path` |
+| `converter.append_env_vars(env_path, values, comment)` | hängt fehlende Keys an eine `.env`, überschreibt nie; neue Datei mit Modus 0600; Werte mit Sonderzeichen in `'…'` (P10) |
 | `validate(m=None) -> (bool, list[str])` | Meldungen mit `ERROR:`/`WARN:`; `ok` = keine `ERROR`. Unbekannte Keys: `open` → `WARN`, `strict` → `ERROR` |
 | `register_instance(id, com_address, role)` | §6 |
 | `heartbeat(id)` | setzt `last_seen` |
@@ -150,3 +151,5 @@ Ausführen: `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
 | P6 | `paths.py` hat keine relativen Imports (wird im Test als Einzeldatei aus Installationsbäumen geladen). |
 | P7 | Eine kaputte Manifest-Datei wird nie durch den Default überschrieben. |
 | P8 | Remote-`heartbeat(id)` sendet denselben vollen Body wie `register`; die Daten stammen aus dem `register` im selben Prozess. |
+| P9 | `save_manifest` schreibt keine aufgelösten Secrets: Ist ein Wert gleich dem, was seine `${VAR}`-Vorlage (aus `template_from` oder dem Schema-Default) ergibt, wird die Vorlage geschrieben. Ein vom Aufrufer selbst gesetzter Wert wird direkt geschrieben. Ist die Vorlage unlesbar: Meldung auf stderr, Vorlagen nur aus Schema-Defaults (Owner, 2026-12-15). |
+| P10 | `.env`-Werte: einfach (`[A-Za-z0-9_./:@+,=%-]`) bleiben roh, sonst in `'…'` (dotenv: wörtlich, kein `${}`). `'` oder Zeilenumbruch im Wert → `ManifestError`. |
