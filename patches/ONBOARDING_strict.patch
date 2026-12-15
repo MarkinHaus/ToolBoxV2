@@ -1,0 +1,87 @@
+diff --git a/docs/devdocs/tb_way/tb_manifest/01_aufbau.md b/docs/devdocs/tb_way/tb_manifest/01_aufbau.md
+index fa50a66..3aef41f 100644
+--- a/docs/devdocs/tb_way/tb_manifest/01_aufbau.md
++++ b/docs/devdocs/tb_way/tb_manifest/01_aufbau.md
+@@ -74,7 +74,7 @@ get_manifest()
+ | `open` (Default, wenn das Feld fehlt) | bleibt erhalten, `validate()` meldet `WARN:` |
+ | `strict` (`tb manifest init`, neuer Default) | `ManifestValidationError` mit Key-Pfad |
+ 
+-**Stand 2026-12:** Startet man über `tb`, legt das Mini-Onboarding (`init_onboarding.prepare_mini_failsafe` → `build_manifest`) die Datei an, bevor `get_manifest()` es tut. Es schreibt `TBManifest()` mit `open`. `strict` entsteht also nur über `get_manifest()` direkt oder über `tb manifest init --force`.
++Jede neu angelegte Datei ist `strict`. Das gilt für `get_manifest()`, `tb manifest init` und das Onboarding (`init_onboarding.build_manifest`, alle Profile). Bestehende Dateien behalten ihren Modus.
+ 
+ ## Fehler
+ 
+diff --git a/docs/devdocs/tb_way/tb_manifest/03_verwendung.md b/docs/devdocs/tb_way/tb_manifest/03_verwendung.md
+index 0feee0d..b938343 100644
+--- a/docs/devdocs/tb_way/tb_manifest/03_verwendung.md
++++ b/docs/devdocs/tb_way/tb_manifest/03_verwendung.md
+@@ -77,7 +77,7 @@ Regeln dazu:
+ |---|---|---|
+ | Dev-Checkout | `toolboxv2/` | `.env` liegt in `toolboxv2/.env`, nicht in der Repo-Wurzel |
+ | Installer | Installationsordner | gefunden über `install.manifest`; der Installer setzt **kein** globales `TB_HOME` |
+-| pip/uv ohne Installer | AppData | erster Start legt das Manifest an (über `tb`: Mini-Onboarding, Modus `open`) |
++| pip/uv ohne Installer | AppData | erster Start legt das Manifest an (`strict`, ohne Profil → Onboarding folgt) |
+ | Docker/Compose | `/data` (Volume) | `ENV TB_HOME=/data` im Image, Daten in `/data/.data` |
+ | Tests | Temp-Ordner | `tests/conftest.py` setzt `TB_HOME` |
+ 
+diff --git a/toolboxv2/init_onboarding.py b/toolboxv2/init_onboarding.py
+index f580624..d37b672 100644
+--- a/toolboxv2/init_onboarding.py
++++ b/toolboxv2/init_onboarding.py
+@@ -145,6 +145,7 @@ def build_manifest(profile: str = "mini", save: bool = True, onboarded: bool = T
+     preset = _resolve_preset(profile)
+     manifest = TBManifest(
+         manifest_version="1.0.0",
++        external_key_mode="strict",   # E6: every newly created manifest is strict
+         app={"name": "ToolBoxV2", "environment": "development",
+              "profile": preset["profile"] if onboarded else None},
+         mods={
+diff --git a/toolboxv2/tests/test_core/test_onboarding_manifest_strict.py b/toolboxv2/tests/test_core/test_onboarding_manifest_strict.py
+new file mode 100644
+index 0000000..ef1cee8
+--- /dev/null
++++ b/toolboxv2/tests/test_core/test_onboarding_manifest_strict.py
+@@ -0,0 +1,43 @@
++"""E6: a newly created manifest is strict, whoever creates it.
++
++Found while writing docs/devdocs/tb_way: the first `tb` start creates the
++manifest through the mini fail-safe (init_onboarding.build_manifest) before
++get_manifest() would, and that path saved TBManifest() with the schema
++default `open`. Real process boundary, temp TB_HOME and cwd (Regel 6).
++"""
++import os
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++import yaml
++
++
++class OnboardingManifestStrictTest(unittest.TestCase):
++
++    def test_first_tb_start_writes_strict_manifest(self):
++        with tempfile.TemporaryDirectory() as td:
++            home, cwd = Path(td) / "home", Path(td) / "cwd"
++            home.mkdir()
++            cwd.mkdir()
++            env = dict(os.environ, TB_HOME=str(home))
++            p = subprocess.run([sys.executable, "-m", "toolboxv2", "manifest", "validate"],
++                               cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
++            self.assertEqual(0, p.returncode, p.stdout[-2000:] + p.stderr[-2000:])
++            data = yaml.safe_load((home / "tb-manifest.yaml").read_text(encoding="utf-8"))
++            self.assertEqual("strict", data["external_key_mode"])
++            self.assertIsNone(data["app"].get("profile"))   # onboarding still runs later
++
++    def test_every_profile_builder_is_strict(self):
++        from toolboxv2.init_onboarding import _PROFILE_PRESETS, build_manifest
++        from toolboxv2.tb_manifest.schema import ExternalKeyMode
++        for profile in sorted(_PROFILE_PRESETS):
++            with self.subTest(profile=profile):
++                m = build_manifest(profile, save=False)
++                self.assertEqual(ExternalKeyMode.STRICT, m.external_key_mode)
++
++
++if __name__ == "__main__":
++    unittest.main()
