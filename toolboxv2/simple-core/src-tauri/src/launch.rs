@@ -282,6 +282,20 @@ mod tests {
     }
 
     #[test]
+    fn candidates_follow_tb_home_not_removed_envs() {
+        // tb_manifest: TB_HOME is the only path env; TB_INSTALL_DIR is gone.
+        let home = std::env::temp_dir().join("tb_home_candidate_7c2e");
+        let old = std::env::temp_dir().join("tb_install_dir_removed_7c2e");
+        std::env::set_var("TB_HOME", &home);
+        std::env::set_var("TB_INSTALL_DIR", &old);
+        let c = install_dir_candidates();
+        std::env::remove_var("TB_HOME");
+        std::env::remove_var("TB_INSTALL_DIR");
+        assert!(c.contains(&home), "TB_HOME must be a candidate: {:?}", c);
+        assert!(!c.contains(&old), "TB_INSTALL_DIR must not be read: {:?}", c);
+    }
+
+    #[test]
     fn tb_on_path_does_not_panic() {
         // Ergebnis systemabhaengig, aber Aufruf muss sauber sein.
         let _ = tb_on_path();
