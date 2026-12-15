@@ -1480,9 +1480,7 @@ async def setup_app(ov_name=None, App=TbApp):
 
     data_folder = abspath + "\\.data\\"
     config_folder = abspath + "\\.config\\"
-    info_folder = str(info_dir()) + "\\"
-
-    os.makedirs(info_folder, exist_ok=True)
+    os.makedirs(info_dir(), exist_ok=True)
 
     app_config_file = config_folder + identification
     app_data_folder = data_folder + identification
@@ -1526,7 +1524,7 @@ async def setup_app(ov_name=None, App=TbApp):
         )
 
     abspath = os.path.dirname(os.path.abspath(__file__))
-    info_folder = str(pids_dir()) + "\\"
+    info_folder = pids_dir()
     os.makedirs(info_folder, exist_ok=True)
     if not args.sysPrint and not (
         args.debug or args.background_application_runner or args.install or args.kill
@@ -1644,13 +1642,13 @@ async def setup_app(ov_name=None, App=TbApp):
                 tb_app.sprint("Already in background runner mode, not spawning again")
             else:
                 print(f"Spawning background process...")
-                start(args.name, sys.argv, filename=f"{info_folder}bg-{args.name}.pid")
+                start(args.name, sys.argv, filename=str(info_folder / f"bg-{args.name}.pid"))
                 # NEU: Parent-Prozess sollte hier beenden
                 print(f"Background process spawned. Exiting parent.")
                 os._exit(0)
                 return tb_app, args
         else:
-            pid_file = f"{info_folder}bg-{args.name}.pid"
+            pid_file = str(info_folder / f"bg-{args.name}.pid")
             if not os.path.exists(pid_file):
                 print(f"NO background process running for {args.name}")
             else:
@@ -1750,8 +1748,7 @@ async def main(App=TbApp, do_exit=True):
     __version__ = get_version_from_pyproject()
 
     abspath = os.path.dirname(os.path.abspath(__file__))
-    info_folder = str(pids_dir()) + "\\"
-    pid_file = f"{info_folder}{args.modi}-{args.name}.pid"
+    pid_file = str(pids_dir() / f"{args.modi}-{args.name}.pid")
 
     # =================== FIX: Manifest-Aware Auto-Login ===================
     from toolboxv2.mods.CloudM.LogInSystem import auto_login_from_blob
