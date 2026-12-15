@@ -1,0 +1,360 @@
+diff --git a/docs/devdocs/index.md b/docs/devdocs/index.md
+index 595e1f7..520dcb3 100644
+--- a/docs/devdocs/index.md
++++ b/docs/devdocs/index.md
+@@ -2,6 +2,8 @@
+ 
+ Reference documentation for ToolBoxV2 core utilities and infrastructure.
+ 
++**Wie hier gebaut wird:** [Der TB-Weg](tb_way/README.md) (für Menschen) · [Agent-Kurzfassung](tb_way/AGENTS.md)
++
+ ## Core Types
+ 
+ | Doc | Source File | Description |
+diff --git a/docs/devdocs/tb_way/AGENTS.md b/docs/devdocs/tb_way/AGENTS.md
+new file mode 100644
+index 0000000..b8523fa
+--- /dev/null
++++ b/docs/devdocs/tb_way/AGENTS.md
+@@ -0,0 +1,37 @@
++# TB-Weg — Agent-Kurzfassung
++
++Langfassung für Menschen: [`README.md`](README.md). Bei Widerspruch gilt die `specs.md` des Bausteins.
++
++## Ablauf (Gate = Owner-Freigabe, nie überspringen)
++
++1. **Analyse** → `OODA1_analyse.md` + Fragen an den Owner
++2. **Specs** → `specs.md` (Source of Truth, Entscheidungen E1…)
++3. **Tests** → `tests/` im Paketordner; nach Freigabe **eingefroren**, ändern nur mit ausdrücklichem OK
++4. **Bauen** → Tests grün, Aufrufer umstellen, Altes löschen → `OODA4_bericht.md`
++5. **Betrieb** → Wheel, Installer, Tauri, Docker, Bestandsnutzer echt ausführen → `OODA5_bericht.md`
++
++Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger Stand> HEAD`. Im sauberen Worktree prüfen: `git apply --check`, der Baum ist identisch mit HEAD, die Tests laufen. Dann committen, pushen und Patch + Bericht übergeben.
++
++## Pflichten
++
++- Jeder Text muss in 2–6 Minuten lesbar sein: Tabellen, keine Prosa.
++- Bei Unklarheit fragen, mit Optionen und Empfehlung. Nicht raten.
++- Zu jeder Prüfung gehört eine Gegenprobe (Code brechen → Test rot).
++- Fehler laut machen: kein `except Exception: pass`.
++- Pfade nur über `tb_manifest`. Einzige Pfad-Env ist `TB_HOME`.
++- Neue Tests außerhalb eines eingefrorenen Ordners schreiben.
++- Funde außerhalb des Auftrags melden, nicht still beheben.
++- Der Bericht nennt „blockiert“ mit Grund.
++- Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.
++- Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
++
++## Bausteine
++
++| Baustein | Lesen vor dem Ändern |
++|---|---|
++| `tb_manifest` | [Aufbau](tb_manifest/01_aufbau.md) → [Entwickeln & Testen](tb_manifest/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_manifest/03_verwendung.md) |
++
++## Weitere Regeln
++
++- [`../testing_guide.md`](../testing_guide.md): Testregeln 1–12
++- [`../agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung
+diff --git a/docs/devdocs/tb_way/README.md b/docs/devdocs/tb_way/README.md
+new file mode 100644
+index 0000000..cc7c54f
+--- /dev/null
++++ b/docs/devdocs/tb_way/README.md
+@@ -0,0 +1,55 @@
++# Der TB-Weg: wie Sachen in der ToolBox gemacht werden
++
++> Für Menschen. Lebendes Dokument: Jeder abgeschlossene Baustein ergänzt §5 und, wenn er etwas Neues gelernt hat, §3.
++> Für Agenten gibt es die Kurzfassung [`AGENTS.md`](AGENTS.md).
++> Erstes Beispiel dieses Wegs: `tb_manifest` (Dezember 2026), 5 OODA-Schritte, je mit Freigabe durch den Owner.
++
++## 1. Die Idee in drei Sätzen
++
++Wir bauen in kleinen, **freigegebenen** Schritten. Erst wird verstanden und festgeschrieben, dann geprüft, dann gebaut. Kein Schritt beginnt, bevor der vorige vom Owner freigegeben ist. Und was nicht im echten Betrieb gelaufen ist, gilt nicht als erledigt.
++
++## 2. Der Ablauf: OODA 1–5
++
++| Schritt | Was passiert | Ergebnis (liegt im Paketordner) | Gate |
++|---|---|---|---|
++| **1 Analyse** | Ist-Zustand lesen: alle Aufrufer, Pfade, Envs, Brüche. Fragen an den Owner sammeln | `OODA1_analyse.md` | Owner beantwortet die Fragen |
++| **2 Specs** | Entscheidungen (E1, E2 …), API, Verhalten, Fehlertypen festschreiben | `specs.md` = **Source of Truth** | „Specs freigeben“ |
++| **3 Tests** | Tests schreiben, die genau die Specs prüfen. Sie sind rot, solange Code fehlt | `tests/` | „Tests freigeben“ → **eingefroren** |
++| **4 Bauen** | Implementieren, bis die eingefrorenen Tests grün sind. Aufrufer umstellen, Altes löschen | Code + `OODA4_bericht.md` | „OODA 4 freigeben“ |
++| **5 Betrieb** | Wheel, Installer, Desktop (Tauri), Docker, Bestandsnutzer: echt ausführen | `OODA5_bericht.md` | „OODA 5 freigeben“ |
++
++Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patches/OODA<n>_*.patch`). Er wendet sie an und liest den Code selbst. Der Patch wird vorher in einem sauberen Worktree geprüft: Er lässt sich anwenden, der Baum ist identisch mit dem Commit, und die Tests laufen.
++
++## 3. Regeln, die sich bewährt haben
++
++1. **Lesbar in 2–6 Minuten.** Specs, Berichte und READMEs sind kurz und auf den Punkt. Tabellen statt Prosa. Keine Ausschweifungen.
++2. **Eine Source of Truth.** `specs.md` entscheidet. Weicht der Code ab, ist der Code falsch, oder die Spec wird mit Freigabe geändert.
++3. **Tests sind ab OODA 3 eingefroren.** Sie führen die Implementierung, nicht umgekehrt. Ändern nur mit ausdrücklichem OK des Owners. Ideen aus bestehenden Tests werden übernommen, ihr Code wird nicht abgeschrieben.
++4. **Fragen statt raten.** Bei Unklarheit fragt der Agent, mit Optionen und einer Empfehlung. Die Antworten werden zu Entscheidungen (E-Nummern) und stehen in den Specs.
++5. **Keine Abkürzungen.** An jedem Zwischenpunkt wird geprüft. Jede Prüfung bekommt eine **Gegenprobe**: Code kaputt machen → Test muss rot werden.
++6. **Fehler sind laut.** Kein `except Exception: pass`. Eigene Fehlertypen, Meldung auf stderr, dann ein definierter Rückfall.
++7. **Eine Regel, ein Ort.** Beispiel: Alle Pfade kommen aus `tb_manifest.paths`. Es gibt nur noch eine Pfad-Env, `TB_HOME`. Alte Envs werden nicht still übernommen, sondern lösen eine Warnung aus.
++8. **Pakete wie isaa.** Ein Baustein bekommt einen eigenen Ordner mit `pyproject.toml`, ist uv-Workspace-Member und liegt im toolboxv2-Wheel. Abhängigkeiten zeigen nur nach innen.
++9. **Ehrlich berichten.** Was nicht lief, steht als „blockiert“ mit Grund im Bericht. Alte Fehler, die man unterwegs findet, werden gemeldet und nur behoben, wenn sie im eigenen Bereich liegen.
++10. **Bestandsnutzer zählen.** Vor dem Abschluss läuft der Altzustand (alte `.env`, altes Profil, alte Volumes) gegen den neuen Code.
++
++## 4. Rollen
++
++| Owner | Agent |
++|---|---|
++| beantwortet Fragen, gibt jeden Schritt frei | analysiert, schreibt Specs, Tests, Code und Berichte |
++| liest Patch + Bericht | prüft jeden Patch im sauberen Worktree, committet, pusht |
++| entscheidet über Scope-Erweiterungen | meldet Funde, statt den Scope still zu erweitern |
++
++## 5. Bausteine, die so gebaut wurden
++
++| Baustein | Zweck | Doku |
++|---|---|---|
++| `tb_manifest` | `TB_HOME`, alle Zustandspfade, Manifest laden/speichern, Instanzen, Converter | [Aufbau](tb_manifest/01_aufbau.md) · [Entwickeln & Testen](tb_manifest/02_entwickeln.md) · [Verwendung](tb_manifest/03_verwendung.md) |
++
++**Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
++
++## 6. Siehe auch
++
++- [`testing_guide.md`](../testing_guide.md): wie Tests aussehen müssen (Regeln 1–12)
++- [`agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung (Hypothese, roter Test, Gegenprobe, Gate)
+diff --git a/docs/devdocs/tb_way/tb_manifest/01_aufbau.md b/docs/devdocs/tb_way/tb_manifest/01_aufbau.md
+new file mode 100644
+index 0000000..fa50a66
+--- /dev/null
++++ b/docs/devdocs/tb_way/tb_manifest/01_aufbau.md
+@@ -0,0 +1,81 @@
++# tb_manifest — Aufbau und Zweck
++
++> Source of Truth: `toolboxv2/tb_manifest/specs.md`. Diese Seite erklärt sie, sie ersetzt sie nicht.
++
++## Zweck
++
++`tb_manifest` beantwortet zwei Fragen für die ganze ToolBox:
++
++1. **Wo liegt der Zustand?** Das ist `TB_HOME` mit allen Pfaden darunter. Es ersetzt `_state_dir.py` und fünf alte Envs.
++2. **Wie ist die Installation konfiguriert?** Das ist das Manifest `tb-manifest.yaml`: laden, prüfen, speichern, Instanzen, und daraus abgeleitete Configs.
++
++Nicht drin: der ServiceManager (`utils/clis/manifest_service_manager.py`), Threads, App-Logik. Das Paket ist **passiv**: Es tut nur etwas, wenn man es aufruft.
++
++## Paketform
++
++- Ordner `toolboxv2/tb_manifest/` mit eigener `pyproject.toml` (`tb-manifest`, gleiche Version wie toolboxv2), uv-Workspace-Member, im toolboxv2-Wheel enthalten.
++- Import: `from toolboxv2 import tb_manifest as tm`.
++- Abhängigkeiten: nur `pydantic` und `pyyaml`. `tb_manifest` importiert nichts aus `toolboxv2` außer sich selbst (E5).
++- Der Import ist billig: pydantic und yaml werden erst geladen, wenn man sie braucht (lazy, P5).
++
++## Module
++
++| Datei | Aufgabe | Abhängigkeit |
++|---|---|---|
++| `paths.py` | `home()` und alle Pfade darunter | nur stdlib; läuft als Erstes in `toolboxv2/__init__.py` |
++| `schema.py` | Pydantic-Modell `TBManifest` + `remote`, `instances`, `heartbeat_s`, `external_key_mode` | pydantic |
++| `loader.py` | Laden, `${VAR:default}`, Default anlegen, atomar speichern unter Lock, `validate()` | pydantic, yaml |
++| `remote.py` | Remote-Manifest holen, Instanz-Vertrag über HTTP (urllib) | stdlib |
++| `instances.py` | `register_instance` / `heartbeat` / `unregister_instance` / `list_instances` | – |
++| `converter.py` | Aus dem Manifest: `config.yaml`, `services.json`, `agent.json`, fehlende `.env`-Keys | – |
++| `_fileio.py` | Prozessübergreifender Lock, atomares Schreiben (tmp + fsync + `os.replace`) | stdlib |
++| `errors.py` | `ManifestError` → `ManifestValidationError`, `RemoteUnavailable`, `InstanceConflict` | – |
++
++## `TB_HOME`: die eine Wurzel
++
++Reihenfolge der Auflösung, bei jedem Aufruf neu (nicht gecacht):
++
++| Stufe | Fall | `TB_HOME` |
++|---|---|---|
++| 1 | Env `TB_HOME` gesetzt | dieser Wert |
++| 2 | Checkout (nicht unter `site-packages`) | Paketordner `toolboxv2/` |
++| 3 | Installer-Installation (`uv-tools/` oder `.venv/` + `install.manifest`) | Installationsordner |
++| 4 | sonst | AppData (`%LOCALAPPDATA%\toolboxv2`, `~/Library/Application Support/toolboxv2`, `~/.local/share/toolboxv2`) |
++
++Layout unter `TB_HOME`:
++
++```
++tb-manifest.yaml       manifest.cache.yaml (letzter Remote-Stand)
++.env                   config.yaml (vom Converter, für Worker)
++.data/  .config/  .info/ (pids/, services.json, device-Schlüssel)
++```
++
++Relative Pfade im Manifest (`paths.*`) gelten ab `TB_HOME`, nie ab `cwd`.
++Alte Envs (`TB_DATA_DIR`, `TB_INSTALL_DIR`, `TB_MANIFEST_DIR`, `TB_DIST_DIR`, `TOOLBOX_HOME`) haben keine Wirkung. `toolboxv2` warnt einmal auf stderr, wenn eine davon gesetzt ist.
++
++## Laden: wer ist Master?
++
++```
++get_manifest()
++  ├─ Datei fehlt?  → Default anlegen (strict, ohne app.profile)
++  ├─ lokal lesen, ${VAR:default} auflösen, validieren
++  ├─ remote.url leer → lokal ist Master
++  └─ remote.url gesetzt → GET (X-Access-Code) → ok: Cache schreiben
++                                               → weg: Cache → kein Cache: RemoteUnavailable
++```
++
++- Das Ergebnis wird im Prozess gecacht. Es wird neu geladen, wenn sich die mtime der Datei ändert oder `reload=True` gesetzt ist.
++- Eine kaputte Datei wird **nie** durch den Default überschrieben (P7).
++
++## `external_key_mode`
++
++| Modus | Unbekannter Key |
++|---|---|
++| `open` (Default, wenn das Feld fehlt) | bleibt erhalten, `validate()` meldet `WARN:` |
++| `strict` (`tb manifest init`, neuer Default) | `ManifestValidationError` mit Key-Pfad |
++
++**Stand 2026-12:** Startet man über `tb`, legt das Mini-Onboarding (`init_onboarding.prepare_mini_failsafe` → `build_manifest`) die Datei an, bevor `get_manifest()` es tut. Es schreibt `TBManifest()` mit `open`. `strict` entsteht also nur über `get_manifest()` direkt oder über `tb manifest init --force`.
++
++## Fehler
++
++Alle Fehler erben von `ManifestError`. Aufrufer fangen `ManifestError` (nicht `Exception`), melden auf stderr und wählen einen definierten Rückfall.
+diff --git a/docs/devdocs/tb_way/tb_manifest/02_entwickeln.md b/docs/devdocs/tb_way/tb_manifest/02_entwickeln.md
+new file mode 100644
+index 0000000..80b455c
+--- /dev/null
++++ b/docs/devdocs/tb_way/tb_manifest/02_entwickeln.md
+@@ -0,0 +1,60 @@
++# tb_manifest — Erweitern, bearbeiten, testen
++
++## 1. Bevor du etwas änderst
++
++1. Lies `toolboxv2/tb_manifest/specs.md`. Weicht deine Änderung davon ab, **erst die Spec ändern und freigeben lassen**.
++2. `tb_manifest/tests/` ist **eingefroren** (seit OODA 3). Diese Tests änderst du nur mit ausdrücklichem OK des Owners. Neue Tests kommen in eine neue Datei.
++3. Grenzen, die nicht verhandelbar sind:
++
++| Regel | Warum |
++|---|---|
++| `paths.py` nur stdlib, keine relativen Imports | läuft vor allem anderen in `toolboxv2/__init__.py` und wird im Test als Einzeldatei geladen |
++| kein Import aus `toolboxv2` (E5) | Paket bleibt eigenständig; `test_isolation` misst den Import-Graph |
++| keine Threads, kein `get_app()` | passiv; der Takt kommt vom Aufrufer |
++| kein `except Exception: pass` | Fehler laut, als `ManifestError`-Unterklasse |
++| keine neue Pfad-Env | `TB_HOME` ist die einzige |
++
++## 2. Typische Erweiterungen
++
++| Du willst … | So geht's |
++|---|---|
++| **ein neues Manifest-Feld** | Feld mit Default in `schema.py` an das passende Modell. Env-Werte nur als `"${VAR:default}"`-String, nie `os.getenv()`. Erscheint es in `default_manifest_data()` (`loader.py`)? Dann darf es in `strict` keinen Fehler auslösen. Semantische Prüfung → `validate()` als `ERROR:`/`WARN:` |
++| **einen neuen Pfad unter `TB_HOME`** | Funktion in `paths.py` (`home() / "..."`), in `__init__.py` exportieren, Layout in `specs.md §2` ergänzen. Nie einen zweiten Ort für denselben Zweck |
++| **ein neues Converter-Ziel** | Methode `_generate_<ziel>()` in `converter.py`, aus `apply_all()` aufrufen, Ziel in `specs.md §7`. Braucht sie App-Daten → Parameter, nicht `get_app()`; ohne den Wert landet ein Eintrag in `skipped` |
++| **ins Manifest schreiben (Teiländerung)** | unter `file_lock(path)`: `read_raw` → ändern → `build_manifest(data, …)` (validiert) → `write_raw`. So bleiben `${VAR}` und unbekannte Keys erhalten. `save_manifest` schreibt aufgelöste Werte, daher nur für ganze Manifeste |
++| **Remote-Vertrag erweitern** | `remote.py` (urllib), Fehler → `RemoteUnavailable`. Den Vertrag in `specs.md §6` eintragen, weil die Server-Seite davon abhängt |
++
++## 3. Testen
++
++### Befehle
++
++```bash
++python -m unittest discover -s toolboxv2/tb_manifest/tests -t .
++```
++
++```bash
++python -m pytest -q toolboxv2/tests/test_core/test_legacy_env_warning.py toolboxv2/tests/test_core/test_tb_home_layout_clean.py toolboxv2/tests/test_mini/test_manifest
++```
++
++### So sehen Tests hier aus (nach `testing_guide.md`)
++
++- **unittest**, jeder Test mit eigenem Temp-Ordner als `TB_HOME` (`mock.patch.dict(os.environ, {"TB_HOME": tmp})`). Den echten `TB_HOME` nie berühren. Das prüft der Schreibschutz in `tests/conftest.py`.
++- **Doubles nur an Prozessgrenzen:**
++  - Uhr: `instances.time.time` patchen (P1)
++  - Netz: echter `http.server` auf freiem Port
++  - Prozesse: echter `subprocess` mit eigener Env
++- **Über den Betriebseingang:** `python -m toolboxv2 manifest …` als Subprozess oder die Public API, nicht interne Helfer.
++- **Zustand prüfen**, nicht Aufrufe: Liegt die Datei danach dort? Ist sie gültig? Ist `${VAR}` noch roh?
++- **Gegenprobe zu jedem neuen Test:** Code kurz brechen (`git stash` oder eine Zeile ändern) → Test rot → zurück → grün. Beide Ausgaben gehören in den Bericht.
++
++### Vor dem Abschluss (wie OODA 5)
++
++| Prüfung | Befehl / Vorgehen |
++|---|---|
++| Wheel enthält das Paket, aber nicht die Tests | `uv build --wheel`, dann Inhalt mit `zipfile` listen |
++| Installiertes Paket | frische venv, Wheel installieren, aus fremdem Ordner `python -I -c "from toolboxv2 import tb_manifest as tm; print(tm.home())"` |
++| Installer | `TB_WHEEL=<wheel> bash installer.sh --config <yaml> --yes` mit eigenem `HOME` |
++| Regression | betroffene Tests bzw. die ganze Suite **vorher** (Baseline-Worktree) und **nachher**, gleicher Befehl → „neu rot: 0“ |
++| Bestandsnutzer | alte `.env`/Profil/Volume anlegen, neuen Code starten, prüfen, dass die Daten gefunden werden |
++
++Während eines Testlaufs nicht committen oder `git add` ausführen. Der Schreibschutz wertet das als Änderung am Checkout.
+diff --git a/docs/devdocs/tb_way/tb_manifest/03_verwendung.md b/docs/devdocs/tb_way/tb_manifest/03_verwendung.md
+new file mode 100644
+index 0000000..0feee0d
+--- /dev/null
++++ b/docs/devdocs/tb_way/tb_manifest/03_verwendung.md
+@@ -0,0 +1,84 @@
++# tb_manifest — Verwendung
++
++```python
++from toolboxv2 import tb_manifest as tm
++```
++
++## 1. Grundregeln
++
++| Tu das | Nicht das |
++|---|---|
++| `tm.data_root()`, `tm.info_dir()`, `tm.pids_dir()`, `tm.env_file()`, `tm.resolve(p)` | Pfade aus `tb_root_dir`, `cwd`, `Path.home()` oder Envs zusammensetzen |
++| `tm.get_manifest()` (gecacht, lädt bei geänderter Datei neu) | die YAML-Datei selbst lesen |
++| Pfade mit `/` oder `os.path.join` bilden | Strings mit `"\\"` verketten (erzeugte unter Linux `.info\`) |
++| `except tm.ManifestError as e:` → stderr + definierter Rückfall | `except Exception: pass` |
++| `TB_HOME` als Env **vor** dem Prozessstart setzen | `TB_HOME` in die `.env` schreiben: Die `.env` wird erst gefunden, wenn `TB_HOME` feststeht |
++
++## 2. Lebenszyklus — Pflicht für jede Anwendung
++
++Die Lebenszyklus-Funktionen von `tb_manifest` **müssen im Lebenszyklus der Anwendung aufgerufen werden**. Das Paket ist passiv: Es startet keinen Thread und keinen Takt. Ruft die Anwendung eine Phase nicht auf, fehlt sie einfach. Eine Instanz, die sich nie registriert, existiert für andere nicht. Eine, die sich nie abmeldet, gilt bis zum Timeout als online.
++
++| Phase | Aufruf | Wo heute | Stand |
++|---|---|---|---|
++| 1 Prozessstart | `paths.env_file()` → `load_dotenv`, Warnung bei alten Envs | `toolboxv2/__init__.py` | verdrahtet |
++| 2 App-Init | `tm.get_manifest()` einmal, Ergebnis an `app.manifest`; `ManifestError` → Meldung + `TBManifest()` | `utils/toolbox.py` (`App.__init__`) | verdrahtet |
++| 3 Config ableiten | nach jeder Manifest-Änderung **und** vor dem Worker-Start: `tm.ConfigConverter(m).apply_all(app_data_dir=app.data_dir)` | `tb manifest apply`, Wizard, Dashboard, `toolbox_admin` | verdrahtet (manuell) |
++| 4 Instanz anmelden | `tm.register_instance(app.id, "<host>:<port>", "leader" \| "follower")`, sobald die Com-Adresse gebunden ist | — | **offen** (tb_core) |
++| 5 Takt | `tm.heartbeat(app.id)` alle `m.heartbeat_s` Sekunden, solange `app.alive` | — | **offen** (tb_core) |
++| 6 Abmelden | `tm.unregister_instance(app.id)` in `App.a_exit()` / `exit()`, **vor** dem Abbau | — | **offen** (tb_core) |
++
++### Muster für 4–6
++
++```python
++import asyncio
++import sys
++from toolboxv2 import tb_manifest as tm
++
++async def manifest_lifecycle(app, com_address: str, role: str = "follower"):
++    m = tm.get_manifest()
++    try:
++        tm.register_instance(app.id, com_address, role)          # 4
++    except tm.InstanceConflict as e:                              # es gibt schon einen online Leader
++        print(f"[tb] {e} -> starte als follower", file=sys.stderr)
++        tm.register_instance(app.id, com_address, "follower")
++    try:
++        while app.alive:                                          # 5
++            await asyncio.sleep(m.heartbeat_s)
++            try:
++                tm.heartbeat(app.id)
++            except tm.RemoteUnavailable as e:                     # Remote weg: melden, weiter takten
++                print(f"[tb] heartbeat: {e}", file=sys.stderr)
++    finally:
++        tm.unregister_instance(app.id)                            # 6
++```
++
++Regeln dazu:
++
++- **Online** heißt: `last_seen` ist höchstens 3 × `heartbeat_s` alt. Ein offline Leader wird beim nächsten `register_instance(..., "leader")` ersetzt.
++- `heartbeat()` mit `remote.url` sendet die Daten aus dem `register_instance()` **desselben Prozesses**. Deshalb gilt: zuerst anmelden, dann takten.
++- Lokal ändern die drei Funktionen nur den Block `instances`. `${VAR}` und unbekannte Keys bleiben roh.
++
++## 3. Häufige Aufgaben
++
++| Aufgabe | Code / Befehl |
++|---|---|
++| Wert lesen | `tm.get_manifest().app.profile` |
++| ganzes Manifest speichern | `tm.save_manifest(m)`: atomar unter Lock, schreibt aber **aufgelöste** Werte |
++| einen Wert setzen und `${VAR}` behalten | `tb manifest set <key> <wert>` |
++| prüfen | `ok, msgs = tm.validate()`; Meldungen beginnen mit `ERROR:`/`WARN:` |
++| neu anlegen (strict) | `tb manifest init` |
++| Configs erzeugen | `tb manifest apply` (`--dry-run` zeigt die Ziele) |
++| Instanzen ansehen | `tm.list_instances()` (online) / `tm.list_instances(online_only=False)` |
++| relativen Manifest-Pfad auflösen | `tm.resolve(m.paths.dist_dir)` → ab `TB_HOME` |
++
++## 4. Betrieb
++
++| Umgebung | `TB_HOME` | Hinweis |
++|---|---|---|
++| Dev-Checkout | `toolboxv2/` | `.env` liegt in `toolboxv2/.env`, nicht in der Repo-Wurzel |
++| Installer | Installationsordner | gefunden über `install.manifest`; der Installer setzt **kein** globales `TB_HOME` |
++| pip/uv ohne Installer | AppData | erster Start legt das Manifest an (über `tb`: Mini-Onboarding, Modus `open`) |
++| Docker/Compose | `/data` (Volume) | `ENV TB_HOME=/data` im Image, Daten in `/data/.data` |
++| Tests | Temp-Ordner | `tests/conftest.py` setzt `TB_HOME` |
++
++Remote-Master: `remote.url` + `remote.access_code` im lokalen Manifest. Nicht erreichbar → `manifest.cache.yaml`. Fehlt auch der Cache → `RemoteUnavailable`.
