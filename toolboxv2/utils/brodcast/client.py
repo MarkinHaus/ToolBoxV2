@@ -37,7 +37,9 @@ def start_client(host_ip: int, port: int=44667) -> None:
             client.close()
             alive = False
 
-    while not alive:
-        pass
-
     print("DATTA FROM DONE")
+    # Park the generator after "e" so the caller's send("e") returns instead of
+    # raising StopIteration; the caller ends it with close(). A busy-wait here
+    # (former `while not alive: pass`) spins forever and starves every other
+    # thread of the GIL.
+    yield None

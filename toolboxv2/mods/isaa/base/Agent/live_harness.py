@@ -195,6 +195,11 @@ def _eval_cell_in_thread(co, user_ns: dict):
     fut: concurrent.futures.Future = concurrent.futures.Future()
 
     def _runner():
+        # Mark RUNNING first: the timeout then cancels only the asyncio wrapper,
+        # and the late set_result/set_exception of a zombie cell no longer raises
+        # InvalidStateError on an already CANCELLED future.
+        if not fut.set_running_or_notify_cancel():
+            return
         try:
             ret = eval(co, user_ns)  # noqa: S307 - deliberate
         except BaseException as e:  # noqa: BLE001 - forwarded via Future

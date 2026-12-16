@@ -89,6 +89,9 @@ class JsonLogFormatter(logging.Formatter):
 # MobileDB Batch Handler (async, non-blocking)
 # ---------------------------------------------------------------------------
 
+_QUEUE_STOP = object()  # close() sentinel for the batch log handlers' workers
+
+
 class MobileDBLogHandler(logging.Handler):
     """
     Async batch handler that writes JSONL log chunks into MobileDB.
@@ -124,9 +127,12 @@ class MobileDBLogHandler(logging.Handler):
         while not self._stop_event.is_set():
             try:
                 entry = self.log_queue.get(timeout=1.0)
-                batch.append(entry)
             except queue.Empty:
-                pass
+                entry = None
+            if entry is _QUEUE_STOP:
+                break  # close() woke us: drain + exit at once
+            if entry is not None:
+                batch.append(entry)
 
             now = time.time()
             if (len(batch) >= self.batch_size
@@ -138,9 +144,11 @@ class MobileDBLogHandler(logging.Handler):
         # Drain remaining on shutdown
         while not self.log_queue.empty():
             try:
-                batch.append(self.log_queue.get_nowait())
+                entry = self.log_queue.get_nowait()
             except queue.Empty:
                 break
+            if entry is not _QUEUE_STOP:
+                batch.append(entry)
         if batch:
             self._flush_batch(batch)
 
@@ -168,6 +176,9 @@ class MobileDBLogHandler(logging.Handler):
 
     def close(self):
         self._stop_event.set()
+        # Sentinel wakes the worker out of log_queue.get(timeout=1.0) at once;
+        # without it every close() (app.exit, logging.shutdown) waited up to 1 s.
+        self.log_queue.put_nowait(_QUEUE_STOP)
         self._worker.join(timeout=3.0)
         super().close()
 
@@ -232,9 +243,12 @@ class ObservabilityLogHandler(logging.Handler):
         while not self._stop_event.is_set():
             try:
                 entry = self._queue.get(timeout=1.0)
-                batch.append(entry)
             except queue.Empty:
-                pass
+                entry = None
+            if entry is _QUEUE_STOP:
+                break  # close() woke us: drain + exit at once
+            if entry is not None:
+                batch.append(entry)
 
             now = time.time()
             if (len(batch) >= self.batch_size
@@ -246,9 +260,11 @@ class ObservabilityLogHandler(logging.Handler):
         # Drain on shutdown
         while not self._queue.empty():
             try:
-                batch.append(self._queue.get_nowait())
+                entry = self._queue.get_nowait()
             except queue.Empty:
                 break
+            if entry is not _QUEUE_STOP:
+                batch.append(entry)
         if batch:
             self._flush_batch(batch)
 
@@ -284,6 +300,9 @@ class ObservabilityLogHandler(logging.Handler):
 
     def close(self):
         self._stop_event.set()
+        # Sentinel wakes the worker out of _queue.get(timeout=1.0) at once;
+        # without it every close() (app.exit, logging.shutdown) waited up to 1 s.
+        self._queue.put_nowait(_QUEUE_STOP)
         self._worker.join(timeout=3.0)
         super().close()
 

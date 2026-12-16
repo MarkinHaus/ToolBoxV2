@@ -993,11 +993,14 @@ class TestContextBuilding(unittest.TestCase):
 
     def test_modified_file_marked_in_context(self):
         """Modifizierte Shadow-Dateien sind als dirty markiert und zeigen geänderten Inhalt."""
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+        # Own directory: mounting dirname(NamedTemporaryFile) mounted the whole
+        # system temp dir and indexed everything in it (~100 s in a full run).
+        tmp_dir = tempfile.mkdtemp(prefix="vfs_ctx_")
+        tmp = os.path.join(tmp_dir, "modified_ctx.py")
+        with open(tmp, "w") as f:
             f.write("original")
-            tmp = f.name
         try:
-            self.vfs.mount(os.path.dirname(tmp), vfs_path="/proj",
+            self.vfs.mount(tmp_dir, vfs_path="/proj",
                            allowed_extensions=[".py"])
             fname = os.path.basename(tmp)
             vfs_path = f"/proj/{fname}"

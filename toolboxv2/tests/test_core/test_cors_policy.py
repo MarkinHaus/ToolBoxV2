@@ -99,6 +99,7 @@ class TestCsrfOverHttp(unittest.TestCase):
             cls.calls.append(1)
             return {"ok": True}
 
+        cls.app = app
         cls.port = _free_port()
         cls.server = app.serve(host="127.0.0.1", port=cls.port, blocking=False,
                                enable_ws=False, allow_specialist=False)
@@ -106,10 +107,9 @@ class TestCsrfOverHttp(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        try:
-            cls.server.close()
-        except Exception:
-            pass
+        # FastTB.close() stops the request-loop pool (fasttb-loop threads) and the
+        # waitress server; server.close() alone left the loop threads running.
+        cls.app.close()
 
     def _post(self, headers):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/hit", data=b'{"x":1}',
