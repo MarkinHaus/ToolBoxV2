@@ -197,12 +197,55 @@ def container_config_dir(container_name: str, base_dir: Path = None) -> Path:
     return base_dir / CONTAINER_CONFIG_DIR / container_name
 
 
-def container_manifest_volumes(manifest_path) -> dict:
-    """Docker volume entry that makes the container read *manifest_path*.
+CONTAINER_ENV_BIND = CONTAINER_TB_HOME + "/.env"
 
-    Read-only: the host owns the container manifest (write_container_manifest).
+# uid/gid tb runs as in the toolboxv2 image (Dockerfile.toolbox pins user
+# "toolbox" to 1000:1000; the SSH variant's user "cli" is in group 1000).
+CONTAINER_UID = 1000
+CONTAINER_GID = 1000
+CONTAINER_ENV_MODE = 0o640
+
+
+class ContainerConfigError(RuntimeError):
+    """The container config (manifest + .env) cannot be handed to the container."""
+
+
+def hand_env_to_container(env_path: Path) -> None:
+    """Give the container's .env to the container user: CONTAINER_UID:GID, 0640.
+
+    The file holds secrets (0600 when created on the host), and the container
+    reads it as CONTAINER_UID, which may differ from the host user. Raises
+    ContainerConfigError when the host process may not chown (it must run as
+    root or as CONTAINER_UID); never mounts an unreadable file silently.
     """
-    return {str(manifest_path): {"bind": CONTAINER_MANIFEST_BIND, "mode": "ro"}}
+    st = env_path.stat()
+    try:
+        if (st.st_uid, st.st_gid) != (CONTAINER_UID, CONTAINER_GID):
+            os.chown(env_path, CONTAINER_UID, CONTAINER_GID)
+        if (st.st_mode & 0o777) != CONTAINER_ENV_MODE:
+            os.chmod(env_path, CONTAINER_ENV_MODE)
+    except OSError as e:
+        raise ContainerConfigError(
+            f"cannot hand {env_path} to the container user "
+            f"{CONTAINER_UID}:{CONTAINER_GID} ({e}); run ContainerManager as root "
+            f"or as uid {CONTAINER_UID}") from e
+
+
+def container_config_volumes(manifest_path) -> dict:
+    """Docker volume entries that make the container read its config.
+
+    The manifest at *manifest_path* goes to CONTAINER_MANIFEST_BIND; the .env
+    next to it (values for its ${VAR}, if any) goes to CONTAINER_ENV_BIND after
+    hand_env_to_container. Both read-only: the host owns them
+    (write_container_manifest). Raises ContainerConfigError.
+    """
+    manifest_path = Path(manifest_path)
+    volumes = {str(manifest_path): {"bind": CONTAINER_MANIFEST_BIND, "mode": "ro"}}
+    env_path = manifest_path.parent / ".env"
+    if env_path.is_file():
+        hand_env_to_container(env_path)
+        volumes[str(env_path)] = {"bind": CONTAINER_ENV_BIND, "mode": "ro"}
+    return volumes
 
 
 def translate_manifest_for_container(
@@ -335,13 +378,12 @@ def write_container_manifest(manifest, container_name: str, base_dir: Path = Non
     Write a translated TBManifest to the host-side config directory.
 
     Returns the host path to the written tb-manifest.yaml file.
-    The caller mounts it read-only at CONTAINER_MANIFEST_BIND
-    (container_manifest_volumes), where the container's TB_HOME reads it.
 
     Secrets never land in the manifest: it keeps the ${VAR} syntax of the host
     manifest (save_manifest, P9), and the values of the referenced vars that
     are set on the host go into a .env next to it (created 0600 or appended,
-    existing keys are never overwritten).
+    existing keys are never overwritten). The caller mounts both read-only
+    into the container's TB_HOME (container_config_volumes).
     """
     from toolboxv2 import tb_manifest as tm
     from toolboxv2.tb_manifest.converter import append_env_vars
@@ -733,6 +775,7 @@ async def create_container(
         # Write manifest to host-side config dir for bind-mount
         try:
             manifest_host_path = write_container_manifest(container_manifest, name)
+            config_volumes = container_config_volumes(manifest_host_path)
         except Exception as e:
             return err(f"Failed to write container manifest: {e}")
 
@@ -769,7 +812,7 @@ async def create_container(
 
     # Bind-mount translated manifest into container (overrides built-in)
     if manifest_host_path:
-        volumes.update(container_manifest_volumes(manifest_host_path))
+        volumes.update(config_volumes)
 
     # tb_external folder mount → /workspace (becomes container PWD)
     working_dir = None
@@ -1404,6 +1447,17 @@ async def update_container(
     except Exception:
         pass  # best-effort — fall back to defaults below
 
+    # Config mounts first: a failure must not leave the user without a container
+    is_tb = spec.container_type in ("cli_v4", "isaa", "tb_external", "custom")
+    config_volumes = {}
+    if is_tb:
+        manifest_path = container_config_dir(spec.container_name) / "tb-manifest.yaml"
+        if manifest_path.exists():
+            try:
+                config_volumes = container_config_volumes(manifest_path)
+            except ContainerConfigError as e:
+                return err(str(e))
+
     # Step 1: Pull new image (skip for local-only images)
     if pull:
         if not ops.pull_image(spec.image):
@@ -1421,14 +1475,10 @@ async def update_container(
             return err("Failed to remove old container")
 
     # Step 3: Rebuild volumes from old binds + data volume
-    is_tb = spec.container_type in ("cli_v4", "isaa", "tb_external", "custom")
     volumes = {spec.volume_name: {"bind": "/data", "mode": "rw"}}
 
-    # Re-mount manifest file if it exists on host
-    if is_tb:
-        manifest_path = container_config_dir(spec.container_name) / "tb-manifest.yaml"
-        if manifest_path.exists():
-            volumes.update(container_manifest_volumes(manifest_path))
+    # Re-mount manifest (+ .env) if they exist on host
+    volumes.update(config_volumes)
 
     # Restore folder mounts from old binds (e.g. /workspace, /app/external)
     working_dir = None
@@ -1441,7 +1491,8 @@ async def update_container(
             if container_path == "/data":
                 continue
             # (old containers carry the pre-F17 bind at /app; it is dropped)
-            if container_path in (CONTAINER_MANIFEST_BIND, _LEGACY_MANIFEST_BIND):
+            if container_path in (CONTAINER_MANIFEST_BIND, CONTAINER_ENV_BIND,
+                                  _LEGACY_MANIFEST_BIND):
                 continue
             volumes[host_path] = {"bind": container_path, "mode": mode}
             if container_path == "/workspace":
