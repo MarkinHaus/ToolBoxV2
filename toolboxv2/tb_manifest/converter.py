@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Set
 import yaml
 
 from . import paths
+from .errors import ManifestError
 from .schema import TBManifest, DatabaseMode
 
 
@@ -393,39 +394,54 @@ class ConfigConverter:
         """
         if env_path is None:
             env_path = paths.env_file()
+        return append_env_vars(env_path, self._suggest_env_vars(),
+                               "# Added by tb manifest apply")
 
-        # Get suggestions
-        suggestions = self._suggest_env_vars()
-        if not suggestions:
-            return []
 
-        # Read existing .env if it exists
-        existing_vars: Set[str] = set()
-        existing_content = ""
+_ENV_PLAIN = re.compile(r"^[A-Za-z0-9_./:@+,=%-]*$")
 
-        if env_path.exists():
-            with open(env_path, "r", encoding="utf-8") as f:
-                existing_content = f.read()
-                for line in existing_content.splitlines():
-                    line = line.strip()
-                    if line and not line.startswith("#") and "=" in line:
-                        var_name = line.split("=", 1)[0].strip()
-                        existing_vars.add(var_name)
 
-        # Find truly missing vars
-        missing = {k: v for k, v in suggestions.items() if k not in existing_vars}
+def _env_value(name: str, value: str) -> str:
+    """dotenv-safe value: plain as is, otherwise single-quoted (literal, no ${} expansion)."""
+    value = str(value)
+    if _ENV_PLAIN.match(value):
+        return value
+    if "'" in value or "\n" in value:
+        raise ManifestError(f".env value for {name} contains a single quote or newline; "
+                            f"set it by hand")
+    return f"'{value}'"
 
-        if not missing:
-            return []
 
-        # Append missing vars
-        with open(env_path, "a", encoding="utf-8") as f:
-            if existing_content and not existing_content.endswith("\n"):
-                f.write("\n")
+def append_env_vars(env_path: Path, values: Dict[str, str], comment: str) -> List[str]:
+    """Append keys missing in env_path; existing keys are never overwritten.
 
-            f.write("\n# Added by tb manifest apply\n")
-            for var_name, value in missing.items():
-                f.write(f"{var_name}={value}\n")
+    A new file is created with mode 0600 (it may hold secrets).
+    Returns the names that were added.
+    """
+    env_path = Path(env_path)
+    if not values:
+        return []
+    existing_vars: Set[str] = set()
+    existing_content = ""
+    if env_path.exists():
+        existing_content = env_path.read_text(encoding="utf-8")
+        for line in existing_content.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                existing_vars.add(line.split("=", 1)[0].strip())
 
-        return list(missing.keys())
+    missing = {k: v for k, v in values.items() if k not in existing_vars}
+    if not missing:
+        return []
+    lines = [f"{k}={_env_value(k, v)}" for k, v in missing.items()]   # raise before writing
+
+    if not env_path.exists():
+        os.close(os.open(env_path, os.O_WRONLY | os.O_CREAT, 0o600))
+    with open(env_path, "a", encoding="utf-8") as f:
+        if existing_content and not existing_content.endswith("\n"):
+            f.write("\n")
+        f.write(f"\n{comment}\n")
+        for line in lines:
+            f.write(line + "\n")
+    return list(missing.keys())
 

@@ -82,8 +82,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     TB_HOME=/data
 
-# Create user
-RUN useradd -m -s /bin/sh toolbox && \
+# Create user. uid/gid are pinned: ContainerManager hands the container's
+# .env to 1000:1000 (CONTAINER_UID/GID) so tb can read it here.
+RUN groupadd -g 1000 toolbox && \
+    useradd -m -s /bin/sh -u 1000 -g 1000 toolbox && \
     mkdir -p /app /data /home/toolbox/.config && \
     chown -R toolbox:toolbox /home/toolbox /data
 

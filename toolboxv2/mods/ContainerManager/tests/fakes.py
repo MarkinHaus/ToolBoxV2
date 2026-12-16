@@ -201,6 +201,7 @@ class FakeDockerOps(DockerOps):
             "ports": ports,
             "networks": ["bridge"],
             "created_at": "2025-01-01T00:00:00Z",
+            "volumes": dict(volume_binds),
         }
         return cid
 

@@ -21,7 +21,7 @@
 | **ein neues Manifest-Feld** | Feld mit Default in `schema.py` an das passende Modell. Env-Werte nur als `"${VAR:default}"`-String, nie `os.getenv()`. Erscheint es in `default_manifest_data()` (`loader.py`)? Dann darf es in `strict` keinen Fehler auslösen. Semantische Prüfung → `validate()` als `ERROR:`/`WARN:` |
 | **einen neuen Pfad unter `TB_HOME`** | Funktion in `paths.py` (`home() / "..."`), in `__init__.py` exportieren, Layout in `specs.md §2` ergänzen. Nie einen zweiten Ort für denselben Zweck |
 | **ein neues Converter-Ziel** | Methode `_generate_<ziel>()` in `converter.py`, aus `apply_all()` aufrufen, Ziel in `specs.md §7`. Braucht sie App-Daten → Parameter, nicht `get_app()`; ohne den Wert landet ein Eintrag in `skipped` |
-| **ins Manifest schreiben (Teiländerung)** | unter `file_lock(path)`: `read_raw` → ändern → `build_manifest(data, …)` (validiert) → `write_raw`. So bleiben `${VAR}` und unbekannte Keys erhalten. `save_manifest` schreibt aufgelöste Werte, daher nur für ganze Manifeste |
+| **ins Manifest schreiben (Teiländerung)** | unter `file_lock(path)`: `read_raw` → ändern → `build_manifest(data, …)` (validiert) → `write_raw`. So bleiben `${VAR}` und unbekannte Keys erhalten. `save_manifest` ist für ganze Manifeste; es schreibt `${VAR}` zurück, wo der Wert unverändert ist (P9) |
 | **Remote-Vertrag erweitern** | `remote.py` (urllib), Fehler → `RemoteUnavailable`. Den Vertrag in `specs.md §6` eintragen, weil die Server-Seite davon abhängt |
 
 ## 3. Testen
