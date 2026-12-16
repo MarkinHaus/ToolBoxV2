@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import os
 import queue
 import threading
@@ -22,6 +23,9 @@ from .anonymize import Anonymizer
 from .record import CATEGORIES, day_of, to_entry
 from .sender import Client, Endpoint, EndpointRefused, HttpError, basic_auth, failed_count, message_of
 from .settings import LogSettings, say
+
+# D8: terminal colour codes (CSI/OSC sequences) are kept out of the files
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
 BATCH_ENTRIES = 500
 BACKOFF_MIN = 1.0
@@ -247,7 +251,7 @@ class Engine:
         marks: List[_Mark] = []
         ok = self._flush_lines()                     # what a failed write kept
         batch: List[tuple] = []
-        while ok:
+        while True:                                  # read on while the disk fails (F26)
             try:
                 item = _queue.get_nowait()
             except queue.Empty:
@@ -269,6 +273,9 @@ class Engine:
         for levelno, entry in batch:
             if levelno < self.s.file_level and entry["cat"] != "audit":
                 continue
+            for key in ("msg", "exc"):                   # D8
+                if isinstance(entry.get(key), str) and "\x1b" in entry[key]:
+                    entry[key] = _ANSI.sub("", entry[key])
             for key in ("msg", "exc", "extra", "audit"):
                 if entry.get(key) is not None:
                     entry[key] = self.anon.apply(entry[key])
@@ -286,7 +293,7 @@ class Engine:
                 files.append(path, ("\n".join(lines) + "\n").encode("utf-8"))
             except OSError as e:
                 self._loud_write(f"cannot write logs to {self.s.logs_dir}: {e}; "
-                                 f"{sum(map(len, self._unwritten.values()))} entries kept in memory")
+                                 f"entries are kept in memory until it works again")
                 return False
             del self._unwritten[path]
             wrote = True

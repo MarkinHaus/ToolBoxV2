@@ -51,9 +51,13 @@ Commits: `e47a191` (Paket + Migration), `c89e1be` (F23), danach Bericht + F21-Te
 | F22 | Platte nicht schreibbar (z. B. Prozess als `nobody`) → `flush`/`shutdown` warten ewig. Gefunden über `HandEnvTest` (Timeout 120 s) | `flush` → `False`, Einträge bleiben im Speicher; bei Ende: eine laute Zeile „N Einträge verloren“ | `HandEnvTest` 3/3 in 1,5 s (vorher Timeout) |
 | F23 | `save_env_file` legt neue `.env` mit `0644` an, darin `TB_JWT_SECRET` (außerhalb tb_logger) | neue Datei `0600`, bestehende behält ihren Modus | neuer Test: mit Fix grün, ohne rot |
 | F24 | Presets/`manifest set` setzten `TOOLBOX_LOGGING_LEVEL` selbst → Warnung bei jedem Start | siehe §3 | `test_profile_presets` (E15) grün |
-| F25 | Audit (`INFO`) fiel bei `app.log_level: WARNING` weg; widerspricht E6 „lokal wird alles geschrieben“ | Audit umgeht die Level-Prüfung | — (Test fehlt, D3) |
+| F25 | Audit (`INFO`) fiel bei `app.log_level: WARNING` weg; widerspricht E6 „lokal wird alles geschrieben“ | Audit umgeht die Level-Prüfung | `test_decisions` AuditAlwaysWritten: grün; ohne Ausnahme rot |
+| F26 | Lücke in F22: Nach einem gescheiterten Schreiben liest `_drain` die Queue nicht mehr → das 2. `flush` hängt ewig. Gefunden mit dem neuen D2-Test | Queue wird weiter gelesen, Einträge bleiben im Speicher, Marker bekommt `False` | `test_decisions` DiskFailure: grün; ohne Fix hängt er (Timeout) |
+| F27 | Meldung „cannot write logs“ kam bei jedem Schreiben neu (Zähler im Text = neue Ursache) | Text ohne Zähler → einmal laut | derselbe Test: mit altem Text 3 statt 1 Meldung |
 
-## 5. Entscheidungen für dich
+## 5. Entscheidungen — freigegeben 2026-12-16 (D1–D9)
+
+Umgesetzt: D1 Helper-Fix, D8 ANSI entfernen (`engine._ANSI`), neue Tests `tests/test_decisions.py` (D2, D3, D8). tb_logger danach 82/82 grün.
 
 | # | Frage | Empfehlung |
 |---|---|---|
