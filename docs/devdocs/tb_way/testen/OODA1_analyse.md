@@ -17,6 +17,18 @@ Die Konvention steht in [`konvention.md`](konvention.md).
 | E7 | **Parallel** ausführen, mit **Live-Ausgabe im Terminal**: nichts verschlucken. Der heutige `run_tests` streamt pytest bereits Zeile für Zeile, das bleibt |
 | E8 | Die Konvention steht in `tb_way/testen/konvention.md`, `AGENTS.md` verweist darauf |
 
+## 1b. Entscheidungen (Runde 2: Fragen aus §6)
+
+| # | Frage | Entscheidung |
+|---|---|---|
+| E9 | 1 Aufruf | `tb --test [bereich …] [--fast\|--slow\|--online]`; pytest-Optionen nach `--` |
+| E10 | 2 Ort | Namespace in der **Wurzel-`conftest.py`** |
+| E11 | 3 Bereiche | `core`, `mini`, `web`, `isaa`, `clis`, `exotic`, `manifest`, `tb_logger`, `container`, `isaa_ui`, `videoflow`, `registry`; `com` kommt mit tb_com |
+| E12 | 4 tb_logger | **im Default**: die Umsetzung ist fast fertig (Owner). Kein Status „in Arbeit“ |
+| E13 | 5 registry ohne Checkout | Hinweis, Bereich überspringen, der Rest läuft |
+| E14 | 6 CI | nur noch `tb --test …`; online als eigener Schritt; toter Integrations-Schritt entfällt |
+| E15 | 7 F8, `check_*.py` | bleiben draußen, F8 nur gemeldet; die 20 grünen Tests daneben bekommen einen Bereich (`videoflow`; IntelligentRateLimiter → `isaa`, online) |
+
 ## 2. Wie heute getestet wird
 
 | Wer | Befehl | Was läuft | Problem |
@@ -81,7 +93,7 @@ Freie CLI-Namen (geprüft gegen `__main__.py`): `--fast`, `--slow`, `--online`. 
 | `mods/isaa/extras/toolkit/test_isis_login.py`, `test_scraping.py` | `cannot import name 'IsisSession'` | Klasse gibt es nicht mehr: Test veraltet |
 | `tests/test_app/playwright_test/test_assets/test_email_witing_list.py` (3 Tests) | Fixture-Fehler | Playwright-Skript, kein pytest-Test |
 
-## 6. Offene Fragen (je mit Empfehlung)
+## 6. Fragen Runde 2 (beantwortet → E9–E15)
 
 | # | Frage | Optionen | Empfehlung |
 |---|---|---|---|
@@ -97,7 +109,7 @@ Freie CLI-Namen (geprüft gegen `__main__.py`): `--fast`, `--slow`, `--online`. 
 
 | OODA | Ergebnis | Gate |
 |---|---|---|
-| 2 Specs | `testen/specs.md`: Aufruf, Namespace-Tabelle, Stufen-Regeln, Live-Ausgabe, Exit-Codes | Specs freigeben |
+| 2 Specs | [`specs.md`](specs.md): Aufruf, Namespace-Tabelle, Stufen-Regeln, Live-Ausgabe, Exit-Codes | Specs freigeben |
 | 3 Tests | Auswahl (Bereich × Stufe), Exit-Code, Live-Ausgabe, `TB_HOME` je Worker, Wächter für die 2-s-Grenze | Tests freigeben |
 | 4 Bauen | `tb --test` in `__main__.py`, Wurzel-`conftest.py`, CI, Doku | OODA 4 freigeben |
 | 5 Betrieb | `tb --test` im Checkout, aus dem Wheel, unter Windows, in CI; Vergleich mit der Baseline: „neu rot: 0“ | OODA 5 freigeben |

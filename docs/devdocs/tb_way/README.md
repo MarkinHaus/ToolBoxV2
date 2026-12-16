@@ -32,7 +32,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 8. **Pakete wie isaa.** Ein Baustein bekommt einen eigenen Ordner mit `pyproject.toml`, ist uv-Workspace-Member und liegt im toolboxv2-Wheel. Abhängigkeiten zeigen nur nach innen.
 9. **Ehrlich berichten.** Was nicht lief, steht als „blockiert“ mit Grund im Bericht. Alte Fehler, die man unterwegs findet, werden gemeldet und nur behoben, wenn sie im eigenen Bereich liegen.
 10. **Bestandsnutzer zählen.** Vor dem Abschluss läuft der Altzustand (alte `.env`, altes Profil, alte Volumes) gegen den neuen Code.
-11. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(Umsetzung in Arbeit, OODA 1)*.
+11. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(Umsetzung in Arbeit, OODA 2: [Specs](testen/specs.md))*.
 
 ## 4. Rollen
 
