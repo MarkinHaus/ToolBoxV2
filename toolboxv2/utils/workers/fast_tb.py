@@ -1247,3 +1247,11 @@ connect();
             except Exception as e:
                 print(e)
                 pass
+            # A single-socket waitress server's close() only closes the socket; its
+            # task threads (4 per server) stayed alive. Stop the dispatcher too.
+            dispatcher = getattr(srv, "task_dispatcher", None)
+            if dispatcher is not None:
+                try:
+                    dispatcher.shutdown(cancel_pending=True, timeout=2)
+                except Exception as e:
+                    print(f"[FastTB] task dispatcher shutdown failed: {e}")

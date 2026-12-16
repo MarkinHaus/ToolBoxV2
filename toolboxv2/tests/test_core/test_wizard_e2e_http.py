@@ -43,6 +43,11 @@ class _Server:
         return self
 
     def __exit__(self, *exc):
+        # Stop the server: otherwise every test left its waitress + fasttb-loop
+        # threads running for the rest of the session.
+        if self.started:
+            self.lu.app.close()
+            self.thread.join(timeout=5)
         return False
 
     def get(self, path):

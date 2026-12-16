@@ -163,6 +163,21 @@ class TestFeatureToolsLive(unittest.IsolatedAsyncioTestCase):
         except Exception as e:
             self.skipTest(f"Session-Init fehlgeschlagen: {e}")
 
+        # 3. Features nicht aufs Checkout loslassen: das docs-Feature indexiert sonst
+        #    das ganze Repo und schreibt docs/.docs_index.json (wie TestDocsFeatureLive).
+        #    Erst NACH dem Agent-Load, damit der Agent mit den echten Pfaden startet.
+        #    icli liest die Modul-Globals, andere Feature-Pfade importieren zur
+        #    Laufzeit aus dem Paket (from toolboxv2 import tb_root_dir).
+        import toolboxv2
+        from toolboxv2.flows.isaa import icli
+        tmp = Path(tempfile.mkdtemp(prefix="tb_docs_health_"))
+        (tmp / "toolboxv2").mkdir()
+        for target in (icli, toolboxv2):
+            for name, value in (("init_cwd", tmp), ("tb_root_dir", tmp / "toolboxv2")):
+                patcher = patch.object(target, name, value)
+                patcher.start()
+                self.addCleanup(patcher.stop)
+
     async def test_all_features_tools_health(self):
         """Iteriert über alle Features, aktiviert sie und checkt die neuen Tools."""
         from toolboxv2.flows.isaa.icli import ALL_FEATURES
@@ -324,10 +339,19 @@ class _FeatureEnableTestBase(_FeatureTestBase):
     Nur für Features die keine echten externen Ressourcen brauchen.
     """
 
+    # Per class: reason why enable() failed on an external dependency. Set once,
+    # the class's other tests skip at once instead of repeating the same failing
+    # start (e.g. Playwright worker: 30 s wait each -> 10 tests = 300 s).
+    _enable_skip_reason = None
+
     def _enable(self):
         activate = self._get_activate()
         if activate is None:
             self.skipTest("Keine activation_f")
+        cls = type(self)
+        reason = cls.__dict__.get("_enable_skip_reason")  # own class only, not inherited
+        if reason:
+            self.skipTest(f"{reason} (bereits in dieser Klasse)")
 
         with patch("sys.stdout.isatty", return_value=True), \
             patch("sys.stderr.isatty", return_value=True), \
@@ -337,9 +361,11 @@ class _FeatureEnableTestBase(_FeatureTestBase):
                 if asyncio.iscoroutine(result):
                     asyncio.get_event_loop().run_until_complete(result)
             except (ImportError, ModuleNotFoundError) as e:
-                self.skipTest(f"Import fehlt: {e}")
+                cls._enable_skip_reason = f"Import fehlt: {e}"
+                self.skipTest(cls._enable_skip_reason)
             except Exception as e:
-                self.skipTest(f"Enable failed (externe Abhängigkeit): {e}")
+                cls._enable_skip_reason = f"Enable failed (externe Abhängigkeit): {e}"
+                self.skipTest(cls._enable_skip_reason)
 
     def test_F_enable_calls_add_tools(self):
         self._skip_if_error()

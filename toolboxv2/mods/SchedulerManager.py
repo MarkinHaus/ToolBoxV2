@@ -39,22 +39,28 @@ class SchedulerManagerClass:
         self.jobs = {}
         self.thread = None
         self.running = False
+        # Wakes the run loop at once on stop(); a plain sleep(1) made every
+        # app.exit() wait up to 1 s in join().
+        self._stop_event = threading.Event()
         self.last_successful_jobs = deque(maxlen=3)  # Stores last 3 successful job names
         self.job_errors = {}  # Stores job names as keys and error messages as values
 
     def _run(self):
         while self.running:
             schedule.run_pending()
-            time.sleep(1)
+            if self._stop_event.wait(1):
+                break
 
     def start(self):
         if not self.running:
             self.running = True
+            self._stop_event.clear()
             self.thread = threading.Thread(target=self._run, daemon=True)
             self.thread.start()
 
     def stop(self):
         self.running = False
+        self._stop_event.set()
         if self.thread is not None:
             self.thread.join()
 
