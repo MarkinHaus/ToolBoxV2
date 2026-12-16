@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -212,12 +213,59 @@ def _with_remote(local: TBManifest, local_raw: dict) -> TBManifest:
         return build_manifest({**cached_raw, "remote": local_remote_block}, str(cache))
 
 
-def save_manifest(manifest: TBManifest) -> Path:
-    """Atomic write under lock. Unknown keys are kept (they are model extras)."""
-    path = paths.manifest_file()
+def _template_data(template_path: Path) -> Tuple[dict, dict]:
+    """(templates, resolved) of a manifest file plus schema defaults.
+
+    templates keeps every ${VAR} string as written (file or schema default);
+    resolved is the same data after ${VAR} resolution, coerced by the schema
+    exactly like build_manifest() does, so it compares 1:1 with a model dump.
+    A missing file means schema defaults only. An unreadable file (e.g. the
+    broken one an explicit overwrite replaces) is reported on stderr and
+    also falls back to schema defaults.
+    """
+    try:
+        raw = read_raw(template_path) if template_path.exists() else {}
+        templates = _model(raw, str(template_path)).model_dump(mode="json", exclude_none=True)
+    except ManifestError as e:
+        print(f"[tb_manifest] save: template {template_path} unreadable, "
+              f"keeping ${{VAR}} only from schema defaults: {e}", file=sys.stderr)
+        templates = _model({}, "schema defaults").model_dump(mode="json", exclude_none=True)
+    resolved = _model(resolve_env_vars(templates), str(template_path)).model_dump(
+        mode="json", exclude_none=True)
+    return templates, resolved
+
+
+def _restore_env_syntax(value: Any, template: Any, resolved: Any) -> Any:
+    """Write ${VAR} back where the value is still what the template resolves to (P9)."""
+    if isinstance(value, dict) and isinstance(template, dict) and isinstance(resolved, dict):
+        return {k: (_restore_env_syntax(v, template[k], resolved[k])
+                    if k in template and k in resolved else v)
+                for k, v in value.items()}
+    if (isinstance(value, list) and isinstance(template, list) and isinstance(resolved, list)
+            and len(value) == len(template) == len(resolved)):
+        return [_restore_env_syntax(v, t, r) for v, t, r in zip(value, template, resolved)]
+    if isinstance(template, str) and ENV_VAR_PATTERN.search(template) \
+            and (value == resolved or value == template):
+        return template
+    return value
+
+
+def save_manifest(manifest: TBManifest, path: Optional[Path] = None,
+                  template_from: Optional[Path] = None) -> Path:
+    """Atomic write under lock; keeps ${VAR} syntax (P9). Unknown keys are kept.
+
+    path:          target file, default manifest_file().
+    template_from: file whose ${VAR} templates are restored, default = path.
+    A value equal to its resolved template is written as the template, so
+    secrets from the .env never land in the file. A value the caller set
+    itself is written as it is.
+    """
+    path = Path(path) if path is not None else paths.manifest_file()
+    template_path = Path(template_from) if template_from is not None else path
     data = manifest.model_dump(mode="json", exclude_none=True)
     with file_lock(path):
-        write_raw(path, data)
+        templates, resolved = _template_data(template_path)
+        write_raw(path, _restore_env_syntax(data, templates, resolved))
     _CACHE.pop(path, None)
     return path
 

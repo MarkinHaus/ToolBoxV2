@@ -63,7 +63,8 @@ Regeln dazu:
 | Aufgabe | Code / Befehl |
 |---|---|
 | Wert lesen | `tm.get_manifest().app.profile` |
-| ganzes Manifest speichern | `tm.save_manifest(m)`: atomar unter Lock, schreibt aber **aufgelöste** Werte |
+| ganzes Manifest speichern | `tm.save_manifest(m)`: atomar unter Lock; Werte, die noch ihrer `${VAR}`-Vorlage entsprechen, bleiben `${VAR}` (P9), selbst gesetzte Werte werden direkt geschrieben |
+| Manifest an anderen Ort schreiben (z. B. Container) | `tm.save_manifest(m, path=ziel, template_from=tm.manifest_file())`, Werte der `${VAR}` mit `append_env_vars(ziel.parent / ".env", …)` daneben |
 | einen Wert setzen und `${VAR}` behalten | `tb manifest set <key> <wert>` |
 | prüfen | `ok, msgs = tm.validate()`; Meldungen beginnen mit `ERROR:`/`WARN:` |
 | neu anlegen (strict) | `tb manifest init` |

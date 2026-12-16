@@ -21,7 +21,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends openssh-server tmux && \
     rm -rf /var/lib/apt/lists/* && \
     mkdir -p /run/sshd /home/cli/.ssh && \
-    useradd -m -s /bin/bash cli 2>/dev/null || true && \
+    useradd -m -s /bin/bash -G toolbox cli 2>/dev/null || true && \
     chown -R cli:cli /home/cli && \
     chmod 700 /home/cli/.ssh
 
@@ -108,7 +108,11 @@ if [ -n "$SSH_PUBLIC_KEY" ]; then
     chown cli:cli /home/cli/.ssh/authorized_keys
 fi
 
-chown -R cli:cli /home/cli /data
+chown -R cli:cli /home/cli
+# /data/tb-manifest.yaml and /data/.env are read-only mounts owned by the host
+# (ContainerManager); chown on them fails and would stop this script (set -e).
+find /data \( -path /data/tb-manifest.yaml -o -path /data/.env \) -prune \
+     -o -exec chown cli:cli {} +
 chmod 700 /home/cli/.ssh
 
 # Start sshd
