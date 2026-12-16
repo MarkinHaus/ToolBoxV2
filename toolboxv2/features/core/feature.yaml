@@ -15,6 +15,7 @@ files:
   # ── System ─────────────────────────────────────────────────
   - "utils/system/*"
   - "tb_manifest/*"
+  - "tb_logger/*"
   - "utils/security/*"
   - "utils/tbx/*"
   - "utils/brodcast/*"

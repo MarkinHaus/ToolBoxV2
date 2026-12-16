@@ -30,7 +30,7 @@ except ImportError:
 _logger: Optional[logging.Logger] = None
 
 try:
-    from toolboxv2.utils.system.tb_logger import get_logger
+    from toolboxv2.tb_logger import get_logger
     _logger = get_logger()
 except ImportError:
     print("Default minio logging")

@@ -174,19 +174,6 @@ except ImportError:
 
     raise ValueError("Failed to import function for profiling")
 
-try:
-    from toolboxv2.utils.system.tb_logger import (
-        edit_log_files,
-        loggerNameOfToolboxv2,
-        unstyle_log_files,
-    )
-except ModuleNotFoundError:
-    from toolboxv2.utils.system.tb_logger import (
-        edit_log_files,
-        loggerNameOfToolboxv2,
-        unstyle_log_files,
-    )
-
 import os
 import subprocess
 
@@ -466,7 +453,7 @@ RUNNER_KEYS = [
     "broker",
     "build",
     "http_worker",
-    "obs",
+    "logs",
     "ws_worker",
     "access",
     "services",
@@ -701,8 +688,8 @@ def show_interactive_guide():
 
     ┌─ OBSERVABILITY & MONITORING ───────────────────────────────────────────────┐
     │                                                                            │
-    │    $ tb obs                       # Observability layer (metrics, logs)    │
-    │    $ tb --lm                      # Log manager (view / remove / edit)     │
+    │    $ tb logs status               # Logs: files, sending, OpenObserve      │
+    │    $ tb logs tail error -n 50     # Last log lines (tb logs -h)            │
     │                                                                            │
     └────────────────────────────────────────────────────────────────────────────┘
 
@@ -863,7 +850,7 @@ def show_interactive_guide():
     │    mcp           MCP server for agents (feature: isaa)                     │
     │    mkdocs        ToolboxV2 Docs system for internal and external usage     │
     │    mods          Module manager                                            │
-    │    obs           Observability layer                                       │
+    │    logs          Logs + OpenObserve (tb logs -h)                           │
     │    p2p           P2P mesh client                                           │
     │    registry      Package registry management                               │
     │    run           Execute .tbx files (TBX Lang)                             │
@@ -969,7 +956,7 @@ def parse_args():
         │  Services:                                                             │
         │    $ tb services                         # Manage services             │
         │    $ tb manifest                         # Edit manifest               │
-        │    $ tb obs                              # Observability               │
+        │    $ tb logs                             # Logs + OpenObserve          │
         │    $ tb llm-gateway                      # LLM proxy                   │
         │                                                                        │
         └────────────────────────────────────────────────────────────────────────┘
@@ -1055,7 +1042,8 @@ def parse_args():
         "logout", help="Logout from ToolBoxV2", nargs="?", const=True, default=False
     )
     extensions.add_argument(
-        "obs", help="ToolBoxV2 Observability layer", nargs="?", const=True, default=False
+        "logs", help="Logs: status, tail, send on/off, OpenObserve (tb logs -h)",
+        nargs="?", const=True, default=False
     )
 
     extensions.add_argument(
@@ -1276,10 +1264,6 @@ def parse_args():
         help=f"Service Manager for '{system()}' (auto-start/restart)",
     )
 
-    services.add_argument(
-        "--lm", action="store_true", help="Log Manager (view/remove/edit logs)"
-    )
-
     # =================== DATA OPERATIONS ===================
     data_ops = parser.add_argument_group("💾 Data Operations (⚠️  Use with caution!)")
 
@@ -1368,61 +1352,6 @@ def parse_args():
         args.kwargs = [{}]
 
     return args
-
-
-def edit_logs():
-    name = input(f"Name of logger \ndefault {loggerNameOfToolboxv2}\n:")
-    name = name if name else loggerNameOfToolboxv2
-
-    def date_in_format(_date):
-        ymd = _date.split("-")
-        if len(ymd) != 3:
-            print("Not enough segments")
-            return False
-        if len(ymd[1]) != 2:
-            print("incorrect format")
-            return False
-        if len(ymd[2]) != 2:
-            print("incorrect format")
-            return False
-
-        return True
-
-    def level_in_format(_level):
-        if _level in ["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG", "NOTSET"]:
-            _level = [50, 40, 30, 20, 10, 0][
-                ["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG", "NOTSET"].index(_level)
-            ]
-            return True, _level
-        try:
-            _level = int(_level)
-        except ValueError:
-            print("incorrect format pleas enter integer 50, 40, 30, 20, 10, 0")
-            return False, -1
-        return _level in [50, 40, 30, 20, 10, 0], _level
-
-    date = input(
-        "Date of log format : YYYY-MM-DD replace M||D with xx for multiple editing\n:"
-    )
-
-    while not date_in_format(date):
-        date = input("Date of log format : YYYY-MM-DD :")
-
-    level = input(
-        f"Level : {list(zip(['CRITICAL', 'ERROR', 'WARNING', 'INFO', 'DEBUG', 'NOTSET'], [50, 40, 30, 20, 10, 0], strict=False))}"
-        f" : enter number\n:"
-    )
-
-    while not level_in_format(level)[0]:
-        level = input("Level : ")
-
-    level = level_in_format(level)[1]
-
-    do = input("Do function : default remove (r) or uncoler (uc)")
-    if do == "uc":
-        edit_log_files(name=name, date=date, level=level, n=0, do=unstyle_log_files)
-    else:
-        edit_log_files(name=name, date=date, level=level, n=0)
 
 
 def run_tests(test_path, args=None, cwd=None, venv=None):
@@ -1811,11 +1740,6 @@ async def main(App=TbApp, do_exit=True):
         await a_save_closing_app()
         exit(1)
 
-    if args.lm:
-        edit_logs()
-        await a_save_closing_app()
-        exit(0)
-
     if (
         args.load_all_mod_in_files
         or args.save_function_enums_in_file
@@ -1996,7 +1920,7 @@ CATEGORIES = {
             "build": "Build and package ToolBoxV2 + features for pip/upload",
             "fl": "Unpack and load feature packs",
             "docker-image": "Build ToolBoxV2 Docker images & compose stacks",
-            "obs": "E2E observability layer (MinIO/S3 + OpenObserve integration)",
+            "logs": "Logs: status, tail, send on/off, OpenObserve server/connect",
             "mkdocs": "Scan codebase and compile MkDocs documentation with DocMap",
             "ytss": "YouTube streaming & broadcast service",
             "LiveSync": "Real-time file synchronization client",
@@ -2085,8 +2009,8 @@ async def run_interactive_help():
                     elif selected_runner == "docker-image":
                         mod = importlib.import_module("toolboxv2.utils.clis.docker_image_cli")
                         doc = mod.__doc__
-                    elif selected_runner == "obs":
-                        mod = importlib.import_module("toolboxv2.utils.clis.observability_helper")
+                    elif selected_runner == "logs":
+                        mod = importlib.import_module("toolboxv2.tb_logger.cli")
                         doc = mod.__doc__
                     elif selected_runner == "mkdocs":
                         mod = importlib.import_module("toolboxv2.utils.clis.cli_mkdocs")
@@ -2402,9 +2326,9 @@ def runner_setup():
             "toolboxv2.utils.clis.cli_mkdocs", fromlist=["run"]
         ).run(get_app("app.mkdocs"), sys.argv),
         "http_worker": cli_http_worker,
-        "obs": lambda: __import__(
-            "toolboxv2.utils.clis.observability_helper", fromlist=["main"]
-        ).main(),
+        "logs": lambda: __import__(
+            "toolboxv2.tb_logger.cli", fromlist=["main"]
+        ).main(sys.argv[1:]),
         "access": lambda: __import__(
             "toolboxv2.__genv__", fromlist=["main"]
         ).main(),
@@ -2602,9 +2526,6 @@ def main_runner():
 
                 # Wenn Runner angegeben
                 if app.alive and runner_name:
-
-                    if not app.manifest.observability.slow_on_init:
-                        app.run_bg_task_advanced(app.observability_health_check_and_anabel)
 
                         # app.run_bg_task_advanced(app._initialize_network)
                         # if app.ping is None:

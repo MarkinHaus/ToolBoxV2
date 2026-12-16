@@ -246,12 +246,36 @@ utilities:
 # Observability
 # =============================================================================
 observability:
+  # tb_logger (toolboxv2/tb_logger/specs.md §8). Everything is written locally
+  # to paths.logs_dir; "send" decides what leaves the device (anonymized).
+  terminal_level: WARNING        # file level = app.log_level
+  salt: "${TB_LOG_SALT:}"        # generated into .env on first start
+  send: {system: false, audit: false, error: true}
+  ingest:
+    endpoint: "${OPENOBSERVE_ENDPOINT:}"   # empty = do not send
+    org: default
+    user: "${OPENOBSERVE_INGEST_USER:}"
+    token: "${OPENOBSERVE_INGEST_TOKEN:}"
+    streams: {system: system_logs, audit: audit_logs, error: error_logs}
+    verify_ssl: true
+    allow_http_hosts: []         # http without TLS only for loopback and these hosts
+  server:                        # tb logs server up|down|status
+    image: public.ecr.aws/zinclabs/openobserve:v1.2.0
+    port: 5080
+    bind: 127.0.0.1
+    data_dir: .data/openobserve
+    root_email: "${OPENOBSERVE_ROOT_EMAIL:root@example.com}"
+    root_password: "${OPENOBSERVE_ROOT_PASSWORD:}"
+  cleanup: {max_age_days: 30, max_size_mb: 500, keep_audit: true}
+
+  # Sync logs to MinIO (tb_data)
   sync:
     enabled: false
-    target: minio
+    target: minio            # minio = use database.minio | remote_minio = separate server
     remote_bucket: system-audit-logs
-    interval_seconds: 300
+    interval_seconds: 300    # 0 = manual only
 
+  # Read tools only (o2_intel, web UI)
   dashboard:
     enabled: false
     endpoint: "${OPENOBSERVE_ENDPOINT:http://localhost:5080}"
@@ -260,16 +284,7 @@ observability:
     org: default
     system_stream: system_logs
     audit_stream: audit_logs
-    flush_interval: 5.0
-
-  cleanup:
-    enabled: true              # auf dem Live-Server Logs aufräumen
-    max_age_days: 30
-    max_size_mb: 500
-    keep_levels:
-      - ERROR
-      - WARNING
-    keep_audit: true
+    verify_ssl: true
 
 # =============================================================================
 # Environment-Specific Overrides

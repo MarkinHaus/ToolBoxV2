@@ -344,23 +344,30 @@ def translate_manifest_for_container(
         if ep:
             data["database"]["minio"]["endpoint"] = ep
 
-    # --- OpenObserve / dashboard translation ---
+    # --- OpenObserve translation: dashboard (read tools) + ingest (tb_logger sending) ---
     obs_ov = service_overrides.get("openobserve", {})
     obs_src = obs_ov.get("source", "none")
+    obs = data["observability"]
+    ingest = obs.setdefault("ingest", {})
+    http_hosts = list(ingest.get("allow_http_hosts") or [])
     if obs_src == "docker":
         cname = obs_ov.get("container_name", "openobserve")
-        data["observability"]["dashboard"]["endpoint"] = f"http://{cname}:5080"
-        data["observability"]["dashboard"]["enabled"] = True
+        obs["dashboard"]["endpoint"] = ingest["endpoint"] = f"http://{cname}:5080"
+        obs["dashboard"]["enabled"] = True
+        http_hosts.append(cname)                 # container network, no TLS (tb_logger E14)
     elif obs_src == "host":
-        data["observability"]["dashboard"]["endpoint"] = "http://host.docker.internal:5080"
-        data["observability"]["dashboard"]["enabled"] = True
+        obs["dashboard"]["endpoint"] = ingest["endpoint"] = "http://host.docker.internal:5080"
+        obs["dashboard"]["enabled"] = True
+        http_hosts.append("host.docker.internal")
     elif obs_src == "external":
         ep = obs_ov.get("endpoint", "")
         if ep:
-            data["observability"]["dashboard"]["endpoint"] = ep
-            data["observability"]["dashboard"]["enabled"] = True
+            obs["dashboard"]["endpoint"] = ingest["endpoint"] = ep
+            obs["dashboard"]["enabled"] = True
     elif obs_src == "none":
-        data["observability"]["dashboard"]["enabled"] = False
+        obs["dashboard"]["enabled"] = False
+        ingest["endpoint"] = ""
+    ingest["allow_http_hosts"] = sorted(set(http_hosts))
 
     # --- SearxNG translation (used by ISAA web search) ---
     searxng_ov = service_overrides.get("searxng", {})

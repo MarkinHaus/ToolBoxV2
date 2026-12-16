@@ -30,22 +30,23 @@ from toolboxv2 import tb_root_dir
 # --- profile aliases -> real ProfileType + sane infra defaults -----------------
 # ponytail: friendly names map onto the existing enum; no new enum value (that
 # would ripple through the runner map). Add a profile here, not in the runner.
+# Log levels come from the manifest (app.log_level), not from env (tb_logger E15).
 _PROFILE_PRESETS: dict[str, dict] = {
     # headless, SQLite-only, no services -> Colab / CI / notebooks
     "mini":    {"profile": "local",    "db": "LC", "offline": True,  "services": [],
-                "env_overrides": {"TOOLBOX_LOGGING_LEVEL": "WARNING"}},
+                "env_overrides": {}},
     "colab":   {"profile": "local",    "db": "LC", "offline": True,  "services": [],
-                "env_overrides": {"TOOLBOX_LOGGING_LEVEL": "WARNING"}},
+                "env_overrides": {}},
     # desktop / local: gui+cli+tray, local dict DB, workers available
     "desktop": {"profile": "local",    "db": "LC", "offline": True,  "services": ["workers"],
-                "env_overrides": {"TOOLBOX_LOGGING_LEVEL": "INFO"}},
+                "env_overrides": {}},
     "local":   {"profile": "local",    "db": "LC", "offline": True,  "services": ["workers"],
-                "env_overrides": {"TOOLBOX_LOGGING_LEVEL": "INFO"}},
+                "env_overrides": {}},
     "developer": {"profile": "developer", "db": "LC", "offline": True, "services": ["workers"],
-                  "env_overrides": {"TOOLBOX_LOGGING_LEVEL": "DEBUG"}},
+                "env_overrides": {}},
     # server: full stack, services + autostart expected
     "server":  {"profile": "server",   "db": "CB", "offline": False, "services": ["workers", "db"],
-                "env_overrides": {"TOOLBOX_LOGGING_LEVEL": "INFO"}},
+                "env_overrides": {}},
 }
 
 # --- env keys we guarantee a usable value for (minimal "good defaults") --------

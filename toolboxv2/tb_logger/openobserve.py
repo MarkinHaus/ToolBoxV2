@@ -1,0 +1,239 @@
+"""OpenObserve: run it locally in Docker, connect a remote one (specs.md §9, E9, E14, P13).
+
+Root/admin credentials are used once to create an ingestion token and are never
+written anywhere. The token goes to TB_HOME/.env, the endpoint to the manifest.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+from toolboxv2 import tb_manifest as tm
+
+from .sender import Client, Endpoint, EndpointRefused, HttpError, basic_auth, message_of
+from .settings import read_env_file
+
+CONTAINER = "tb-openobserve"
+TOKEN_NAME = "tb-logger"
+USER_ENV = "OPENOBSERVE_INGEST_USER"
+TOKEN_ENV = "OPENOBSERVE_INGEST_TOKEN"
+HEALTH_TIMEOUT = 90.0
+DOCKER_TIMEOUT = 600
+
+
+class ServerSetupError(RuntimeError):
+    """Setting up or connecting OpenObserve failed; the message says what to do."""
+
+
+# -- helpers ----------------------------------------------------------------------------------
+
+def _load_env_file() -> None:
+    """Values from TB_HOME/.env for variables the process does not have yet (no override)."""
+    for k, v in read_env_file(tm.env_file()).items():
+        os.environ.setdefault(k, v)
+
+
+def _manifest():
+    _load_env_file()
+    return tm.get_manifest(reload=True)
+
+
+_PLAIN = re.compile(r"^[A-Za-z0-9_./:@+,=%-]*$")
+
+
+def set_env_vars(values: Dict[str, str], comment: str) -> None:
+    """Set keys in TB_HOME/.env (replace or append), mode 0600, and in os.environ."""
+    path = tm.env_file()
+    for k, v in values.items():
+        if "\n" in v or "'" in v:
+            raise ServerSetupError(f"value for {k} contains a newline or quote")
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    todo = dict(values)
+    out = []
+    for line in lines:
+        key = line.split("=", 1)[0].strip()
+        if key.startswith("export "):
+            key = key[7:].strip()
+        if "=" in line and not line.lstrip().startswith("#") and key in todo:
+            out.append(f"{key}={_quote(todo.pop(key))}")
+        else:
+            out.append(line)
+    if todo:
+        out += ["", comment] + [f"{k}={_quote(v)}" for k, v in todo.items()]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".env.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    os.replace(tmp, path)
+    os.environ.update(values)
+
+
+def _quote(v: str) -> str:
+    return v if _PLAIN.match(v) else f"'{v}'"
+
+
+def _http(endpoint: Endpoint, method: str, path: str, body: bytes = b"",
+          headers: Optional[dict] = None) -> Tuple[int, bytes]:
+    async def go():
+        c = Client(endpoint)
+        try:
+            return await c.request(method, path, body, headers or {})
+        finally:
+            await c.close()
+    try:
+        return asyncio.run(go())
+    except HttpError as e:
+        raise ServerSetupError(f"{endpoint.display}: {e}") from e
+
+
+def _endpoint(url: str, ingest) -> Endpoint:
+    try:
+        return Endpoint(url, allow_http_hosts=ingest.allow_http_hosts,
+                        verify_ssl=ingest.verify_ssl, ca_file=ingest.ca_file or "")
+    except (EndpointRefused, OSError, ValueError) as e:
+        raise ServerSetupError(str(e)) from e
+
+
+def healthy(endpoint: Endpoint) -> bool:
+    try:
+        code, _ = _http(endpoint, "GET", endpoint.path("healthz"))
+    except ServerSetupError:
+        return False
+    return code == 200
+
+
+def create_token(endpoint: Endpoint, org: str, user: str, password: str) -> Tuple[str, str]:
+    """POST /api/{org}/ingestion-tokens -> (name, token). Needs an admin/root account."""
+    body = json.dumps({"name": TOKEN_NAME,
+                       "description": "tb_logger: send logs from ToolBoxV2"}).encode()
+    code, resp = _http(endpoint, "POST", endpoint.path("api", org, "ingestion-tokens"), body,
+                       {"Authorization": basic_auth(user, password),
+                        "Content-Type": "application/json"})
+    if code != 200:
+        raise ServerSetupError(f"creating the ingestion token on {endpoint.display} failed: "
+                               f"HTTP {code} {message_of(resp)}")
+    try:
+        data = json.loads(resp)["data"]
+        return str(data["name"]), str(data["token"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise ServerSetupError(f"unexpected answer from {endpoint.display}: {resp[:200]!r}") from e
+
+
+def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    exe = shutil.which("docker")
+    if not exe:
+        raise ServerSetupError("docker not found on PATH; install Docker to run OpenObserve locally")
+    proc = subprocess.run([exe, *args], capture_output=True, text=True, timeout=DOCKER_TIMEOUT)
+    if check and proc.returncode != 0:
+        raise ServerSetupError(f"docker {args[0]} failed ({proc.returncode}): "
+                               f"{(proc.stderr or proc.stdout).strip()[:500]}")
+    return proc
+
+
+def _local_endpoint(server) -> Endpoint:
+    host = "127.0.0.1" if server.bind in ("0.0.0.0", "", "::") else server.bind
+    return Endpoint(f"http://{host}:{server.port}")
+
+
+def _save_ingest(**fields) -> None:
+    m = tm.get_manifest(reload=True)
+    for k, v in fields.items():
+        setattr(m.observability.ingest, k, v)
+    tm.save_manifest(m)
+
+
+# -- local server -----------------------------------------------------------------------------
+
+def server_status() -> dict:
+    m = _manifest()
+    proc = _docker("inspect", CONTAINER, check=False)
+    running = False
+    if proc.returncode == 0:
+        try:
+            running = bool(json.loads(proc.stdout)[0]["State"]["Running"])
+        except (ValueError, KeyError, IndexError, TypeError):
+            running = False
+    ok = running and healthy(_local_endpoint(m.observability.server))
+    return {"running": running, "healthy": ok}
+
+
+def server_up() -> dict:
+    """docker run (pinned image, port only on bind), wait for /healthz, token into .env."""
+    m = _manifest()
+    srv, ing = m.observability.server, m.observability.ingest
+    password = srv.root_password if "${" not in srv.root_password else ""
+    email = srv.root_email if "${" not in srv.root_email else ""
+    if not password:
+        raise ServerSetupError(f"OPENOBSERVE_ROOT_PASSWORD is not set: add it to {tm.env_file()} "
+                               f"(observability.server.root_password)")
+    if not email:
+        raise ServerSetupError("OPENOBSERVE_ROOT_EMAIL is not set (observability.server.root_email)")
+    if ":" not in srv.image.rsplit("/", 1)[-1] or srv.image.endswith(":latest"):
+        raise ServerSetupError(f"observability.server.image must be pinned to a version: {srv.image}")
+    local = _local_endpoint(srv)
+    if not server_status()["running"]:
+        _docker("rm", "-f", CONTAINER, check=False)
+        data_dir = tm.resolve(srv.data_dir).resolve()
+        data_dir.mkdir(parents=True, exist_ok=True)
+        fd, env_path = tempfile.mkstemp(prefix=".o2-env-", dir=str(tm.home()))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(f"ZO_ROOT_USER_EMAIL={email}\nZO_ROOT_USER_PASSWORD={password}\n"
+                        f"ZO_DATA_DIR=/data\n")
+            os.chmod(env_path, 0o600)
+            _docker("run", "-d", "--name", CONTAINER, "--restart", "unless-stopped",
+                    "-p", f"{srv.bind}:{srv.port}:5080",
+                    "-v", f"{data_dir}:/data",
+                    "--env-file", env_path, srv.image)
+        finally:
+            os.unlink(env_path)
+    end = time.monotonic() + HEALTH_TIMEOUT
+    while not healthy(local):
+        if time.monotonic() > end:
+            raise ServerSetupError(f"OpenObserve did not answer on {local.display}/healthz within "
+                                   f"{HEALTH_TIMEOUT:.0f}s; see `docker logs {CONTAINER}`")
+        time.sleep(1.0)
+    env = read_env_file(tm.env_file())
+    if not env.get(TOKEN_ENV):
+        name, token = create_token(local, ing.org or "default", email, password)
+        set_env_vars({USER_ENV: name, TOKEN_ENV: token},
+                     "# tb_logger: OpenObserve ingestion token (tb logs server up)")
+    endpoint = ing.endpoint if "${" not in ing.endpoint else ""
+    if not endpoint:
+        endpoint = f"http://{local.host}:{local.port}"
+        _save_ingest(endpoint=endpoint)
+    return {"running": True, "healthy": True, "endpoint": endpoint}
+
+
+def server_down() -> None:
+    _docker("stop", CONTAINER, check=False)
+    _docker("rm", CONTAINER, check=False)
+
+
+# -- remote -----------------------------------------------------------------------------------
+
+def connect(endpoint: str, org: str = "default", *, admin_user: Optional[str] = None,
+            admin_password: Optional[str] = None) -> dict:
+    """Create an ingestion token on a remote O2; token -> .env, endpoint -> manifest."""
+    m = _manifest()
+    ing = m.observability.ingest
+    ep = _endpoint(endpoint.rstrip("/"), ing)
+    if admin_user is None:
+        admin_user = input(f"OpenObserve admin e-mail for {ep.display}: ").strip()
+    if admin_password is None:
+        import getpass
+        admin_password = getpass.getpass("Password (used once, not stored): ")
+    name, token = create_token(ep, org, admin_user, admin_password)
+    set_env_vars({USER_ENV: name, TOKEN_ENV: token},
+                 "# tb_logger: OpenObserve ingestion token (tb logs connect)")
+    _save_ingest(endpoint=endpoint.rstrip("/"), org=org)
+    return {"endpoint": endpoint.rstrip("/"), "org": org, "token_name": name}

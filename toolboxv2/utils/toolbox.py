@@ -20,7 +20,6 @@ from threading import Thread
 from types import ModuleType
 from typing import Any, Optional
 
-from .extras.db.mobile_db import create_mobile_db
 from .extras.mkdocs import add_to_app
 from ..utils.system.main_tool import get_version_from_pyproject
 from .extras.Style import Spinner, Style, stram_print
@@ -28,7 +27,7 @@ from .singelton_class import Singleton
 from .system.cache import FileCache, MemoryCache
 from .system.file_handler import FileHandler
 from .system.getting_and_closing_app import get_app
-from .system.tb_logger import setup_logging, loggerNameOfToolboxv2, AuditLogger, set_log_db, LogSyncManager
+from .. import tb_logger
 from .system.types import (
     ApiResult,
     AppArgs,
@@ -44,7 +43,6 @@ from .system.types import (
 class App(AppType, metaclass=Singleton):
 
     def __init__(self, prefix: str = "", args=AppArgs().default()):
-        self.log_sync = None
         if "test" not in prefix:
             self.logger_prefix = self.REFIX = prefix
             prefix = "main"
@@ -200,16 +198,8 @@ class App(AppType, metaclass=Singleton):
             self.config_fh.add_to_save_file_handler("provider::", "http://localhost:" + str(
                 self.args_sto.port) if os.environ.get("HOSTNAME","localhost") == "localhost" else "https://simplecore.app")
 
-        # Initialize the log database (encrypted, offline-first)
-        self.log_db = create_mobile_db(
-            path=os.path.join(f"{self.data_dir}", "system_logs.db"),
-            max_size_mb=200,
-        )
-        # Register globally so setup_logging() picks it up automatically
-        set_log_db(self.log_db, node_id=node())
-
-        # Now call set_logger (same signature as before)
-        logger_info_str, self.logger, self.logging_filename = self.set_logger(args.debug, self.logger_prefix)
+        # Logging: tb_logger reads app.log_level / observability from the manifest (tb_logger specs §3)
+        self.logger = tb_logger.start(debug=bool(args.debug))
 
         from .system.session import Session
         self.session: Session = Session(self.get_username())
@@ -221,11 +211,10 @@ class App(AppType, metaclass=Singleton):
         #self._initialize_network() #+ 3.2s   7.4 s start up time Total
 
         # Audit logger for business/compliance events
-        self.audit_logger = AuditLogger(self.logger, db=self.log_db, node_id=node())
+        self.audit_logger = tb_logger.AuditLogger(self.logger)
 
         self.logger.info("Logger initialized", extra={"event": "SYSTEM_STARTUP"})
         self.print("================================")
-        self.logger.info("Logger initialized")
         self.functions = {}
         self.modules = {}
 
@@ -238,7 +227,7 @@ class App(AppType, metaclass=Singleton):
                    f"\n  {'ID':<8} -> {self.id}"
                    f"\n  {'Version':<8} -> {self.version}"
                    f"\n  {'PID':<8} -> {os.getpid()}"
-                   f"\n  {'Logger':<8} -> {logger_info_str}"
+                   f"\n  {'Logger':<8} -> {tb_logger.LOGGER_NAME} ({'debug' if args.debug else 'manifest levels'})"
                    )
 
 
@@ -248,10 +237,6 @@ class App(AppType, metaclass=Singleton):
             from toolboxv2.utils.extras.live_debugger import install as install_live_debugger
             install_live_debugger(loop=self.loop_gard())
 
-
-        # ── Observability (from manifest) ─────────────────────────────
-        self._obs_adapter = None
-        self._obs_sync_manager = None
 
         if len(sys.argv) > 2 and sys.argv[1] == "db":
             return
@@ -280,180 +265,6 @@ class App(AppType, metaclass=Singleton):
         self.root_blob_storage = create_server_storage() if os.getenv("IS_OFFLINE_DB", "false")!="true" else create_offline_storage()
         self.desktop_blob_storage = create_desktop_storage() if os.getenv("IS_OFFLINE_DB", "false")!="true" else create_offline_storage()
         self.mkdocs = add_to_app(self)
-        # self._start_event_loop()
-        try:
-            self._setup_observability(self.manifest.observability.slow_on_init)
-        except Exception as e:
-            self.logger.debug(f"Observability setup skipped: {e}")
-
-    async def observability_health_check_and_anabel(self):
-
-        obs = self.manifest.observability
-        if not obs.dashboard.enabled or not obs.dashboard.password:
-            return
-
-        from toolboxv2.utils.system.tb_logger import enable_live_observability
-        res = self._obs_adapter.health_check()
-        if asyncio.iscoroutine(res):
-            res = await res
-        if res:
-            enable_live_observability(
-                self._obs_adapter,
-                system_stream=obs.dashboard.system_stream,
-                audit_stream=obs.dashboard.audit_stream,
-                flush_interval=obs.dashboard.flush_interval,
-            )
-            self.logger.info("Live observability connected",
-                             extra={"endpoint": obs.dashboard.endpoint})
-        else:
-            self.logger.debug(f"OpenObserve not reachable at {obs.dashboard.endpoint}")
-            self._obs_adapter = None
-
-    def _setup_observability(self, do_slow=False):
-        """Configure observability from manifest (dashboard + sync + cleanup)."""
-        from toolboxv2.utils.system.tb_logger import enable_live_observability
-
-        obs = self.manifest.observability
-
-        # ── Live Dashboard ──
-        if obs.dashboard.enabled and obs.dashboard.password:
-            try:
-                from toolboxv2.utils.system.observability_adapter import OpenObserveAdapter
-
-                self._obs_adapter = OpenObserveAdapter(
-                    endpoint=obs.dashboard.endpoint,
-                    org=obs.dashboard.org,
-                    credentials=(obs.dashboard.user, obs.dashboard.password),
-                    stream=obs.dashboard.system_stream,
-                    audit_stream=obs.dashboard.audit_stream,
-                    verify_ssl=obs.dashboard.verify_ssl,
-                )
-
-                if do_slow:
-                    if self._obs_adapter.health_check():
-                        enable_live_observability(
-                            self._obs_adapter,
-                            system_stream=obs.dashboard.system_stream,
-                            audit_stream=obs.dashboard.audit_stream,
-                            flush_interval=obs.dashboard.flush_interval,
-                        )
-                        self.logger.info("Live observability connected",
-                                         extra={"endpoint": obs.dashboard.endpoint})
-                    else:
-                        self.logger.debug(f"OpenObserve not reachable at {obs.dashboard.endpoint}")
-                        self._obs_adapter = None
-
-
-            except Exception as e:
-                self.logger.debug(f"Dashboard setup failed: {e}")
-
-        # ── MinIO Log Sync ──
-        if obs.sync.enabled:
-            try:
-                from toolboxv2.utils.system.tb_logger import LogSyncManager
-                from toolboxv2.utils.extras.db.minio_helper import create_minio_client
-
-                if obs.sync.target == "minio":
-                    mc = create_minio_client(
-                        self.manifest.database.minio.endpoint,
-                        access_key=self.manifest.database.minio.access_key,
-                        secret_key=self.manifest.database.minio.secret_key,
-                        secure=self.manifest.database.minio.use_ssl,
-                    )
-                else:
-                    mc = create_minio_client(
-                        obs.sync.remote_endpoint,
-                        access_key=obs.sync.remote_access_key,
-                        secret_key=obs.sync.remote_secret_key,
-                        secure=obs.sync.remote_secure,
-                    )
-
-                self._obs_sync_manager = LogSyncManager(
-                    db=self.log_db,
-                    minio_client=mc,
-                    endpoint=
-                    self.manifest.database.minio.endpoint if obs.sync.target == "minio" else obs.sync.remote_endpoint,
-                    bucket=obs.sync.remote_bucket,
-                    app_id=self.id,
-                    node_id=node(),
-                )
-                self._obs_sync_manager.ensure_bucket()
-
-                # Attach dashboard adapter to sync manager too (for historical catch-up)
-                if self._obs_adapter:
-                    self._obs_sync_manager.set_observability_adapter(self._obs_adapter)
-
-                if obs.sync.interval_seconds > 0:
-                    self._obs_sync_manager.start_auto_sync(
-                        interval_seconds=obs.sync.interval_seconds
-                    )
-                    self.logger.info("Log auto-sync started",
-                                     extra={"interval": obs.sync.interval_seconds})
-
-                self.log_sync = self._obs_sync_manager
-            except ImportError:
-                self.logger.debug("minio package not installed, sync disabled")
-            except Exception as e:
-                self.logger.debug(f"Sync setup failed: {e}")
-                import traceback
-                traceback.print_exc()
-
-        # ── Log Cleanup ──
-        if obs.cleanup.enabled:
-            try:
-                self._schedule_log_cleanup(obs.cleanup)
-            except Exception as e:
-                self.logger.debug(f"Cleanup setup failed: {e}")
-
-    def _schedule_log_cleanup(self, cleanup_config):
-        """Schedule automatic log cleanup based on manifest config."""
-        import threading
-
-        def _cleanup():
-            date_cutoff = (
-                datetime.datetime.now() - datetime.timedelta(days=cleanup_config.max_age_days)
-            ).strftime("%Y-%m-%d")
-
-            prefix = "logs/"
-            blobs = self.log_db.list(prefix=prefix)
-
-            for meta in blobs:
-                parts = meta.path.split("/")
-                if len(parts) < 4:
-                    continue
-
-                fname = parts[-1]
-                date_folder = parts[-2]
-
-                # Skip if newer than cutoff
-                if date_folder >= date_cutoff:
-                    continue
-
-                # Skip audit if keep_audit
-                if cleanup_config.keep_audit and fname.startswith("audit_"):
-                    continue
-
-                # Skip protected levels
-                if cleanup_config.keep_levels:
-                    try:
-                        data = self.log_db.get(meta.path)
-                        if data:
-                            first_line = data.decode("utf-8", errors="replace").split("\n")[0]
-                            import json as _json
-                            entry = _json.loads(first_line)
-                            if entry.get("level") in cleanup_config.keep_levels:
-                                continue
-                    except Exception:
-                        pass
-
-                try:
-                    self.log_db.delete(meta.path)
-                except Exception:
-                    pass
-
-        # Run cleanup once on startup (background thread)
-        t = threading.Thread(target=_cleanup, daemon=True, name="LogCleanup")
-        t.start()
 
     def _start_event_loop(self):
         """Starts the asyncio event loop in a separate thread."""
@@ -490,117 +301,6 @@ class App(AppType, metaclass=Singleton):
     @staticmethod
     def disconnect(*args, **kwargs):
         """proxi attr"""
-
-    def set_logger(self, debug=False, logger_prefix=None):
-        # Clear existing handlers
-        try:
-            logging.getLogger(loggerNameOfToolboxv2).handlers.clear()
-        except Exception:
-            print("No logger to clear or potential double logging")
-
-        if debug is None and os.getenv("TOOLBOX_LOGGING_LEVEL") is not None:
-            debug = True
-        if logger_prefix is None:
-            logger_prefix = self.logger_prefix
-
-        if "test" in self.logger_prefix and not debug:
-            logger, logging_filename = setup_logging(
-                logging.NOTSET,
-                name="toolbox-test",
-                interminal=True,
-                file_level=logging.NOTSET,
-                app_name=logger_prefix,
-            )
-            logger_info_str = "in Test Mode"
-
-        elif "live" in self.logger_prefix and not debug:
-            logger, logging_filename = setup_logging(
-                logging.DEBUG,
-                name="toolbox-live",
-                interminal=False,
-                file_level=logging.WARNING,
-                app_name=logger_prefix,
-            )
-            logger_info_str = "in Live Mode"
-
-        elif "debug" in self.logger_prefix or self.logger_prefix.endswith("D"):
-            self.logger_prefix = self.logger_prefix.replace("-debug", '').replace("debug", '')
-            logger, logging_filename = setup_logging(
-                logging.DEBUG,
-                name="toolbox-debug",
-                interminal=True,
-                file_level=logging.WARNING,
-                app_name=logger_prefix,
-            )
-            logger_info_str = "in debug Mode"
-            self.debug = True
-
-        elif debug:
-            if hasattr(logging, "getLevelNamesMapping"):
-                level = logging.getLevelNamesMapping().get(
-                    os.getenv("TOOLBOX_LOGGING_LEVEL", "WARNING")
-                )
-            else:
-                level = logging.WARNING
-            logger, logging_filename = setup_logging(
-                level=level,
-                name=f"toolbox-{self.logger_prefix}-debug",
-                interminal=True,
-                file_level=level,
-                app_name=logger_prefix,
-            )
-            logger_info_str = "in args debug Mode"
-
-        else:
-            logger, logging_filename = setup_logging(
-                logging.ERROR,
-                name=f"toolbox-{self.logger_prefix}",
-                app_name=logger_prefix,
-            )
-            logger_info_str = "in Default"
-
-        return logger_info_str, logger, logging_filename
-
-    def setup_log_sync(self, minio_client, auto_interval: Optional[float] = None):
-        """
-        Initialize log sync to the RYZEN root server.
-
-        Args:
-            minio_client:   minio.Minio connected to the root server
-            auto_interval:  If set, start auto-sync every N seconds.
-                            None = manual sync only.
-
-        Usage:
-            # Manual sync
-            app.setup_log_sync(minio_client)
-            app.log_sync.sync_all()                                    # everything
-            app.log_sync.sync_time_range("2026-02-20", "2026-02-23")   # date range
-            app.log_sync.sync_audit_only(date_from="2026-02-23")       # only audit
-
-            # Automatic (every 5 minutes)
-            app.setup_log_sync(minio_client, auto_interval=300)
-
-            # Check pending
-            print(app.log_sync.get_pending_stats())
-
-            # Stop auto sync
-            app.log_sync.stop_auto_sync()
-        """
-        self.log_sync = LogSyncManager(
-            db=self.log_db,
-            minio_client=minio_client,
-            bucket="system-audit-logs",
-            app_id=self.id,
-            node_id=node(),
-        )
-        self.log_sync.ensure_bucket()
-
-        if auto_interval is not None:
-            self.log_sync.start_auto_sync(interval_seconds=auto_interval)
-            self.logger.info(
-                "Auto log sync started",
-                extra={"interval": auto_interval},
-            )
 
     @property
     def debug(self):
@@ -1694,24 +1394,6 @@ class App(AppType, metaclass=Singleton):
                 self.remove_all_modules()
 
             self.logger.info("Exiting ToolBox interface")
-            # ── Flush observability ──
-            try:
-                from toolboxv2.utils.system.tb_logger import disable_live_observability
-                disable_live_observability()  # flushes remaining batch + closes worker
-            except Exception as e:
-                self.debug_rains(e)
-                import traceback
-                traceback.print_exc()
-                pass
-
-            to = time.time()
-            if self._obs_sync_manager:
-                try:
-                    self._obs_sync_manager.stop_auto_sync()
-                    stats = self._obs_sync_manager.sync_all()  # final push
-                    self.logger.info(f"AutoSync stop time: {time.time() - to}")
-                except Exception as e:
-                    self.debug_rains(e)
             self.alive = False
             self.called_exit = True, time.time()
             self.save_exit()
@@ -1723,6 +1405,8 @@ class App(AppType, metaclass=Singleton):
 
             self._cleanup_threads()
             self._cleanup_event_loop()
+            # last: write everything, send for at most 3 s (30 s debug) (tb_logger specs §3)
+            tb_logger.shutdown()
 
     async def a_exit(self):
         """

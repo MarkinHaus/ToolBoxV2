@@ -367,7 +367,6 @@ def main():
 
     if args.verbose:
         os.environ["TB_DEBUG"] = "1"
-        os.environ["TOOLBOX_LOGGING_LEVEL"] = "DEBUG"
     os.environ["TAURI_ENV"] = "true"
     os.environ["TB_ENV"] = "tauri"
 

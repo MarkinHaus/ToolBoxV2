@@ -379,7 +379,7 @@ def prompt_bool(prompt: str, default: bool = True) -> bool:
 ENV_CATEGORIES = {
     "Core Settings": [
         "TOOLBOXV2_BASE", "TOOLBOXV2_BASE_PORT", "TOOLBOXV2_REMOTE_BASE",
-        "APP_BASE_URL", "ADMIN_UI_PASSWORD", "TOOLBOX_LOGGING_LEVEL",
+        "APP_BASE_URL", "ADMIN_UI_PASSWORD",
     ],
     "Database": [
         "DB_CONNECTION_URI", "DB_MODE_KEY", "IS_OFFLINE_DB", "SERVER_ID", "DB_CACHE_TTL",

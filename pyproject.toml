@@ -96,6 +96,7 @@ exclude = [
     # ── Exclude tests ──
     "toolboxv2.tests*",
     "toolboxv2.tb_manifest.tests*",
+    "toolboxv2.tb_logger.tests*",
 
     # ── Exclude external projects ──
     "toolboxv2.simple-core*",
@@ -230,11 +231,13 @@ production = [
 [tool.uv.sources]
 isaa = { workspace = true }
 tb-manifest = { workspace = true }
+tb-logger = { workspace = true }
 
 [tool.uv.workspace]
 members = [
     "llm-gateway",
     "toolboxv2/tb_manifest",
+    "toolboxv2/tb_logger",
 ]
 
 
