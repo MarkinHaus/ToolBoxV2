@@ -1,6 +1,6 @@
-# tb_logger — Specs (OODA 2, Entwurf zur Freigabe)
+# tb_logger — Specs (OODA 2, freigegeben 2026-12-16)
 
-Grundlage: `OODA1_analyse.md`. Nach Freigabe ist diese Datei die Source of Truth. OODA 3 prüft genau diese Punkte. Die Wahlpunkte aus §12 hat der Owner am 2026-12-16 entschieden (E13–E20).
+Grundlage: `OODA1_analyse.md`. Diese Datei ist die Source of Truth. OODA 3 prüft genau diese Punkte. Die Wahlpunkte aus §12 hat der Owner am 2026-12-16 entschieden (E13–E20).
 
 ## 1. Entscheidungen
 
@@ -14,7 +14,7 @@ Grundlage: `OODA1_analyse.md`. Nach Freigabe ist diese Datei die Source of Truth
 | E6 | Kategorien: `audit` (Eintrag hat `audit_action`), sonst `error` (Level ≥ ERROR), sonst `system`. Jeder Eintrag gehört zu genau einer, bestimmt **je Eintrag** (behebt C). Senden: `error` an, `system` und `audit` aus; jede Kategorie einzeln schaltbar. Lokal wird alles geschrieben. | 5 |
 | E7 | Anonymisierung (§5) läuft **vor dem Schreiben**, also lokal und beim Senden gleich. Gesendet wird byte-genau, was in der Datei steht. | 2 |
 | E8 | Remote nur `https://` mit Zertifikatsprüfung (`ssl.create_default_context()`, optional `ca_file`). Ohne TLS nur Loopback und `allow_http_hosts` (E14). | Prompt |
-| E9 | Zugangsdaten nur aus `.env` über `${VAR}`. Senden nutzt ein O2-**Ingestion-Token** (`o2oi_…`, Basic `name:token`), das nur auf Ingest-Routen gilt. Das Root-Passwort braucht nur das Server-Setup. | 6, Beleg O2 v1.2.0 `src/api/common/src/auth/validator.rs:442` |
+| E9 | Zugangsdaten nur aus `.env` über `${VAR}`. Senden nutzt ein O2-**Ingestion-Token** (`o2oi_…`, Basic `name:token`; O2 prüft nur den Token-Wert), das nur auf Ingest-Routen gilt. Das Root-Passwort braucht nur das Server-Setup. | 6, Beleg O2 v1.2.0 `src/api/common/src/auth/validator.rs:442` |
 | E10 | Fehler sind laut: je Ursache **einmal** eine Zeile auf stderr, bei Erholung einmal „wieder ok“. Nie `except: pass`. Der Logger crasht die App nie. | Prompt |
 | E11 | Die Audit-API bleibt gleich: `app.audit_logger.log_action(user_id, action, resource, status="SUCCESS", details=None, **kw)` (47 Aufrufe). `toolboxv2.get_logger()` bleibt. | 13 |
 | E12 | Alte Logdateien und `Logs.info`: nichts tun, liegen lassen. Kein Code dafür. | 12 |
@@ -181,3 +181,23 @@ Entfällt: `dashboard.flush_interval`, `slow_on_init`, `cleanup.enabled`, `clean
 | `test_isolation.py` | lädt nur `tb_logger*` + `tb_manifest*` |
 
 Doubles nur an Prozessgrenzen (Uhr, Netz über einen echten Server, `docker`). Ab Ende OODA 3 eingefroren.
+
+## 14. Präzisierungen aus OODA 3 (von den Tests festgelegt)
+
+| # | Festlegung |
+|---|---|
+| P1 | `start()` liest `get_manifest()`: `app.log_level`, `app.instance_id`, `paths.logs_dir`, `observability.*`. Danach `start()` ohne Wirkung bis `shutdown()`; nach `shutdown()` startet `start()` neu |
+| P2 | Ein Handler hängt schon beim Import an `toolboxV2`: Einträge vor `start()` werden gepuffert und beim Start geschrieben |
+| P3 | Datei = `<logs_dir>/<cat>-YYYY-MM-DD.jsonl`, Tag = UTC-Tag von `record.created`. Ablehnungen: `<logs_dir>/rejected/<cat>-YYYY-MM-DD.jsonl` |
+| P4 | `anonymize.Anonymizer(salt, secret_values=()).apply(obj)` gibt eine Kopie zurück, ändert die Eingabe nicht. `.pseudonym(v)` = `"u_" + hmac_sha256(salt, str(v)).hexdigest()[:16]`. Reihenfolge: Secrets (Key, Muster, Wert) → Home-Pfade → E-Mail → IP |
+| P5 | Secret-Key = Key in Wortteile zerlegt (`_`, `-`, `.`, camelCase, klein): ein Teil ∈ {password, passwd, pwd, secret, secrets, credential, credentials, authorization, cookie, cookies}; oder Paar/Wort apikey, privatekey, accesskey, secretkey (`api_key`, `apiKey`, `aws_access_key_id`); oder **letzter** Teil ∈ {token, session, sessionid}. Also nicht: `max_tokens`, `session_count`, `secretary` |
+| P6 | Muster-Mindestlängen: Bearer/Basic ≥ 8, `o2oi_` ≥ 8, `sk-` ≥ 20, `ghp_` ≥ 20, `xox?-` ≥ 10 Zeichen. IPs nur als ganzes Token mit gültigen Oktetten (`ipaddress`). Home-Pfad nur am Pfadanfang (`/home/x`, nicht `/var/home/x`) |
+| P7 | Secret-Werte (E18) = Werte aus `env_file()` mit ≥ 8 Zeichen + aufgelöste `${VAR}`-Werte aus `observability` (`ingest.token`, `ingest.user`, `salt`) |
+| P8 | Salt fehlt → `secrets.token_hex(32)` per `append_env_vars` in `env_file()` und in `os.environ` |
+| P9 | stderr-Zeilen beginnen mit `[tb_logger] `. Je Ursache und Kategorie eine Zeile, je Erholung eine. Die Warnung zu `TOOLBOX_LOGGING_LEVEL` kommt einmal je Prozess |
+| P10 | `status()[cat]` = `{file, size, sent, pending, failures, last_error, send}`; `last_error` ist `""` nach Erfolg |
+| P11 | Zeitsteuerung des Threads nur über `time.monotonic`; `time.time` nur für Zeitstempel |
+| P12 | Wer den Sender-Lock nicht hält, versucht ihn jede Sekunde neu (übernimmt, wenn der Halter endet) |
+| P13 | `openobserve`: `server_up() -> {running, healthy, endpoint}`, `server_down()`, `server_status() -> {running, healthy}`, `connect(endpoint, org, *, admin_user, admin_password)`, Fehler `ServerSetupError`. Container `tb-openobserve`; `server_status` nutzt `docker inspect tb-openobserve` (JSON). `--env-file` mit `KEY=wert` ohne Quotes. Token-Name `tb-logger`. `server_up` setzt ein leeres `ingest.endpoint` auf `http://127.0.0.1:<port>`; `connect` lehnt http für Nicht-Loopback ab |
+| P14 | `cli.main(argv) -> int` bekommt argv nach `tb logs`. `send on <cat>` / `send off <cat>` speichert per `save_manifest` (P9 tb_manifest: `${VAR}` bleibt) |
+| P15 | Feste Test-Zertifikate `tests/certs/` (eigene CA, 100 Jahre, Schlüssel der CA verworfen) |

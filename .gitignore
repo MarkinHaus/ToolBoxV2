@@ -151,3 +151,4 @@ toolboxv2/features/exotic/requirements.txttoolboxv2/features_packed/*.zip
 client_secret.json
 google_credentials.json
 *.pem
+!toolboxv2/tb_logger/tests/certs/*.pem
