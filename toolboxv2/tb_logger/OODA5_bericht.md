@@ -21,6 +21,7 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | `installer.ps1` | nicht ausgeführt (kein Windows), nicht geändert |
 | eingefrorene tb_logger-Tests | 82/82 ✓ (unverändert seit `0b894f9`) |
 | Gate (gleiche Suite wie OODA 4, `0b894f9` vs. `90b5a7a`) | vorher 2414: 2349 grün · 21 rot · 44 skip → nachher 2429: 2365 grün · 20 rot · 44 skip · **neu rot: 0**; 15 neue Tests grün; tb_logger getrennt 82/82 |
+| Gate auf neuem master (`c7e2ec6` vs. Merge `76e6336`) | vorher 2415: 2351 grün · 20 rot · 44 skip → nachher 2429: 2365 grün · 20 rot · 44 skip · **neu rot: 0**; 8 alte Logger-Tests entfallen (in OODA 4 ersetzt); tb_logger 82/82. Merge-Konflikte: `specs.md`, `tests/_helpers.py` = freigegebene Branch-Fassung (E21/E22, D1); `conftest.py` beide Blöcke; `utils/system/tb_logger.py` bleibt gelöscht |
 | Gate-Zwischenstände `66e6e16` / `2bfc078` | 2 bzw. 1 neu rot: eigener D10-Test (lief nicht in eigenem Prozess) und F34 erneut (§2), behoben. Davor `6c13f16`: neu rot 0 |
 | Gate-Zwischenstand `ba88eb7` | 2 neu rot → F33 + Tauri-Kopie (§2), behoben. 1. Lauf hing im bekannten isaa-`test_vfs_mount` (`Thread.start`, alt, schon in OODA 4), wiederholt |
 
