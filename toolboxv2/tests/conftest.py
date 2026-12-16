@@ -27,6 +27,34 @@ if not os.environ.get("TB_TEST_DATA_LOCK"):
         os.environ[_var] = os.path.join(_iso, _sub)
     os.environ["TB_TEST_DATA_LOCK"] = "1"
 
+# tb_logger (F34): a test that starts the App in its own temp TB_HOME also starts the
+# logger thread there. unittest runs the test's cleanups (rmtree of that TB_HOME) before
+# any pytest fixture teardown, so the thread would still write into the folder being
+# deleted. Stop such a logger before the cleanups; one in the session TB_HOME keeps running.
+import unittest as _unittest  # noqa: E402
+
+_SESSION_TB_HOME = os.path.realpath(os.environ.get("TB_HOME", ""))
+_orig_do_cleanups = _unittest.TestCase.doCleanups
+
+
+def _stop_test_home_logger():
+    tbl = sys.modules.get("toolboxv2.tb_logger")
+    eng = getattr(tbl, "_engine", None)
+    if eng is None or not eng.alive():
+        return
+    logs = os.path.realpath(str(eng.s.logs_dir))
+    if _SESSION_TB_HOME and os.path.commonpath([logs, _SESSION_TB_HOME]) == _SESSION_TB_HOME:
+        return
+    tbl.shutdown(timeout=1.0)
+
+
+def _do_cleanups(self):
+    _stop_test_home_logger()
+    return _orig_do_cleanups(self)
+
+
+_unittest.TestCase.doCleanups = _do_cleanups
+
 
 def pytest_sessionfinish(session, exitstatus):
     """Am Ende: hat irgendein Test echte Zustandsordner veraendert, scheitert der Lauf (Regel 6.3)."""

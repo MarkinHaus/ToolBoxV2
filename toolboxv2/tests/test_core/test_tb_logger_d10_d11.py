@@ -4,6 +4,8 @@ D11 b: a .env readable by others is set to 0600 when tb_logger starts, said once
 """
 import os
 import stat
+import subprocess
+import sys
 import unittest
 
 from toolboxv2.tb_logger.tests._helpers import LoggerCase
@@ -35,10 +37,14 @@ class TerminalSecretsTest(LoggerCase):                     # D10
         self.assertIn("10.1.2.3", out)
 
     def test_before_start_patterns_apply(self):
-        self.tbl.get_logger().critical("early sk-ant-abcdefghijklmnop1234")
-        out = self.err.getvalue()
-        self.assertNotIn("sk-ant-abcdefghijklmnop1234", out)
-        self.assertIn("[REDACTED]", out)
+        # fresh interpreter: other tests in this process may have replaced the handlers
+        p = subprocess.run([sys.executable, "-c",
+                            "import toolboxv2.tb_logger as t\n"
+                            "t.get_logger().critical('early sk-ant-abcdefghijklmnop1234')"],
+                           env=dict(os.environ), capture_output=True, text=True, timeout=120)
+        self.assertEqual(0, p.returncode, p.stderr)
+        self.assertNotIn("sk-ant-abcdefghijklmnop1234", p.stderr)
+        self.assertIn("early [REDACTED]", p.stderr)
 
 
 class EnvOwnerOnlyTest(LoggerCase):                        # D11

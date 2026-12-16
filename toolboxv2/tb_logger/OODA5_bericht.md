@@ -34,10 +34,10 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | F32 | `TB_HOME` nicht schreibbar → `ensure_salt` wirft `PermissionError` → **App crasht** (gegen E10) | Salt nur für diesen Prozess, einmal laut; Einträge bleiben im Speicher | `test_tb_logger_unwritable_home`; ohne Fix `IsADirectoryError`. Docker real: vorher rc 1, jetzt rc 0 |
 
 | F33 | Code, der `logger.handlers = [NullHandler()]` für alle Logger setzt (so `tests/a_util.py`), legte tb_logger **still** lahm: Einträge kamen nie in die Queue. Gefunden im Gate (eigener Test im gemeinsamen Lauf rot) | `start()` hängt fehlende Handler wieder an (idempotent, `instance` bleibt) | `test_tb_logger_handlers_restored` 2/2; ohne Fix 2 rot |
-| F34 | `get_app()` in einem Test mit temporärem `TB_HOME` startet tb_logger dort; der Test löscht den Ordner, während der Thread schreibt → `OSError: Directory not empty` (zufällig, 1 von 2 Läufen). Folge der OODA-4-Umstellung (Logs jetzt in `TB_HOME`) | `test_state_dir` stoppt tb_logger vor dem Löschen | Gate `6c13f16` grün; Gegenprobe deterministisch nicht möglich (Race), Ursache direkt belegt: `engine logs_dir` = Test-`TB_HOME` |
+| F34 | `get_app()` in einem Test mit temporärem `TB_HOME` startet tb_logger dort; der Test löscht den Ordner, während der Thread schreibt → `OSError: Directory not empty` (zufällig, 1 von 2 Läufen). Folge der OODA-4-Umstellung (Logs jetzt in `TB_HOME`) | zentral in `tests/conftest.py`: vor den unittest-Cleanups wird ein tb_logger gestoppt, dessen `logs_dir` außerhalb des Session-`TB_HOME` liegt; Einzelfix in `test_state_dir` zurückgenommen | `test_tb_logger_test_isolation` grün; ohne Hook rot |
 | — | Gate: `simple-core/src-tauri/installer.sh` muss identisch zu `installer.sh` sein (`test_tauri_bundle_copy_in_sync`) | Kopie nachgezogen | im Gate grün |
 
-Restrisiko F34: 13 weitere Testdateien setzen ein temporäres `TB_HOME` und starten die App; in keinem Gate rot. Die autouse-Fixture in `tests/conftest.py` räumt die App erst **nach** den unittest-Cleanups ab.
+F34 kam im Gate `66e6e16` ein zweites Mal (`test_mini/test_onboarding_auth`). Deshalb jetzt eine Regel an einer Stelle statt Fix je Datei.
 
 Aus der OODA-4-Freigabe (schon in `0b894f9`): F26 (zweites `flush` hing bei Plattenfehler), F27 (Meldung je Schreiben statt einmal).
 
