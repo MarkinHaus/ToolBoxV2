@@ -23,6 +23,7 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 - Funde außerhalb des Auftrags melden, nicht still beheben.
 - Der Bericht nennt „blockiert“ mit Grund.
 - Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.
+- Tests nur über `tb --test` ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Details und die bis zur Umsetzung gültigen Befehle: [`testen/konvention.md`](testen/konvention.md).
 - Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
 
 ## Bausteine
@@ -30,7 +31,6 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 | Baustein | Lesen vor dem Ändern |
 |---|---|
 | `tb_manifest` | [Aufbau](tb_manifest/01_aufbau.md) → [Entwickeln & Testen](tb_manifest/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_manifest/03_verwendung.md) |
-| `tb_test` *(OODA 1)* | [OODA1-Analyse](../../../toolboxv2/tb_test/OODA1_analyse.md); bis zur Freigabe gelten die Testbefehle der Bausteine |
 
 ## Weitere Regeln
 
