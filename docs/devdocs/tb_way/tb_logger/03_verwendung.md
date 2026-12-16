@@ -13,6 +13,8 @@ from toolboxv2 import tb_logger
 | Audit: `tb_logger.AuditLogger(log).log_action(user_id, action, resource, status, details)` | Audit als normale INFO-Zeile |
 | Level im Manifest: `app.log_level` (Datei), `observability.terminal_level`, `--debug` | `TOOLBOX_LOGGING_LEVEL` (ohne Wirkung, warnt) |
 | Zugangsdaten nur in `.env` (`${VAR}` im Manifest) | Token/Passwort ins Manifest schreiben |
+| fremde Handler an eigene Logger hängen | Handler von `toolboxV2` ersetzen/entfernen (`handlers = […]`): legt das Schreiben bis zum nächsten `start()` still (F33) |
+| Tests mit eigenem `TB_HOME`, die die App starten: `addCleanup(tb_logger.shutdown, 1.0)` **nach** dem Ordner-Cleanup registrieren | den Ordner löschen, während der Logger-Thread hineinschreibt (F34) |
 
 ## 2. Lebenszyklus
 

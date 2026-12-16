@@ -1,0 +1,80 @@
+# OODA 5 — Bericht: Betrieb und Bestandsnutzer
+
+Grundlage: OODA 4 (D1–D9 freigegeben, `0b894f9`). Eingefrorene Tests in `tb_logger/tests` **unverändert**, neue Tests in `tests/test_core/`.
+Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_logger_kumulativ__auf_master_1645204.patch`.
+
+## 1. Ergebnis
+
+| Prüfung | Ergebnis |
+|---|---|
+| Wheel bauen (`uv build --wheel`) | 10 Module `tb_logger/*.py` drin; `tb_logger/tests` und die 4 gelöschten Altmodule nicht drin ✓ |
+| Wheel in frischer venv, fremder Ordner, `env -i`, `python -I`, eigenes `HOME` | `TB_HOME` = `~/.local/share/toolboxv2`, `logs/*.jsonl` 0600, `.env` 0600 mit Salt, anonymisiert (`u_…`, `~/x`, `[REDACTED]`), fremder Ordner leer ✓ |
+| CLI aus dem Wheel | `status`, `show`, `send on`, `cleanup`, `flush` ✓ · Funde F28–F30 → behoben, danach rc 2 bzw. Hinweis ✓ |
+| `installer.sh` echt (uv-Modus, lokales Wheel, eigenes `HOME`) | rc 0; Logs in `<install>/logs`, `.env` ohne `TOOLBOX_LOGGING_LEVEL`, mit `TB_LOG_SALT` ✓ · Fund F31 (`.env` 0644) → behoben ✓ |
+| Docker: Wheel im Image wie `Dockerfile.toolbox` (User `toolbox` 1000, `TB_HOME=/data`, `VOLUME /data`), Basis Ubuntu noble aus dem offiziellen Spiegel | benanntes Volume: Logs in `/data/logs`, 0600, Owner `toolbox`; 2. Lauf hängt an, gleiches Pseudonym ✓ |
+| Docker: Bind-Mount root-eigen (nicht schreibbar) | vorher **Crash** (F32) → jetzt rc 0, 3 laute Zeilen, kein Absturz ✓ |
+| Docker: Bind-Mount uid 1000 | `flush True`, rc 0 ✓ |
+| Bestandsnutzer (altes Manifest aus `master`, alte `.env`, alte `Logs-*.log` > 30 Tage) | s. §3 ✓ |
+| O2 lokal (`tb logs server up`) + echtes Senden | ✗ **blockiert**: Image nicht ladbar (§4) |
+| O2 remote über TLS | ✗ **blockiert**: kein O2 (§4) |
+| Tauri | nicht ausgeführt: tb_logger ändert nichts an Tauri, der Sidecar nutzt dasselbe Wheel |
+| `installer.ps1` | nicht ausgeführt (kein Windows), nicht geändert |
+| eingefrorene tb_logger-Tests | 82/82 ✓ (unverändert seit `0b894f9`) |
+| Gate (gleiche Suite wie OODA 4, `0b894f9` vs. `6c13f16`) | vorher 2414: 2349 grün · 21 rot · 44 skip → nachher 2423: 2359 grün · 20 rot · 44 skip · **neu rot: 0**; 9 neue Tests grün; tb_logger getrennt 82/82 |
+| Gate-Zwischenstand `ba88eb7` | 2 neu rot → F33 + Tauri-Kopie (§2), behoben. 1. Lauf hing im bekannten isaa-`test_vfs_mount` (`Thread.start`, alt, schon in OODA 4), wiederholt |
+
+## 2. Gefunden und sofort behoben (je mit Gegenprobe)
+
+| # | Fund | Fix | Test / Gegenprobe |
+|---|---|---|---|
+| F28 | `tb logs send on telemetry`: Fehlermeldung, aber rc 0 (der Runner-Rahmen verwirft Rückgabecodes) | `logs` läuft vor dem App-Start (wie `--sm`), `os._exit(rc)` | `test_logs_runner` 4/4; ohne Fix 3 rot |
+| F29 | `tb logs …` startet die ganze App (MinIO-Versuche, `.info/`), langsam und laut | dito, App wird nicht gestartet | dito (kein `.data`/`.info`/`logs` im `TB_HOME`) |
+| F30 | altes `tb obs status` landet still in `tb status` (P2P), weil `status` ein Runner ist | `tb obs` → „tb obs was replaced by tb logs“, rc 2 | dito |
+| F31 | `installer.sh` legt `.env` mit 0644 an; darin später `TB_JWT_SECRET`, `TB_LOG_SALT` (außerhalb tb_logger, wie F23) | `( umask 077; : > .env )` vor dem Schreiben | `test_installer_env_mode` 2/2; ohne Fix Modus 0644 statt 0600 |
+| F32 | `TB_HOME` nicht schreibbar → `ensure_salt` wirft `PermissionError` → **App crasht** (gegen E10) | Salt nur für diesen Prozess, einmal laut; Einträge bleiben im Speicher | `test_tb_logger_unwritable_home`; ohne Fix `IsADirectoryError`. Docker real: vorher rc 1, jetzt rc 0 |
+
+| F33 | Code, der `logger.handlers = [NullHandler()]` für alle Logger setzt (so `tests/a_util.py`), legte tb_logger **still** lahm: Einträge kamen nie in die Queue. Gefunden im Gate (eigener Test im gemeinsamen Lauf rot) | `start()` hängt fehlende Handler wieder an (idempotent, `instance` bleibt) | `test_tb_logger_handlers_restored` 2/2; ohne Fix 2 rot |
+| F34 | `get_app()` in einem Test mit temporärem `TB_HOME` startet tb_logger dort; der Test löscht den Ordner, während der Thread schreibt → `OSError: Directory not empty` (zufällig, 1 von 2 Läufen). Folge der OODA-4-Umstellung (Logs jetzt in `TB_HOME`) | `test_state_dir` stoppt tb_logger vor dem Löschen | Gate `6c13f16` grün; Gegenprobe deterministisch nicht möglich (Race), Ursache direkt belegt: `engine logs_dir` = Test-`TB_HOME` |
+| — | Gate: `simple-core/src-tauri/installer.sh` muss identisch zu `installer.sh` sein (`test_tauri_bundle_copy_in_sync`) | Kopie nachgezogen | im Gate grün |
+
+Restrisiko F34: 13 weitere Testdateien setzen ein temporäres `TB_HOME` und starten die App; in keinem Gate rot. Die autouse-Fixture in `tests/conftest.py` räumt die App erst **nach** den unittest-Cleanups ab.
+
+Aus der OODA-4-Freigabe (schon in `0b894f9`): F26 (zweites `flush` hing bei Plattenfehler), F27 (Meldung je Schreiben statt einmal).
+
+## 3. Bestandsnutzer, echt ausgeführt
+
+| Altzustand | Ergebnis |
+|---|---|
+| `master`-Manifest (alte `dashboard`/`sync`-Keys, ohne `send`/`ingest`) | lädt, Defaults greifen; `send on system` schreibt zurück, alle `${VAR}` roh, kein Secret im Manifest ✓ |
+| `.env` mit `TOOLBOX_LOGGING_LEVEL=INFO` | eine Warnzeile je Prozess, ohne Wirkung ✓ |
+| `.env` mit `OPENOBSERVE_ENDPOINT/USER/PASSWORD` (altes Senden mit Root-Login) | eine Zeile „no ingest token … (tb logs connect)“, Logs bleiben lokal, kein Crash ✓ |
+| alte `Logs-main-…-INFO.log`, `Logs.info` (Okt. 2026) in `logs/` | nach Start + `tb logs cleanup` sha256-gleich, nicht gelöscht ✓ |
+| alte Logs neben dem Paket (`<repo>/logs`, `site-packages/../logs`) | werden nicht mehr beschrieben, bleiben liegen (deine Vorgabe) |
+| alter O2-Container `toolbox-openobserve`, Daten `./openobserve-data`, Port 5080 | nicht real geprüft (kein Image); belegt denselben Port wie `tb-openobserve` → in `03_verwendung` §5 dokumentiert |
+
+## 4. Blockiert
+
+**O2 v1.2.0 lässt sich hier nicht laden.**
+
+| Quelle | Ergebnis |
+|---|---|
+| `public.ecr.aws/zinclabs/openobserve:v1.2.0` | Manifest ok, Layer liegen auf `d2glxqk2uabbnd.cloudfront.net` → vom Netz dieser Session gesperrt (403) |
+| `openobserve/openobserve:v1.2.0` (Docker Hub, offiziell) | `429 Too Many Requests` (anonymes Limit), auch nach Pause |
+| GitHub-Release-Binary | nur Git-Lesezugriff auf fremde Repos, keine Release-Dateien |
+
+Damit fehlen: `server up` echt, Stream-Autoanlage, Token-Namenskollision, echtes Senden lokal und remote über TLS. Die Sender-Logik ist gegen einen echten lokalen HTTPS-Server (`FakeO2`, eigene CA) getestet, nicht gegen O2 selbst. → D12.
+
+## 5. Alte Fehler, nicht behoben (außerhalb tb_logger, gleich in `master`)
+
+1. `toolboxv2/__init__.py:129` legt `dist/` **im Paketordner** an → `PermissionError` beim Import, wenn der Nutzer den Installationsordner nicht schreiben darf (System-pip, read-only Image). `Dockerfile.toolbox` umgeht das nur, weil `/app` dem User gehört.
+2. `installer.sh` Netzprüfung `curl https://1.1.1.1 || https://github.com`: Hinter einem Proxy, der beides ablehnt, bricht die Installation ab („No network“), obwohl PyPI erreichbar ist. Hier mit einem `curl`-Shim nur für diese Prüfung umgangen.
+3. `installer.sh`: Mit `features:` + `[core]` in der Config wurden alle Extras gewählt (`cli,web,desktop,isaa,exotic`), erst `tb_features: core` wirkte. Ursache nicht untersucht.
+4. Alle anderen Runner verwerfen weiterhin ihren Rückgabecode (wie F28, nur für `logs` behoben).
+
+## 6. Zur Entscheidung
+
+| # | Frage | Optionen | Empfehlung |
+|---|---|---|---|
+| D10 | Das **Terminal** zeigt Einträge roh (Token, E-Mail), die Datei anonymisiert (E7 gilt nur fürs Schreiben). Terminal-Ausgaben landen oft in Issues/Chats | a) so lassen · b) Secrets auch im Terminal schwärzen, Pseudonyme/IP nicht · c) Terminal wie Datei | **b** |
+| D11 | Bestehende `.env` mit 0644 (alte Installer, F31) behalten ihren Modus, darin JWT-Secret und jetzt der Salt | a) so lassen, in Doku nennen · b) `tb_logger` setzt beim Schreiben des Salts 0600 und sagt es einmal | **b** |
+| D12 | O2 echt prüfen (§4) | a) Host `d2glxqk2uabbnd.cloudfront.net` für diese Umgebung freigeben · b) Docker-Hub-Zugang als Secret · c) du gibst mir ein O2 (URL + Ingest-Token) · d) du führst ein Prüfskript lokal aus | **a** (dann lokal + remote mit eigener CA hier) |
