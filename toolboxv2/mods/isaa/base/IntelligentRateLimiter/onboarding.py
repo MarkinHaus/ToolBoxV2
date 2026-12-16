@@ -91,7 +91,7 @@ REGISTRY: tuple[ProviderMeta, ...] = (
         multi_account_risk="yellow",
         multi_account_note="Keine explizite ToS-Aussage, wafer capacity knapp.",
         models_endpoint="https://api.cerebras.ai/v1/models", models_auth="bearer",
-        warm_models=("llama-3.3-70b", "llama-4-scout-17b-16e-instruct", "qwen-3-32b"),
+        warm_models=("gpt-oss-120b", "inkling-2-small", "qwen-3-32b"),
     ),
     ProviderMeta(
         id="mistral", display_name="Mistral La Plateforme (Experiment)", category="free",

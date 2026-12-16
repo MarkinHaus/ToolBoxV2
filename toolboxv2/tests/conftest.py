@@ -62,6 +62,12 @@ _shutil.rmtree = _rmtree
 if getattr(_tempfile, "_rmtree", None) is _orig_rmtree:   # TemporaryDirectory binds it at import
     _tempfile._rmtree = _rmtree
 
+# No local embedding model in the default test run: every agent/memory setup would
+# otherwise download (HF) and load an ONNX model - e.g. test_context_load 154 s -> 1.9 s.
+# Config switch, not a mock (testing_guide Regel 1). Real-embedder runs: TB_EMBED_LOCAL=1.
+os.environ.setdefault("TB_EMBED_LOCAL", "0")
+os.environ.setdefault("TB_EMBED_AUTOINSTALL", "0")
+
 
 def pytest_sessionfinish(session, exitstatus):
     """Am Ende: hat irgendein Test echte Zustandsordner veraendert, scheitert der Lauf (Regel 6.3)."""

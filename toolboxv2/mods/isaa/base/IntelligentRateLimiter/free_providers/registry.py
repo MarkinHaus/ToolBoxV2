@@ -54,7 +54,7 @@ REGISTRY: tuple[ProviderSpec, ...] = (
         multi_account_note="Keine explizite ToS-Aussage, aber wafer-capacity knapp.",
         free_rpm=30, free_tpd_low=1_000_000, free_tpd_high=1_000_000,
         models_endpoint="https://api.cerebras.ai/v1/models", models_auth="bearer",
-        warm_models=("llama-3.3-70b", "llama-4-scout-17b-16e-instruct", "qwen-3-32b"),
+        warm_models=("gpt-oss-120b", "inkling-2-small", "qwen-3-32b"),
     ),
     ProviderSpec(
         id="mistral", display_name="Mistral La Plateforme (Experiment)",

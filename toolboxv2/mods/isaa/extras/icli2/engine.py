@@ -81,6 +81,25 @@ class _Run:
         self.ended = ""          # von aussen gesetzter Endstatus (stopped/paused)
 
 
+def _tail_after_prefix(text: str, prefix: str) -> str:
+    """Originaltext ab der Stelle, an der die whitespace-Normalisierung von prefix endet.
+
+    prefix ist bereits normalisiert (" ".join(x.split())). Liefert den Rest mit den originalen
+    Zeilenumbruechen, damit Markdown aus final_answer genauso rendert wie gestreamter Text."""
+    i, n, cnt, tgt = 0, len(text), 0, len(prefix)
+    while i < n and cnt < tgt:
+        if text[i].isspace():
+            i += 1
+            continue
+        cnt += 1
+        i += 1
+        if cnt < tgt and prefix[cnt] == " ":
+            while i < n and text[i].isspace():
+                i += 1
+            cnt += 1
+    return text[i:]
+
+
 class Engine:
     """Fassade fuer die UI. Alle oeffentlichen Methoden sind thread-sicher
     und kehren sofort zurueck."""
@@ -325,19 +344,20 @@ class Engine:
 
     def _show_answer(self, run: _Run, answer: str) -> None:
         """Endantwort anzeigen - aber nur den Teil, der noch nicht gestreamt wurde. Der Stream kann die
-        Antwort ganz (identisch), als Anfang (final_answer enthaelt den Rest) oder gar nicht enthalten."""
+        Antwort ganz (identisch), als Anfang (final_answer enthaelt den Rest) oder gar nicht enthalten.
+        Der Abgleich laeuft whitespace-normalisiert, ausgegeben wird der Originaltext (Zeilenumbrueche bleiben)."""
         norm, seg = " ".join(answer.split()), " ".join(run.seg.split())
         if not norm:
             return
         if not seg or norm.startswith(seg):
-            rest = norm[len(seg):].strip()              # Antwort faegt nahtlos an den Stream an
+            rest = _tail_after_prefix(answer, seg)      # Antwort faegt nahtlos an den Stream an
         elif norm in seg:
             rest = ""                                   # schon vollstaendig gestreamt
         else:
-            rest = norm                                 # anderer Text (z. B. nach Tool-Aufruf)
-        if rest:
+            rest = answer                               # anderer Text (z. B. nach Tool-Aufruf)
+        if rest.strip():
             self._push(run, P.TEXT, (" " if seg and norm.startswith(seg) else
-                                     "\n\n" if run.seg.strip() else "") + rest)
+                                     "\n\n" if run.seg.strip() else "") + rest.strip())
             self._flush(run)
 
     def _sub_info(self, run: _Run, sub: str, chunk: dict, seen: dict) -> None:
