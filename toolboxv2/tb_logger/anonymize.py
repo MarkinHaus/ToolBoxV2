@@ -148,6 +148,10 @@ class Anonymizer:
             s = _IPV6.sub(_ipv6, s)
         return s
 
+    def secrets(self, s: str) -> str:
+        """Only the secret rules (key, pattern, value): for the terminal (D10)."""
+        return self._secrets(s) if s else s
+
     # -- secrets -----------------------------------------------------------------
     def _secrets(self, s: str) -> str:
         for rx, group in _PATTERNS:

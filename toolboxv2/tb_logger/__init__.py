@@ -14,6 +14,7 @@ import sys
 import threading
 from typing import Optional
 
+from .anonymize import Anonymizer
 from .audit import AuditLogger
 from .engine import Engine, QueueHandler, reset_queue_after_fork, status_from_disk
 
@@ -29,6 +30,11 @@ class _Terminal(logging.StreamHandler):
     def __init__(self, level: int):
         logging.Handler.__init__(self, level)
         self.setFormatter(logging.Formatter(TERMINAL_FORMAT, "%H:%M:%S"))
+
+    anon = Anonymizer("")                # start() hands over the engine's (with .env values)
+
+    def format(self, record: logging.LogRecord) -> str:
+        return self.anon.secrets(super().format(record))   # D10: no secrets on the terminal
 
     @property
     def stream(self):
@@ -83,6 +89,8 @@ def start(manifest=None, *, debug: bool = False) -> logging.Logger:
         log = get_logger()
         if _engine is not None and _engine.alive():
             _queue_handler.instance = _engine.s.instance
+            for h in _handlers()[1]:
+                h.anon = _engine.anon
             return log
         try:
             s = _settings.load(manifest, debug=debug)
@@ -99,6 +107,8 @@ def start(manifest=None, *, debug: bool = False) -> logging.Logger:
         if _queue_handler is not None:
             _queue_handler.instance = s.instance
         eng = Engine(s)
+        for h in term:
+            h.anon = eng.anon
         eng.cleanup()
         eng.start()
         _engine = eng

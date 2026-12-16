@@ -100,8 +100,25 @@ def read_env_file(path: Path) -> Dict[str, str]:
     return out
 
 
+def _owner_only(env_path: Path) -> None:
+    """D11: the .env holds the salt and other secrets; older installers made it 0644."""
+    if os.name != "posix":
+        return
+    try:
+        mode = env_path.stat().st_mode & 0o777
+        if mode & 0o077:
+            env_path.chmod(0o600)
+            say(f"{env_path} was readable by others ({mode:o}); set to 600")
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        say(f"{env_path} is readable by others and cannot be changed ({e}); "
+            f"run: chmod 600 {env_path}")
+
+
 def ensure_salt(configured: str) -> str:
     """Resolved salt, or one from .env, or a new one written to .env + os.environ (P8)."""
+    _owner_only(tm.env_file())                      # D11
     if configured and not _unresolved(configured):
         return configured
     salt = os.environ.get(SALT_ENV, "")             # e.g. this process's own (F32)

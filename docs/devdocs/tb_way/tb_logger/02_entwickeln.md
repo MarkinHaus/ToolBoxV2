@@ -42,3 +42,4 @@ Zu jedem neuen Test den Code kurz brechen (`git stash` oder eine Zeile ändern),
 | Docker | Image wie `Dockerfile.toolbox` (User `toolbox`, `TB_HOME=/data`, Volume): benanntes Volume, Bind-Mount root-eigen (nicht schreibbar → laut, kein Crash), Neustart |
 | Bestandsnutzer | altes Manifest aus `master`, alte `.env` (`TOOLBOX_LOGGING_LEVEL`, `OPENOBSERVE_*`), alte `Logs-*.log` → unverändert |
 | Regression | Baseline-Worktree vs. Stand, gleiche Suite, „neu rot: 0“; tb_logger-Tests getrennt |
+| O2 echt | `uv run python scripts/o2_check.py` (Docker); Bericht `o2_check_report.md` |

@@ -71,10 +71,34 @@ Damit fehlen: `server up` echt, Stream-Autoanlage, Token-Namenskollision, echtes
 3. `installer.sh`: Mit `features:` + `[core]` in der Config wurden alle Extras gewählt (`cli,web,desktop,isaa,exotic`), erst `tb_features: core` wirkte. Ursache nicht untersucht.
 4. Alle anderen Runner verwerfen weiterhin ihren Rückgabecode (wie F28, nur für `logs` behoben).
 
-## 6. Zur Entscheidung
+## 6. Entschieden 2026-12-16: D10 b, D11 b, D12 d
+
+| # | Umsetzung | Test / Gegenprobe |
+|---|---|---|
+| D10 b → E21 | `_Terminal.format` → `Anonymizer.secrets()`; `start` gibt die Engine-Instanz (mit `.env`-Werten) weiter | `test_tb_logger_d10_d11` Terminal 2/2; ohne Fix 2 rot |
+| D11 b → E22 | `settings._owner_only()` am Anfang von `ensure_salt` | dito `.env` 2/2; ohne Fix 1 rot (der zweite prüft, dass 0600 unberührt bleibt) |
+| D12 d | Prüfskript für deinen Rechner: `scripts/o2_check.py` (§7) | — |
+
+## 6a. Ursprüngliche Fragen
 
 | # | Frage | Optionen | Empfehlung |
 |---|---|---|---|
 | D10 | Das **Terminal** zeigt Einträge roh (Token, E-Mail), die Datei anonymisiert (E7 gilt nur fürs Schreiben). Terminal-Ausgaben landen oft in Issues/Chats | a) so lassen · b) Secrets auch im Terminal schwärzen, Pseudonyme/IP nicht · c) Terminal wie Datei | **b** |
 | D11 | Bestehende `.env` mit 0644 (alte Installer, F31) behalten ihren Modus, darin JWT-Secret und jetzt der Salt | a) so lassen, in Doku nennen · b) `tb_logger` setzt beim Schreiben des Salts 0600 und sagt es einmal | **b** |
 | D12 | O2 echt prüfen (§4) | a) Host `d2glxqk2uabbnd.cloudfront.net` für diese Umgebung freigeben · b) Docker-Hub-Zugang als Secret · c) du gibst mir ein O2 (URL + Ingest-Token) · d) du führst ein Prüfskript lokal aus | **a** (dann lokal + remote mit eigener CA hier) |
+
+## 7. Prüfskript `scripts/o2_check.py` (D12 d)
+
+```bash
+uv run python scripts/o2_check.py
+```
+
+| Punkt | Inhalt |
+|---|---|
+| Voraussetzung | Checkout dieses Branches, Docker läuft, Python 3.10+. Option `--image openobserve/openobserve:v1.2.0`, falls ECR langsam ist |
+| Sicherheit | eigenes temporäres `TB_HOME`, freie Ports; bricht ab, wenn `tb-openobserve` schon existiert (wird nicht angefasst); räumt Container und Ordner weg (`--keep` lässt sie stehen) |
+| Prüfungen (20) | 1 `server up` / Token / `status` · 2 Senden + Rücklesen per Search-API: Streams angelegt, genau einmal, anonymisiert, gleich der Datei · 3 O2 aus → kein Blockieren, einmal laut, Rückstand genau einmal · 4 `connect` erneut (Token-Name belegt), TLS mit eigener CA, falsche CA abgelehnt · 5 `server down` |
+| Ergebnis | `o2_check_report.md`, ohne Passwort/Token (***), Home-Pfad als `~`. Bitte an mich zurück |
+| Probelauf hier | gegen ein Fake-O2-Image (nachgebaut nach den O2-v1.2.0-Quellen: Ingest-Status, Token-API, Search, Streams): 20/20. Gegenprobe (Fake speichert doppelt + Anonymisierung abgeschaltet): 2.3, 2.4, 3.4, 4.4 FAIL ✓. Das prüft das Skript, nicht O2 |
+
+**Offen bis zu deinem Lauf (D13):** Lehnt das echte O2 einen zweiten Token namens `tb-logger` ab (Fake: 400), kann sich eine **zweite Installation** nicht per `tb logs connect` an dasselbe O2 hängen. Dann Vorschlag: Token-Name je Installation (`tb-logger-<instance_id>`). Punkt 4.1 im Bericht zeigt es.

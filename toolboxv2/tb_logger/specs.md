@@ -165,6 +165,8 @@ Entfällt: `dashboard.flush_interval`, `slow_on_init`, `cleanup.enabled`, `clean
 | E18 (V6) | Werte aus der `.env` mit ≥ 8 Zeichen werden zusätzlich wörtlich geschwärzt |
 | E19 (V7) | Mehrere Prozesse: gemeinsame Tagesdatei, genau ein Sender per `.sender.lock` |
 | E20 (V8) | Von O2 mit 400 abgelehnter Batch → `rejected/`, einmal laut, weiter |
+| E21 (D10, 2026-12-16) | Terminal: nur die Secret-Regeln (Key, Muster, `.env`-Wert) auf die fertige Zeile; Pseudonyme und IPs bleiben lesbar. Vor `start` ohne `.env`-Werte |
+| E22 (D11, 2026-12-16) | Ist `env_file()` für andere lesbar (POSIX), setzt `start` 0600 und sagt es einmal; geht das nicht, eine Zeile mit `chmod 600` |
 
 ## 13. Tests (OODA 3, `tb_logger/tests/`, unittest)
 
