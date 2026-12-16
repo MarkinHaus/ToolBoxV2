@@ -30,6 +30,7 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 | Baustein | Lesen vor dem Ändern |
 |---|---|
 | `tb_manifest` | [Aufbau](tb_manifest/01_aufbau.md) → [Entwickeln & Testen](tb_manifest/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_manifest/03_verwendung.md) |
+| `tb_test` *(OODA 1)* | [OODA1-Analyse](../../../toolboxv2/tb_test/OODA1_analyse.md); bis zur Freigabe gelten die Testbefehle der Bausteine |
 
 ## Weitere Regeln
 
