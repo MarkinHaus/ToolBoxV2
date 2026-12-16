@@ -29,6 +29,7 @@ import secrets
 import shutil
 import socket
 import ssl
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,7 +57,21 @@ RESULTS: list = []
 SECRETS_SEEN: set = set()
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+MARK = "@@o2check="   # child processes print their value on a marked line
+
+
+def value_of(p: subprocess.CompletedProcess) -> str:
+    """The marked value from a child's stdout; other output (colour resets, banners) is ignored."""
+    for line in reversed(p.stdout.splitlines()):
+        line = _ANSI.sub("", line).strip()
+        if line.startswith(MARK):
+            return line[len(MARK):]
+    return ""
+
+
 def mask(text: str) -> str:
+    text = _ANSI.sub("", text)
     for s in SECRETS_SEEN:
         if s:
             text = text.replace(s, "***")
@@ -131,7 +146,7 @@ def read_env(path: Path) -> dict:
 
 
 def tb_lines(text: str) -> list:
-    return [l for l in text.splitlines() if l.startswith("[tb_logger]")]
+    return [l for l in (_ANSI.sub("", x) for x in text.splitlines()) if l.startswith("[tb_logger]")]
 
 
 SETUP = r"""
@@ -195,7 +210,7 @@ except o2.ServerSetupError as e:
 
 def last_json(p: subprocess.CompletedProcess) -> dict:
     for line in reversed(p.stdout.splitlines()):
-        line = line.strip()
+        line = _ANSI.sub("", line).strip()
         if line.startswith("{"):
             try:
                 return json.loads(line)
@@ -355,9 +370,13 @@ def main() -> int:
         # ---- 0 environment
         head.append(f"- Zeit: {time.strftime('%Y-%m-%d %H:%M:%S %z')}, Lauf `{run_id}`")
         head.append(f"- System: {platform.platform()}, Python {platform.python_version()}")
-        git = subprocess.run(["git", "-C", str(REPO), "log", "--oneline", "-1"],
-                             capture_output=True, text=True)
-        head.append(f"- Stand: `{git.stdout.strip() or 'unbekannt'}`")
+        git = subprocess.run(["git", "-C", str(REPO), "log", "-1", "--format=%h %s"],
+                             capture_output=True, encoding="utf-8", errors="replace")
+        stand = " ".join(git.stdout.split())
+        stand = stand[:80] + ("…" if len(stand) > 80 else "")
+        dirty = subprocess.run(["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, encoding="utf-8", errors="replace").stdout.strip()
+        head.append(f"- Stand: `{stand or 'unbekannt'}`" + (" + lokale Änderungen (z. B. Patch)" if dirty else ""))
         if not shutil.which("docker"):
             raise Abort("docker nicht im PATH")
         dv = docker("version", "--format", "{{.Server.Version}}")
@@ -367,10 +386,13 @@ def main() -> int:
         if docker("inspect", CONTAINER).returncode == 0:
             raise Abort(f"Container {CONTAINER} existiert schon. Er wird nicht angefasst; "
                         f"bitte erst stoppen/umbenennen (docker rm -f {CONTAINER}), dann neu starten")
-        imp = run_py(homes["local"], "import toolboxv2.tb_logger as t; print(t.__file__)")
+        imp = run_py(homes["local"], f"import toolboxv2.tb_logger as t; print({MARK!r} + t.__file__)")
         if imp.returncode != 0:
             raise Abort("toolboxv2 nicht importierbar: " + imp.stderr.strip()[-300:])
-        head.append(f"- tb_logger: `{imp.stdout.strip().splitlines()[-1]}`")
+        tbl_file = value_of(imp)
+        if not tbl_file:
+            raise Abort("tb_logger-Pfad nicht lesbar: " + mask(imp.stdout + imp.stderr)[-300:])
+        head.append(f"- tb_logger: `{tbl_file}`")
 
         # ---- 1 setup + server up
         env_file = homes["local"] / ".env"
@@ -380,6 +402,8 @@ def main() -> int:
         if p.returncode != 0:
             raise Abort("Manifest anlegen: " + p.stderr.strip()[-400:])
         image = a.image or _manifest_value(homes["local"], "image")
+        if not image:
+            raise Abort("Image-Name nicht aus dem Manifest lesbar")
         head.append(f"- Image: `{image}`")
         t0 = time.monotonic()
         if docker("image", "inspect", image).returncode == 0:
@@ -557,8 +581,8 @@ def main() -> int:
 
 def _manifest_value(home: Path, key: str) -> str:
     p = run_py(home, "from toolboxv2 import tb_manifest as tm; "
-                     f"print(tm.get_manifest().observability.server.{key})")
-    return p.stdout.strip().splitlines()[-1] if p.returncode == 0 and p.stdout.strip() else ""
+                     f"print({MARK!r} + str(tm.get_manifest().observability.server.{key}))")
+    return value_of(p) if p.returncode == 0 else ""
 
 
 def write_report(out: Path, head: list, secs: float, kept) -> None:
