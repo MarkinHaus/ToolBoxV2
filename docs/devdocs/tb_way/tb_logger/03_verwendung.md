@@ -14,7 +14,7 @@ from toolboxv2 import tb_logger
 | Level im Manifest: `app.log_level` (Datei), `observability.terminal_level`, `--debug` | `TOOLBOX_LOGGING_LEVEL` (ohne Wirkung, warnt) |
 | Zugangsdaten nur in `.env` (`${VAR}` im Manifest) | Token/Passwort ins Manifest schreiben |
 | fremde Handler an eigene Logger hängen | Handler von `toolboxV2` ersetzen/entfernen (`handlers = […]`): legt das Schreiben bis zum nächsten `start()` still (F33) |
-| Tests mit eigenem `TB_HOME`, die die App starten: nichts tun, `tests/conftest.py` stoppt tb_logger vor den Cleanups (F34). Für Tests außerhalb von `toolboxv2/tests`: `tb_logger.shutdown(1.0)` vor dem Löschen | den Ordner löschen, während der Logger-Thread hineinschreibt |
+| Tests mit eigenem `TB_HOME`, die die App starten: nichts tun, `tests/conftest.py` stoppt tb_logger vor jedem `rmtree` des Ordners mit seinen Logs (F34). Für Tests außerhalb von `toolboxv2/tests`: `tb_logger.shutdown(1.0)` vor dem Löschen | den Ordner löschen, während der Logger-Thread hineinschreibt |
 
 ## 2. Lebenszyklus
 

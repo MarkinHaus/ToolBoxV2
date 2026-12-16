@@ -28,32 +28,39 @@ if not os.environ.get("TB_TEST_DATA_LOCK"):
     os.environ["TB_TEST_DATA_LOCK"] = "1"
 
 # tb_logger (F34): a test that starts the App in its own temp TB_HOME also starts the
-# logger thread there. unittest runs the test's cleanups (rmtree of that TB_HOME) before
-# any pytest fixture teardown, so the thread would still write into the folder being
-# deleted. Stop such a logger before the cleanups; one in the session TB_HOME keeps running.
-import unittest as _unittest  # noqa: E402
+# logger thread there, which keeps writing into logs/. Deleting that folder (in the test
+# body, a cleanup or tearDown) then races the thread: "Directory not empty".
+# Rule, in one place: before a folder is deleted, stop a logger whose logs_dir is in it.
+import shutil as _shutil  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
 
-_SESSION_TB_HOME = os.path.realpath(os.environ.get("TB_HOME", ""))
-_orig_do_cleanups = _unittest.TestCase.doCleanups
+_orig_rmtree = _shutil.rmtree
 
 
-def _stop_test_home_logger():
+def _stop_logger_inside(path):
     tbl = sys.modules.get("toolboxv2.tb_logger")
     eng = getattr(tbl, "_engine", None)
     if eng is None or not eng.alive():
         return
-    logs = os.path.realpath(str(eng.s.logs_dir))
-    if _SESSION_TB_HOME and os.path.commonpath([logs, _SESSION_TB_HOME]) == _SESSION_TB_HOME:
+    try:
+        root = os.path.realpath(os.fspath(path))
+        logs = os.path.realpath(str(eng.s.logs_dir))
+        inside = os.path.commonpath([logs, root]) == root
+    except (TypeError, ValueError):
         return
-    tbl.shutdown(timeout=1.0)
+    if inside:
+        tbl.shutdown(timeout=1.0)
 
 
-def _do_cleanups(self):
-    _stop_test_home_logger()
-    return _orig_do_cleanups(self)
+def _rmtree(path, *args, **kwargs):
+    _stop_logger_inside(path)
+    return _orig_rmtree(path, *args, **kwargs)
 
 
-_unittest.TestCase.doCleanups = _do_cleanups
+_rmtree.avoids_symlink_attacks = _orig_rmtree.avoids_symlink_attacks
+_shutil.rmtree = _rmtree
+if getattr(_tempfile, "_rmtree", None) is _orig_rmtree:   # TemporaryDirectory binds it at import
+    _tempfile._rmtree = _rmtree
 
 
 def pytest_sessionfinish(session, exitstatus):
