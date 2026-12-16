@@ -1,6 +1,6 @@
 # tb_logger — Specs (OODA 2, Entwurf zur Freigabe)
 
-Grundlage: `OODA1_analyse.md`. Nach Freigabe ist diese Datei die Source of Truth. OODA 3 prüft genau diese Punkte. Offene Wahlpunkte: §12.
+Grundlage: `OODA1_analyse.md`. Nach Freigabe ist diese Datei die Source of Truth. OODA 3 prüft genau diese Punkte. Die Wahlpunkte aus §12 hat der Owner am 2026-12-16 entschieden (E13–E20).
 
 ## 1. Entscheidungen
 
@@ -13,7 +13,7 @@ Grundlage: `OODA1_analyse.md`. Nach Freigabe ist diese Datei die Source of Truth
 | E5 | **Nie verwerfen.** Die Queue hat keine Grenze. Die Logdatei ist der Sendepuffer, der Fortschritt steht als Byte-Offset. Ist das Netz weg, wächst nur die Datei. | 14 |
 | E6 | Kategorien: `audit` (Eintrag hat `audit_action`), sonst `error` (Level ≥ ERROR), sonst `system`. Jeder Eintrag gehört zu genau einer, bestimmt **je Eintrag** (behebt C). Senden: `error` an, `system` und `audit` aus; jede Kategorie einzeln schaltbar. Lokal wird alles geschrieben. | 5 |
 | E7 | Anonymisierung (§5) läuft **vor dem Schreiben**, also lokal und beim Senden gleich. Gesendet wird byte-genau, was in der Datei steht. | 2 |
-| E8 | Remote nur `https://` mit Zertifikatsprüfung (`ssl.create_default_context()`, optional `ca_file`). Ohne TLS nur Loopback (V2). | Prompt |
+| E8 | Remote nur `https://` mit Zertifikatsprüfung (`ssl.create_default_context()`, optional `ca_file`). Ohne TLS nur Loopback und `allow_http_hosts` (E14). | Prompt |
 | E9 | Zugangsdaten nur aus `.env` über `${VAR}`. Senden nutzt ein O2-**Ingestion-Token** (`o2oi_…`, Basic `name:token`), das nur auf Ingest-Routen gilt. Das Root-Passwort braucht nur das Server-Setup. | 6, Beleg O2 v1.2.0 `src/api/common/src/auth/validator.rs:442` |
 | E10 | Fehler sind laut: je Ursache **einmal** eine Zeile auf stderr, bei Erholung einmal „wieder ok“. Nie `except: pass`. Der Logger crasht die App nie. | Prompt |
 | E11 | Die Audit-API bleibt gleich: `app.audit_logger.log_action(user_id, action, resource, status="SUCCESS", details=None, **kw)` (47 Aufrufe). `toolboxv2.get_logger()` bleibt. | 13 |
@@ -41,8 +41,9 @@ Grundlage: `OODA1_analyse.md`. Nach Freigabe ist diese Datei die Source of Truth
 |---|---|
 | `start(manifest=None, *, debug=False) -> logging.Logger` | idempotent. Richtet den Logger `toolboxV2` ein (fester Name, behebt B), startet den Thread. Ohne Argument: `tb_manifest.get_manifest()` |
 | `get_logger() -> logging.Logger` | immer `logging.getLogger("toolboxV2")`. Vor `start` → nur Terminal-Handler, Einträge gehen trotzdem in die Queue |
-| `flush(timeout=5.0) -> bool` | Queue komplett auf Platte; Senden bis Timeout. `True` = nichts mehr offen |
-| `shutdown(timeout=5.0)` | `flush`, Thread beenden. Per `atexit` registriert. Was nicht gesendet ist, geht beim nächsten Start raus |
+| `flush(timeout=None) -> bool` | Queue komplett auf Platte; Senden bis Timeout. `True` = nichts mehr offen |
+| `shutdown(timeout=None)` | `flush`, Thread beenden. Per `atexit` registriert. Was nicht gesendet ist, geht beim nächsten Start raus |
+| Timeout `None` | 3 s, im Debug-Modus (`start(debug=True)`) 30 s (Owner, 2026-12-16) |
 | `status() -> dict` | je Kategorie: Datei, Größe, gesendeter Offset, offen (Bytes), letzter Fehler, Senden an/aus |
 | `AuditLogger(logger).log_action(...)` | E11; Daten unter `audit`, Kategorie `audit` |
 | `LOGGER_NAME = "toolboxV2"` | ersetzt `loggerNameOfToolboxv2` |
@@ -71,7 +72,7 @@ Nach `os.fork` startet das Kind den Thread neu (`os.register_at_fork`).
 | Home-Pfad | `Path.home()`, `/home/<n>`, `/Users/<n>`, `C:\Users\<n>` (auch mit `/`) | `~` |
 | Secret nach Key | Key enthält (ohne Groß/klein) `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `apikey`, `authorization`, `cookie`, `session`, `private_key`, `access_key`, `credential` | `[REDACTED]` |
 | Secret nach Muster | `Bearer …`, `Basic …`, JWT `eyJ….….…`, `o2oi_…`, `sk-…`/`ghp_…`/`xox?-…`, URL `://user:pass@`, `key=value` mit Secret-Key im Text | Wert → `[REDACTED]` |
-| Secret nach Wert | V6 | |
+| Secret nach Wert | Werte aus der `.env` mit ≥ 8 Zeichen (E18) | `[REDACTED]` |
 
 - Die Regeln gelten rekursiv für `msg`, `exc`, `extra`, `audit`.
 - **Salt**: `TB_LOG_SALT` (32 Byte hex), pro Installation. Fehlt er beim Start, wird er erzeugt und mit `converter.append_env_vars` in `env_file()` geschrieben. Im Manifest steht nur `${TB_LOG_SALT:}`.
@@ -85,9 +86,9 @@ Nach `os.fork` startet das Kind den Thread neu (`os.register_at_fork`).
 | Datei | `logs_dir/<cat>-YYYY-MM-DD.jsonl` (UTC-Tag). Mehrere Prozesse hängen an dieselbe Datei an |
 | Offset | `logs_dir/.send-state.json` `{datei: offset}`, atomar ersetzt nach jedem 2xx |
 | Senden | nur ein Prozess sendet: der Halter von `logs_dir/.sender.lock` (Try-Lock, sonst nur schreiben). Je Kategorie mit Senden an: ab Offset ganze Zeilen bis `batch_max_kb` (1024) → **ein** POST. Ältere Tagesdateien zuerst |
-| Antwort | 200 → Offset weiter. Steht `failed > 0` in der Antwort: einmal stderr, kein Retry (O2 schreibt Teile, Retry = Duplikate; Beleg O2 v1.2.0 `src/api/ingest/src/request/logs/ingest.rs:87`). 5xx/429/Netz → Backoff 1 s … 60 s, derselbe Batch. 401/403 → einmal stderr, Pause 5 min. 400 → Batch nach `logs_dir/rejected/<cat>-<tag>.jsonl`, einmal stderr, Offset weiter (V8) |
+| Antwort | 200 → Offset weiter. Steht `failed > 0` in der Antwort: einmal stderr, kein Retry (O2 schreibt Teile, Retry = Duplikate; Beleg O2 v1.2.0 `src/api/ingest/src/request/logs/ingest.rs:87`). 5xx/429/Netz → Backoff 1 s … 60 s, derselbe Batch. 401/403 → einmal stderr, Pause 5 min. 400 → Batch nach `logs_dir/rejected/<cat>-<tag>.jsonl`, einmal stderr, Offset weiter (E20) |
 | Aufräumen | täglich und beim Start: Dateien älter als `max_age_days` oder über `max_size_mb` (älteste zuerst) löschen, **nie** ungesendete Teile, `audit` nur wenn `keep_audit: false` |
-| Ende | `shutdown`: Queue immer komplett auf Platte. Senden bis Timeout |
+| Ende | `shutdown`: Queue immer komplett auf Platte (ohne Zeitgrenze). Senden höchstens 3 s, im Debug-Modus 30 s |
 
 ## 7. Sender (Option a)
 
@@ -97,7 +98,7 @@ Nach `os.fork` startet das Kind den Thread neu (`os.register_at_fork`).
 
 ```yaml
 observability:
-  terminal_level: WARNING          # Datei-Level = app.log_level (V3)
+  terminal_level: WARNING          # Datei-Level = app.log_level (E15)
   salt: "${TB_LOG_SALT:}"
   send: {system: false, audit: false, error: true}
   ingest:
@@ -105,10 +106,10 @@ observability:
     org: default
     user: "${OPENOBSERVE_INGEST_USER:}"
     token: "${OPENOBSERVE_INGEST_TOKEN:}"
-    streams: {system: system_logs, audit: audit_logs, error: error_logs}
+    streams: {system: system_logs, audit: audit_logs, error: error_logs}   # Ziel-Stream in O2 je Kategorie (§8.1)
     verify_ssl: true
     ca_file: ""
-    allow_http_hosts: []           # V2
+    allow_http_hosts: []           # E14
     flush_interval_ms: 200
     batch_max_kb: 1024
   server:                          # nur für "tb logs server …"
@@ -122,7 +123,11 @@ observability:
   sync: …                          # unverändert, gehört tb_data
 ```
 
-Entfällt: `dashboard.flush_interval`, `slow_on_init`, `cleanup.enabled`, `cleanup.keep_levels`. Zu `dashboard` siehe V1.
+### 8.1 `streams`
+
+Ein O2-Stream ist ein benannter Behälter für Logs in einer Organisation, etwa eine Tabelle (Beleg: O2-Doku `streams-in-openobserve.md`). Je Kategorie sendet tb_logger in einen eigenen Stream: `POST /api/{org}/{stream}/_json`. Getrennte Streams erlauben je Kategorie eine eigene Aufbewahrung (Retention), getrennte Suche und Rechte. Die Namen sind einstellbar, damit z. B. zwei Installationen getrennt oder bewusst gemeinsam schreiben. `system_logs`/`audit_logs` sind die bisherigen Namen.
+
+Entfällt: `dashboard.flush_interval`, `slow_on_init`, `cleanup.enabled`, `cleanup.keep_levels`. `dashboard` siehe E13.
 
 ## 9. OpenObserve
 
@@ -142,24 +147,24 @@ Entfällt: `dashboard.flush_interval`, `slow_on_init`, `cleanup.enabled`, `clean
 | Weg damit | Ersatz |
 |---|---|
 | `utils/system/tb_logger.py`, `observability_adapter.py`, `openobserve_setup.py`, `clis/observability_helper.py` | `tb_logger` |
-| `App.set_logger` (Prefix-Heuristik), `_setup_observability`, `observability_health_check_and_anabel`, `_schedule_log_cleanup`, `setup_log_sync`, `log_db` (V5) | `tb_logger.start()` in `App.__init__`, `shutdown` beim Exit |
+| `App.set_logger` (Prefix-Heuristik), `_setup_observability`, `observability_health_check_and_anabel`, `_schedule_log_cleanup`, `setup_log_sync`, `log_db` (E17) | `tb_logger.start()` in `App.__init__`, `shutdown` beim Exit |
 | `toolboxv2/__init__.py`, `utils/__init__.py`, `utils/system/__init__.py`, `types.py` + 9 Direktimporte | Import aus `toolboxv2.tb_logger` |
 | `features/*.yaml`, `atomic_icli.json` | Dateilisten |
 | `test_logger.py`, `test_auth_*` (`MagicMock` als audit_logger) | anpassen |
 | Root-`pyproject.toml` | Member + `[tool.uv.sources]` + Test-Exclude |
 
-## 12. Zur Freigabe (Wahlpunkte, Empfehlung zuerst)
+## 12. Entschieden aus den Wahlpunkten (Owner, 2026-12-16: Empfehlungen angenommen)
 
-| # | Frage | Empfehlung | Alternative |
-|---|---|---|---|
-| V1 | Was wird aus `observability.dashboard` (`user`/`password` für Lese-Tools wie o2_intel, Web-UI-Schalter, ContainerManager)? | bleibt nur für Lese-Tools, `verify_ssl` Default `true`; Senden nutzt nur `ingest` | `dashboard` löschen, Lese-Tools ziehen später nach |
-| V2 | http ohne TLS? | nur Loopback und Hosts in `allow_http_hosts` (Container-Netz `o2:5080`; ContainerManager trägt den Host ein) | nur Loopback |
-| V3 | Woher kommt das Level? | `app.log_level` (Datei), `terminal_level`, `--debug` → DEBUG; `TOOLBOX_LOGGING_LEVEL` → einmal Warnung, ohne Wirkung | Env weiter beachten |
-| V4 | `--lm`, `--remove-logs`, `edit/unstyle_log_files` | löschen, ersetzt durch `tb logs` | behalten |
-| V5 | `App.log_db` (MobileDB nur für Logs) | nicht mehr anlegen | bleibt bis tb_data |
-| V6 | Zusätzlich Werte aus der `.env` (≥ 8 Zeichen) wörtlich schwärzen? | ja (fängt Secrets ohne Key und ohne Muster) | nein |
-| V7 | Mehrere Prozesse (Worker) | gemeinsame Tagesdatei + ein Sender per Lock | eine Datei je Prozess |
-| V8 | Batch von O2 mit 400 abgelehnt | in `rejected/` behalten, laut melden, weiter | anhalten, bis der Mensch eingreift |
+| # | Entscheidung |
+|---|---|
+| E13 (V1) | `observability.dashboard` bleibt nur für Lese-Tools (o2_intel, Web-UI, ContainerManager); `verify_ssl` Default `true`. Senden nutzt nur `ingest` |
+| E14 (V2) | http ohne TLS nur für Loopback und für Hosts in `ingest.allow_http_hosts`; ContainerManager trägt das Container-Netz ein (z. B. `o2`) |
+| E15 (V3) | Level: Datei = `app.log_level`, Terminal = `terminal_level`, `--debug` → DEBUG. `TOOLBOX_LOGGING_LEVEL` → einmal Warnung, ohne Wirkung. Die Prefix-Heuristik entfällt |
+| E16 (V4) | `--lm`, `--remove-logs`, `edit_log_files`, `unstyle_log_files` werden gelöscht, Ersatz `tb logs` |
+| E17 (V5) | `App.log_db` wird nicht mehr angelegt |
+| E18 (V6) | Werte aus der `.env` mit ≥ 8 Zeichen werden zusätzlich wörtlich geschwärzt |
+| E19 (V7) | Mehrere Prozesse: gemeinsame Tagesdatei, genau ein Sender per `.sender.lock` |
+| E20 (V8) | Von O2 mit 400 abgelehnter Batch → `rejected/`, einmal laut, weiter |
 
 ## 13. Tests (OODA 3, `tb_logger/tests/`, unittest)
 
