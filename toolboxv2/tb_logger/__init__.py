@@ -40,14 +40,18 @@ class _Terminal(logging.StreamHandler):
 
 
 def _attach():
+    """Our two handlers on `toolboxV2`; adds whichever is missing (F33: someone
+    replaced the handlers, e.g. `logger.handlers = [NullHandler()]`)."""
     log = logging.getLogger(LOGGER_NAME)
-    for h in log.handlers:
-        if getattr(h, "_tb_logger", None):
-            return h if isinstance(h, QueueHandler) else None
-    queue_h, term_h = QueueHandler(), _Terminal(logging.WARNING)
-    queue_h._tb_logger = term_h._tb_logger = True
-    log.addHandler(queue_h)
-    log.addHandler(term_h)
+    queue_h = next((h for h in log.handlers if isinstance(h, QueueHandler)), None)
+    if queue_h is None:
+        queue_h = QueueHandler()
+        queue_h._tb_logger = True
+        log.addHandler(queue_h)
+    if not any(isinstance(h, _Terminal) for h in log.handlers):
+        term_h = _Terminal(logging.WARNING)
+        term_h._tb_logger = True
+        log.addHandler(term_h)
     log.propagate = False
     return queue_h
 
@@ -73,9 +77,12 @@ def start(manifest=None, *, debug: bool = False) -> logging.Logger:
     """Read the manifest, set levels, clean up, start the thread. Idempotent (P1)."""
     global _engine, _atexit_done
     from . import settings as _settings
+    global _queue_handler
     with _lock:
+        _queue_handler = _attach()                   # handlers removed since? back on (F33)
         log = get_logger()
         if _engine is not None and _engine.alive():
+            _queue_handler.instance = _engine.s.instance
             return log
         try:
             s = _settings.load(manifest, debug=debug)

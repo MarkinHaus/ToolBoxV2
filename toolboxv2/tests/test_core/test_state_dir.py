@@ -17,6 +17,10 @@ class TestStateDir(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        # get_app() starts tb_logger with this TB_HOME; stop it before the
+        # folder is deleted, else its thread writes into it during rmtree (F34)
+        from toolboxv2 import tb_logger
+        self.addCleanup(tb_logger.shutdown, 1.0)
         self._old = {
             k: os.environ.get(k)
             for k in ("TB_HOME",)
