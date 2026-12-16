@@ -104,13 +104,22 @@ def ensure_salt(configured: str) -> str:
     """Resolved salt, or one from .env, or a new one written to .env + os.environ (P8)."""
     if configured and not _unresolved(configured):
         return configured
+    salt = os.environ.get(SALT_ENV, "")             # e.g. this process's own (F32)
+    if salt:
+        return salt
     env_path = tm.env_file()
-    salt = read_env_file(env_path).get(SALT_ENV, "")
-    if not salt:
-        from toolboxv2.tb_manifest.converter import append_env_vars
-        salt = secrets.token_hex(32)
-        env_path.parent.mkdir(parents=True, exist_ok=True)
-        append_env_vars(env_path, {SALT_ENV: salt}, "# tb_logger: salt for pseudonyms (never share)")
+    try:
+        salt = read_env_file(env_path).get(SALT_ENV, "")
+        if not salt:
+            from toolboxv2.tb_manifest.converter import append_env_vars
+            salt = secrets.token_hex(32)
+            env_path.parent.mkdir(parents=True, exist_ok=True)
+            append_env_vars(env_path, {SALT_ENV: salt},
+                            "# tb_logger: salt for pseudonyms (never share)")
+    except OSError as e:                            # TB_HOME not writable (F32, E10)
+        salt = salt or secrets.token_hex(32)
+        say(f"cannot store {SALT_ENV} in {env_path} ({type(e).__name__}: {e}); "
+            f"using one for this process only, pseudonyms change at every start")
     os.environ[SALT_ENV] = salt
     return salt
 

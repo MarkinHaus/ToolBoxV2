@@ -494,6 +494,12 @@ def split_args_by_runner(
     return args, None, []
 
 
+def _early_runner(args: List[str]):
+    """Runner that is handled before the App starts ('logs', old 'obs'), else None."""
+    _, name, _ = split_args_by_runner(args, list(RUNNER_KEYS) + ["obs"])
+    return name
+
+
 def parse_kwargs(kwargs_list: List[str]) -> dict:
     """Parse key=value pairs into dictionary."""
     kwargs = {}
@@ -2436,6 +2442,19 @@ def main_runner():
         else:
             rc = run_service_manager_startup()
             os._exit(rc if isinstance(rc, int) else 0)
+
+    elif _early_runner(sys.argv[1:]) in ("logs", "obs"):
+        # tb_logger: `tb logs` needs no App (F29) and keeps its exit code (F28);
+        # `tb obs` was replaced by `tb logs` (F30).
+        _, name, rest = split_args_by_runner(sys.argv[1:], list(RUNNER_KEYS) + ["obs"])
+        if name == "obs":
+            print("tb obs was replaced by tb logs (see: tb logs -h)", file=sys.stderr)
+            os._exit(2)
+        from toolboxv2.tb_logger import cli as _logs_cli
+        rc = _logs_cli.main(rest)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(rc if isinstance(rc, int) else 0)
 
     elif "--print-root" in sys.argv:
         from toolboxv2 import tb_root_dir
