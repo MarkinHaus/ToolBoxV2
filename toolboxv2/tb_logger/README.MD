@@ -30,5 +30,5 @@ CLI: `tb logs status | tail [cat] [-n] | show [cat] [--since] | send on|off <cat
 - [x] OODA 2 Specs — [specs.md](specs.md)
 - [x] OODA 3 Tests — `tests/` (eingefroren, Änderungen nur mit OK)
   `python -m unittest discover -s toolboxv2/tb_logger/tests -t .`
-- [ ] OODA 4 Implementierung + Migration — [OODA4_bericht.md](OODA4_bericht.md)
+- [x] OODA 4 Implementierung + Migration — [OODA4_bericht.md](OODA4_bericht.md) (Freigabe D1–D9 offen)
 - [ ] OODA 5 Betrieb (Wheel, Installer, Docker, O2 lokal/remote)
