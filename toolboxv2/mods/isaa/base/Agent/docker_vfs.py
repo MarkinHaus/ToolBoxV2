@@ -282,6 +282,7 @@ class DockerVFS:
 
         try:
             from toolboxv2.mods.ContainerManager import (
+                container_manifest_volumes,
                 load_host_manifest,
                 translate_manifest_for_container,
                 write_container_manifest,
@@ -300,9 +301,7 @@ class DockerVFS:
                 container_manifest, self._container_name,
             )
 
-            return {
-                str(manifest_path): {"bind": "/app/tb-manifest.yaml", "mode": "ro"}
-            }
+            return container_manifest_volumes(manifest_path)
         except Exception as e:
             print(f"[DockerVFS] Manifest injection failed: {e}")
             return None

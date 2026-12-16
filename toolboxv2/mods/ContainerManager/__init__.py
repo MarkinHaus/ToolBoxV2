@@ -177,8 +177,32 @@ def err(msg: str) -> Result:
 # MANIFEST TRANSLATION FOR CONTAINERS
 # ============================================================================
 
-# Host-side directory for container manifests (bind-mounted into containers)
+# Host-side directory for container manifests (bind-mounted into containers),
+# relative to the host TB_HOME.
 CONTAINER_CONFIG_DIR = Path(".data/container-configs")
+
+# Inside the toolboxv2 image TB_HOME is /data (Dockerfile.toolbox: ENV TB_HOME=/data),
+# so the manifest is read from /data/tb-manifest.yaml. Mounting it anywhere else
+# (pre-F17: /app/tb-manifest.yaml) means the container never reads it.
+CONTAINER_TB_HOME = "/data"
+CONTAINER_MANIFEST_BIND = CONTAINER_TB_HOME + "/tb-manifest.yaml"
+_LEGACY_MANIFEST_BIND = "/app/tb-manifest.yaml"
+
+
+def container_config_dir(container_name: str, base_dir: Path = None) -> Path:
+    """Host directory holding tb-manifest.yaml (+ .env) of one container."""
+    if base_dir is None:
+        from toolboxv2 import tb_manifest as tm
+        base_dir = tm.home()
+    return base_dir / CONTAINER_CONFIG_DIR / container_name
+
+
+def container_manifest_volumes(manifest_path) -> dict:
+    """Docker volume entry that makes the container read *manifest_path*.
+
+    Read-only: the host owns the container manifest (write_container_manifest).
+    """
+    return {str(manifest_path): {"bind": CONTAINER_MANIFEST_BIND, "mode": "ro"}}
 
 
 def translate_manifest_for_container(
@@ -311,7 +335,8 @@ def write_container_manifest(manifest, container_name: str, base_dir: Path = Non
     Write a translated TBManifest to the host-side config directory.
 
     Returns the host path to the written tb-manifest.yaml file.
-    This file is bind-mounted into the container at /app/tb-manifest.yaml.
+    The caller mounts it read-only at CONTAINER_MANIFEST_BIND
+    (container_manifest_volumes), where the container's TB_HOME reads it.
 
     Secrets never land in the manifest: it keeps the ${VAR} syntax of the host
     manifest (save_manifest, P9), and the values of the referenced vars that
@@ -322,10 +347,7 @@ def write_container_manifest(manifest, container_name: str, base_dir: Path = Non
     from toolboxv2.tb_manifest.converter import append_env_vars
     from toolboxv2.tb_manifest.loader import ENV_VAR_PATTERN
 
-    if base_dir is None:
-        base_dir = tm.home()
-
-    config_dir = base_dir / CONTAINER_CONFIG_DIR / container_name
+    config_dir = container_config_dir(container_name, base_dir)
     config_dir.mkdir(parents=True, exist_ok=True)
 
     manifest_path = config_dir / "tb-manifest.yaml"
@@ -747,7 +769,7 @@ async def create_container(
 
     # Bind-mount translated manifest into container (overrides built-in)
     if manifest_host_path:
-        volumes[str(manifest_host_path)] = {"bind": "/app/tb-manifest.yaml", "mode": "ro"}
+        volumes.update(container_manifest_volumes(manifest_host_path))
 
     # tb_external folder mount → /workspace (becomes container PWD)
     working_dir = None
@@ -1404,13 +1426,9 @@ async def update_container(
 
     # Re-mount manifest file if it exists on host
     if is_tb:
-        try:
-            from toolboxv2.tb_manifest import home
-            manifest_path = home() / CONTAINER_CONFIG_DIR / spec.container_name / "tb-manifest.yaml"
-        except Exception:
-            manifest_path = Path(".data/container-configs") / spec.container_name / "tb-manifest.yaml"
+        manifest_path = container_config_dir(spec.container_name) / "tb-manifest.yaml"
         if manifest_path.exists():
-            volumes[str(manifest_path)] = {"bind": "/app/tb-manifest.yaml", "mode": "ro"}
+            volumes.update(container_manifest_volumes(manifest_path))
 
     # Restore folder mounts from old binds (e.g. /workspace, /app/external)
     working_dir = None
@@ -1422,7 +1440,8 @@ async def update_container(
             # Skip the data volume and manifest (already handled above)
             if container_path == "/data":
                 continue
-            if container_path == "/app/tb-manifest.yaml":
+            # (old containers carry the pre-F17 bind at /app; it is dropped)
+            if container_path in (CONTAINER_MANIFEST_BIND, _LEGACY_MANIFEST_BIND):
                 continue
             volumes[host_path] = {"bind": container_path, "mode": mode}
             if container_path == "/workspace":
@@ -1643,8 +1662,7 @@ async def export_container_config(
         # Read manifest YAML if file exists
         manifest_yaml = None
         try:
-            from toolboxv2.tb_manifest import home
-            mf_path = home() / CONTAINER_CONFIG_DIR / spec.container_name / "tb-manifest.yaml"
+            mf_path = container_config_dir(spec.container_name) / "tb-manifest.yaml"
             if mf_path.exists():
                 manifest_yaml = mf_path.read_text(encoding="utf-8")
         except Exception:
