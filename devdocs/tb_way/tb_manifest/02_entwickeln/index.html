@@ -2962,7 +2962,7 @@
 </tr>
 <tr>
 <td><strong>ins Manifest schreiben (Teiländerung)</strong></td>
-<td>unter <code>file_lock(path)</code>: <code>read_raw</code> → ändern → <code>build_manifest(data, …)</code> (validiert) → <code>write_raw</code>. So bleiben <code>${VAR}</code> und unbekannte Keys erhalten. <code>save_manifest</code> schreibt aufgelöste Werte, daher nur für ganze Manifeste</td>
+<td>unter <code>file_lock(path)</code>: <code>read_raw</code> → ändern → <code>build_manifest(data, …)</code> (validiert) → <code>write_raw</code>. So bleiben <code>${VAR}</code> und unbekannte Keys erhalten. <code>save_manifest</code> ist für ganze Manifeste; es schreibt <code>${VAR}</code> zurück, wo der Wert unverändert ist (P9)</td>
 </tr>
 <tr>
 <td><strong>Remote-Vertrag erweitern</strong></td>

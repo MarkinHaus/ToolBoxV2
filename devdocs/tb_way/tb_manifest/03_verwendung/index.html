@@ -3018,7 +3018,11 @@
 </tr>
 <tr>
 <td>ganzes Manifest speichern</td>
-<td><code>tm.save_manifest(m)</code>: atomar unter Lock, schreibt aber <strong>aufgelöste</strong> Werte</td>
+<td><code>tm.save_manifest(m)</code>: atomar unter Lock; Werte, die noch ihrer <code>${VAR}</code>-Vorlage entsprechen, bleiben <code>${VAR}</code> (P9), selbst gesetzte Werte werden direkt geschrieben</td>
+</tr>
+<tr>
+<td>Manifest an anderen Ort schreiben (z. B. Container)</td>
+<td><code>tm.save_manifest(m, path=ziel, template_from=tm.manifest_file())</code>, Werte der <code>${VAR}</code> mit <code>append_env_vars(ziel.parent / ".env", …)</code> daneben</td>
 </tr>
 <tr>
 <td>einen Wert setzen und <code>${VAR}</code> behalten</td>
