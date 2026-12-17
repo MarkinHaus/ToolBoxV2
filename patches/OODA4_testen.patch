@@ -571,14 +571,14 @@ index 62041a3..dd572c4 100644
  
 diff --git a/docs/devdocs/tb_way/testen/OODA4_bericht.md b/docs/devdocs/tb_way/testen/OODA4_bericht.md
 new file mode 100644
-index 0000000..739975a
+index 0000000..7ccb611
 --- /dev/null
 +++ b/docs/devdocs/tb_way/testen/OODA4_bericht.md
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,75 @@
 +# OODA 4 Bericht: `tb --test`
 +
 +> Grundlage: [`specs.md`](specs.md) (E1–E21), eingefrorene Tests `toolboxv2/tests/test_core/test_testeingang.py`. Master: `6d8b7a7`.
-+> **Stand: zur Freigabe.**
++> **Stand: freigegeben** (Owner, mit Frage 1 = a, Frage 2 = a; E21 bestätigt). Nachtrag in §7.
 +
 +## 1. Ergebnis
 +
@@ -641,6 +641,15 @@ index 0000000..739975a
 +| 1 | F11 | **a)** 1 Zeile im Test: `monkeypatch.setattr(tauri_cli.subprocess, "run", …)` · b) `desktop` in `OWN_PROCESS` · c) so lassen | **a** |
 +| 2 | F14 | **a)** alle Läufe mit `--continue-on-collection-errors`: Sammelfehler bleiben rot, die übrigen Tests laufen trotzdem · b) so lassen | **a** |
 +| 3 | E21 (`tb_logger`, `kurse` im eigenen Prozess) | bestätigen | ja |
++
++## 7. Nachtrag nach der Freigabe
++
++| # | Umsetzung | Prüfung | Gegenprobe |
++|---|---|---|---|
++| E22 (F11) | `test_frontend_build_baut_im_paketroot_und_installiert_subpakete`: Parameter `monkeypatch`, `monkeypatch.setattr(tauri_cli.subprocess, "run", …)` | gui_tray-Datei + `test_cli_version` + `test_gitignore` im selben Prozess: 14 grün | alte Zeile: dieselbe Folge gab `'_Run' object has no attribute 'stdout'` |
++| E23 (F14) | `--continue-on-collection-errors` in allen Läufen (`build_test_runs`) | seriell mit 1 Sammelfehler: 13 grün + 1 error, Exit 1; parallel: 14 grün + 1 error, Exit 1 | ohne Schalter seriell: `1 error`, kein Test lief |
++
++**Gate danach** (gleiche Baseline `6d8b7a7`): gemeinsam 5048 Tests, **neu rot: 0**. Nur im neuen Lauf: 31 rot (vorher 35; die 4 F11-Opfer sind weg). Hauptlauf 108 s, tb_logger 23 s, kurse 5 s.
 diff --git a/docs/devdocs/tb_way/testen/konvention.md b/docs/devdocs/tb_way/testen/konvention.md
 index 6725528..b3bb2a9 100644
 --- a/docs/devdocs/tb_way/testen/konvention.md
@@ -681,15 +690,26 @@ index 6725528..b3bb2a9 100644
 +| Neuer langsamer Test | Nodeid in `SLOW` eintragen; der Wächter meldet ihn sonst |
 +| Neuer Baustein | eine Zeile in `AREAS`; ersetzt er `sys.modules["toolboxv2"]` oder startet die App ihn, auch in `OWN_PROCESS` |
 diff --git a/docs/devdocs/tb_way/testen/specs.md b/docs/devdocs/tb_way/testen/specs.md
-index 57ab38c..1648c76 100644
+index 57ab38c..ebc261b 100644
 --- a/docs/devdocs/tb_way/testen/specs.md
 +++ b/docs/devdocs/tb_way/testen/specs.md
-@@ -184,6 +184,6 @@ T11 hat beim Schreiben 7 Testdateien gefunden, die heute **nirgends** laufen (OO
+@@ -82,7 +82,7 @@ Am Ende eine Zusammenfassung: je pytest-Lauf passed/failed/errors/skipped, dazu
+ | 2 | Bedienfehler: unbekannter Bereich, alte `--kwargs`-Form, `tb`-Optionen vor `--`, kein Checkout (E18) |
+ | 130 | Strg+C: laufendes pytest wird beendet, keine Waisen-Prozesse |
+ 
+-pytest-Codes werden zuerst übersetzt: 1, 2 (abgebrochen), 3 (interner Fehler) → 1 · 4 (pytest-Bedienfehler, z. B. falsche Option nach `--`) → 2 · 5 (nichts gesammelt) → 0. Danach gewinnt über mehrere Läufe der höchste (130 vor 2 vor 1 vor 0).
++Sammelfehler brechen keinen Lauf ab (E23). pytest-Codes werden zuerst übersetzt: 1, 2 (abgebrochen), 3 (interner Fehler) → 1 · 4 (pytest-Bedienfehler, z. B. falsche Option nach `--`) → 2 · 5 (nichts gesammelt) → 0. Danach gewinnt über mehrere Läufe der höchste (130 vor 2 vor 1 vor 0).
+ 
+ **Achtung beim Lesen:** Ein pytest-Abbruch (2) wird also zu tb-Exit 1, nicht zu 2. Exit 2 heißt bei `tb --test` immer: falsch aufgerufen.
+ 
+@@ -184,6 +184,8 @@ T11 hat beim Schreiben 7 Testdateien gefunden, die heute **nirgends** laufen (OO
  | # | Entscheidung |
  |---|---|
  | E20 | F9 nach Empfehlung a |
 -| E21 | `tb_logger` bekommt einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11 (tb_logger D1). Tabelle `OWN_PROCESS` im Namespace. *Zur Bestätigung im OODA-4-Gate* |
-+| E21 | `tb_logger` und `kurse` bekommen je einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11: tb_logger D1; `kurse` ersetzt beim Import `sys.modules["toolboxv2"]` (in OODA 4 gefunden). Tabelle `OWN_PROCESS` im Namespace. *Zur Bestätigung im OODA-4-Gate* |
++| E21 | `tb_logger` und `kurse` bekommen je einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11: tb_logger D1; `kurse` ersetzt beim Import `sys.modules["toolboxv2"]` (in OODA 4 gefunden). Tabelle `OWN_PROCESS` im Namespace. Bestätigt mit der Freigabe von OODA 4 |
++| E22 | F11: `tests/gui_tray/test_tauri_cli_and_onboarding.py` nutzt `monkeypatch.setattr` statt `subprocess.run` global zu ersetzen |
++| E23 | Jeder pytest-Lauf von `tb --test` läuft mit `--continue-on-collection-errors`: ein Sammelfehler bleibt rot (Exit 1), die übrigen Tests laufen trotzdem, seriell wie parallel |
  
  Tests sind **eingefroren** (Owner, OODA 3).
 diff --git a/pyproject.toml b/pyproject.toml
@@ -705,8 +725,31 @@ index 2b0aac2..e34fc8a 100644
      "build",
      "pytest-asyncio",
      "twine>=6.2.0",
+diff --git a/tests/gui_tray/test_tauri_cli_and_onboarding.py b/tests/gui_tray/test_tauri_cli_and_onboarding.py
+index bcb675d..047d35d 100644
+--- a/tests/gui_tray/test_tauri_cli_and_onboarding.py
++++ b/tests/gui_tray/test_tauri_cli_and_onboarding.py
+@@ -28,7 +28,7 @@ def test_worker_output_dir_heisst_nicht_nuitka(tauri_cli_source):
+     assert "nuitka-build" not in tauri_cli_source
+ 
+ 
+-def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, tmp_path):
++def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, tmp_path, monkeypatch):
+     """`npm run build` im Paketroot baut web *und* tbjs -> dist/ für Tauri.
+ 
+     Die Sub-Pakete brauchen aber ihr eigenes `npm install`, sonst schlägt der
+@@ -45,7 +45,8 @@ def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, t
+     class _Run:
+         returncode = 0
+ 
+-    tauri_cli.subprocess.run = lambda cmd, cwd=None, **kw: (calls.append((cmd, cwd)), _Run())[1]
++    monkeypatch.setattr(tauri_cli.subprocess, "run",
++                        lambda cmd, cwd=None, **kw: (calls.append((cmd, cwd)), _Run())[1])
+ 
+     assert tauri_cli.build_frontend(root) is True
+ 
 diff --git a/toolboxv2/__main__.py b/toolboxv2/__main__.py
-index d79c3ed..6165c7e 100644
+index d79c3ed..516cec3 100644
 --- a/toolboxv2/__main__.py
 +++ b/toolboxv2/__main__.py
 @@ -796,8 +796,8 @@ def show_interactive_guide():
@@ -730,7 +773,7 @@ index d79c3ed..6165c7e 100644
  
      dev.add_argument(
          "--profiler", action="store_true", help="Profile all registered functions"
-@@ -1360,48 +1361,229 @@ def parse_args():
+@@ -1360,48 +1361,233 @@ def parse_args():
      return args
  
  
@@ -873,7 +916,10 @@ index d79c3ed..6165c7e 100644
 +               f"--tb-areas={','.join(areas)}", f"--tb-tiers={','.join(tiers)}"]
 +        if parallel:
 +            cmd += ["-n", "auto", "--dist", "loadfile"]
-+        return cmd + ["-ra", "--color=yes", "-o", "console_output_style=count"] + pa
++        # Sammelfehler bleiben rot (pytest 1), aber die uebrigen Tests laufen weiter,
++        # seriell wie parallel gleich (E23).
++        return cmd + ["-ra", "--color=yes", "-o", "console_output_style=count",
++                      "--continue-on-collection-errors"] + pa
 +
 +    env = {"PYTHONUNBUFFERED": "1"}
 +    if ps and main:
@@ -904,7 +950,8 @@ index d79c3ed..6165c7e 100644
 +            continue
 +        paths = [os.path.relpath(repo_root / p, cwd).replace("\\", "/") for p in ns.AREAS[a]]
 +        runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths,
-+                                                    "-ra", "--color=yes", *pa], cwd, dict(env)))
++                                                    "-ra", "--color=yes", "--continue-on-collection-errors",
++                                                    *pa], cwd, dict(env)))
 +    excluded = dict(getattr(ns, "EXCLUDED", {}) or {})
 +    if excluded:
 +        n = len(excluded)
@@ -998,7 +1045,7 @@ index d79c3ed..6165c7e 100644
  
  
  async def setup_app(ov_name=None, App=TbApp):
-@@ -1429,35 +1611,6 @@ async def setup_app(ov_name=None, App=TbApp):
+@@ -1429,35 +1615,6 @@ async def setup_app(ov_name=None, App=TbApp):
      if args.delete_data:
          os.remove(app_data_folder)
  
@@ -1034,7 +1081,7 @@ index d79c3ed..6165c7e 100644
      abspath = os.path.dirname(os.path.abspath(__file__))
      info_folder = pids_dir()
      os.makedirs(info_folder, exist_ok=True)
-@@ -2426,6 +2579,23 @@ def main_runner():
+@@ -2426,6 +2583,23 @@ def main_runner():
  
      # IPython special case -> refactor to MocIpy new flow
  
