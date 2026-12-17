@@ -1432,6 +1432,10 @@ def parse_test_argv(argv, areas):
             raise TbTestUsageError(
                 "`--kwargs` gibt es für --test nicht mehr. Neu: `tb --test registry` "
                 "(Bereiche als Wörter), pytest-Optionen nach `--`: `tb --test -- -x`")
+        elif a in ("-n", "--name"):
+            raise TbTestUsageError(
+                f"`{a}` (App-Name) gehört nicht zu tb --test. Worker-Zahl für pytest nach `--`: "
+                "`tb --test -- -n 4`")
         elif a.startswith("-"):
             raise TbTestUsageError(
                 f"`{a}` gehört nicht zu tb --test. pytest-Optionen stehen nach `--`: "
@@ -1516,7 +1520,12 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
             notices.append(f"{a} übersprungen: keine venv unter {venv}")
             continue
         paths = [os.path.relpath(repo_root / p, cwd).replace("\\", "/") for p in ns.AREAS[a]]
-        runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths,
+        # Eigener Baum: eigene Wurzel und Konfiguration, nie die Wurzel-conftest.py des Repos
+        # (sonst filtert deren Bereichsauswahl alles weg: 0 Tests, Exit 5, OODA 5 B2).
+        own_cfg = ["--rootdir=.", "--confcutdir=."]
+        if (cwd / "pyproject.toml").is_file():
+            own_cfg += ["-c", "pyproject.toml"]
+        runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths, *own_cfg,
                                                     "-ra", "--color=yes", "--continue-on-collection-errors",
                                                     *pa], cwd, dict(env)))
     excluded = dict(getattr(ns, "EXCLUDED", {}) or {})
