@@ -115,10 +115,18 @@ def test_workers_network_blockiert_den_tray_thread_nicht(fallback_tray, monkeypa
     assert calls and calls[0][:2] == [sys.executable, "-m"]
 
 
-def test_icon_wird_gezeichnet_kein_totes_blob(fallback_tray):
-    img = fallback_tray.create_gear_icon()
-    assert img.size == (64, 64)
+def test_icon_liegt_im_paket(fallback_tray):
+    """Das Icon ist eine Datei im Paket und in package-data (sonst fehlt es im Wheel). Ohne Pillow."""
+    assert fallback_tray.TRAY_ICON.is_file()
+    root = fallback_tray.TRAY_ICON.parents[3]
+    assert '"utils/extras/tray_icon.png"' in (root / "pyproject.toml").read_text(encoding="utf-8")
     assert not hasattr(fallback_tray, "image"), "unbenutztes Bytes-Literal entfernt"
+
+
+def test_icon_wird_geladen(fallback_tray):
+    pytest.importorskip("PIL", reason="Pillow fehlt: pystray und damit der Fallback-Tray laufen ohnehin nicht")
+    img = fallback_tray.load_tray_icon()
+    assert img.mode == "RGBA" and img.size == (128, 128)
 
 
 def test_debug_logfile_wird_best_effort_angehaengt(fallback_tray, tmp_path, monkeypatch):
