@@ -140,7 +140,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install uv pytest pytest-asyncio
+          python -m pip install uv pytest pytest-asyncio pytest-xdist pytest-timeout
           pip install --user --no-cache-dir Cython
 
       - name: Install toolboxv2 with ISAA
@@ -153,17 +153,18 @@ jobs:
         env:
           MOCK_EXTERNAL_SERVICES: "true"
           IS_OFFLINE_DB: "true"
-        run: python -m pytest toolboxv2/tests/ -v --tb=short -rfE -m "not icli2_betrieb"
+        # Testeingang (tb_way/testen/konvention.md): alle Bereiche, fast + slow, parallel
+        run: tb --test -- --tb=short -rfE
 
-      # icli2-Widgets im Betrieb: echte App, Engine, Textual-UI und Kindprozess wie der Starter.
-      # Langsam (~2 min), daher eigener Schritt mit Zeitlimit je Test (testing_guide Regel 9/12).
-      - name: icli2 Betriebstests
+      # Stufe online (Live/Betrieb, testing_guide Regel 9): echte App, Server, Textual-UI, Kindprozesse.
+      # Eigener Schritt mit Zeitlimit je Test (E14; ersetzt den frueheren icli2-Betriebsschritt).
+      - name: Online-Tests (Live/Betrieb)
         env:
           MOCK_EXTERNAL_SERVICES: "true"
           IS_OFFLINE_DB: "true"
         run: |
           python -m uv pip install -e ".[isaa]" pytest-timeout --system   # bewusst ohne litellm
-          python -m pytest toolboxv2/tests/test_isaa/test_icli2_widget_betrieb.py -v --tb=short -rfE -m icli2_betrieb --timeout=120
+          tb --test --online -- --tb=short -rfE --timeout=120
 
   # ============================================================================
   # NODE.JS / FRONTEND BUILDS
@@ -738,45 +739,6 @@ jobs:
       - name: Build iOS (Simulator Debug)
         working-directory: ./toolboxv2/simple-core
         run: cargo tauri ios build --debug
-        continue-on-error: true
-
-  # ============================================================================
-  # INTEGRATION TESTS
-  # ============================================================================
-
-  integration-tests:
-    timeout-minutes: 45
-    name: Integration Tests
-    runs-on: ubuntu-latest
-    needs: [py-check, build-root]
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION_DEFAULT }}
-
-      - name: Download frontend dist
-        uses: actions/download-artifact@v4
-        with:
-          name: root-dist
-          path: toolboxv2/dist
-        continue-on-error: true
-
-      - name: Install toolboxv2
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install uv
-          python -m uv pip install -e . --system
-
-      - name: Run integration tests
-        env:
-          MOCK_EXTERNAL_SERVICES: "true"
-          IS_OFFLINE_DB: "true"
-        run: |
-          tb --test -n test || python -m pytest tests/integration/ || true
         continue-on-error: true
 
   # ============================================================================

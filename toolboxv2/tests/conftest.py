@@ -12,20 +12,8 @@ import pytest
 import sys
 
 
-# HARD ISOLATION: the test suite must NEVER touch real user data (.data / global VFS / appdata,
-# tb-manifest.yaml, .env). TB_HOME moves all of them (tb_manifest.paths).
-# Set at conftest import time — before the first get_app() resolves data_dir and appdata.
-# appdata kommt aus XDG_CONFIG_HOME (Linux/macOS) bzw. APPDATA (Windows), siehe utils/toolbox.py.
-from toolboxv2.tests.schreibschutz import Schreibschutz  # noqa: E402
-
-_SCHREIBSCHUTZ = Schreibschutz()          # echte Ordner, bestimmt VOR dem Umbiegen
-if not os.environ.get("TB_TEST_DATA_LOCK"):
-    os.environ["TB_HOME"] = tempfile.mkdtemp(prefix="tb_test_home_root_")
-    _iso = tempfile.mkdtemp(prefix="tb_test_home_")
-    for _var, _sub in (("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "share"),
-                       ("XDG_STATE_HOME", "state"), ("APPDATA", "appdata"), ("LOCALAPPDATA", "local")):
-        os.environ[_var] = os.path.join(_iso, _sub)
-    os.environ["TB_TEST_DATA_LOCK"] = "1"
+# Isolation (TB_HOME je Worker, XDG/APPDATA), Schreibschutz (Regel 6.3) und TB_EMBED_LOCAL=0
+# stehen in der Wurzel-conftest.py: sie gelten fuer alle Bereiche (tb_way/testen/specs.md §4, F3/F7).
 
 # tb_logger (F34): a test that starts the App in its own temp TB_HOME also starts the
 # logger thread there, which keeps writing into logs/. Deleting that folder (in the test
@@ -62,19 +50,7 @@ _shutil.rmtree = _rmtree
 if getattr(_tempfile, "_rmtree", None) is _orig_rmtree:   # TemporaryDirectory binds it at import
     _tempfile._rmtree = _rmtree
 
-# No local embedding model in the default test run: every agent/memory setup would
-# otherwise download (HF) and load an ONNX model - e.g. test_context_load 154 s -> 1.9 s.
-# Config switch, not a mock (testing_guide Regel 1). Real-embedder runs: TB_EMBED_LOCAL=1.
-os.environ.setdefault("TB_EMBED_LOCAL", "0")
-os.environ.setdefault("TB_EMBED_AUTOINSTALL", "0")
 
-
-def pytest_sessionfinish(session, exitstatus):
-    """Am Ende: hat irgendein Test echte Zustandsordner veraendert, scheitert der Lauf (Regel 6.3)."""
-    text = _SCHREIBSCHUTZ.unterschiede()
-    if text:
-        session.config.get_terminal_writer().line(f"SCHREIBSCHUTZ: {text}", red=True)
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 # Files that create one real App for ALL their tests in setUpClass.
 # The reset fixture must not interfere with them.
@@ -128,28 +104,6 @@ def pytest_configure(config):
         "markers",
         "serial: mark test class to run in a single xdist worker (no distribution)",
     )
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_xdist_make_scheduler(config, log):
-    """
-    Hook into xdist scheduling: tests marked @pytest.mark.serial
-    are grouped onto a single worker instead of being distributed.
-
-    Falls back to default scheduling if xdist is not active.
-    """
-    try:
-        from xdist.scheduler import LoadScheduling
-
-        class SerialAwareScheduling(LoadScheduling):
-            def _assign_work_unit(self, node):
-                # Default behavior — xdist handles grouping via
-                # pytest_collection_modifyitems below
-                return super()._assign_work_unit(node)
-
-        return SerialAwareScheduling(config, log)
-    except ImportError:
-        return None
-
 
 def pytest_collection_modifyitems(items):
     """

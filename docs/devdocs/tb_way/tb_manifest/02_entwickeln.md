@@ -29,12 +29,10 @@
 ### Befehle
 
 ```bash
-python -m unittest discover -s toolboxv2/tb_manifest/tests -t .
+tb --test manifest
 ```
 
-```bash
-python -m pytest -q toolboxv2/tests/test_core/test_legacy_env_warning.py toolboxv2/tests/test_core/test_tb_home_layout_clean.py toolboxv2/tests/test_mini/test_manifest
-```
+Der Bereich `manifest` umfasst `tb_manifest/tests` und die zugehörigen Dateien in `toolboxv2/tests` (Tabelle in der Wurzel-`conftest.py`, siehe [`testen/konvention.md`](../testen/konvention.md)).
 
 ### So sehen Tests hier aus (nach `testing_guide.md`)
 

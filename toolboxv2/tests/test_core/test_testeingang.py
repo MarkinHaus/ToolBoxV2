@@ -553,7 +553,9 @@ class TestRunTestRuns(unittest.TestCase):
         return rc, out
 
     def test_live_output(self):
-        rc, out = self.run_("import time; print('erste', flush=True); time.sleep(1.0); print('zweite')")
+        # Marker zusammengesetzt: die Kopfzeile zeigt den Befehl, dort duerfen sie nicht stehen
+        # (Owner-OK OODA 4, Fehler im eingefrorenen Test).
+        rc, out = self.run_("import time; print('ers'+'te', flush=True); time.sleep(1.0); print('zwe'+'ite')")
         self.assertEqual(rc, 0, out.text())
         self.assertGreater(out.first_time("zweite") - out.first_time("erste"), 0.5)
 

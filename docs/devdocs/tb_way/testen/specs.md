@@ -184,6 +184,6 @@ T11 hat beim Schreiben 7 Testdateien gefunden, die heute **nirgends** laufen (OO
 | # | Entscheidung |
 |---|---|
 | E20 | F9 nach Empfehlung a |
-| E21 | `tb_logger` bekommt einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11 (tb_logger D1). Tabelle `OWN_PROCESS` im Namespace. *Zur Bestätigung im OODA-4-Gate* |
+| E21 | `tb_logger` und `kurse` bekommen je einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11: tb_logger D1; `kurse` ersetzt beim Import `sys.modules["toolboxv2"]` (in OODA 4 gefunden). Tabelle `OWN_PROCESS` im Namespace. *Zur Bestätigung im OODA-4-Gate* |
 
 Tests sind **eingefroren** (Owner, OODA 3).

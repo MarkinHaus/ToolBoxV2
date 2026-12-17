@@ -348,6 +348,8 @@ dev = [
     "pytest>=9.0.2",
     "ruff>=0.8.0",
     "pytest-xdist",
+    "pytest-timeout",
+    "pytest-cov",
     "build",
     "pytest-asyncio",
     "twine>=6.2.0",
