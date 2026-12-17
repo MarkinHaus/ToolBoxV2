@@ -167,6 +167,7 @@ Entfällt: `dashboard.flush_interval`, `slow_on_init`, `cleanup.enabled`, `clean
 | E20 (V8) | Von O2 mit 400 abgelehnter Batch → `rejected/`, einmal laut, weiter |
 | E21 (D10, 2026-12-16) | Terminal: nur die Secret-Regeln (Key, Muster, `.env`-Wert) auf die fertige Zeile; Pseudonyme und IPs bleiben lesbar. Vor `start` ohne `.env`-Werte |
 | E22 (D11, 2026-12-16) | Ist `env_file()` für andere lesbar (POSIX), setzt `start` 0600 und sagt es einmal; geht das nicht, eine Zeile mit `chmod 600` |
+| E23 (D13, 2026-12-17) | Ingestion-Token-Name je Installation: `tb-logger-<instance_id>-<8 hex>`, Tag = `HMAC-SHA256(TB_LOG_SALT, "o2-ingest-token")[:8]`; `instance_id` auf `[A-Za-z0-9_-]` (Rest → `-`), max. 40 Zeichen. Grund: O2 lehnt doppelte Namen ab (400) und kann Tokens nicht löschen. Name existiert schon → Meldung sagt, was zu tun ist |
 
 ## 13. Tests (OODA 3, `tb_logger/tests/`, unittest)
 
@@ -200,6 +201,6 @@ Doubles nur an Prozessgrenzen (Uhr, Netz über einen echten Server, `docker`). A
 | P10 | `status()[cat]` = `{file, size, sent, pending, failures, last_error, send}`; `last_error` ist `""` nach Erfolg |
 | P11 | Zeitsteuerung des Threads nur über `time.monotonic`; `time.time` nur für Zeitstempel |
 | P12 | Wer den Sender-Lock nicht hält, versucht ihn jede Sekunde neu (übernimmt, wenn der Halter endet) |
-| P13 | `openobserve`: `server_up() -> {running, healthy, endpoint}`, `server_down()`, `server_status() -> {running, healthy}`, `connect(endpoint, org, *, admin_user, admin_password)`, Fehler `ServerSetupError`. Container `tb-openobserve`; `server_status` nutzt `docker inspect tb-openobserve` (JSON). `--env-file` mit `KEY=wert` ohne Quotes. Token-Name `tb-logger`. `server_up` setzt ein leeres `ingest.endpoint` auf `http://127.0.0.1:<port>`; `connect` lehnt http für Nicht-Loopback ab |
+| P13 | `openobserve`: `server_up() -> {running, healthy, endpoint}`, `server_down()`, `server_status() -> {running, healthy}`, `connect(endpoint, org, *, admin_user, admin_password)`, Fehler `ServerSetupError`. Container `tb-openobserve`; `server_status` nutzt `docker inspect tb-openobserve` (JSON). `--env-file` mit `KEY=wert` ohne Quotes. Token-Name je Installation (E23). `server_up` setzt ein leeres `ingest.endpoint` auf `http://127.0.0.1:<port>`; `connect` lehnt http für Nicht-Loopback ab |
 | P14 | `cli.main(argv) -> int` bekommt argv nach `tb logs`. `send on <cat>` / `send off <cat>` speichert per `save_manifest` (P9 tb_manifest: `${VAR}` bleibt) |
 | P15 | Feste Test-Zertifikate `tests/certs/` (eigene CA, 100 Jahre, Schlüssel der CA verworfen) |

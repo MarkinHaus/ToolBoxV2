@@ -6,14 +6,21 @@ What it does (all in a temporary TB_HOME; your real TB_HOME is never touched):
   2. sends system/audit/error entries from a child process, reads them back
      through the O2 search API: arrived, exactly once, anonymized, same as the file
   3. O2 stopped -> app does not block, says it once, keeps everything -> O2 back -> sent once
-  4. `connect` a second time (token name already there), TLS remote through a local
-     TLS proxy with the test CA, wrong CA refused
+  4. a second and third installation `connect` to the same O2 (own token name each, D13),
+     TLS remote through a local TLS proxy with the test CA, wrong CA refused
   5. `tb logs server down`
+
+--existing http://localhost:5080: use an O2 that already runs (e.g. the old container
+`toolbox-openobserve`). No container is created, stopped or removed: "O2 down" is a local
+proxy that is switched off. Asks for the admin password (or O2CHECK_PASSWORD), says up front
+what stays in that O2 (test entries, tokens), and disables its tokens at the end.
 Result: o2_check_report.md (no passwords or tokens in it). Please send me that file.
 
 Run from the repository checkout (branch claude/optimistic-faraday-3eky5l):
     uv run python scripts/o2_check.py            # or: python scripts/o2_check.py in the venv
+    python scripts/o2_check.py --existing http://localhost:5080 --user <admin-e-mail>
 Options: --image <ref> (e.g. openobserve/openobserve:v1.2.0), --keep (leave temp dirs/container),
+         --org <org> (default: default), --yes (--existing: do not ask),
          --out <file>, --workdir <dir> (base for temp dirs; must be shared with Docker).
 Needs: Docker running, Python 3.10+, toolboxv2 from this checkout importable.
 """
@@ -22,6 +29,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import getpass
 import json
 import os
 import platform
@@ -36,6 +44,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -152,9 +161,11 @@ def tb_lines(text: str) -> list:
 SETUP = r"""
 import sys
 from toolboxv2 import tb_manifest as tm
-port, endpoint, ca, image = sys.argv[1:5]
+port, endpoint, ca, image, instance_id, org = sys.argv[1:7]
 m = tm.get_manifest()
+m.app.instance_id = instance_id
 o = m.observability
+o.ingest.org = org
 o.server.port = int(port)
 if image:
     o.server.image = image
@@ -200,7 +211,7 @@ CONNECT = r"""
 import json, os, sys
 from toolboxv2.tb_logger import openobserve as o2
 try:
-    r = o2.connect(sys.argv[1], "default", admin_user=sys.argv[2],
+    r = o2.connect(sys.argv[1], sys.argv[3], admin_user=sys.argv[2],
                    admin_password=os.environ["O2CHECK_ADMIN_PW"])
     print(json.dumps({"ok": True, **r}))
 except o2.ServerSetupError as e:
@@ -222,9 +233,10 @@ def last_json(p: subprocess.CompletedProcess) -> dict:
 # --------------------------------------------------------------------------- O2 HTTP
 
 class O2:
-    def __init__(self, port: int, password: str):
-        self.base = f"http://127.0.0.1:{port}"
-        auth = base64.b64encode(f"{ROOT_EMAIL}:{password}".encode()).decode()
+    def __init__(self, base: str, user: str, password: str, org: str = "default"):
+        self.base = base.rstrip("/")
+        self.org = urllib.parse.quote(org, safe="")
+        auth = base64.b64encode(f"{user}:{password}".encode()).decode()
         self.headers = {"Authorization": f"Basic {auth}", "Content-Type": "application/json"}
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -246,7 +258,7 @@ class O2:
             return False
 
     def streams(self) -> set:
-        code, body = self.call("GET", "/api/default/streams?type=logs")
+        code, body = self.call("GET", f"/api/{self.org}/streams?type=logs")
         if code != 200 or not isinstance(body, dict):
             return set()
         return {s.get("name") for s in body.get("list", []) if isinstance(s, dict)}
@@ -254,7 +266,7 @@ class O2:
     def hits(self, stream: str, since_us: int) -> list:
         q = {"query": {"sql": f'SELECT * FROM "{stream}"', "start_time": since_us,
                        "end_time": int((time.time() + 3600) * 1e6), "from": 0, "size": 5000}}
-        code, body = self.call("POST", "/api/default/_search?type=logs", q)
+        code, body = self.call("POST", f"/api/{self.org}/_search?type=logs", q)
         if code != 200 or not isinstance(body, dict):
             return []
         return body.get("hits", [])
@@ -270,54 +282,86 @@ class O2:
             time.sleep(2)
         return found
 
+    def disable_token(self, name: str) -> int:
+        """O2 v1.2.0 has no DELETE for ingestion tokens; PATCH {enabled: false} is the cleanup."""
+        code, _ = self.call("PATCH", f"/api/{self.org}/ingestion-tokens/{urllib.parse.quote(name)}",
+                            {"enabled": False})
+        return code
+
+    def version(self) -> str:
+        code, body = self.call("GET", "/config")
+        return str(body.get("version", "?")) if code == 200 and isinstance(body, dict) else f"? (HTTP {code})"
+
 
 # --------------------------------------------------------------------------- TLS proxy
 
-class TlsProxy:
-    """TLS in front of the local O2 (test CA, cert for 127.0.0.1/localhost)."""
+class Proxy:
+    """TCP forwarder in front of an O2 (optionally TLS with the test CA). `stop()` closes every
+    open connection, like a stopped container; `Proxy(..., port=old.port)` brings it back."""
 
-    def __init__(self, target_port: int):
-        self.target = target_port
-        self.port = free_port()
+    def __init__(self, target_host: str, target_port: int, *, tls: bool = False, port: int = 0):
+        self.target = (target_host, target_port)
+        self.tls = tls
+        self.port = port or free_port()
         self.loop = asyncio.new_event_loop()
         self.ready = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
+        self.writers = set()
+        self.error = None
 
     async def _pipe(self, r, w):
         try:
             while data := await r.read(65536):
                 w.write(data)
                 await w.drain()
-        except (ConnectionError, asyncio.IncompleteReadError, ssl.SSLError):
+        except (ConnectionError, asyncio.IncompleteReadError, ssl.SSLError, OSError):
             pass
         finally:
             w.close()
 
     async def _handle(self, r, w):
+        self.writers.add(w)
         try:
-            tr, tw = await asyncio.open_connection("127.0.0.1", self.target)
+            tr, tw = await asyncio.open_connection(*self.target)
         except OSError:
             w.close()
             return
+        self.writers.add(tw)
         await asyncio.gather(self._pipe(r, tw), self._pipe(tr, w))
 
     def _run(self):
         asyncio.set_event_loop(self.loop)
-        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-        ctx.load_cert_chain(str(CERTS / "server.pem"), str(CERTS / "server.key"))
-        srv = self.loop.run_until_complete(
-            asyncio.start_server(self._handle, "127.0.0.1", self.port, ssl=ctx))
+        ctx = None
+        if self.tls:
+            ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            ctx.load_cert_chain(str(CERTS / "server.pem"), str(CERTS / "server.key"))
+        try:
+            self.srv = self.loop.run_until_complete(
+                asyncio.start_server(self._handle, "127.0.0.1", self.port, ssl=ctx))
+        except OSError as e:
+            self.error = e
+            self.ready.set()
+            return
         self.ready.set()
         self.loop.run_forever()
-        srv.close()
 
     def start(self):
         self.thread.start()
         self.ready.wait(10)
+        if self.error:
+            raise Abort(f"Proxy auf Port {self.port} nicht startbar: {self.error}")
         return self
 
     def stop(self):
-        self.loop.call_soon_threadsafe(self.loop.stop)
+        async def _close():
+            self.srv.close()
+            for w in list(self.writers):
+                w.close()
+            await asyncio.sleep(0.2)
+            self.loop.stop()
+        if self.thread.is_alive():
+            asyncio.run_coroutine_threadsafe(_close(), self.loop)
+            self.thread.join(10)
 
 
 # --------------------------------------------------------------------------- checks
@@ -348,24 +392,48 @@ def local_entries(home: Path, cat: str, marker: str) -> list:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--image", default="")
+    ap.add_argument("--existing", default="", metavar="URL",
+                    help="use an OpenObserve that already runs (e.g. http://localhost:5080); "
+                         "no container is created, stopped or removed")
+    ap.add_argument("--user", default=ROOT_EMAIL, help="admin e-mail of the existing O2")
+    ap.add_argument("--org", default="default")
+    ap.add_argument("--yes", action="store_true", help="--existing: do not ask before writing to it")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--out", default="o2_check_report.md")
     ap.add_argument("--workdir", default="")
     a = ap.parse_args()
+    ex = a.existing.rstrip("/")
 
     started = time.time()
-    since_us = int((started - 3600) * 1e6)
+    since_us = int((started - 300) * 1e6)          # only this run's entries (busy O2: no 5000-row cap)
     run_id = secrets.token_hex(4)
+    instance = f"o2check-{run_id}"
+    if ex:
+        password = os.environ.get("O2CHECK_PASSWORD") or getpass.getpass(
+            f"Passwort für {a.user} auf {ex} (nur für diesen Lauf, wird nicht gespeichert): ")
+        user = a.user
+        print(f"\nDas schreibt in dein OpenObserve {ex}, Organisation `{a.org}`:\n"
+              f"  - bis zu 4 Ingestion-Tokens `tb-logger-{instance}-…` (am Ende deaktiviert; "
+              f"O2 kann Tokens nicht löschen)\n"
+              f"  - etwa {OUTAGE_N + 10} Test-Einträge mit `o2c-{run_id}` in "
+              f"{', '.join(STREAMS.values())} (O2 kann einzelne Einträge nicht löschen)\n"
+              f"  Dein Container wird nicht angefasst.")
+        if not a.yes and input("Weiter? [ja/nein] ").strip().lower() not in ("ja", "j", "yes", "y"):
+            print("abgebrochen, nichts geschrieben")
+            return 2
+    else:
+        password, user = "Tb1" + secrets.token_hex(12), ROOT_EMAIL
+    SECRETS_SEEN.add(password)
     base = Path(tempfile.mkdtemp(prefix=f"o2check_{run_id}_", dir=a.workdir or None)).resolve()
     homes = {k: base / k for k in ("local", "second", "tls", "wrongca")}
     for h in homes.values():
         h.mkdir()
-    password = "Tb1" + secrets.token_hex(12)
-    SECRETS_SEEN.add(password)
     port = free_port()
     created_container = False
-    proxy = None
+    proxy = gate = None                          # TLS proxy; plain proxy = switchable "O2 down"
+    tokens = {}                                  # name -> home, to disable afterwards (--existing)
     head = []
+    pw_env = {"O2CHECK_ADMIN_PW": password}
     try:
         # ---- 0 environment
         head.append(f"- Zeit: {time.strftime('%Y-%m-%d %H:%M:%S %z')}, Lauf `{run_id}`")
@@ -377,15 +445,17 @@ def main() -> int:
         dirty = subprocess.run(["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, encoding="utf-8", errors="replace").stdout.strip()
         head.append(f"- Stand: `{stand or 'unbekannt'}`" + (" + lokale Änderungen (z. B. Patch)" if dirty else ""))
-        if not shutil.which("docker"):
-            raise Abort("docker nicht im PATH")
-        dv = docker("version", "--format", "{{.Server.Version}}")
-        if dv.returncode != 0:
-            raise Abort("Docker-Daemon nicht erreichbar: " + dv.stderr.strip()[:200])
-        head.append(f"- Docker: {dv.stdout.strip()}")
-        if docker("inspect", CONTAINER).returncode == 0:
-            raise Abort(f"Container {CONTAINER} existiert schon. Er wird nicht angefasst; "
-                        f"bitte erst stoppen/umbenennen (docker rm -f {CONTAINER}), dann neu starten")
+        head.append("- Modus: " + (f"vorhandenes O2 `{ex}`, Org `{a.org}`" if ex else "neuer Container"))
+        if not ex:
+            if not shutil.which("docker"):
+                raise Abort("docker nicht im PATH")
+            dv = docker("version", "--format", "{{.Server.Version}}")
+            if dv.returncode != 0:
+                raise Abort("Docker-Daemon nicht erreichbar: " + dv.stderr.strip()[:200])
+            head.append(f"- Docker: {dv.stdout.strip()}")
+            if docker("inspect", CONTAINER).returncode == 0:
+                raise Abort(f"Container {CONTAINER} existiert schon. Er wird nicht angefasst; "
+                            f"bitte erst stoppen/umbenennen (docker rm -f {CONTAINER}), dann neu starten")
         imp = run_py(homes["local"], f"import toolboxv2.tb_logger as t; print({MARK!r} + t.__file__)")
         if imp.returncode != 0:
             raise Abort("toolboxv2 nicht importierbar: " + imp.stderr.strip()[-300:])
@@ -393,61 +463,92 @@ def main() -> int:
         if not tbl_file:
             raise Abort("tb_logger-Pfad nicht lesbar: " + mask(imp.stdout + imp.stderr)[-300:])
         head.append(f"- tb_logger: `{tbl_file}`")
-
-        # ---- 1 setup + server up
         env_file = homes["local"] / ".env"
-        write_env(env_file, f"OPENOBSERVE_ROOT_EMAIL={ROOT_EMAIL}\n"
-                            f"OPENOBSERVE_ROOT_PASSWORD={password}\n")
-        p = run_py(homes["local"], SETUP, port, "", "-", a.image)
-        if p.returncode != 0:
-            raise Abort("Manifest anlegen: " + p.stderr.strip()[-400:])
-        image = a.image or _manifest_value(homes["local"], "image")
-        if not image:
-            raise Abort("Image-Name nicht aus dem Manifest lesbar")
-        head.append(f"- Image: `{image}`")
-        t0 = time.monotonic()
-        if docker("image", "inspect", image).returncode == 0:
-            pull = subprocess.CompletedProcess([], 0, "", "")
-            record("1.1", f"Image ({image})", True, "lokal vorhanden")
+
+        if ex:
+            # ---- 1 (existing) reach it, connect through a switchable local proxy
+            target = urllib.parse.urlsplit(ex)
+            if target.scheme != "http" or target.hostname not in ("localhost", "127.0.0.1", "::1"):
+                raise Abort("--existing: nur http://localhost:<port> (für https-Ziele gibt es Punkt 4)")
+            o2 = O2(ex, user, password, a.org)
+            record("1.1", f"O2 erreichbar ({ex}/healthz)", o2.healthy(), "")
+            if not o2.healthy():
+                raise Abort("O2 antwortet nicht auf /healthz")
+            head.append(f"- O2-Version: {o2.version()}")
+            gate = Proxy(target.hostname, target.port or 80).start()
+            via = f"http://127.0.0.1:{gate.port}"
+            p = run_py(homes["local"], SETUP, port, "", "-", "", instance, a.org)
+            if p.returncode != 0:
+                raise Abort("Manifest anlegen: " + p.stderr.strip()[-400:])
+            p = run_py(homes["local"], CONNECT, via, user, a.org, **pw_env)
+            r = last_json(p)
+            record("1.2", "`connect` an das vorhandene O2 (Admin-Login, legt Token an)", r.get("ok") is True,
+                   json.dumps(r)[:300] or p.stderr.strip()[-300:])
+            if not r.get("ok"):
+                raise Abort("connect gescheitert")
+            want_endpoint = via
         else:
-            pull = docker("pull", image, timeout=1800)
-            record("1.1", f"Image laden ({image})", pull.returncode == 0,
-                   f"{time.monotonic() - t0:.0f}s " + (pull.stderr.strip()[-300:] if pull.returncode else ""))
-        if pull.returncode != 0:
-            raise Abort("Image nicht ladbar; mit --image einen anderen Ort angeben")
-        t0 = time.monotonic()
-        p = run_tb(homes["local"], "logs", "server", "up")
-        created_container = docker("inspect", CONTAINER).returncode == 0
-        record("1.2", "`tb logs server up`", p.returncode == 0,
-               f"rc {p.returncode}, {time.monotonic() - t0:.0f}s; " + (p.stdout + p.stderr).strip()[-300:])
-        if p.returncode != 0:
-            if created_container:
-                st = docker("inspect", CONTAINER, "--format",
-                            "{{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} "
-                            "oom={{.State.OOMKilled}} error={{.State.Error}}")
-                logs = docker("logs", "--tail", "40", CONTAINER, timeout=60)
-                record("1.2a", "Container-Zustand und `docker logs --tail 40`", None,
-                       st.stdout.strip() + " || " + (logs.stdout + logs.stderr).strip()[-1500:])
-            raise Abort("server up gescheitert")
+            # ---- 1 setup + server up
+            write_env(env_file, f"OPENOBSERVE_ROOT_EMAIL={ROOT_EMAIL}\n"
+                                f"OPENOBSERVE_ROOT_PASSWORD={password}\n")
+            p = run_py(homes["local"], SETUP, port, "", "-", a.image, instance, a.org)
+            if p.returncode != 0:
+                raise Abort("Manifest anlegen: " + p.stderr.strip()[-400:])
+            image = a.image or _manifest_value(homes["local"], "image")
+            if not image:
+                raise Abort("Image-Name nicht aus dem Manifest lesbar")
+            head.append(f"- Image: `{image}`")
+            t0 = time.monotonic()
+            if docker("image", "inspect", image).returncode == 0:
+                pull = subprocess.CompletedProcess([], 0, "", "")
+                record("1.1", f"Image ({image})", True, "lokal vorhanden")
+            else:
+                pull = docker("pull", image, timeout=1800)
+                record("1.1", f"Image laden ({image})", pull.returncode == 0,
+                       f"{time.monotonic() - t0:.0f}s " + (pull.stderr.strip()[-300:] if pull.returncode else ""))
+            if pull.returncode != 0:
+                raise Abort("Image nicht ladbar; mit --image einen anderen Ort angeben")
+            t0 = time.monotonic()
+            p = run_tb(homes["local"], "logs", "server", "up")
+            created_container = docker("inspect", CONTAINER).returncode == 0
+            record("1.2", "`tb logs server up`", p.returncode == 0,
+                   f"rc {p.returncode}, {time.monotonic() - t0:.0f}s; " + (p.stdout + p.stderr).strip()[-300:])
+            if p.returncode != 0:
+                if created_container:
+                    st = docker("inspect", CONTAINER, "--format",
+                                "{{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} "
+                                "oom={{.State.OOMKilled}} error={{.State.Error}}")
+                    logs = docker("logs", "--tail", "40", CONTAINER, timeout=60)
+                    record("1.2a", "Container-Zustand und `docker logs --tail 40`", None,
+                           st.stdout.strip() + " || " + (logs.stdout + logs.stderr).strip()[-1500:])
+                raise Abort("server up gescheitert")
+            o2 = O2(f"http://127.0.0.1:{port}", user, password, a.org)
+            head.append(f"- O2-Version: {o2.version()}")
+            want_endpoint = f"http://127.0.0.1:{port}"
+
         env = read_env(env_file)
         SECRETS_SEEN.add(env.get("OPENOBSERVE_INGEST_TOKEN", ""))
+        tokens[env.get("OPENOBSERVE_INGEST_USER", "")] = "local"
         manifest_text = (homes["local"] / "tb-manifest.yaml").read_text(encoding="utf-8")
         mode_ok = os.name != "posix" or (env_file.stat().st_mode & 0o077) == 0
-        record("1.3", "Token in .env (0600), Endpoint im Manifest, kein Passwort/Token im Manifest",
-               bool(env.get("OPENOBSERVE_INGEST_TOKEN")) and mode_ok
-               and f"http://127.0.0.1:{port}" in manifest_text
+        name_ok = re.fullmatch(rf"tb-logger-{re.escape(instance)}-[0-9a-f]{{8}}",
+                               env.get("OPENOBSERVE_INGEST_USER", "")) is not None
+        record("1.3", "Token in .env (0600), Name je Installation (E23), Endpoint im Manifest, "
+               "kein Passwort/Token im Manifest",
+               bool(env.get("OPENOBSERVE_INGEST_TOKEN")) and mode_ok and name_ok
+               and want_endpoint in manifest_text
                and password not in manifest_text
                and env.get("OPENOBSERVE_INGEST_TOKEN", "x") not in manifest_text,
                f"Token-Name {env.get('OPENOBSERVE_INGEST_USER')}, .env-Modus "
                f"{oct(env_file.stat().st_mode & 0o777) if os.name == 'posix' else 'n/a'}")
-        leftovers = list(homes["local"].glob(".o2-env-*"))
-        insp = docker("inspect", CONTAINER, "--format", "{{json .Args}} {{json .Config.Cmd}}")
-        record("1.4", "temporäre --env-file gelöscht, Passwort nicht in den Container-Argumenten",
-               not leftovers and password not in insp.stdout, f"übrig: {leftovers}")
-        st = run_tb(homes["local"], "logs", "server", "status")
-        record("1.5", "`tb logs server status`", st.returncode == 0 and "healthy: True" in st.stdout,
-               st.stdout.strip()[-200:])
-        o2 = O2(port, password)
+        if not ex:
+            leftovers = list(homes["local"].glob(".o2-env-*"))
+            insp = docker("inspect", CONTAINER, "--format", "{{json .Args}} {{json .Config.Cmd}}")
+            record("1.4", "temporäre --env-file gelöscht, Passwort nicht in den Container-Argumenten",
+                   not leftovers and password not in insp.stdout, f"übrig: {leftovers}")
+            st = run_tb(homes["local"], "logs", "server", "status")
+            record("1.5", "`tb logs server status`", st.returncode == 0 and "healthy: True" in st.stdout,
+                   st.stdout.strip()[-200:])
 
         # ---- 2 send + read back
         marker = f"o2c-{run_id}-a"
@@ -483,7 +584,10 @@ def main() -> int:
             record("2.6", "Audit-Felder in O2 (flach)", None, ", ".join(keys)[:300])
 
         # ---- 3 outage
-        docker("stop", CONTAINER, timeout=120)
+        if ex:
+            gate.stop()                        # "O2 down" without touching the owner's container
+        else:
+            docker("stop", CONTAINER, timeout=120)
         marker_o = f"o2c-{run_id}-o"
         t0 = time.monotonic()
         p = run_py(homes["local"], SEND, marker_o, OUTAGE_N, 3, json.dumps(RAW))
@@ -497,7 +601,10 @@ def main() -> int:
         record("3.2", "genau eine laute Zeile auf stderr", len(said) == 1, " | ".join(said)[:400])
         pend = r.get("status", {}).get("error", {}).get("pending", 0)
         record("3.3", "`status`: error hat Offenes", pend > 0, f"offen {pend} Bytes")
-        docker("start", CONTAINER, timeout=120)
+        if ex:
+            gate = Proxy(target.hostname, target.port or 80, port=gate.port).start()
+        else:
+            docker("start", CONTAINER, timeout=120)
         end = time.monotonic() + 120
         while not o2.healthy() and time.monotonic() < end:
             time.sleep(1)
@@ -509,14 +616,17 @@ def main() -> int:
                f"flush {r.get('flush')}, in O2 {len(hits)}; " + "; ".join(tb_lines(p.stderr))[:200])
 
         # ---- 4 second connect (token name taken) + TLS remote
-        pw_env = {"O2CHECK_ADMIN_PW": password}
-        p = run_py(homes["second"], SETUP, free_port(), "", "-", a.image)
-        p = run_py(homes["second"], CONNECT, f"http://127.0.0.1:{port}", ROOT_EMAIL, **pw_env)
+        direct = ex or f"http://127.0.0.1:{port}"
+        p = run_py(homes["second"], SETUP, free_port(), "", "-", a.image, instance, a.org)
+        p = run_py(homes["second"], CONNECT, direct, user, a.org, **pw_env)
         r = last_json(p)
-        record("4.1", "`connect` zum 2. Mal (Token-Name `tb-logger` existiert schon)", None,
-               json.dumps(r)[:400] or p.stderr.strip()[-300:])
-        second_token = read_env(homes["second"] / ".env").get("OPENOBSERVE_INGEST_TOKEN", "")
+        env2 = read_env(homes["second"] / ".env")
+        second_token = env2.get("OPENOBSERVE_INGEST_TOKEN", "")
         SECRETS_SEEN.add(second_token)
+        tokens[env2.get("OPENOBSERVE_INGEST_USER", "")] = "second"
+        record("4.1", "2. Installation am selben O2: `connect` klappt, eigener Token-Name (D13/E23)",
+               r.get("ok") is True and r.get("token_name") != env.get("OPENOBSERVE_INGEST_USER"),
+               json.dumps(r)[:400] or p.stderr.strip()[-300:])
         if r.get("ok"):
             m2 = f"o2c-{run_id}-b"
             p = run_py(homes["second"], SEND, m2, 0, 30, json.dumps(RAW))
@@ -524,19 +634,20 @@ def main() -> int:
             record("4.2", "Senden mit dem 2. Token", last_json(p).get("flush") is True and len(hits) == 1,
                    f"in O2 {len(hits)}; gleicher Token wie 1.: {second_token == env.get('OPENOBSERVE_INGEST_TOKEN')}")
 
-        proxy = TlsProxy(port).start()
+        proxy = Proxy(target.hostname if ex else "127.0.0.1", (target.port or 80) if ex else port,
+                      tls=True).start()
         tls_url = f"https://127.0.0.1:{proxy.port}"
-        p = run_py(homes["tls"], SETUP, free_port(), "", str(CERTS / "ca.pem"), a.image)
-        p = run_py(homes["tls"], CONNECT, tls_url, ROOT_EMAIL, **pw_env)
+        p = run_py(homes["tls"], SETUP, free_port(), "", str(CERTS / "ca.pem"), a.image, instance, a.org)
+        p = run_py(homes["tls"], CONNECT, tls_url, user, a.org, **pw_env)
         r = last_json(p)
-        tls_ok = r.get("ok") is True or "failed: HTTP " in r.get("error", "")
-        record("4.3", "`connect` über TLS: Verbindung mit eigener CA steht (HTTP-Antwort kam über TLS; "
-               "Token-Kollision s. 4.1)", tls_ok, json.dumps(r)[:300] or p.stderr.strip()[-300:])
+        record("4.3", "`connect` über TLS mit eigener CA (3. Installation, eigener Token)",
+               r.get("ok") is True, json.dumps(r)[:300] or p.stderr.strip()[-300:])
+        tokens[read_env(homes["tls"] / ".env").get("OPENOBSERVE_INGEST_USER", "")] = "tls"
         if not r.get("ok"):                    # still test sending over TLS with the first token
             write_env(homes["tls"] / ".env",
                       f"OPENOBSERVE_INGEST_USER={env.get('OPENOBSERVE_INGEST_USER')}\n"
                       f"OPENOBSERVE_INGEST_TOKEN={env.get('OPENOBSERVE_INGEST_TOKEN')}\n")
-            run_py(homes["tls"], SETUP, free_port(), tls_url, str(CERTS / "ca.pem"), a.image)
+            run_py(homes["tls"], SETUP, free_port(), tls_url, str(CERTS / "ca.pem"), a.image, instance, a.org)
         SECRETS_SEEN.add(read_env(homes["tls"] / ".env").get("OPENOBSERVE_INGEST_TOKEN", ""))
         m3 = f"o2c-{run_id}-t"
         p = run_py(homes["tls"], SEND, m3, 0, 30, json.dumps(RAW))
@@ -548,7 +659,7 @@ def main() -> int:
         write_env(homes["wrongca"] / ".env",
                   f"OPENOBSERVE_INGEST_USER={env.get('OPENOBSERVE_INGEST_USER')}\n"
                   f"OPENOBSERVE_INGEST_TOKEN={env.get('OPENOBSERVE_INGEST_TOKEN')}\n")
-        run_py(homes["wrongca"], SETUP, free_port(), tls_url, "", a.image)   # system CAs only
+        run_py(homes["wrongca"], SETUP, free_port(), tls_url, "", a.image, instance, a.org)   # system CAs only
         m4 = f"o2c-{run_id}-w"
         p = run_py(homes["wrongca"], SEND, m4, 0, 5, json.dumps(RAW))
         r = last_json(p)
@@ -561,13 +672,19 @@ def main() -> int:
                and len(local_entries(homes["wrongca"], "error", m4)) == 1,
                f"in O2 {arrived}; " + " | ".join(said)[:300])
 
-        # ---- 5 down
-        p = run_tb(homes["local"], "logs", "server", "down")
-        gone = docker("inspect", CONTAINER).returncode != 0
-        data_left = any((homes["local"] / ".data" / "openobserve").glob("*"))
-        record("5.1", "`tb logs server down`: Container weg, Daten bleiben", p.returncode == 0 and gone
-               and data_left, f"rc {p.returncode}, Container weg {gone}, Daten da {data_left}")
-        created_container = not gone
+        # ---- 5 down / clean up
+        if ex:
+            codes = {n: o2.disable_token(n) for n in tokens if n}
+            tokens.clear()
+            record("5.1", "Test-Tokens im vorhandenen O2 deaktiviert (O2 kann nicht löschen)",
+                   bool(codes) and all(c == 200 for c in codes.values()), json.dumps(codes))
+        else:
+            p = run_tb(homes["local"], "logs", "server", "down")
+            gone = docker("inspect", CONTAINER).returncode != 0
+            data_left = any((homes["local"] / ".data" / "openobserve").glob("*"))
+            record("5.1", "`tb logs server down`: Container weg, Daten bleiben", p.returncode == 0 and gone
+                   and data_left, f"rc {p.returncode}, Container weg {gone}, Daten da {data_left}")
+            created_container = not gone
     except Abort as e:
         record("X", "abgebrochen", False, str(e))
     except Exception as e:                     # report what broke, then clean up
@@ -575,6 +692,14 @@ def main() -> int:
     finally:
         if proxy:
             proxy.stop()
+        if gate:
+            gate.stop()
+        if ex and tokens:                      # aborted half-way: still switch our tokens off
+            for n in [n for n in tokens if n]:
+                try:
+                    O2(ex, user, password, a.org).disable_token(n)
+                except Exception:
+                    pass
         if created_container and not a.keep:
             docker("rm", "-f", CONTAINER, timeout=120)
         if not a.keep:
