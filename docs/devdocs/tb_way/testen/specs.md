@@ -82,7 +82,7 @@ Am Ende eine Zusammenfassung: je pytest-Lauf passed/failed/errors/skipped, dazu 
 | 2 | Bedienfehler: unbekannter Bereich, alte `--kwargs`-Form, `tb`-Optionen vor `--`, kein Checkout (E18) |
 | 130 | Strg+C: laufendes pytest wird beendet, keine Waisen-Prozesse |
 
-pytest-Codes werden zuerst übersetzt: 1, 2 (abgebrochen), 3 (interner Fehler) → 1 · 4 (pytest-Bedienfehler, z. B. falsche Option nach `--`) → 2 · 5 (nichts gesammelt) → 0. Danach gewinnt über mehrere Läufe der höchste (130 vor 2 vor 1 vor 0).
+Sammelfehler brechen keinen Lauf ab (E23). pytest-Codes werden zuerst übersetzt: 1, 2 (abgebrochen), 3 (interner Fehler) → 1 · 4 (pytest-Bedienfehler, z. B. falsche Option nach `--`) → 2 · 5 (nichts gesammelt) → 0. Danach gewinnt über mehrere Läufe der höchste (130 vor 2 vor 1 vor 0).
 
 **Achtung beim Lesen:** Ein pytest-Abbruch (2) wird also zu tb-Exit 1, nicht zu 2. Exit 2 heißt bei `tb --test` immer: falsch aufgerufen.
 
@@ -184,6 +184,8 @@ T11 hat beim Schreiben 7 Testdateien gefunden, die heute **nirgends** laufen (OO
 | # | Entscheidung |
 |---|---|
 | E20 | F9 nach Empfehlung a |
-| E21 | `tb_logger` und `kurse` bekommen je einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11: tb_logger D1; `kurse` ersetzt beim Import `sys.modules["toolboxv2"]` (in OODA 4 gefunden). Tabelle `OWN_PROCESS` im Namespace. *Zur Bestätigung im OODA-4-Gate* |
+| E21 | `tb_logger` und `kurse` bekommen je einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11: tb_logger D1; `kurse` ersetzt beim Import `sys.modules["toolboxv2"]` (in OODA 4 gefunden). Tabelle `OWN_PROCESS` im Namespace. Bestätigt mit der Freigabe von OODA 4 |
+| E22 | F11: `tests/gui_tray/test_tauri_cli_and_onboarding.py` nutzt `monkeypatch.setattr` statt `subprocess.run` global zu ersetzen |
+| E23 | Jeder pytest-Lauf von `tb --test` läuft mit `--continue-on-collection-errors`: ein Sammelfehler bleibt rot (Exit 1), die übrigen Tests laufen trotzdem, seriell wie parallel |
 
 Tests sind **eingefroren** (Owner, OODA 3).

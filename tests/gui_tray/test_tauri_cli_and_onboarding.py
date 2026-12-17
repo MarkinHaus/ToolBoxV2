@@ -28,7 +28,7 @@ def test_worker_output_dir_heisst_nicht_nuitka(tauri_cli_source):
     assert "nuitka-build" not in tauri_cli_source
 
 
-def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, tmp_path):
+def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, tmp_path, monkeypatch):
     """`npm run build` im Paketroot baut web *und* tbjs -> dist/ für Tauri.
 
     Die Sub-Pakete brauchen aber ihr eigenes `npm install`, sonst schlägt der
@@ -45,7 +45,8 @@ def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, t
     class _Run:
         returncode = 0
 
-    tauri_cli.subprocess.run = lambda cmd, cwd=None, **kw: (calls.append((cmd, cwd)), _Run())[1]
+    monkeypatch.setattr(tauri_cli.subprocess, "run",
+                        lambda cmd, cwd=None, **kw: (calls.append((cmd, cwd)), _Run())[1])
 
     assert tauri_cli.build_frontend(root) is True
 
