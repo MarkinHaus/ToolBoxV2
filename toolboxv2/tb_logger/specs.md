@@ -167,6 +167,7 @@ Entfällt: `dashboard.flush_interval`, `slow_on_init`, `cleanup.enabled`, `clean
 | E20 (V8) | Von O2 mit 400 abgelehnter Batch → `rejected/`, einmal laut, weiter |
 | E21 (D10, 2026-12-16) | Terminal: nur die Secret-Regeln (Key, Muster, `.env`-Wert) auf die fertige Zeile; Pseudonyme und IPs bleiben lesbar. Vor `start` ohne `.env`-Werte |
 | E22 (D11, 2026-12-16) | Ist `env_file()` für andere lesbar (POSIX), setzt `start` 0600 und sagt es einmal; geht das nicht, eine Zeile mit `chmod 600` |
+| E24 (F41, Owner-Review 2026-12-17) | Auth-Schemata sind case-insensitiv (RFC 9110): `bearer`/`BEARER`/`token <wert>` werden geschwärzt, wenn der Wert wie ein Credential aussieht (Ziffer, `+/=._~-` oder ≥ 20 Zeichen); exakt `Bearer`/`Basic` wie P6. Header-Form `Authorization:`/`Proxy-Authorization:`/`X-Api-Key:`/`Api-Key:`/`X-Auth-Token:`/`X-Access-Token:` → Wert geschwärzt, bekanntes Schema-Wort bleibt lesbar |
 | E23 (D13, 2026-12-17) | Ingestion-Token-Name je Installation: `tb-logger-<instance_id>-<8 hex>`, Tag = `HMAC-SHA256(TB_LOG_SALT, "o2-ingest-token")[:8]`; `instance_id` auf `[A-Za-z0-9_-]` (Rest → `-`), max. 40 Zeichen. Grund: O2 lehnt doppelte Namen ab (400) und kann Tokens nicht löschen. Name existiert schon → Meldung sagt, was zu tun ist |
 
 ## 13. Tests (OODA 3, `tb_logger/tests/`, unittest)
