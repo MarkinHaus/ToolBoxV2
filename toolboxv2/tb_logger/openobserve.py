@@ -166,6 +166,22 @@ def server_status() -> dict:
     return {"running": running, "healthy": ok}
 
 
+def _container_state() -> str:
+    """'running', 'exited (code 1)', 'missing' ... for error messages (no logs: they may hold secrets)."""
+    proc = _docker("inspect", CONTAINER, check=False)
+    try:
+        info = json.loads(proc.stdout or "[]")[0]
+        st = info.get("State", {})
+    except (ValueError, IndexError, AttributeError):
+        return "missing" if proc.returncode else "unknown"
+    status = str(st.get("Status") or ("running" if st.get("Running") else "unknown"))
+    if status != "running" and "ExitCode" in st:
+        status += f" (code {st['ExitCode']})"
+    if info.get("RestartCount"):                       # top level in `docker inspect`, not in State
+        status += f", restarts {info['RestartCount']}"
+    return status
+
+
 def server_up() -> dict:
     """docker run (pinned image, port only on bind), wait for /healthz, token into .env."""
     m = _manifest()
@@ -200,7 +216,8 @@ def server_up() -> dict:
     while not healthy(local):
         if time.monotonic() > end:
             raise ServerSetupError(f"OpenObserve did not answer on {local.display}/healthz within "
-                                   f"{HEALTH_TIMEOUT:.0f}s; see `docker logs {CONTAINER}`")
+                                   f"{HEALTH_TIMEOUT:.0f}s; container {_container_state()}; "
+                                   f"see `docker logs {CONTAINER}`")
         time.sleep(1.0)
     env = read_env_file(tm.env_file())
     if not env.get(TOKEN_ENV):

@@ -23,6 +23,7 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 - Funde außerhalb des Auftrags melden, nicht still beheben.
 - Der Bericht nennt „blockiert“ mit Grund.
 - Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.
+- Tests nur über `tb --test` ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Details und die bis zur Umsetzung gültigen Befehle: [`testen/konvention.md`](testen/konvention.md).
 - Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
 - Tests eines Bausteins, den die App mitstartet, im eigenen pytest-Prozess ausführen.
 

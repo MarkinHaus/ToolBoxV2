@@ -43,37 +43,10 @@ if "pytest" in sys.modules:
 # Internal helper — must be called BEFORE app.exit()
 # ---------------------------------------------------------------------------
 
-def _close_batch_log_handlers(handlers):
-    """Close TB batch log handlers before they are detached.
-
-    They own a worker thread; dropping them from logger.handlers without close()
-    leaked one thread per App cycle and made logging.shutdown() at session end
-    join each of them (~1 s apiece). Stream handlers are left alone on purpose
-    (see the FDCapture note in reset_app_singleton).
-    """
-    try:
-        from toolboxv2.utils.system.tb_logger import (
-            MobileDBLogHandler,
-            ObservabilityLogHandler,
-        )
-    except ImportError:
-        return
-    for h in handlers:
-        if isinstance(h, (MobileDBLogHandler, ObservabilityLogHandler)):
-            try:
-                h.close()
-            except Exception as e:
-                sys.stderr.write(f"[a_util] closing {type(h).__name__} failed: {e}\n")
-
-
 def _detach_all_logging_handlers():
     """Trennt alle Logger sicher ab, ohne Dateien zu öffnen."""
     try:
         import logging
-        _close_batch_log_handlers(logging.getLogger().handlers)
-        for _lg in logging.Logger.manager.loggerDict.values():
-            if isinstance(_lg, logging.Logger):
-                _close_batch_log_handlers(_lg.handlers)
         null_handler = logging.NullHandler()
 
         # Root Logger bereinigen
