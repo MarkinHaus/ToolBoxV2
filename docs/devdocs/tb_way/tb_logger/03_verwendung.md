@@ -58,7 +58,7 @@ Wer tb_logger ohne App nutzt (Skript, Worker), ruft `start()` selbst auf. Vor `s
 | `TB_HOME` nicht schreibbar (root-eigener Bind-Mount) | laut auf stderr, Einträge bleiben im Speicher, Salt nur für diesen Prozess; kein Crash. Fix: Mount dem Container-User geben (`chown 1000`) |
 | alte Logs (`Logs-*.log`, `Logs.info`) | bleiben liegen, werden nicht gelesen, nicht gelöscht |
 | alte `.env` mit `OPENOBSERVE_ENDPOINT/USER/PASSWORD` | Senden braucht jetzt ein Ingestion-Token: einmal `tb logs connect` (Meldung sagt es) |
-| alter O2-Container `toolbox-openobserve` | belegt Port 5080 → vor `tb logs server up` stoppen; alte Daten in `./openobserve-data` werden nicht übernommen |
+| alter O2-Container `toolbox-openobserve` | weiterverwenden: `tb logs connect http://localhost:5080` (kein zweiter Container). Wer stattdessen `tb logs server up` will: Port 5080 ist belegt → anderen `server.port` setzen oder den alten stoppen; dessen Daten werden nicht übernommen |
 | `TOOLBOX_LOGGING_LEVEL` | einmal je Prozess Warnung, ohne Wirkung → Zeile aus `.env` löschen |
 | `.env` für andere lesbar (alte Installer) | `start` setzt 0600 und sagt es einmal (E22) |
 | Terminal | zeigt Einträge ohne Secrets (Key, Muster, `.env`-Werte); E-Mails/IPs bleiben lesbar (E21). Die Datei ist voll anonymisiert |

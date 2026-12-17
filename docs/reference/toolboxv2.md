@@ -49,13 +49,6 @@ This section provides an API reference for key components directly available fro
       show_source: true
       heading_level: 3
 
-::: toolboxv2.setup_logging
-    handler: python
-    options:
-      show_root_heading: true
-      show_source: true
-      heading_level: 3
-
 ## Styling & Console Output
 
 ::: toolboxv2.Style
