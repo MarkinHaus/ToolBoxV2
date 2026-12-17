@@ -21,7 +21,7 @@ class UnwritableHomeTest(LoggerCase):
                                              resource="/r", status="SUCCESS")
         self.assertTrue(self.tbl.flush(timeout=5.0))
         lines = (self.logs.glob("audit-*.jsonl"))
-        entries = [json.loads(l) for f in lines for l in f.read_text().splitlines()]
+        entries = [json.loads(l) for f in lines for l in f.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(1, len(entries))
         self.assertTrue(entries[0]["audit"]["user"].startswith("u_"))
         self.assertNotIn("alice", json.dumps(entries))

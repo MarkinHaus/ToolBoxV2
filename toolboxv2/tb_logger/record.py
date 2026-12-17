@@ -40,13 +40,23 @@ def jsonable(value: Any, _depth: int = 0) -> Any:
         return f"<unprintable {type(value).__name__}: {type(e).__name__}>"
 
 
+def _exc_text(exc_info) -> str:
+    """Traceback text; an exception instance (not a tuple) or a broken one must not lose the entry (F44)."""
+    if isinstance(exc_info, BaseException):
+        exc_info = (type(exc_info), exc_info, exc_info.__traceback__)
+    try:
+        return _FMT.formatException(exc_info)
+    except Exception as e:
+        return f"<unformattable exc_info {exc_info!r:.200}: {type(e).__name__}>"
+
+
 def to_entry(record: logging.LogRecord, instance: str) -> dict:
     cat = category(record)
     created = record.created
     ts = _dt.datetime.fromtimestamp(created, _dt.timezone.utc)
     exc = None
     if record.exc_info:
-        exc = _FMT.formatException(record.exc_info)
+        exc = _exc_text(record.exc_info)
     elif record.exc_text:
         exc = record.exc_text
     if record.stack_info:
