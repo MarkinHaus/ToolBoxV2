@@ -796,8 +796,8 @@ def show_interactive_guide():
 
     ┌─ DEVELOPMENT & TESTING ────────────────────────────────────────────────────┐
     │                                                                            │
-    │    $ tb --test                    # Run complete test suite                │
-    │    $ tb --test --kwargs registry  # Run only registry tests                │
+    │    $ tb --test                    # All areas, fast + slow tests           │
+    │    $ tb --test manifest --fast    # One area, one tier (-- passes pytest)  │
     │    $ tb --profiler                # Profile all registered functions       │
     │    $ tb -l                        # Load all modules from mod directory    │
     │    $ tb -sfe -l                   # Generate all_function_enums.py         │
@@ -1296,7 +1296,8 @@ def parse_args():
     # =================== DEVELOPMENT ===================
     dev = parser.add_argument_group("🔬 Development & Testing")
 
-    dev.add_argument("--test", action="store_true", help="Run complete test suite")
+    dev.add_argument("--test", action="store_true",
+                     help="tb --test [area …] [--fast|--slow|--online] [-- pytest-args] (handled before the app starts)")
 
     dev.add_argument(
         "--profiler", action="store_true", help="Profile all registered functions"
@@ -1360,48 +1361,233 @@ def parse_args():
     return args
 
 
-def run_tests(test_path, args=None, cwd=None, venv=None):
-    print("Running tests...")
-    if args is None:
-        args = ["-n", "auto", "-ra", "--color=yes", "-o", "console_output_style=count"]
+# ===========================================================================
+# Testeingang `tb --test` (docs/devdocs/tb_way/testen/specs.md)
+# Namespace (Bereiche, Stufen) steht in der Wurzel-conftest.py; hier nur Aufruf,
+# Laeufe bauen, live ausfuehren, Exit-Code.
+# ===========================================================================
 
-    # Eigene venv nutzen wenn angegeben
-    if venv:
-        scripts_dir = "Scripts" if os.name == "nt" else "bin"
-        python = str(Path(venv) / scripts_dir / Path(sys.executable).name)
-    else:
-        python = sys.executable
+from dataclasses import dataclass, field as _dc_field
+import importlib.util as _ilu
 
-    command = [python, "-m", "pytest", test_path] + args
+_TB_TEST_TIERS = ("fast", "slow", "online")
+
+
+class TbTestUsageError(Exception):
+    """Bedienfehler von `tb --test`: Meldung auf stderr, Exit 2."""
+
+
+@dataclass(frozen=True)
+class TbTestRequest:
+    areas: tuple
+    tiers: tuple
+    pytest_args: tuple
+
+
+@dataclass
+class TbTestRun:
+    label: str
+    cmd: list
+    cwd: Path
+    env: dict = _dc_field(default_factory=dict)
+
+
+def load_test_namespace(repo_root):
+    """Laedt die Wurzel-conftest.py (Namespace). Ohne Checkout -> TbTestUsageError (E18)."""
+    path = Path(repo_root) / "conftest.py"
+    if not path.is_file():
+        raise TbTestUsageError(
+            f"Tests gibt es nur im Checkout: keine conftest.py unter {repo_root}")
+    saved = dict(os.environ)  # die conftest isoliert TB_HOME beim Import; hier nicht gewollt
     try:
-        result = subprocess.Popen(
-            command,
-            stdout = subprocess.PIPE,
-            stderr = subprocess.STDOUT,
-            text = True,
-            encoding = "utf-8",
-            errors = "replace",
-            cwd = cwd,
-            env = {**os.environ, "PYTHONUNBUFFERED": "1"},
-        )
-        for line in result.stdout:
-            print(line, end="", flush=True)  # oder in deinen Logger/UI schicken
-        return result.wait() == 0
-    except subprocess.CalledProcessError as e:
-        get_app().logger.error(f"Fehler beim Ausführen der Unittests: {e}")
-        return False
+        spec = _ilu.spec_from_file_location("tb_test_namespace", path)
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    if not isinstance(getattr(mod, "AREAS", None), dict):
+        raise TbTestUsageError(
+            f"Tests gibt es nur im Checkout: {path} hat keine Bereichstabelle (AREAS)")
+    return mod
 
-    # try:
-    #     from . import tb_root_dir
-    #     command = ["npm", "test", "--prefix", tb_root_dir.as_posix()]
-    #     result = subprocess.run(command, check=True, encoding='cp850', cwd=tb_root_dir)
-    #     return result.returncode == 0
-    # except subprocess.CalledProcessError as e:
-    #     print(f"Fehler beim Ausführen der npm-Tests: {e}")
-    #     return False
-    # except Exception as e:
-    #     print(f"Fehler beim Ausführen der npm-Tests:{e}")
-    #     return False
+
+def parse_test_argv(argv, areas):
+    """`[bereich …] [--fast] [--slow] [--online] [-- pytest-optionen]`"""
+    areas = tuple(areas)
+    argv = list(argv)
+    if "--" in argv:
+        i = argv.index("--")
+        pre, post = argv[:i], argv[i + 1:]
+    else:
+        pre, post = argv, []
+    chosen, tiers = set(), set()
+    for a in pre:
+        if a in ("--fast", "--slow", "--online"):
+            tiers.add(a[2:])
+        elif a == "--kwargs":
+            raise TbTestUsageError(
+                "`--kwargs` gibt es für --test nicht mehr. Neu: `tb --test registry` "
+                "(Bereiche als Wörter), pytest-Optionen nach `--`: `tb --test -- -x`")
+        elif a.startswith("-"):
+            raise TbTestUsageError(
+                f"`{a}` gehört nicht zu tb --test. pytest-Optionen stehen nach `--`: "
+                f"`tb --test -- {a}`")
+        elif a not in areas:
+            raise TbTestUsageError(f"Unbekannter Bereich `{a}`. Bereiche: {', '.join(areas)}")
+        else:
+            chosen.add(a)
+    return TbTestRequest(
+        areas=tuple(a for a in areas if a in chosen) if chosen else areas,
+        tiers=tuple(t for t in _TB_TEST_TIERS if t in tiers) if tiers else ("fast", "slow"),
+        pytest_args=tuple(post),
+    )
+
+
+def _dedup_paths(paths):
+    out = []
+    for p in paths:
+        p = p.rstrip("/")
+        if p in out:
+            continue
+        if any(q != p and p.startswith(q + "/") for q in paths):
+            continue
+        out.append(p)
+    return out
+
+
+def _venv_python(venv):
+    scripts = "Scripts" if os.name == "nt" else "bin"
+    return Path(venv) / scripts / Path(sys.executable).name
+
+
+def build_test_runs(request, repo_root, ns, python=sys.executable):
+    """-> (runs, notices). Laeufe: fast/slow parallel, online seriell, je OWN_PROCESS- und
+    OWN_RUN-Bereich ein eigener Lauf (specs §4, §9)."""
+    repo_root = Path(repo_root)
+    own_run = dict(getattr(ns, "OWN_RUN", {}) or {})
+    own_proc = tuple(getattr(ns, "OWN_PROCESS", ()) or ())
+    pa = list(request.pytest_args)
+    ps = [t for t in request.tiers if t in ("fast", "slow")]
+    online = "online" in request.tiers
+    main = [a for a in request.areas if a not in own_run and a not in own_proc]
+    procs = [a for a in request.areas if a in own_proc and a not in own_run]
+    runs, notices = [], []
+
+    def pytest_cmd(areas, tiers, parallel):
+        paths = _dedup_paths([p for a in areas for p in ns.AREAS[a]])
+        cmd = [python, "-m", "pytest", *paths,
+               f"--tb-areas={','.join(areas)}", f"--tb-tiers={','.join(tiers)}"]
+        if parallel:
+            cmd += ["-n", "auto", "--dist", "loadfile"]
+        # Sammelfehler bleiben rot (pytest 1), aber die uebrigen Tests laufen weiter,
+        # seriell wie parallel gleich (E23).
+        return cmd + ["-ra", "--color=yes", "-o", "console_output_style=count",
+                      "--continue-on-collection-errors"] + pa
+
+    env = {"PYTHONUNBUFFERED": "1"}
+    if ps and main:
+        runs.append(TbTestRun(f"{', '.join(main)} · {'+'.join(ps)}",
+                              pytest_cmd(main, ps, True), repo_root, dict(env)))
+    for a in procs:
+        if ps:
+            runs.append(TbTestRun(f"{a} · {'+'.join(ps)} (eigener Prozess)",
+                                  pytest_cmd([a], ps, True), repo_root, dict(env)))
+    if online and main:
+        runs.append(TbTestRun(f"{', '.join(main)} · online",
+                              pytest_cmd(main, ["online"], False), repo_root, dict(env)))
+    for a in procs:
+        if online:
+            runs.append(TbTestRun(f"{a} · online (eigener Prozess)",
+                                  pytest_cmd([a], ["online"], False), repo_root, dict(env)))
+    for a in request.areas:
+        if a not in own_run or not ps:
+            continue
+        cwd_rel, venv_rel = own_run[a]
+        cwd, venv = repo_root / cwd_rel, repo_root / venv_rel
+        if not cwd.is_dir():
+            notices.append(f"{a} übersprungen: kein Checkout unter {cwd}")
+            continue
+        py = _venv_python(venv)
+        if not py.exists():
+            notices.append(f"{a} übersprungen: keine venv unter {venv}")
+            continue
+        paths = [os.path.relpath(repo_root / p, cwd).replace("\\", "/") for p in ns.AREAS[a]]
+        runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths,
+                                                    "-ra", "--color=yes", "--continue-on-collection-errors",
+                                                    *pa], cwd, dict(env)))
+    excluded = dict(getattr(ns, "EXCLUDED", {}) or {})
+    if excluded:
+        n = len(excluded)
+        notices.append(f"ausgeschlossen: {n} {'Eintrag' if n == 1 else 'Einträge'} "
+                       f"(EXCLUDED in conftest.py, mit Grund)")
+    return runs, notices
+
+
+_EXIT_RANK = {0: 0, 1: 1, 2: 2, 130: 3}
+
+
+def combine_exit_codes(codes):
+    """pytest 3 -> 1, 4 -> 2, 5 -> 0; dann gewinnt der hoechste (130 > 2 > 1 > 0)."""
+    norm = []
+    for c in codes:
+        c = {3: 1, 4: 2, 5: 0}.get(c, c)
+        norm.append(c if c in _EXIT_RANK else 1)
+    return max(norm, key=_EXIT_RANK.get, default=0)
+
+
+def run_test_runs(runs, notices, out=None):
+    """Fuehrt die Laeufe nacheinander aus, Ausgabe zeilenweise live nach `out`."""
+    out = sys.stdout if out is None else out
+    codes, results = [], []
+    for run in runs:
+        out.write(f"\n▶ {run.label}\n  {' '.join(str(c) for c in run.cmd)}\n")
+        out.flush()
+        proc = subprocess.Popen(
+            [str(c) for c in run.cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1, cwd=str(run.cwd),
+            env={**os.environ, **run.env, "PYTHONUNBUFFERED": "1"},
+        )
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                out.write(line)
+                out.flush()
+            code = proc.wait()
+        except KeyboardInterrupt:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            codes.append(130)
+            results.append((run.label, 130))
+            break
+        finally:
+            proc.stdout.close()
+        # pytest 2 = abgebrochen (z. B. Sammelfehler) -> rot, nicht Bedienfehler
+        codes.append(1 if code == 2 else code)
+        results.append((run.label, code))
+    if notices or results:
+        out.write("\n── tb --test ──\n")
+        for label, code in results:
+            out.write(f"  {label}: exit {code}\n")
+        for n in notices:
+            out.write(f"  {n}\n")
+        out.flush()
+    return combine_exit_codes(codes)
+
+
+def run_test_command(argv, repo_root, out=None):
+    """`tb --test …` gesamt. Gibt den Exit-Code zurueck."""
+    try:
+        ns = load_test_namespace(repo_root)
+        request = parse_test_argv(argv, tuple(ns.AREAS))
+        runs, notices = build_test_runs(request, repo_root, ns)
+    except TbTestUsageError as e:
+        print(f"tb --test: {e}", file=sys.stderr)
+        return 2
+    return run_test_runs(runs, notices, out=out)
 
 
 async def setup_app(ov_name=None, App=TbApp):
@@ -1428,35 +1614,6 @@ async def setup_app(ov_name=None, App=TbApp):
         os.remove(app_config_file)
     if args.delete_data:
         os.remove(app_data_folder)
-
-    if args.test:
-        _reg_dir = tb_root_dir.parent / "tb-registry"
-        if not _reg_dir.is_dir():
-            print(f"tb --test needs the tb-registry checkout at {_reg_dir} (dev layout; not bundled in wheel installs)")
-            exit(1)
-        get_app().logger.info(f"Testing in {tb_root_dir}")
-        args_ = [w for w in args.kwargs[0].values()]
-        if args.name == "test":
-            args_.append('-x')
-
-        registry = False
-        if "registry" in args_:
-            registry = True
-            args_.remove("registry")
-
-        if registry:
-            exit(0 if run_tests("tests", args = args_.extend(["--cov=registry","--cov-report=html"]),cwd=tb_root_dir.parent/"tb-registry",
-                            venv=tb_root_dir.parent/"tb-registry"/".venv") else 1)
-
-        exit(0
-             if
-             all([
-                run_tests('tests', args = args_.extend(["--cov=toolboxv2", "--cov-report=term-missing", "--cov-report=html"]), cwd=tb_root_dir),
-                run_tests("tests", args = args_.extend(["--cov=registry", "--cov-report=term-missing", "--cov-report=html"]),cwd=tb_root_dir.parent/"tb-registry",
-                            venv=tb_root_dir.parent/"tb-registry"/".venv")
-            ])
-            else 1
-        )
 
     abspath = os.path.dirname(os.path.abspath(__file__))
     info_folder = pids_dir()
@@ -2425,6 +2582,23 @@ def main_runner():
         asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
     # IPython special case -> refactor to MocIpy new flow
+
+    # Testeingang: vor Runner-Split und App-Start (`registry` ist auch ein Runner-Name)
+    _argv = sys.argv[1:]
+    _pre = _argv[:_argv.index("--")] if "--" in _argv else _argv
+    if "--test" in _pre:
+        _i = _argv.index("--test")
+        if _argv[:_i]:
+            print(f"tb --test: `{' '.join(_argv[:_i])}` vor --test gehört nicht dazu. "
+                  "Aufruf: tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]",
+                  file=sys.stderr)
+            rc = 2
+        else:
+            import toolboxv2 as _tb_pkg
+            rc = run_test_command(_argv[_i + 1:], _tb_pkg.tb_root_dir.parent)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(rc)
 
     # Service Manager special case - start all auto-start services and exit
     if "--sm" in sys.argv:

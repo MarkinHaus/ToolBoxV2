@@ -3322,7 +3322,7 @@ def load_autofix_feature(fm):
             path = query.strip() if query.strip() and Path(query.strip()).is_dir() else project_path
             try:
                 r = subprocess.run(
-                    [sys.executable, "-m", "toolboxv2", "--test", "--kwargs", "0=-x"],
+                    [sys.executable, "-m", "toolboxv2", "--test", "--", "-x"],
                     cwd=path, capture_output=True, text=True, timeout=300,
                 )
                 out = (r.stdout + r.stderr)[:6000]
