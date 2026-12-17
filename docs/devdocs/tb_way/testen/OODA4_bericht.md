@@ -1,7 +1,7 @@
 # OODA 4 Bericht: `tb --test`
 
 > Grundlage: [`specs.md`](specs.md) (E1–E21), eingefrorene Tests `toolboxv2/tests/test_core/test_testeingang.py`. Master: `6d8b7a7`.
-> **Stand: zur Freigabe.**
+> **Stand: freigegeben** (Owner, mit Frage 1 = a, Frage 2 = a; E21 bestätigt). Nachtrag in §7.
 
 ## 1. Ergebnis
 
@@ -64,3 +64,12 @@
 | 1 | F11 | **a)** 1 Zeile im Test: `monkeypatch.setattr(tauri_cli.subprocess, "run", …)` · b) `desktop` in `OWN_PROCESS` · c) so lassen | **a** |
 | 2 | F14 | **a)** alle Läufe mit `--continue-on-collection-errors`: Sammelfehler bleiben rot, die übrigen Tests laufen trotzdem · b) so lassen | **a** |
 | 3 | E21 (`tb_logger`, `kurse` im eigenen Prozess) | bestätigen | ja |
+
+## 7. Nachtrag nach der Freigabe
+
+| # | Umsetzung | Prüfung | Gegenprobe |
+|---|---|---|---|
+| E22 (F11) | `test_frontend_build_baut_im_paketroot_und_installiert_subpakete`: Parameter `monkeypatch`, `monkeypatch.setattr(tauri_cli.subprocess, "run", …)` | gui_tray-Datei + `test_cli_version` + `test_gitignore` im selben Prozess: 14 grün | alte Zeile: dieselbe Folge gab `'_Run' object has no attribute 'stdout'` |
+| E23 (F14) | `--continue-on-collection-errors` in allen Läufen (`build_test_runs`) | seriell mit 1 Sammelfehler: 13 grün + 1 error, Exit 1; parallel: 14 grün + 1 error, Exit 1 | ohne Schalter seriell: `1 error`, kein Test lief |
+
+**Gate danach** (gleiche Baseline `6d8b7a7`): gemeinsam 5048 Tests, **neu rot: 0**. Nur im neuen Lauf: 31 rot (vorher 35; die 4 F11-Opfer sind weg). Hauptlauf 108 s, tb_logger 23 s, kurse 5 s.

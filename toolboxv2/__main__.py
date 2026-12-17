@@ -1480,7 +1480,10 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
                f"--tb-areas={','.join(areas)}", f"--tb-tiers={','.join(tiers)}"]
         if parallel:
             cmd += ["-n", "auto", "--dist", "loadfile"]
-        return cmd + ["-ra", "--color=yes", "-o", "console_output_style=count"] + pa
+        # Sammelfehler bleiben rot (pytest 1), aber die uebrigen Tests laufen weiter,
+        # seriell wie parallel gleich (E23).
+        return cmd + ["-ra", "--color=yes", "-o", "console_output_style=count",
+                      "--continue-on-collection-errors"] + pa
 
     env = {"PYTHONUNBUFFERED": "1"}
     if ps and main:
@@ -1511,7 +1514,8 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
             continue
         paths = [os.path.relpath(repo_root / p, cwd).replace("\\", "/") for p in ns.AREAS[a]]
         runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths,
-                                                    "-ra", "--color=yes", *pa], cwd, dict(env)))
+                                                    "-ra", "--color=yes", "--continue-on-collection-errors",
+                                                    *pa], cwd, dict(env)))
     excluded = dict(getattr(ns, "EXCLUDED", {}) or {})
     if excluded:
         n = len(excluded)
