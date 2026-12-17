@@ -16,6 +16,7 @@ Author: FlowAgent V3
 
 import json
 import logging
+import re
 import uuid
 import numpy as np
 from collections import defaultdict
@@ -749,7 +750,15 @@ class Skill:
     def matches_keywords(self, query: str) -> bool:
         """Keyword-basiertes Matching"""
         query_lower = query.lower()
-        return any(trigger.lower() in query_lower for trigger in self.triggers)
+        for trigger in self.triggers:
+            t = str(trigger).lower().strip()
+            if not t:
+                continue
+            # no substring hit on ids (job_36dfb589): a digit or "_" right after the
+            # trigger blocks the match; plural/compound words (jobs, jobadd) still match
+            if re.search(r"(?<![a-z0-9_])" + re.escape(t) + r"(?![0-9_])", query_lower):
+                return True
+        return False
 
     def record_usage(
         self,
@@ -757,15 +766,21 @@ class Skill:
         query: str = "",
         trigger_keyword: str = "",
         iterations_used: int = 0,
+        helpful: bool = True,
     ) -> None:
-        """Lernen aus Verwendung + Query-Log."""
+        """Lernen aus Verwendung + Query-Log.
+
+        helpful=False: nur Nutzung zaehlen, Konfidenz NICHT anpassen (der
+        Run-Erfolg sagt nichts darueber aus, ob DIESER Trigger geholfen hat).
+        """
         now = datetime.now()
         self.last_used = now
         self.total_uses += 1
 
         if success:
             self.success_count += 1
-            self.confidence = min(1.0, self.confidence + 0.1)
+            if helpful:
+                self.confidence = min(1.0, self.confidence + 0.1)
         else:
             self.failure_count += 1
             self.confidence = max(0.1, self.confidence - 0.15)
@@ -1919,11 +1934,13 @@ class SkillsManager:
     ) -> None:
         """Record skill usage with full context for effectiveness tracking."""
         if skill_id in self.skills:
+            # A run succeeding does not prove the skill helped -> confidence untouched
             self.skills[skill_id].record_usage(
                 success=success,
                 query=query,
                 trigger_keyword=trigger_keyword,
                 iterations_used=iterations_used,
+                helpful=False,
             )
             self._skill_embeddings_dirty = True
 

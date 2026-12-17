@@ -37,6 +37,13 @@ CLASSIFY_GUIDE_PATH = f"{TASKMAP_ROOT}/classify_guide.md"
 DEFAULT_TASK_TYPES = ["coding", "conversational", "brainstorming", "homework", "freelancing"]
 NEW_TYPE = "new"  # uncertainty sink — no happypath/guid injection for this class
 
+# Words too generic to ever decide a task class on their own (see fuzzy_preselect)
+_GENERIC_KEYWORDS = {
+    "job", "jobs", "status", "audit", "weekly", "check",
+    "monitor", "monitoring", "error", "budget", "liste", "alle", "tools", "daily",
+    "update", "aktualisieren", "scan", "new", "general", "lsie",
+}
+
 _STOPWORDS = {
     "der", "die", "das", "und", "ist", "ein", "eine", "mit", "für", "von", "auf",
     "nicht", "wie", "was", "ich", "du", "den", "dem", "des", "im", "in", "zu",
@@ -203,7 +210,12 @@ def fuzzy_preselect(query: str, guide_text: str, top_n: int = 3) -> list[tuple[s
     q_words = {w for w in (query or "").lower().split() if w not in _STOPWORDS}
     scored = []
     for task_type, subtype, kws in parse_classify_guide(guide_text):
-        score = len(q_words & kws)
+        hits = q_words & kws
+        score = len(hits)
+        if score and not (hits - _GENERIC_KEYWORDS):
+            # generic-only match (job, status, ...): stays a candidate but is
+            # never "dominant" - so it cannot auto-decide the class
+            score = 1
         if score > 0:
             scored.append((task_type, subtype, score))
     scored.sort(key=lambda x: -x[2])
@@ -269,6 +281,19 @@ def update_classify_guide(guide_text: str, task_type: str, subtype: str, query: 
     if task_type == NEW_TYPE:
         return guide_text
     new_kws = _top_keywords(query)
+    # keep the guide clean: generic words and words already owned by another
+    # class must not be appended (self-reinforcing misclassification otherwise)
+    own = (task_type.lower(), subtype.lower())
+    foreign = set()
+    for _t, _s, _kws in parse_classify_guide(guide_text or ""):
+        if (_t, _s) != own:
+            foreign |= _kws
+    new_kws = [
+        w for w in new_kws
+        if w not in _GENERIC_KEYWORDS
+        and w not in foreign
+        and not (w.endswith("s") and w[:-1] in foreign)  # plural of a foreign keyword
+    ]
     if not new_kws:
         return guide_text
     lines = (guide_text or default_classify_guide()).splitlines()

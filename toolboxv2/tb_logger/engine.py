@@ -194,7 +194,7 @@ class Engine:
         total = 0
         for p in files.log_files(self.s.logs_dir, cat):
             try:
-                total += max(p.stat().st_size - offsets.get(p.name, 0), 0)
+                total += files.unsent(offsets.get(p.name, 0), p.stat().st_size)
             except FileNotFoundError:
                 continue
         return total
@@ -373,6 +373,8 @@ class Engine:
                 size = p.stat().st_size
             except FileNotFoundError:
                 continue
+            if off > size:                    # file replaced by a shorter one: start over (F45)
+                off = 0
             if off < size:
                 lines, new_off = files.read_batch(p, off, self.s.batch_max_bytes)
                 if new_off > off:
@@ -470,7 +472,7 @@ def status_from_disk(s: LogSettings, offsets: Dict[str, int], cats=None) -> dict
             except FileNotFoundError:
                 continue
             size += sz
-            sent += min(offsets.get(p.name, 0), sz)
+            sent += sz - files.unsent(offsets.get(p.name, 0), sz)
         st = (cats or {}).get(c)
         out[c] = {
             "file": str(fl[-1]) if fl else "",

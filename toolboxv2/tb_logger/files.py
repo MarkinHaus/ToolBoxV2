@@ -72,6 +72,11 @@ def save_state(logs_dir: Path, state: Dict[str, int]) -> None:
     os.replace(tmp, p)
 
 
+def unsent(offset: int, size: int) -> int:
+    """Bytes still to send. offset > size: the file was replaced by a shorter one, all of it is new (F45)."""
+    return size if offset > size else size - offset
+
+
 def read_batch(path: Path, offset: int, max_bytes: int) -> Tuple[List[bytes], int]:
     """Whole lines from offset, up to max_bytes (at least one line). -> (lines, new_offset)."""
     try:
@@ -118,7 +123,7 @@ def cleanup(logs_dir: Path, *, max_age_days: int, max_size_mb: int, keep_audit: 
             continue
         protected = (day == today
                      or (cat == "audit" and keep_audit)
-                     or (cat in sending and state.get(p.name, 0) < size))
+                     or (cat in sending and unsent(state.get(p.name, 0), size) > 0))
         files.append([day, p, size, protected])
 
     deleted = []
@@ -159,6 +164,10 @@ def _unlink(p: Path, deleted: list) -> None:
 
 # -- sender lock (E19, P12) ------------------------------------------------------------
 
+# Windows locks are mandatory: a lock on byte 0 makes every read of the file fail
+# (PermissionError). The lock sits far beyond EOF, so readers are never blocked (F43).
+LOCK_BYTE = 2 ** 31 - 2
+
 class SenderLock:
     """Non-blocking exclusive lock on logs_dir/.sender.lock, held while the fd is open."""
 
@@ -178,6 +187,7 @@ class SenderLock:
         try:
             if os.name == "nt":
                 import msvcrt
+                os.lseek(fd, LOCK_BYTE, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
@@ -195,7 +205,7 @@ class SenderLock:
         try:
             if os.name == "nt":
                 import msvcrt
-                os.lseek(fd, 0, os.SEEK_SET)
+                os.lseek(fd, LOCK_BYTE, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         finally:
             os.close(fd)

@@ -121,7 +121,8 @@ def run_tb(home: Path, *args, timeout=900) -> subprocess.CompletedProcess:
 
 
 def docker(*args, timeout=900, check=False) -> subprocess.CompletedProcess:
-    p = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run(["docker", *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=timeout)
     if check and p.returncode != 0:
         raise Abort(f"docker {' '.join(args[:2])}: {(p.stderr or p.stdout).strip()[:300]}")
     return p
