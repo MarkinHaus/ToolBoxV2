@@ -81,7 +81,7 @@ def mask(text: str) -> str:
 
 def record(nr: str, what: str, ok, detail: str = "") -> None:
     mark = {True: "PASS", False: "FAIL", None: "INFO"}.get(ok, str(ok))
-    detail = mask(" ".join(str(detail).split()))[:600]
+    detail = mask(" ".join(str(detail).split()))[:600 if nr != "1.2a" else 2000]
     RESULTS.append((nr, what, mark, detail))
     print(f"[{mark}] {nr} {what}" + (f" — {detail}" if detail else ""), flush=True)
 
@@ -421,6 +421,13 @@ def main() -> int:
         record("1.2", "`tb logs server up`", p.returncode == 0,
                f"rc {p.returncode}, {time.monotonic() - t0:.0f}s; " + (p.stdout + p.stderr).strip()[-300:])
         if p.returncode != 0:
+            if created_container:
+                st = docker("inspect", CONTAINER, "--format",
+                            "{{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} "
+                            "oom={{.State.OOMKilled}} error={{.State.Error}}")
+                logs = docker("logs", "--tail", "40", CONTAINER, timeout=60)
+                record("1.2a", "Container-Zustand und `docker logs --tail 40`", None,
+                       st.stdout.strip() + " || " + (logs.stdout + logs.stderr).strip()[-1500:])
             raise Abort("server up gescheitert")
         env = read_env(env_file)
         SECRETS_SEEN.add(env.get("OPENOBSERVE_INGEST_TOKEN", ""))
