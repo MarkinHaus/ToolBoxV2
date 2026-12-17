@@ -1,128 +1,339 @@
+diff --git a/docs/devdocs/tb_way/AGENTS.md b/docs/devdocs/tb_way/AGENTS.md
+index bab2a99..b2acb7a 100644
+--- a/docs/devdocs/tb_way/AGENTS.md
++++ b/docs/devdocs/tb_way/AGENTS.md
+@@ -23,6 +23,7 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
+ - Funde außerhalb des Auftrags melden, nicht still beheben.
+ - Der Bericht nennt „blockiert“ mit Grund.
+ - Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.
++- Tests nur über `tb --test` ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Details und die bis zur Umsetzung gültigen Befehle: [`testen/konvention.md`](testen/konvention.md).
+ - Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
+ - Tests eines Bausteins, den die App mitstartet, im eigenen pytest-Prozess ausführen.
+ 
 diff --git a/docs/devdocs/tb_way/README.md b/docs/devdocs/tb_way/README.md
-index 219e0a8..66e9a45 100644
+index 40cb3ec..6036fce 100644
 --- a/docs/devdocs/tb_way/README.md
 +++ b/docs/devdocs/tb_way/README.md
-@@ -32,7 +32,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
- 8. **Pakete wie isaa.** Ein Baustein bekommt einen eigenen Ordner mit `pyproject.toml`, ist uv-Workspace-Member und liegt im toolboxv2-Wheel. Abhängigkeiten zeigen nur nach innen.
- 9. **Ehrlich berichten.** Was nicht lief, steht als „blockiert“ mit Grund im Bericht. Alte Fehler, die man unterwegs findet, werden gemeldet und nur behoben, wenn sie im eigenen Bereich liegen.
+@@ -34,6 +34,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
  10. **Bestandsnutzer zählen.** Vor dem Abschluss läuft der Altzustand (alte `.env`, altes Profil, alte Volumes) gegen den neuen Code.
--11. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(Umsetzung in Arbeit, OODA 2: [Specs](testen/specs.md))*.
-+11. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(Umsetzung in Arbeit, OODA 3: [Specs](testen/specs.md), Tests in `toolboxv2/tests/test_core/test_testeingang.py`)*.
+ 11. **Prozesszustand isolieren.** Tests eines Bausteins, den die App beim Start mitstartet (z. B. `tb_logger`), laufen in einem eigenen pytest-Prozess. Sonst wirkt der Zustand aus anderen Tests hinein. (tb_logger, D1)
+ 12. **Echte Umgebung schlägt Annahmen.** Docker mit Nicht-root-User und root-eigenem Mount, `python -I`, eigenes `HOME`: So fand OODA 5 von tb_logger zwei Crashes und eine zu offene `.env`.
++13. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(Umsetzung in Arbeit, OODA 3: [Specs](testen/specs.md), Tests in `toolboxv2/tests/test_core/test_testeingang.py`)*.
  
  ## 4. Rollen
  
+@@ -56,5 +57,6 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
+ 
+ ## 6. Siehe auch
+ 
++- [`testen/konvention.md`](testen/konvention.md): wie Tests ausgeführt werden (`tb --test`)
+ - [`testing_guide.md`](../testing_guide.md): wie Tests aussehen müssen (Regeln 1–12)
+ - [`agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung (Hypothese, roter Test, Gegenprobe, Gate)
+diff --git a/docs/devdocs/tb_way/testen/OODA1_analyse.md b/docs/devdocs/tb_way/testen/OODA1_analyse.md
+new file mode 100644
+index 0000000..59e6617
+--- /dev/null
++++ b/docs/devdocs/tb_way/testen/OODA1_analyse.md
+@@ -0,0 +1,115 @@
++# OODA 1 — Ist-Analyse: Testen über `tb --test`
++
++Stand: `origin/master` = `c7e2ec6` (enthält die Test-Beschleunigung: Volllauf seriell 5142 s → 576 s).
++Ziel (Owner): **`tb --test` wird die einzige Anlaufstelle zum Testen.** Kein eigener Baustein: die Logik bleibt im bestehenden `tb --test`.
++Die Konvention steht in [`konvention.md`](konvention.md).
++
++## 1. Entscheidungen (Runde 1)
++
++| # | Entscheidung |
++|---|---|
++| E1 | `tb --test` ist die einzige Anlaufstelle: für Menschen, Agenten und CI. Es gibt keinen Unterbefehl `tb test` und keinen Baustein `tb_test` |
++| E2 | Drei Stufen: **fast**, **slow**, **online** (= Live-/Betriebstests, `testing_guide.md` Regel 9) |
++| E3 | Grenze fast/slow: **2 s** je Test |
++| E4 | Default: **alle Bereiche**, Stufen **fast + slow**. online nur auf Anfrage |
++| E5 | Bereiche gezielt wählbar (`tb_logger`, `manifest`, `com`, `core`, `web` …) |
++| E6 | Bereich und Stufe stehen als **Namespace in `conftest.py`**. Die Testdateien bleiben reines unittest |
++| E7 | **Parallel** ausführen, mit **Live-Ausgabe im Terminal**: nichts verschlucken. Der heutige `run_tests` streamt pytest bereits Zeile für Zeile, das bleibt |
++| E8 | Die Konvention steht in `tb_way/testen/konvention.md`, `AGENTS.md` verweist darauf |
++
++## 1b. Entscheidungen (Runde 2: Fragen aus §6)
++
++| # | Frage | Entscheidung |
++|---|---|---|
++| E9 | 1 Aufruf | `tb --test [bereich …] [--fast\|--slow\|--online]`; pytest-Optionen nach `--` |
++| E10 | 2 Ort | Namespace in der **Wurzel-`conftest.py`** |
++| E11 | 3 Bereiche | `core`, `mini`, `web`, `isaa`, `clis`, `exotic`, `manifest`, `tb_logger`, `container`, `isaa_ui`, `videoflow`, `registry`; `com` kommt mit tb_com |
++| E12 | 4 tb_logger | **im Default**: die Umsetzung ist fast fertig (Owner). Kein Status „in Arbeit“ |
++| E13 | 5 registry ohne Checkout | Hinweis, Bereich überspringen, der Rest läuft |
++| E14 | 6 CI | nur noch `tb --test …`; online als eigener Schritt; toter Integrations-Schritt entfällt |
++| E15 | 7 F8, `check_*.py` | bleiben draußen, F8 nur gemeldet; die 20 grünen Tests daneben bekommen einen Bereich (`videoflow`; IntelligentRateLimiter → `isaa`, online) |
++
++## 2. Wie heute getestet wird
++
++| Wer | Befehl | Was läuft | Problem |
++|---|---|---|---|
++| Mensch | `tb --test` | `pytest tests -n auto -ra` in `toolboxv2/`, Ausgabe live | F1–F4 |
++| CI `py-check` (12er-Matrix) | `python -m pytest toolboxv2/tests/ -m "not icli2_betrieb"` | nur `toolboxv2/tests`, seriell | F5 |
++| CI `icli2 Betriebstests` | `pytest …/test_icli2_widget_betrieb.py -m icli2_betrieb --timeout=120` | 1 Datei | eigener Marker statt Stufe online |
++| CI Integration | `tb --test -n test \|\| pytest tests/integration/ \|\| true` + `continue-on-error` | — | F6 |
++| Agent nach tb_way | `python -m unittest discover -s toolboxv2/<paket>/tests -t .` + gezielte pytest-Dateien (`tb_manifest/02_entwickeln.md`) | je Paket | Dateiliste je Paket von Hand |
++| Agent (Analyse-Session) | CI-Befehl kopiert + `MOCK_EXTERNAL_SERVICES=true IS_OFFLINE_DB=true --timeout=180` | `toolboxv2/tests` | jeder Agent erfindet den Befehl neu |
++| Agent/Mensch | `python check_*.py` einzeln | 21 Skripte in `mods/isaa/extras/icli2/tests` | kein Runner, kein Ergebnis-Format |
++
++## 3. Wo Tests liegen (per pytest gemessen, Linux, 4 Kerne)
++
++| Ort | Tests | Zeit | In CI? | Stand |
++|---|---|---|---|---|
++| `toolboxv2/tests` (`test_core`, `test_mini`, `test_web`, `test_isaa`, `test_clis`, `test_exotic`) | 5229 | 576 s seriell; fast-Teil 57 s mit `-n 4` | ja | ~190 rot (alt) |
++| `toolboxv2/tb_manifest/tests` (eingefroren) | 83 | 9 s | **nein** | grün |
++| `toolboxv2/tb_logger/tests` (eingefroren, OODA 3) | 49 | 10 s | **nein** | rot **gewollt** bis OODA 4 |
++| `mods/ContainerManager/tests` | 142 | 3 s | **nein** | grün |
++| `mods/isaa/ui/tests` | 38 | 1 s | **nein** | grün |
++| `tests/` (Repo-Wurzel) | 58 | 4 s | nein | 3 Fehler (F8) |
++| `tb-registry/tests` | 8 Dateien | — | nein | eigene venv; heute Teil von `tb --test` |
++| `llm-gateway/tests` | 3 Dateien | — | nein | eigene venv |
++| `mods/videoFlow/tests` | 26 | 1 s | nein | 14 grün, 2 rot, 10 Fehler (F8) |
++| `mods/isaa/base/IntelligentRateLimiter` (Tests neben dem Code) | 9 | 1 s | nein | 6 grün, 2 rot, 1 Fehler (F8); ruft `api.z.ai` → online |
++| `mods/isaa/extras/toolkit` | 2 Dateien | — | nein | beide kaputt (F8) |
++| `mods/isaa/extras/icli2/tests/check_*.py` | 21 Skripte | — | nein | kein pytest-Test |
++
++Fachlich zu tb_manifest gehören auch `test_core/test_legacy_env_warning.py`, `test_tb_home_layout_clean.py`, `test_manifest_save_env_syntax.py` und `test_mini/test_manifest/`. Ein Bereich ist also mehr als ein Ordner.
++
++## 4. Konfiguration heute
++
++| Datei | Wirkt auf | Inhalt |
++|---|---|---|
++| `conftest.py` (Wurzel) | **alle** Pfade | Marker `requires_minio`, `requires_llm`, `integration`, `real_app`; CI-Mocks |
++| `toolboxv2/tests/conftest.py` | nur `toolboxv2/tests` | `TB_HOME`-Isolation, Schreibschutz, App-Reset, `TB_EMBED_LOCAL=0`, Marker `serial` |
++| `pyproject.toml` | alle | `asyncio_mode=auto`, Marker `icli2_betrieb`; keine `testpaths`; `dev` ohne `pytest-timeout`, `pytest-cov` |
++
++Freie CLI-Namen (geprüft gegen `__main__.py`): `--fast`, `--slow`, `--online`. Belegt: `-n` (= `--name`), `--kwargs`.
++
++## 5. Funde
++
++| # | Fund | Beleg | Stand |
++|---|---|---|---|
++| F1 | `tb --test` verwirft alle Argumente: `args_.extend([...])` liefert `None` → immer `-n auto -ra`; `-x`, `--cov`, `--kwargs` kommen nie an | `__main__.py:1513,1519` | OODA 4 |
++| F2 | `tb --test` bricht ohne `tb-registry`-Checkout mit `exit(1)` ab, auch für toolboxv2-Tests | `__main__.py:1498` | OODA 4 |
++| F3 | Alle xdist-Worker teilen dasselbe `TB_HOME` (die Sperr-Env wird vererbt) | `tests/conftest.py:22` | OODA 4 |
++| F4 | `--cov` braucht `pytest-cov`, das in `dev` fehlt | `pyproject.toml:343` | OODA 4 |
++| F5 | Paket-Tests laufen in keiner CI | `build.yml:156` | OODA 4 |
++| F6 | Integrations-Schritt kann nie rot werden; `tests/integration/` existiert nicht | `build.yml:779` | OODA 4 |
++| F7 | Paket-Tests haben unter pytest weder `TB_HOME`-Isolation noch Schreibschutz: die gelten nur in `toolboxv2/tests` | Conftest-Geltung | OODA 4 |
++| F8 | Kaputte Orte, siehe Tabelle unten | Lauf | gemeldet |
++
++**F8 im Einzelnen**: 8 Dateien mit Sammelfehlern, nicht behoben. Ohne `--continue-on-collection-errors` bricht pytest den ganzen Ordner ab, dann laufen auch die 20 grünen Tests daneben nicht:
++
++| Ort | Fehler | Ursache |
++|---|---|---|
++| `mods/videoFlow/tests/engine/generators/test_pdf_generator.py` (+2 weitere) | `No module named 'reportlab'` | Extra nicht installiert |
++| `mods/videoFlow/tests/engine/generators/test_clip_generator.py` | `No module named 'cv2'` | Extra nicht installiert |
++| `mods/isaa/base/IntelligentRateLimiter/test_minimax_provider.py` | `No module named 'litellm'` | Extra nicht installiert |
++| `mods/isaa/extras/toolkit/test_isis_login.py`, `test_scraping.py` | `cannot import name 'IsisSession'` | Klasse gibt es nicht mehr: Test veraltet |
++| `tests/test_app/playwright_test/test_assets/test_email_witing_list.py` (3 Tests) | Fixture-Fehler | Playwright-Skript, kein pytest-Test |
++
++## 6. Fragen Runde 2 (beantwortet → E9–E15)
++
++| # | Frage | Optionen | Empfehlung |
++|---|---|---|---|
++| 1 | Aufruf | **a)** `tb --test [bereich …] [--fast\|--slow\|--online]`; pytest-Optionen nach `--` (`tb --test manifest -- -x -k loader`) · b) Bereiche über `--kwargs` wie heute | **a** |
++| 2 | In welcher `conftest.py` steht der Namespace? | **a)** Wurzel: sieht alle Testorte · b) `toolboxv2/tests/conftest.py`: sieht nur diesen Ordner | **a** |
++| 3 | Bereichsliste (erste Fassung) | `core`, `mini`, `web`, `isaa`, `clis`, `exotic` (Unterordner von `toolboxv2/tests`) · `manifest`, `tb_logger`, `container`, `isaa_ui`, `videoflow` (Paket-Tests + zugehörige Dateien) · `registry` (eigene venv). `com` kommt mit tb_com dazu | so übernehmen |
++| 4 | Bereich mit gewollt roten Tests (tb_logger bis OODA 4) | **a)** Status „in Arbeit“ → nicht im Default, gezielt mit `tb --test tb_logger` · b) immer dabei | **a** |
++| 5 | `registry` ohne Checkout (Wheel-Installation) | **a)** Hinweis + überspringen, Rest läuft · b) Abbruch wie heute | **a** |
++| 6 | CI | **a)** CI ruft nur noch `tb --test …` (fast+slow je Matrix, online in eigenem Schritt); toter Integrations-Schritt fällt weg | **a** |
++| 7 | F8 und `check_*.py` | **a)** die 8 kaputten Dateien und `check_*.py` bleiben draußen, F8 wird nur gemeldet; die 20 grünen Tests daneben bekommen einen Bereich (`videoflow`; IntelligentRateLimiter → `isaa`, Stufe online) · b) F8 jetzt mit reparieren | **a** |
++
++## 7. Zwischenschritte danach
++
++| OODA | Ergebnis | Gate |
++|---|---|---|
++| 2 Specs | [`specs.md`](specs.md): Aufruf, Namespace-Tabelle, Stufen-Regeln, Live-Ausgabe, Exit-Codes | Specs freigeben |
++| 3 Tests | Auswahl (Bereich × Stufe), Exit-Code, Live-Ausgabe, `TB_HOME` je Worker, Wächter für die 2-s-Grenze | Tests freigeben |
++| 4 Bauen | `tb --test` in `__main__.py`, Wurzel-`conftest.py`, CI, Doku | OODA 4 freigeben |
++| 5 Betrieb | `tb --test` im Checkout, aus dem Wheel, unter Windows, in CI; Vergleich mit der Baseline: „neu rot: 0“ | OODA 5 freigeben |
 diff --git a/docs/devdocs/tb_way/testen/konvention.md b/docs/devdocs/tb_way/testen/konvention.md
-index 4d9538b..6725528 100644
---- a/docs/devdocs/tb_way/testen/konvention.md
+new file mode 100644
+index 0000000..6725528
+--- /dev/null
 +++ b/docs/devdocs/tb_way/testen/konvention.md
-@@ -1,6 +1,6 @@
- # Testen im TB-Weg: `tb --test`
- 
--> Konvention, vom Owner entschieden (E1–E15 in [`OODA1_analyse.md`](OODA1_analyse.md)).
+@@ -0,0 +1,53 @@
++# Testen im TB-Weg: `tb --test`
++
 +> Konvention, vom Owner entschieden (E1–E15 in [`OODA1_analyse.md`](OODA1_analyse.md), E16–E19 in [`specs.md`](specs.md)).
- > **Stand: Ziel.** `tb --test` kann das erst nach OODA 4. Bis dahin gelten die Befehle in §5.
- 
- ## 1. Eine Anlaufstelle
-@@ -33,8 +33,8 @@ tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
- ## 3. Bereiche (Namespace)
- 
- - Bereich und Stufe stehen als **Namespace in der Wurzel-`conftest.py`** (sie sieht alle Testorte): eine Tabelle Bereich → Pfade + einzelne Dateien, dazu die slow- und online-Einträge.
--- Bereiche: `core`, `mini`, `web`, `isaa`, `clis`, `exotic`, `manifest`, `tb_logger`, `container`, `isaa_ui`, `videoflow`, `registry`. `com` kommt mit tb_com dazu.
--- `registry` braucht den `tb-registry`-Checkout. Fehlt er, meldet `tb --test` das und überspringt nur diesen Bereich.
++> **Stand: Ziel.** `tb --test` kann das erst nach OODA 4. Bis dahin gelten die Befehle in §5.
++
++## 1. Eine Anlaufstelle
++
++`tb --test` ist der einzige Testeingang: für Menschen, Agenten und CI. Kein Agent baut sich einen eigenen pytest-Befehl. Fehlt etwas, wird `tb --test` erweitert.
++
++```
++tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
++```
++
++| Beispiel | Wirkung |
++|---|---|
++| `tb --test` | alle Bereiche, fast + slow |
++| `tb --test manifest tb_logger` | nur diese zwei Bereiche, fast + slow |
++| `tb --test core --fast` | nur die fast-Tests von `core` |
++| `tb --test --online` | nur die online-Tests aller Bereiche |
++| `tb --test manifest -- -x -k loader` | alles nach `--` geht unverändert an pytest |
++
++## 2. Stufen
++
++| Stufe | Was | Läuft im Default? |
++|---|---|---|
++| **fast** | unter 2 s je Test, ohne Netz und ohne externe Programme | ja |
++| **slow** | ab 2 s je Test (Stress, große Datenmengen, echte Subprozesse) | ja |
++| **online** | Live- und Betriebstests (`testing_guide.md` Regel 9): echter Server-Start, Browser, Docker, MinIO, echtes LLM, Netz | nein, nur auf Anfrage |
++
++- Die Grenze fast/slow liegt bei **2 s**. Ein Wächter meldet unmarkierte Tests, die länger brauchen.
++- Ein Test ohne Eintrag gilt als fast.
++
++## 3. Bereiche (Namespace)
++
++- Bereich und Stufe stehen als **Namespace in der Wurzel-`conftest.py`** (sie sieht alle Testorte): eine Tabelle Bereich → Pfade + einzelne Dateien, dazu die slow- und online-Einträge.
 +- Bereiche: `core`, `mini`, `web`, `isaa`, `clis`, `exotic`, `manifest`, `tb_logger`, `container`, `isaa_ui`, `videoflow`, `desktop`, `repo`, `registry`, `llm_gateway`. `com` kommt mit tb_com dazu.
 +- `registry` und `llm_gateway` laufen in ihrer eigenen venv. Fehlt der Checkout oder die venv, meldet `tb --test` das und überspringt nur diesen Bereich.
- - Die Testdateien bleiben reines unittest, ohne pytest-Marker im Testcode.
- - Ein Bereich ist mehr als ein Ordner. Beispiel `manifest`: `tb_manifest/tests` plus die zugehörigen Dateien in `toolboxv2/tests`.
- - Default: **alle Bereiche**.
++- Die Testdateien bleiben reines unittest, ohne pytest-Marker im Testcode.
++- Ein Bereich ist mehr als ein Ordner. Beispiel `manifest`: `tb_manifest/tests` plus die zugehörigen Dateien in `toolboxv2/tests`.
++- Default: **alle Bereiche**.
++
++## 4. Ausführung
++
++- **Parallel** mit eigenem `TB_HOME` je Worker.
++- **Live-Ausgabe im Terminal:** Jede Zeile von pytest erscheint sofort. Nichts wird gepuffert oder verschluckt.
++- Das Ergebnis zählt gegen die Baseline: dieselbe Auswahl, derselbe Befehl → „neu rot: 0“.
++
++## 5. Bis zur Umsetzung (heute gültig)
++
++| Zweck | Befehl |
++|---|---|
++| Hauptsuite wie CI | `MOCK_EXTERNAL_SERVICES=true IS_OFFLINE_DB=true python -m pytest toolboxv2/tests/ -m "not icli2_betrieb"` |
++| Ein Baustein | Befehle in `tb_way/<baustein>/02_entwickeln.md` (z. B. `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`) |
 diff --git a/docs/devdocs/tb_way/testen/specs.md b/docs/devdocs/tb_way/testen/specs.md
-index f22ef5a..fac22ee 100644
---- a/docs/devdocs/tb_way/testen/specs.md
+new file mode 100644
+index 0000000..57ab38c
+--- /dev/null
 +++ b/docs/devdocs/tb_way/testen/specs.md
-@@ -1,7 +1,7 @@
- # Specs: `tb --test` (OODA 2)
- 
--> **Source of Truth** für den Testeingang. Entscheidungen E1–E15: [`OODA1_analyse.md`](OODA1_analyse.md) §1/§1b. Neue Entscheidungen aus §8 werden E16 ff.
--> Kurzfassung für alle: [`konvention.md`](konvention.md). **Stand: zur Freigabe.**
+@@ -0,0 +1,189 @@
++# Specs: `tb --test` (OODA 2)
++
 +> **Source of Truth** für den Testeingang. Entscheidungen E1–E15: [`OODA1_analyse.md`](OODA1_analyse.md) §1/§1b. E16–E19 stehen in §8.
 +> Kurzfassung für alle: [`konvention.md`](konvention.md). **Stand: freigegeben** (Owner, Runde 3 nach Empfehlung). §9 kam in OODA 3 dazu, um die Tests anzubinden.
- 
- ## 1. Aufruf (E1, E9)
- 
-@@ -27,7 +27,7 @@ tb --test [bereich …] [--fast] [--slow] [--online] [-- pytest-optionen]
- 
- - Ein Test hat **genau eine** Stufe. Steht er in beiden Listen, gilt online.
- - Der bisherige Marker `icli2_betrieb` geht in `online` auf. Der Marker bleibt registriert, damit alte Befehle nicht brechen.
--- **Wächter:** Braucht ein Test ohne slow/online-Eintrag ≥ 2 s, steht er am Ende in einem Block „zu langsam für fast“ (Nodeid + Zeit). Er macht den Lauf **nicht** rot (E16, Frage 1).
++
++## 1. Aufruf (E1, E9)
++
++```
++tb --test [bereich …] [--fast] [--slow] [--online] [-- pytest-optionen]
++```
++
++| Teil | Regel |
++|---|---|
++| Bereiche | Namen aus §3. Keiner angegeben → alle (E7). Unbekannter Name → Meldung mit der Liste, Exit 2 |
++| Stufen | `--fast`, `--slow`, `--online` sind kombinierbar. Keine angegeben → fast + slow (E4) |
++| `--` | Alles danach geht unverändert an pytest (`-x`, `-k`, `--lf`, `--junitxml=…`). Davor hat `tb` nichts von pytest |
++| `--kwargs` | entfällt für `--test` (F1). Alte Form `--kwargs registry` → Hinweis auf die neue Form, Exit 2 |
++| Doppelt | `-n` gehört bei `tb` zu `--name`. Worker-Zahl daher nur nach `--` (`-- -n 2`) |
++
++## 2. Stufen (E3, E4)
++
++| Stufe | Regel | Quelle |
++|---|---|---|
++| fast | alles ohne Eintrag | Default |
++| slow | Test braucht ≥ 2 s (Aufruf-Phase) | Liste `SLOW` im Namespace |
++| online | Live/Betrieb (`testing_guide.md` Regel 9): Server-Start, Browser, Docker, MinIO, echtes LLM, Netz | Liste `ONLINE` im Namespace |
++
++- Ein Test hat **genau eine** Stufe. Steht er in beiden Listen, gilt online.
++- Der bisherige Marker `icli2_betrieb` geht in `online` auf. Der Marker bleibt registriert, damit alte Befehle nicht brechen.
 +- **Wächter:** Braucht ein Test ohne slow/online-Eintrag ≥ 2 s, steht er am Ende in einem Block „zu langsam für fast“ (Nodeid + Zeit). Er macht den Lauf **nicht** rot (E16).
- - Erstbefüllung von `SLOW`/`ONLINE`: aus der Messung in OODA 1 (286 Nodeids), geprüft in OODA 4.
- 
- ## 3. Namespace in der Wurzel-`conftest.py` (E2, E10, E11)
-@@ -39,7 +39,7 @@ Eine Tabelle, ein Ort. Jeder Test gehört zu **genau einem** Bereich. Passen zwe
- | `core` | `toolboxv2/tests/test_core`, `toolboxv2/tests/*.py` | — |
- | `mini` | `toolboxv2/tests/test_mini` | — |
- | `web` | `toolboxv2/tests/test_web` | — |
--| `isaa` | `toolboxv2/tests/test_isaa`, `mods/isaa/base/IntelligentRateLimiter` ohne die F8-Datei (`test_gateway.py`, `zai_test.py`; ganz online) | — |
-+| `isaa` | `toolboxv2/tests/test_isaa`, `tests/test_isaa` (E17), `mods/isaa/base/IntelligentRateLimiter` ohne die F8-Datei (`test_gateway.py`, `zai_test.py`; ganz online) | — |
- | `clis` | `toolboxv2/tests/test_clis` | — |
- | `exotic` | `toolboxv2/tests/test_exotic` | — |
- | `manifest` | `toolboxv2/tb_manifest/tests` | `test_core/test_legacy_env_warning.py`, `test_core/test_tb_home_layout_clean.py`, `test_core/test_manifest_save_env_syntax.py`, `test_mini/test_manifest/` |
-@@ -47,12 +47,15 @@ Eine Tabelle, ein Ort. Jeder Test gehört zu **genau einem** Bereich. Passen zwe
- | `container` | `toolboxv2/mods/ContainerManager/tests` | — |
- | `isaa_ui` | `toolboxv2/mods/isaa/ui/tests` | — |
- | `videoflow` | `toolboxv2/mods/videoFlow/tests` ohne die F8-Dateien | — |
++- Erstbefüllung von `SLOW`/`ONLINE`: aus der Messung in OODA 1 (286 Nodeids), geprüft in OODA 4.
++
++## 3. Namespace in der Wurzel-`conftest.py` (E2, E10, E11)
++
++Eine Tabelle, ein Ort. Jeder Test gehört zu **genau einem** Bereich. Passen zwei Einträge, gewinnt der längste Pfad (Zusatzdatei vor Ordner).
++
++| Bereich | Pfade | Zusatzdateien (aus anderen Ordnern geholt) |
++|---|---|---|
++| `core` | `toolboxv2/tests/test_core`, `toolboxv2/tests/*.py` | — |
++| `mini` | `toolboxv2/tests/test_mini` | — |
++| `web` | `toolboxv2/tests/test_web` | — |
++| `isaa` | `toolboxv2/tests/test_isaa`, `tests/test_isaa` (E17), `mods/isaa/extras/telegram_interface/tests`, `mods/isaa/extras/zen`, `mods/isaa/CodingAgent/project_dev_ui`, `mods/isaa/base/chain`, `mods/isaa/model_tool_test.py` (online) (E20), `mods/isaa/base/IntelligentRateLimiter` ohne die F8-Datei (`test_gateway.py`, `zai_test.py`; ganz online) | — |
++| `clis` | `toolboxv2/tests/test_clis` | — |
++| `exotic` | `toolboxv2/tests/test_exotic` | — |
++| `manifest` | `toolboxv2/tb_manifest/tests` | `test_core/test_legacy_env_warning.py`, `test_core/test_tb_home_layout_clean.py`, `test_core/test_manifest_save_env_syntax.py`, `test_mini/test_manifest/` |
++| `tb_logger` | `toolboxv2/tb_logger/tests` | — |
++| `container` | `toolboxv2/mods/ContainerManager/tests` | — |
++| `isaa_ui` | `toolboxv2/mods/isaa/ui/tests` | — |
++| `videoflow` | `toolboxv2/mods/videoFlow/tests` ohne die F8-Dateien | — |
 +| `desktop` | `tests/gui_tray`, `tests/test_tray_start_local_ui.py` (E17) | — |
 +| `repo` | `tests/test_compose_consistency.py` (E17) | — |
- | `registry` | `tb-registry/tests`, eigene venv, eigener pytest-Lauf | — |
++| `kurse` | `toolboxv2/mods/Kurse/tests` (E20) | — |
++| `registry` | `tb-registry/tests`, eigene venv, eigener pytest-Lauf | — |
 +| `llm_gateway` | `llm-gateway/tests`, eigene venv, eigener pytest-Lauf (E17) | — |
- 
- - `com` kommt mit tb_com dazu: eine Zeile in dieser Tabelle, sonst nichts.
- - **Draußen** (E15): die 8 F8-Dateien und `check_*.py` stehen in einer Liste `AUSGESCHLOSSEN` mit Grund. Sie werden nicht gesammelt. `tb --test` nennt am Ende ihre Zahl.
- - Testdateien bleiben reines unittest (E2). Bereich und Stufe setzt die `conftest.py` als Marker (`area_<name>`, `slow`, `online`), nie der Testcode.
--- Was in keinem Bereich liegt, läuft nicht. Die Wurzel-`tests/` und `llm-gateway/tests` → Frage 2.
++
++- `com` kommt mit tb_com dazu: eine Zeile in dieser Tabelle, sonst nichts.
++- **Draußen** (E15): die 8 F8-Dateien und `check_*.py` stehen in einer Liste `AUSGESCHLOSSEN` mit Grund. Sie werden nicht gesammelt. `tb --test` nennt am Ende ihre Zahl.
++- Testdateien bleiben reines unittest (E2). Bereich und Stufe setzt die `conftest.py` als Marker (`area_<name>`, `slow`, `online`), nie der Testcode.
 +- Was in keinem Bereich und nicht in `AUSGESCHLOSSEN` liegt, ist ein Fehler: ein Test prüft das (T11).
- 
- ## 4. Ausführung (E5, E6)
- 
-@@ -64,7 +67,7 @@ Eine Tabelle, ein Ort. Jeder Test gehört zu **genau einem** Bereich. Passen zwe
- | `TB_HOME` | je Worker ein eigener Ordner unter dem Lauf-`TB_HOME` (F3), gilt für **alle** Bereiche, nicht nur `toolboxv2/tests` (F7). Schreibschutz ebenso |
- | Live-Ausgabe | jede Zeile von pytest sofort durchreichen, ungepuffert, Farbe bleibt an. Vor jedem pytest-Lauf eine Kopfzeile: Bereiche, Stufen, Befehl |
- | `registry` | eigener pytest-Lauf nach dem Hauptlauf, in `tb-registry/.venv`. Fehlt der Checkout: Zeile „registry übersprungen: kein Checkout unter …“, der Rest läuft (E13) |
--| Ohne Checkout (Wheel) | Tests sind nicht im Wheel. → Frage 3 |
++
++## 4. Ausführung (E5, E6)
++
++| Punkt | Regel |
++|---|---|
++| Arbeitsordner | Repo-Wurzel (dort liegt die Wurzel-`conftest.py`). Heute `toolboxv2/` |
++| Gesammelt wird | nur die Pfade der gewählten Bereiche. Die Stufe wählt die `conftest.py` danach aus |
++| Parallel | fast + slow: `-n auto --dist loadfile` (eine Datei bleibt auf einem Worker, `setUpClass` läuft einmal). online: seriell (Ports, Browser, Docker) |
++| `TB_HOME` | je Worker ein eigener Ordner unter dem Lauf-`TB_HOME` (F3), gilt für **alle** Bereiche, nicht nur `toolboxv2/tests` (F7). Schreibschutz ebenso |
++| Live-Ausgabe | jede Zeile von pytest sofort durchreichen, ungepuffert, Farbe bleibt an. Vor jedem pytest-Lauf eine Kopfzeile: Bereiche, Stufen, Befehl |
++| `registry` | eigener pytest-Lauf nach dem Hauptlauf, in `tb-registry/.venv`. Fehlt der Checkout: Zeile „registry übersprungen: kein Checkout unter …“, der Rest läuft (E13) |
 +| Ohne Checkout (Wheel) | Tests sind nicht im Wheel: Meldung „Tests gibt es nur im Checkout“, Exit 2 (E18) |
- | Abhängigkeiten | `pytest-timeout` und `pytest-cov` kommen in die `dev`-Gruppe (F4) |
- 
- ## 5. Ende und Exit-Code
-@@ -75,10 +78,12 @@ Am Ende eine Zusammenfassung: je pytest-Lauf passed/failed/errors/skipped, dazu
- |---|---|
- | 0 | alle Läufe grün; auch wenn eine Stufe in einem Bereich leer ist (z. B. `manifest --online`) |
- | 1 | mindestens ein Test rot oder Sammelfehler |
--| 2 | Bedienfehler: unbekannter Bereich, alte `--kwargs`-Form, kein Checkout (Frage 3) |
++| Abhängigkeiten | `pytest-timeout` und `pytest-cov` kommen in die `dev`-Gruppe (F4) |
++
++## 5. Ende und Exit-Code
++
++Am Ende eine Zusammenfassung: je pytest-Lauf passed/failed/errors/skipped, dazu „übersprungene Bereiche“, „ausgeschlossene Dateien“, „zu langsam für fast“.
++
++| Exit | Wann |
++|---|---|
++| 0 | alle Läufe grün; auch wenn eine Stufe in einem Bereich leer ist (z. B. `manifest --online`) |
++| 1 | mindestens ein Test rot oder Sammelfehler |
 +| 2 | Bedienfehler: unbekannter Bereich, alte `--kwargs`-Form, `tb`-Optionen vor `--`, kein Checkout (E18) |
- | 130 | Strg+C: laufendes pytest wird beendet, keine Waisen-Prozesse |
- 
--Mehrere Läufe: der höchste Exit-Code gewinnt (130 vor 2 vor 1 vor 0).
++| 130 | Strg+C: laufendes pytest wird beendet, keine Waisen-Prozesse |
++
 +pytest-Codes werden zuerst übersetzt: 1, 2 (abgebrochen), 3 (interner Fehler) → 1 · 4 (pytest-Bedienfehler, z. B. falsche Option nach `--`) → 2 · 5 (nichts gesammelt) → 0. Danach gewinnt über mehrere Läufe der höchste (130 vor 2 vor 1 vor 0).
 +
 +**Achtung beim Lesen:** Ein pytest-Abbruch (2) wird also zu tb-Exit 1, nicht zu 2. Exit 2 heißt bei `tb --test` immer: falsch aufgerufen.
- 
- ## 6. CI (E14)
- 
-@@ -100,8 +105,10 @@ Mehrere Läufe: der höchste Exit-Code gewinnt (130 vor 2 vor 1 vor 0).
- | T8 | zwei Worker bekommen verschiedene `TB_HOME` | |
- | T9 | Wächter meldet einen unmarkierten 2,5-s-Test, Lauf bleibt grün | |
- | T10 | `AUSGESCHLOSSEN`-Dateien werden nicht gesammelt | |
++
++## 6. CI (E14)
++
++- `py-check`: nur `tb --test`, also fast + slow aller Bereiche, je Matrix-Zeile.
++- Eigener Schritt `tb --test --online`, mit dem Timeout des heutigen icli2-Betriebsschritts. Er ersetzt diesen Schritt.
++- Der Integrations-Schritt (`build.yml:779`) entfällt.
++
++## 7. Prüfbar in OODA 3
++
++| # | Prüfung | Gegenprobe |
++|---|---|---|
++| T1 | Auswahl Bereich × Stufe ergibt genau die erwarteten Nodeids (kleiner Fake-Baum) | Eintrag aus `SLOW` löschen → Test wandert nach fast |
++| T2 | Zusatzdatei landet in `manifest`, nicht in `core` | Längster-Pfad-Regel umdrehen → rot |
++| T3 | Default = alle Bereiche, fast + slow, ohne online | online-Test im Default → rot |
++| T4 | Optionen nach `--` kommen bei pytest an (`-k`, `-x`) | heutiges `args_.extend` → rot |
++| T5 | Exit-Codes 0/1/2 und „höchster gewinnt“ | |
++| T6 | `registry` ohne Checkout: Hinweis, Rest läuft, Exit 0 | |
++| T7 | Live: erste pytest-Zeile kommt an, bevor der Lauf endet | Ausgabe puffern → rot |
++| T8 | zwei Worker bekommen verschiedene `TB_HOME` | |
++| T9 | Wächter meldet einen unmarkierten 2,5-s-Test, Lauf bleibt grün | |
++| T10 | `AUSGESCHLOSSEN`-Dateien werden nicht gesammelt | |
 +| T11 | jede Testdatei im Repo liegt in genau einem Bereich oder in `AUSGESCHLOSSEN`; jeder Eintrag in `SLOW`/`ONLINE`/`AUSGESCHLOSSEN` zeigt auf eine vorhandene Datei | neue Testdatei ohne Bereich → rot |
 +| T12 | CI ruft Tests nur über `tb --test`; kein `pytest tests/integration` | |
- 
--## 8. Fragen Runde 3
++
 +## 8. Runde 3 (freigegeben nach Empfehlung → E16–E19)
- 
- | # | Frage | Optionen | Empfehlung |
- |---|---|---|---|
-@@ -109,3 +116,64 @@ Mehrere Läufe: der höchste Exit-Code gewinnt (130 vor 2 vor 1 vor 0).
- | 2 | Wurzel-`tests/` (gui_tray, compose, tray, 2 isaa-Dateien) und `llm-gateway/tests` | **a)** neue Bereiche `desktop` (gui_tray + tray), `repo` (compose), die 2 isaa-Dateien zu `isaa`, `llm_gateway` mit eigener venv wie registry · b) draußen lassen, in `AUSGESCHLOSSEN` melden | **a** |
- | 3 | `tb --test` ohne Checkout (Wheel) | **a)** Meldung „Tests gibt es nur im Checkout“, Exit 2 · b) Exit 0 mit Hinweis | **a**: ein Testlauf ohne Tests darf nicht grün aussehen |
- | 4 | Bereich `clis` enthält `test_manifest_service_manager.py` | **a)** bleibt in `clis` (testet den CLI-Dienst) · b) zu `manifest` | **a** |
++
++| # | Frage | Optionen | Empfehlung |
++|---|---|---|---|
++| 1 | Wächter bei unmarkiertem Test ≥ 2 s | **a)** nur melden · b) Lauf rot machen · c) in CI rot, lokal melden | **a**: Zeiten schwanken je Rechner, rot erst nach einem Monat Erfahrung |
++| 2 | Wurzel-`tests/` (gui_tray, compose, tray, 2 isaa-Dateien) und `llm-gateway/tests` | **a)** neue Bereiche `desktop` (gui_tray + tray), `repo` (compose), die 2 isaa-Dateien zu `isaa`, `llm_gateway` mit eigener venv wie registry · b) draußen lassen, in `AUSGESCHLOSSEN` melden | **a** |
++| 3 | `tb --test` ohne Checkout (Wheel) | **a)** Meldung „Tests gibt es nur im Checkout“, Exit 2 · b) Exit 0 mit Hinweis | **a**: ein Testlauf ohne Tests darf nicht grün aussehen |
++| 4 | Bereich `clis` enthält `test_manifest_service_manager.py` | **a)** bleibt in `clis` (testet den CLI-Dienst) · b) zu `manifest` | **a** |
 +
 +| # | Entscheidung |
 +|---|---|
@@ -162,7 +373,7 @@ index f22ef5a..fac22ee 100644
 +| `combine_exit_codes(codes)` | höchster nach 130 > 2 > 1 > 0; leer → 0 |
 +| `run_test_command(argv, repo_root, out=sys.stdout)` | alles zusammen; gibt den Exit-Code zurück |
 +
-+- Läufe: einer für fast/slow (parallel), einer für online (seriell), je einer pro gewähltem `OWN_RUN`-Bereich (nur bei fast/slow).
++- Läufe: einer für fast/slow (parallel), einer für online (seriell), je einer pro gewähltem `OWN_PROCESS`-Bereich (E21, fast/slow, parallel) und je einer pro gewähltem `OWN_RUN`-Bereich (nur bei fast/slow).
 +- `OWN_RUN`-Bereich ohne Checkout oder ohne venv: Hinweis `<bereich> übersprungen: …`, kein Lauf.
 +
 +## 10. Fund aus OODA 3 (F9) und Frage Runde 4
@@ -183,16 +394,25 @@ index f22ef5a..fac22ee 100644
 +|---|---|---|
 +| Wohin damit? | **a)** Kurse → neuer Bereich `kurse`; telegram, zen, CodingAgent, chain → `isaa` (die 21 roten werden sichtbar); `model_tool_test.py` → `isaa`, online; `wiget_test.py` → `AUSGESCHLOSSEN` („keine Tests“) · b) alle 7 nach `AUSGESCHLOSSEN` | **a** |
 +
-+Bei **a** kommt `kurse` vor dem Einfrieren in die Bereichsliste des Tests (`ALL_AREAS`).
++**Entschieden: a** (E20). `kurse` steht in `ALL_AREAS` des Tests; `wiget_test.py` steht in `AUSGESCHLOSSEN`.
++
++## 11. Nach OODA 3
++
++| # | Entscheidung |
++|---|---|
++| E20 | F9 nach Empfehlung a |
++| E21 | `tb_logger` bekommt einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11 (tb_logger D1). Tabelle `OWN_PROCESS` im Namespace. *Zur Bestätigung im OODA-4-Gate* |
++
++Tests sind **eingefroren** (Owner, OODA 3).
 diff --git a/toolboxv2/tests/test_core/test_testeingang.py b/toolboxv2/tests/test_core/test_testeingang.py
 new file mode 100644
-index 0000000..bbd80a1
+index 0000000..09fa702
 --- /dev/null
 +++ b/toolboxv2/tests/test_core/test_testeingang.py
 @@ -0,0 +1,664 @@
 +"""OODA 3 Testeingang: prueft docs/devdocs/tb_way/testen/specs.md (T1-T12).
 +
-+Eingefroren nach Freigabe. Reines unittest (konvention.md §3).
++EINGEFROREN (Owner-Freigabe OODA 3, mit E20: Bereich `kurse`). Aendern nur mit OK des Owners. Reines unittest (konvention.md §3).
 +Echte pytest-Laeufe nur auf einem kleinen Fake-Baum in einem Temp-Ordner:
 +dessen conftest.py ist die echte Wurzel-conftest.py, am Ende mit Test-Tabellen
 +ueberschrieben (die Hooks lesen die Tabellen zur Laufzeit).
@@ -216,7 +436,7 @@ index 0000000..bbd80a1
 +
 +ALL_AREAS = {
 +    "core", "mini", "web", "isaa", "clis", "exotic", "manifest", "tb_logger",
-+    "container", "isaa_ui", "videoflow", "desktop", "repo", "registry", "llm_gateway",
++    "container", "isaa_ui", "videoflow", "desktop", "repo", "kurse", "registry", "llm_gateway",
 +}
 +SKIP_DIRS = {".git", "node_modules", "__pycache__", "target", "dist", "build"}
 +
