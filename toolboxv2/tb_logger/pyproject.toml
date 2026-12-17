@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tb-logger"
+version = "0.1.29"   # = toolboxv2 version (specs.md E2)
+description = "ToolBoxV2 logging: system + audit log, local files, anonymization, OpenObserve"
+readme = "README.MD"
+requires-python = ">=3.10"
+dependencies = [
+    "tb-manifest",
+]
+
+# Import name is toolboxv2.tb_logger (shipped inside the toolboxv2 wheel).
+# Built standalone, `toolboxv2` is an implicit namespace package.
+[tool.setuptools]
+package-dir = { "toolboxv2.tb_logger" = "." }
+packages = ["toolboxv2.tb_logger"]
+
+[tool.uv.sources]
+tb-manifest = { workspace = true }

@@ -79,6 +79,24 @@ class SaveLoadRoundtripTest(unittest.TestCase):
             self.assertEqual("C:\\tb", loaded["TOOLBOX_HOME"])
 
 
+class NewEnvFileModeTest(unittest.TestCase):
+    """F23 (tb_logger OODA 4): a new .env holds secrets -> 0600; an existing one keeps its mode."""
+
+    def test_new_file_0600_existing_mode_kept(self):
+        import stat
+        from toolboxv2.utils.clis.config_wizard import load_existing_env, save_env_file
+        with tempfile.TemporaryDirectory() as d:
+            env = Path(d) / ".env"
+            save_env_file(env, {"TB_JWT_SECRET": "abc123"})
+            if os.name == "posix":                     # modes exist only on POSIX
+                self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
+                os.chmod(env, 0o640)                   # e.g. handed to a container user
+            save_env_file(env, {"TB_COOKIE_SECRET": "x"})
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o640)
+            self.assertEqual(load_existing_env(env)["TB_COOKIE_SECRET"], "x")
+
+
 class InlineCommentTest(unittest.TestCase):
     """Reader == python-dotenv: a comment after an empty value is not a value."""
 

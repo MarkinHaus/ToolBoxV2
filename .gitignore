@@ -152,4 +152,3 @@ client_secret.json
 google_credentials.json
 *.pem
 !toolboxv2/tb_logger/tests/certs/*.pem
-!toolboxv2/tb_logger/tests/certs/*.pem

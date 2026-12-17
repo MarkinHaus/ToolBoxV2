@@ -3,6 +3,9 @@
 # Fokus: Models, JWT, State Management, User Store CRUD, DB Helpers
 # ==============================================================================
 
+import logging
+
+from toolboxv2.tb_logger import AuditLogger
 import os
 import json
 import time
@@ -28,7 +31,7 @@ class FakeApp:
 
     def __init__(self):
         self.db = {}
-        self.audit_logger = MagicMock()
+        self.audit_logger = AuditLogger(logging.getLogger("toolboxV2.tests.auth"))
 
     async def a_run_any(self, cmd, query=None, data=None, **kwargs):
         mock_result = MagicMock()

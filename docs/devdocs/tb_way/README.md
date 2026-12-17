@@ -32,6 +32,8 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 8. **Pakete wie isaa.** Ein Baustein bekommt einen eigenen Ordner mit `pyproject.toml`, ist uv-Workspace-Member und liegt im toolboxv2-Wheel. Abhängigkeiten zeigen nur nach innen.
 9. **Ehrlich berichten.** Was nicht lief, steht als „blockiert“ mit Grund im Bericht. Alte Fehler, die man unterwegs findet, werden gemeldet und nur behoben, wenn sie im eigenen Bereich liegen.
 10. **Bestandsnutzer zählen.** Vor dem Abschluss läuft der Altzustand (alte `.env`, altes Profil, alte Volumes) gegen den neuen Code.
+11. **Prozesszustand isolieren.** Tests eines Bausteins, den die App beim Start mitstartet (z. B. `tb_logger`), laufen in einem eigenen pytest-Prozess. Sonst wirkt der Zustand aus anderen Tests hinein. (tb_logger, D1)
+12. **Echte Umgebung schlägt Annahmen.** Docker mit Nicht-root-User und root-eigenem Mount, `python -I`, eigenes `HOME`: So fand OODA 5 von tb_logger zwei Crashes und eine zu offene `.env`.
 
 ## 4. Rollen
 
@@ -46,6 +48,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 | Baustein | Zweck | Doku |
 |---|---|---|
 | `tb_manifest` | `TB_HOME`, alle Zustandspfade, Manifest laden/speichern, Instanzen, Converter | [Aufbau](tb_manifest/01_aufbau.md) · [Entwickeln & Testen](tb_manifest/02_entwickeln.md) · [Verwendung](tb_manifest/03_verwendung.md) |
+| `tb_logger` | System- und Audit-Log in `TB_HOME/logs`, Anonymisierung, Senden an OpenObserve, `tb logs` | [Aufbau](tb_logger/01_aufbau.md) · [Entwickeln & Testen](tb_logger/02_entwickeln.md) · [Verwendung](tb_logger/03_verwendung.md) |
 
 **Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
 

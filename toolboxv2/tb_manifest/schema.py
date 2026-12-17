@@ -46,6 +46,7 @@ class LogLevel(str, Enum):
     INFO = "INFO"
     WARNING = "WARNING"
     ERROR = "ERROR"
+    CRITICAL = "CRITICAL"
 
 
 class DatabaseMode(str, Enum):
@@ -491,20 +492,20 @@ class FeaturesConfig(BaseModel):
 # =============================================================================
 
 
+_DEPRECATED = "deprecated (tb_logger specs §8): read so old manifests stay valid, no effect, not saved"
+
+
 class LogCleanupConfig(BaseModel):
-    """Automatic log cleanup rules."""
-    enabled: bool = Field(default=False, description="Enable automatic cleanup")
-    max_age_days: int = Field(default=30, description="Delete logs older than N days")
-    max_size_mb: int = Field(default=500, description="Max total log size before cleanup")
-    keep_levels: List[str] = Field(
-        default_factory=lambda: ["ERROR", "WARNING"],
-        description="Always keep these levels (even past max_age)"
-    )
+    """Log cleanup rules, applied by tb_logger at start and daily (tb_logger specs §6)."""
+    max_age_days: int = Field(default=30, description="Delete log files older than N days")
+    max_size_mb: int = Field(default=500, description="Max total size of log files")
     keep_audit: bool = Field(default=True, description="Never delete audit logs automatically")
+    enabled: Optional[bool] = Field(default=None, exclude=True, description=_DEPRECATED)
+    keep_levels: Optional[List[str]] = Field(default=None, exclude=True, description=_DEPRECATED)
 
 
 class ObservabilitySyncConfig(BaseModel):
-    """Log sync target configuration."""
+    """Log sync target configuration (belongs to tb_data)."""
     enabled: bool = Field(default=False)
     target: Literal["minio", "remote_minio"] = Field(
         default="minio",
@@ -519,7 +520,7 @@ class ObservabilitySyncConfig(BaseModel):
 
 
 class ObservabilityDashboardConfig(BaseModel):
-    """OpenObserve / dashboard connection."""
+    """OpenObserve connection for read tools only (o2_intel, web UI). Sending uses ingest (E13)."""
     enabled: bool = Field(default=False)
     endpoint: str = Field(default="${OPENOBSERVE_ENDPOINT:http://localhost:5080}")
     user: str = Field(default="${OPENOBSERVE_USER:root@example.com}")
@@ -527,23 +528,67 @@ class ObservabilityDashboardConfig(BaseModel):
     org: str = Field(default="${OPENOBSERVE_ORG:default}")
     system_stream: str = Field(default="system_logs")
     audit_stream: str = Field(default="audit_logs")
-    flush_interval: float = Field(default=5.0, description="Seconds between batch pushes")
-    verify_ssl: bool = Field(default=False)
+    verify_ssl: bool = Field(default=True)
+    flush_interval: Optional[float] = Field(default=None, exclude=True, description=_DEPRECATED)
+
+
+class ObservabilitySendConfig(BaseModel):
+    """Which categories are sent to OpenObserve; all are written locally (E6)."""
+    system: bool = Field(default=False)
+    audit: bool = Field(default=False)
+    error: bool = Field(default=True)
+
+
+class ObservabilityIngestConfig(BaseModel):
+    """Where tb_logger sends to (tb_logger specs §6-§8). Credentials only via ${VAR} (E9)."""
+    endpoint: str = Field(default="${OPENOBSERVE_ENDPOINT:}", description="empty = do not send")
+    org: str = Field(default="default")
+    user: str = Field(default="${OPENOBSERVE_INGEST_USER:}")
+    token: str = Field(default="${OPENOBSERVE_INGEST_TOKEN:}")
+    streams: Dict[str, str] = Field(
+        default_factory=lambda: {"system": "system_logs", "audit": "audit_logs",
+                                 "error": "error_logs"},
+        description="Target O2 stream per category")
+    verify_ssl: bool = Field(default=True)
+    ca_file: str = Field(default="", description="Extra CA bundle (PEM) for the endpoint")
+    allow_http_hosts: List[str] = Field(
+        default_factory=list, description="Hosts allowed without TLS besides loopback (E14)")
+    flush_interval_ms: int = Field(default=200)
+    batch_max_kb: int = Field(default=1024)
+
+
+OPENOBSERVE_IMAGE = "public.ecr.aws/zinclabs/openobserve:v1.2.0"
+
+
+class ObservabilityServerConfig(BaseModel):
+    """Local OpenObserve container for `tb logs server ...` (tb_logger specs §9)."""
+    image: str = Field(default=OPENOBSERVE_IMAGE, description="Pinned image, never :latest")
+    port: int = Field(default=5080)
+    bind: str = Field(default="127.0.0.1")
+    data_dir: str = Field(default=".data/openobserve", description="Relative to TB_HOME")
+    root_email: str = Field(default="${OPENOBSERVE_ROOT_EMAIL:root@example.com}")
+    root_password: str = Field(default="${OPENOBSERVE_ROOT_PASSWORD:}")
 
 
 class ObservabilityConfig(BaseModel):
     """
-    Observability configuration — log analysis, sync, and dashboard.
+    Observability configuration, used by toolboxv2.tb_logger (see its specs.md §8).
 
-    Controls:
-    - Live log streaming to OpenObserve dashboard
-    - Log sync to local/remote MinIO
-    - Automatic log cleanup
+    - terminal_level, salt, send: logging and what leaves the device
+    - ingest: OpenObserve target for sending
+    - server: local OpenObserve container
+    - cleanup: local log files
+    - dashboard: read tools only; sync: tb_data
     """
+    terminal_level: LogLevel = Field(default=LogLevel.WARNING)
+    salt: str = Field(default="${TB_LOG_SALT:}", description="Pseudonym salt, lives in .env")
+    send: ObservabilitySendConfig = Field(default_factory=ObservabilitySendConfig)
+    ingest: ObservabilityIngestConfig = Field(default_factory=ObservabilityIngestConfig)
+    server: ObservabilityServerConfig = Field(default_factory=ObservabilityServerConfig)
+    cleanup: LogCleanupConfig = Field(default_factory=LogCleanupConfig)
     sync: ObservabilitySyncConfig = Field(default_factory=ObservabilitySyncConfig)
     dashboard: ObservabilityDashboardConfig = Field(default_factory=ObservabilityDashboardConfig)
-    cleanup: LogCleanupConfig = Field(default_factory=LogCleanupConfig)
-    slow_on_init: bool = Field(default=False)
+    slow_on_init: Optional[bool] = Field(default=None, exclude=True, description=_DEPRECATED)
 
 # =============================================================================
 # ISAA Configuration (conditional - only when isaa is installed)

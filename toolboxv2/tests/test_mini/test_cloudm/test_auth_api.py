@@ -3,6 +3,9 @@
 # Fokus: Session API, OAuth Flows, Magic Link API, Passkey API
 # ==============================================================================
 
+import logging
+
+from toolboxv2.tb_logger import AuditLogger
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -28,7 +31,7 @@ from unittest.mock import MagicMock
 class FakeApp:
     def __init__(self):
         self.db = {}
-        self.audit_logger = MagicMock()
+        self.audit_logger = AuditLogger(logging.getLogger("toolboxV2.tests.auth"))
 
     async def a_run_any(self, cmd, query=None, data=None, **kwargs):
         mock_result = MagicMock()

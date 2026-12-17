@@ -6,7 +6,7 @@
 TB_ENV="development"                        # development | production
 SERVER_ID="myserver"                        # Default: hostname
 HOSTNAME="localhost"
-TOOLBOX_LOGGING_LEVEL="INFO"                # "DEBUG", "INFO", "NOTSET"
+# Log levels: tb-manifest.yaml app.log_level / observability.terminal_level (tb logs -h)
 GUI_COMMAND="wt new-tab powershell -NoExit -Command"
 ICON_FILE="./favicon.ico"
 # TB_HOME is NOT set here (it must be known before .env is read). Set it in the

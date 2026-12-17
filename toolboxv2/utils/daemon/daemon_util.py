@@ -10,7 +10,7 @@ from ..extras.show_and_hide_console import show_console
 from ..extras.Style import Style
 from ..system.all_functions_enums import *
 from ..system.getting_and_closing_app import get_app
-from ..system.tb_logger import get_logger
+from ...tb_logger import get_logger
 from ..system.types import AppType, Result
 from ..toolbox import App
 

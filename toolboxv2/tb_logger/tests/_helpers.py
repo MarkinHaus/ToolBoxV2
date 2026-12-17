@@ -218,7 +218,7 @@ def manifest_yaml(endpoint="", send=None, log_level="INFO", extra_ingest="", ext
             token: "${{OPENOBSERVE_INGEST_TOKEN:}}"
             ca_file: "{ca}"
             flush_interval_ms: 50
-        """) + textwrap.dedent(extra_ingest) + textwrap.dedent(extra)
+        """) + extra_ingest + extra                 # caller gives the indentation
 
 
 class LoggerCase(unittest.TestCase):
@@ -248,6 +248,7 @@ class LoggerCase(unittest.TestCase):
         self.addCleanup(p.stop)
         import toolboxv2.tb_logger as tbl
         self.tbl = tbl
+        tbl.shutdown(timeout=1.0)          # one started by other tests (App) in this process
         self.addCleanup(self._stop_logger)
 
     def _stop_logger(self):

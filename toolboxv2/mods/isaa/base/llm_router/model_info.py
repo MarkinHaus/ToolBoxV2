@@ -35,6 +35,9 @@ MODEL_INFO: dict[str, dict] = {
     "zglm/glm-4.7": {"ctx": 200_000, "tools": True},
     "zglm/glm-4.6": {"ctx": 200_000, "tools": True},
 
+    # Local Strata server (qwen4-35b-a3b compact: 128K ctx, tools + vision)
+    "strata/": {"ctx": 131_072, "tools": True},
+
     # -------------------------------------------------
     # Anthropic Claude Series (Claude 5 Generation)
     # -------------------------------------------------

@@ -3,7 +3,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from toolboxv2 import setup_logging
 from toolboxv2.utils.system.file_handler import (
     FileHandlerV2,
     FileHandler,  # Legacy alias
@@ -20,7 +19,6 @@ from toolboxv2.utils.system.file_handler import (
 
 class TestFileHandler(unittest.TestCase):
     def setUp(self):
-        setup_logging(10)
         self.test_dir = tempfile.mkdtemp()
 
     def tearDown(self):

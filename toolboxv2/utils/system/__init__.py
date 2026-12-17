@@ -4,13 +4,9 @@ from .file_handler import FileHandler
 from .getting_and_closing_app import get_app, override_main_app
 from .main_tool import MainTool
 from .state_system import get_state_from_app
-from .tb_logger import (
-    edit_log_files,
-    get_logger,
-    remove_styles,
-    setup_logging,
-    unstyle_log_files,
-)
+from ... import tb_logger
+from ...tb_logger import get_logger
+from ..extras.Style import remove_styles
 from .types import (
     ApiOb,
     ApiResult,
@@ -38,10 +34,7 @@ __all__ = [
     "MemoryCache",
     "get_state_from_app",
     "get_logger",
-    "setup_logging",
-    "edit_log_files",
     "remove_styles",
-    "unstyle_log_files",
     "AppArgs",
     "ApiOb",
     "ToolBoxError",

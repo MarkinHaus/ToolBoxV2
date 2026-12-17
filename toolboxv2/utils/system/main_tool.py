@@ -7,7 +7,7 @@ from collections.abc import Callable
 from toolboxv2.utils.extras import Style
 
 from .getting_and_closing_app import get_app
-from .tb_logger import get_logger
+from ...tb_logger import get_logger
 from .types import Result, ToolBoxError, ToolBoxInfo, ToolBoxInterfaces, ToolBoxResult
 
 try:

@@ -379,7 +379,7 @@ def prompt_bool(prompt: str, default: bool = True) -> bool:
 ENV_CATEGORIES = {
     "Core Settings": [
         "TOOLBOXV2_BASE", "TOOLBOXV2_BASE_PORT", "TOOLBOXV2_REMOTE_BASE",
-        "APP_BASE_URL", "ADMIN_UI_PASSWORD", "TOOLBOX_LOGGING_LEVEL",
+        "APP_BASE_URL", "ADMIN_UI_PASSWORD",
     ],
     "Database": [
         "DB_CONNECTION_URI", "DB_MODE_KEY", "IS_OFFLINE_DB", "SERVER_ID", "DB_CACHE_TTL",
@@ -882,6 +882,9 @@ def save_env_file(env_path: Path, env_vars: Dict[str, str]):
             if value:
                 lines.append(f"{key}={value}")
 
+    if not env_path.exists():
+        # it holds secrets (TB_JWT_SECRET, ...): never world-readable (F23)
+        os.close(os.open(env_path, os.O_WRONLY | os.O_CREAT, 0o600))
     env_path.write_text("\n".join(lines) + "\n",
                         encoding="utf-8", errors="surrogateescape")
 

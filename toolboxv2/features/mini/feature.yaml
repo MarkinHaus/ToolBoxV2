@@ -8,7 +8,6 @@ files:
   - "utils/singelton_class.py"
   - "utils/__init__.py"
   - "utils/system/types.py"
-  - "utils/system/tb_logger.py"
   - "utils/system/file_handler.py"
   - "utils/system/main_tool.py"
   - "utils/system/getting_and_closing_app.py"
