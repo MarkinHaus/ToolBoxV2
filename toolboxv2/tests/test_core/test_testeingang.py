@@ -1,6 +1,6 @@
 """OODA 3 Testeingang: prueft docs/devdocs/tb_way/testen/specs.md (T1-T12).
 
-Eingefroren nach Freigabe. Reines unittest (konvention.md §3).
+EINGEFROREN (Owner-Freigabe OODA 3, mit E20: Bereich `kurse`). Aendern nur mit OK des Owners. Reines unittest (konvention.md §3).
 Echte pytest-Laeufe nur auf einem kleinen Fake-Baum in einem Temp-Ordner:
 dessen conftest.py ist die echte Wurzel-conftest.py, am Ende mit Test-Tabellen
 ueberschrieben (die Hooks lesen die Tabellen zur Laufzeit).
@@ -24,7 +24,7 @@ ROOT_CONFTEST = REPO / "conftest.py"
 
 ALL_AREAS = {
     "core", "mini", "web", "isaa", "clis", "exotic", "manifest", "tb_logger",
-    "container", "isaa_ui", "videoflow", "desktop", "repo", "registry", "llm_gateway",
+    "container", "isaa_ui", "videoflow", "desktop", "repo", "kurse", "registry", "llm_gateway",
 }
 SKIP_DIRS = {".git", "node_modules", "__pycache__", "target", "dist", "build"}
 

@@ -39,7 +39,7 @@ Eine Tabelle, ein Ort. Jeder Test gehört zu **genau einem** Bereich. Passen zwe
 | `core` | `toolboxv2/tests/test_core`, `toolboxv2/tests/*.py` | — |
 | `mini` | `toolboxv2/tests/test_mini` | — |
 | `web` | `toolboxv2/tests/test_web` | — |
-| `isaa` | `toolboxv2/tests/test_isaa`, `tests/test_isaa` (E17), `mods/isaa/base/IntelligentRateLimiter` ohne die F8-Datei (`test_gateway.py`, `zai_test.py`; ganz online) | — |
+| `isaa` | `toolboxv2/tests/test_isaa`, `tests/test_isaa` (E17), `mods/isaa/extras/telegram_interface/tests`, `mods/isaa/extras/zen`, `mods/isaa/CodingAgent/project_dev_ui`, `mods/isaa/base/chain`, `mods/isaa/model_tool_test.py` (online) (E20), `mods/isaa/base/IntelligentRateLimiter` ohne die F8-Datei (`test_gateway.py`, `zai_test.py`; ganz online) | — |
 | `clis` | `toolboxv2/tests/test_clis` | — |
 | `exotic` | `toolboxv2/tests/test_exotic` | — |
 | `manifest` | `toolboxv2/tb_manifest/tests` | `test_core/test_legacy_env_warning.py`, `test_core/test_tb_home_layout_clean.py`, `test_core/test_manifest_save_env_syntax.py`, `test_mini/test_manifest/` |
@@ -49,6 +49,7 @@ Eine Tabelle, ein Ort. Jeder Test gehört zu **genau einem** Bereich. Passen zwe
 | `videoflow` | `toolboxv2/mods/videoFlow/tests` ohne die F8-Dateien | — |
 | `desktop` | `tests/gui_tray`, `tests/test_tray_start_local_ui.py` (E17) | — |
 | `repo` | `tests/test_compose_consistency.py` (E17) | — |
+| `kurse` | `toolboxv2/mods/Kurse/tests` (E20) | — |
 | `registry` | `tb-registry/tests`, eigene venv, eigener pytest-Lauf | — |
 | `llm_gateway` | `llm-gateway/tests`, eigene venv, eigener pytest-Lauf (E17) | — |
 
@@ -155,7 +156,7 @@ pytest-Codes werden zuerst übersetzt: 1, 2 (abgebrochen), 3 (interner Fehler) �
 | `combine_exit_codes(codes)` | höchster nach 130 > 2 > 1 > 0; leer → 0 |
 | `run_test_command(argv, repo_root, out=sys.stdout)` | alles zusammen; gibt den Exit-Code zurück |
 
-- Läufe: einer für fast/slow (parallel), einer für online (seriell), je einer pro gewähltem `OWN_RUN`-Bereich (nur bei fast/slow).
+- Läufe: einer für fast/slow (parallel), einer für online (seriell), je einer pro gewähltem `OWN_PROCESS`-Bereich (E21, fast/slow, parallel) und je einer pro gewähltem `OWN_RUN`-Bereich (nur bei fast/slow).
 - `OWN_RUN`-Bereich ohne Checkout oder ohne venv: Hinweis `<bereich> übersprungen: …`, kein Lauf.
 
 ## 10. Fund aus OODA 3 (F9) und Frage Runde 4
@@ -176,4 +177,13 @@ T11 hat beim Schreiben 7 Testdateien gefunden, die heute **nirgends** laufen (OO
 |---|---|---|
 | Wohin damit? | **a)** Kurse → neuer Bereich `kurse`; telegram, zen, CodingAgent, chain → `isaa` (die 21 roten werden sichtbar); `model_tool_test.py` → `isaa`, online; `wiget_test.py` → `AUSGESCHLOSSEN` („keine Tests“) · b) alle 7 nach `AUSGESCHLOSSEN` | **a** |
 
-Bei **a** kommt `kurse` vor dem Einfrieren in die Bereichsliste des Tests (`ALL_AREAS`).
+**Entschieden: a** (E20). `kurse` steht in `ALL_AREAS` des Tests; `wiget_test.py` steht in `AUSGESCHLOSSEN`.
+
+## 11. Nach OODA 3
+
+| # | Entscheidung |
+|---|---|
+| E20 | F9 nach Empfehlung a |
+| E21 | `tb_logger` bekommt einen **eigenen pytest-Lauf** (gleiche venv), Folge von README-Regel 11 (tb_logger D1). Tabelle `OWN_PROCESS` im Namespace. *Zur Bestätigung im OODA-4-Gate* |
+
+Tests sind **eingefroren** (Owner, OODA 3).
