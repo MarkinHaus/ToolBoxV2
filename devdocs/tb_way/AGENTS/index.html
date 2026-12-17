@@ -2896,7 +2896,9 @@
 <li>Funde außerhalb des Auftrags melden, nicht still beheben.</li>
 <li>Der Bericht nennt „blockiert“ mit Grund.</li>
 <li>Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.</li>
+<li>Tests nur über <code>tb --test</code> ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Details und die bis zur Umsetzung gültigen Befehle: <a href="../testen/konvention/"><code>testen/konvention.md</code></a>.</li>
 <li>Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.</li>
+<li>Tests eines Bausteins, den die App mitstartet, im eigenen pytest-Prozess ausführen.</li>
 </ul>
 <h2 id="bausteine">Bausteine<a class="headerlink" href="#bausteine" title="Permanent link">&para;</a></h2>
 <table>
@@ -2910,6 +2912,10 @@
 <tr>
 <td><code>tb_manifest</code></td>
 <td><a href="../tb_manifest/01_aufbau/">Aufbau</a> → <a href="../tb_manifest/02_entwickeln/">Entwickeln &amp; Testen</a> → <a href="../tb_manifest/03_verwendung/">Verwendung + Lebenszyklus</a></td>
+</tr>
+<tr>
+<td><code>tb_logger</code></td>
+<td><a href="../tb_logger/01_aufbau/">Aufbau</a> → <a href="../tb_logger/02_entwickeln/">Entwickeln &amp; Testen</a> → <a href="../tb_logger/03_verwendung/">Verwendung + Lebenszyklus</a></td>
 </tr>
 </tbody>
 </table>
