@@ -1,0 +1,272 @@
+diff --git a/docs/devdocs/tb_way/README.md b/docs/devdocs/tb_way/README.md
+index 3d1f81d..e57a282 100644
+--- a/docs/devdocs/tb_way/README.md
++++ b/docs/devdocs/tb_way/README.md
+@@ -34,7 +34,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
+ 10. **Bestandsnutzer zählen.** Vor dem Abschluss läuft der Altzustand (alte `.env`, altes Profil, alte Volumes) gegen den neuen Code.
+ 11. **Prozesszustand isolieren.** Tests eines Bausteins, den die App beim Start mitstartet (z. B. `tb_logger`), laufen in einem eigenen pytest-Prozess. Sonst wirkt der Zustand aus anderen Tests hinein. (tb_logger, D1)
+ 12. **Echte Umgebung schlägt Annahmen.** Docker mit Nicht-root-User und root-eigenem Mount, `python -I`, eigenes `HOME`: So fand OODA 5 von tb_logger zwei Crashes und eine zu offene `.env`.
+-13. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(umgesetzt in OODA 4: [Specs](testen/specs.md), [Bericht](testen/OODA4_bericht.md); OODA 5 offen)*.
++13. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(umgesetzt in OODA 4: [Specs](testen/specs.md), [OODA 4](testen/OODA4_bericht.md), [OODA 5](testen/OODA5_bericht.md) zur Freigabe)*.
+ 
+ ## 4. Rollen
+ 
+diff --git a/docs/devdocs/tb_way/testen/OODA5_bericht.md b/docs/devdocs/tb_way/testen/OODA5_bericht.md
+new file mode 100644
+index 0000000..f805f8b
+--- /dev/null
++++ b/docs/devdocs/tb_way/testen/OODA5_bericht.md
+@@ -0,0 +1,47 @@
++# OODA 5 Bericht: `tb --test` im Betrieb
++
++> Grundlage: OODA 4 (freigegeben), master `6d8b7a7`. Linux, Python 3.13, 4 Kerne. **Stand: zur Freigabe.**
++
++## 1. Ergebnis
++
++| Prüfung | Wie | Ergebnis |
++|---|---|---|
++| Terminal | echtes pty, Start aus fremdem cwd (`/tmp`) | erste Zeile nach 1,5 s, Farben an, Kopfzeile, Exit 0 |
++| Abbruch | `tb --test core isaa` nach 20 s: Strg+C an die Gruppe · SIGINT nur an `tb` · SIGTERM · SIGHUP · 2× Strg+C | **B1** gefunden + behoben. Danach alle: Exit 130, **0 Waisen**, pytest-Zusammenfassung sichtbar (~10,6 s); 2× Strg+C: 3,4 s |
++| Wheel | `uv build --wheel`, frische venv, `env -i HOME=<tmp>`, fremdes cwd; `tb --test`, `tb --test manifest --fast`, `python -I -m toolboxv2 --test` | Wheel ohne Tests/`conftest.py`; alle drei Exit 2 „Tests gibt es nur im Checkout“; HOME und cwd leer (keine App gestartet) |
++| Checkout, fremde Umgebung | `env -i HOME=<tmp>`, fremdes cwd, `tb --test manifest container --fast` | 284 grün, Exit 0, HOME und cwd leer |
++| Eigene venv | `tb-registry/.venv`, `llm-gateway/.venv` angelegt (beide in `.gitignore`) | **B2** gefunden + behoben. Danach: `llm_gateway` 99 grün; `registry` 60 grün, 22 skip, 3 Fehler (F16) |
++| Bestandsaufrufe | `--test --kwargs registry`, `--test -n test` (alte CI), `-n test --test`, `--kwargs 0=-x` | alle Exit 2 mit Hinweis auf die neue Form; Hinweis zu `-n` geschärft |
++| icli-Tool `tb_run_tests` | genau sein Befehl `python -m toolboxv2 --test -- -x` | stoppt nach dem 1. Fehler, 39 s (Tool-Limit 300 s), alle 5 Läufe mit Kopf + Ergebnis |
++| CI-Nachbau | frische venv, Schritte wie `py-check` (`pip install uv pytest pytest-asyncio pytest-xdist pytest-timeout`, `-e isaa`, `-e ".[web]"`), `tb --test -- --tb=short -rfE` | Installation 9 s, Lauf 137 s, Exit 1 (alte rote Tests). Gegen Gate 3: **1 Test mehr rot** = F17 |
++| online | `tb --test --online -- --timeout=120` | 263 gelaufen in 408 s: 206 grün, 57 rot, 1 Fehler, alle durch Umgebung (Netz hier gesperrt: LLM, MinIO, Registry; `textual` fehlt in der Mess-venv). Gegenprobe icli2-Betrieb mit dem **alten** CI-Befehl: dieselben 7 rot. `tb_logger`/`kurse` ohne online-Tests: Exit 5 → 0 |
++
++## 2. Behoben in OODA 5 (eigener Bereich)
++
++| # | Fund | Ursache | Fix | Gegenprobe |
++|---|---|---|---|---|
++| B1 | SIGINT nur an `tb`: 1 xdist-Worker blieb; SIGTERM: pytest + 3 Worker blieben | `tb` beendete nur den pytest-Controller, kein Handler für SIGTERM/SIGHUP; `readline()` blockierte Fristen | pytest in eigener Prozessgruppe; Abbruch → SIGINT an die Gruppe, Ausgabe weiter (Lese-Thread), nach 15 s SIGTERM, dann SIGKILL; SIGTERM/SIGHUP wie Strg+C; 2. Strg+C → nächste Stufe. Windows: `CREATE_NEW_PROCESS_GROUP`, `CTRL_BREAK_EVENT`, `taskkill /T` (**nicht geprüft**) | alter Code: Waisen wie oben |
++| B2 | `llm_gateway`: 0 Tests gesammelt, Exit 5 → zählte grün | eigener pytest-Lauf fand die Repo-`pyproject.toml` (rootdir = Repo) und die Wurzel-`conftest.py`, deren Bereichsfilter alles verwarf | `OWN_RUN`: `--rootdir=. --confcutdir=.` und `-c pyproject.toml` des eigenen Ordners | alter Befehl: `collected 0 items` |
++
++## 3. Funde (gemeldet, nicht behoben)
++
++| # | Fund | Vorschlag |
++|---|---|---|
++| F12 | ein Test schreibt `docs/.docs_index.json` (15 MB) ins Checkout, in jedem vollen Lauf; Schreibschutz meldet es (Lauf rot) | Test suchen und `docs_root` auf einen Temp-Ordner setzen |
++| F16 | `tb-registry/tests/test_health.py`: Fixture `client` fehlt (3 Fehler, auch ohne `tb`) | Fixture in `tb-registry/tests/conftest.py` |
++| F17 | `tests/gui_tray/test_fallback_tray.py` braucht Pillow; in der CI-Installation (`.[web]`) fehlt es → in CI rot, seit `desktop` läuft | Pillow in die Test-Installation der CI **oder** Test überspringt sauber ohne Pillow |
++| F18 | icli-Tool `tb_run_tests` kürzt die Ausgabe auf die **ersten** 6000 Zeichen: das sind Kopfzeile und Fortschrittspunkte, die Fehler stehen am Ende | letzte 6000 Zeichen nehmen |
++
++## 4. Nicht geprüft
++
++| Was | Warum |
++|---|---|
++| Windows, macOS | kein Rechner verbunden (`list_computer_folders` leer) |
++| echtes GitHub-CI | `workflow_dispatch` von `build.yml` baut **und veröffentlicht**; nicht ohne dein OK |
++
++## 5. Vorschlag: neue Tests (brauchen Freigabe)
++
++| Test | Prüft |
++|---|---|
++| Abbruch ohne Waisen | `tb --test` auf Fake-Baum mit `-n 2`, SIGTERM an `tb` → Exit 130, kein Prozess der Gruppe übrig (POSIX) |
++| `OWN_RUN` eigener Baum | Fake-`OWN_RUN`-Ordner mit eigener `pyproject.toml` und Test → wird gesammelt (nicht 0) |
+diff --git a/docs/devdocs/tb_way/testen/konvention.md b/docs/devdocs/tb_way/testen/konvention.md
+index b3bb2a9..b2738f7 100644
+--- a/docs/devdocs/tb_way/testen/konvention.md
++++ b/docs/devdocs/tb_way/testen/konvention.md
+@@ -1,7 +1,7 @@
+ # Testen im TB-Weg: `tb --test`
+ 
+ > Konvention, vom Owner entschieden (E1–E15 in [`OODA1_analyse.md`](OODA1_analyse.md), E16–E19 in [`specs.md`](specs.md)).
+-> **Stand: umgesetzt** (OODA 4, siehe [`OODA4_bericht.md`](OODA4_bericht.md)).
++> **Stand: umgesetzt** (OODA 4, [`OODA4_bericht.md`](OODA4_bericht.md)); Betrieb geprüft in [`OODA5_bericht.md`](OODA5_bericht.md).
+ 
+ ## 1. Eine Anlaufstelle
+ 
+diff --git a/toolboxv2/__main__.py b/toolboxv2/__main__.py
+index 516cec3..e6e53f2 100644
+--- a/toolboxv2/__main__.py
++++ b/toolboxv2/__main__.py
+@@ -1369,6 +1369,9 @@ def parse_args():
+ 
+ from dataclasses import dataclass, field as _dc_field
+ import importlib.util as _ilu
++import queue
++import signal
++import threading
+ 
+ _TB_TEST_TIERS = ("fast", "slow", "online")
+ 
+@@ -1429,6 +1432,10 @@ def parse_test_argv(argv, areas):
+             raise TbTestUsageError(
+                 "`--kwargs` gibt es für --test nicht mehr. Neu: `tb --test registry` "
+                 "(Bereiche als Wörter), pytest-Optionen nach `--`: `tb --test -- -x`")
++        elif a in ("-n", "--name"):
++            raise TbTestUsageError(
++                f"`{a}` (App-Name) gehört nicht zu tb --test. Worker-Zahl für pytest nach `--`: "
++                "`tb --test -- -n 4`")
+         elif a.startswith("-"):
+             raise TbTestUsageError(
+                 f"`{a}` gehört nicht zu tb --test. pytest-Optionen stehen nach `--`: "
+@@ -1513,7 +1520,12 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
+             notices.append(f"{a} übersprungen: keine venv unter {venv}")
+             continue
+         paths = [os.path.relpath(repo_root / p, cwd).replace("\\", "/") for p in ns.AREAS[a]]
+-        runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths,
++        # Eigener Baum: eigene Wurzel und Konfiguration, nie die Wurzel-conftest.py des Repos
++        # (sonst filtert deren Bereichsauswahl alles weg: 0 Tests, Exit 5, OODA 5 B2).
++        own_cfg = ["--rootdir=.", "--confcutdir=."]
++        if (cwd / "pyproject.toml").is_file():
++            own_cfg += ["-c", "pyproject.toml"]
++        runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths, *own_cfg,
+                                                     "-ra", "--color=yes", "--continue-on-collection-errors",
+                                                     *pa], cwd, dict(env)))
+     excluded = dict(getattr(ns, "EXCLUDED", {}) or {})
+@@ -1536,38 +1548,125 @@ def combine_exit_codes(codes):
+     return max(norm, key=_EXIT_RANK.get, default=0)
+ 
+ 
++class _TbTestStop(Exception):
++    """Abbruch von aussen (Strg+C, SIGTERM, SIGHUP) waehrend eines Laufs."""
++
++
++def _popen_group_kwargs():
++    if os.name == "nt":
++        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
++    return {"start_new_session": True}
++
++
++def _signal_group(proc, sig):
++    if os.name == "nt":
++        if sig == "int":
++            proc.send_signal(signal.CTRL_BREAK_EVENT)
++        else:
++            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
++                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        return
++    num = {"int": signal.SIGINT, "term": signal.SIGTERM, "kill": signal.SIGKILL}[sig]
++    try:
++        os.killpg(proc.pid, num)
++    except ProcessLookupError:
++        pass
++
++
++def _start_pump(proc):
++    """Liest die Ausgabe in einem eigenen Thread: der Hauptthread bleibt fuer Signale und
++    Fristen frei, auch wenn pytest lange nichts schreibt. None = Ende der Ausgabe."""
++    q = queue.Queue()
++
++    def pump():
++        try:
++            for line in iter(proc.stdout.readline, ""):
++                q.put(line)
++        finally:
++            q.put(None)
++
++    threading.Thread(target=pump, name="tb-test-pump", daemon=True).start()
++    return q
++
++
++def _drain(q, out, until):
++    """Zeilen bis zur Frist `until` (monotonic) oder bis zum Ende ausgeben. True = Ende."""
++    while True:
++        left = None if until is None else until - time.monotonic()
++        if left is not None and left <= 0:
++            return False
++        try:
++            line = q.get(timeout=0.2 if left is None else min(0.2, left))
++        except queue.Empty:
++            continue
++        if line is None:
++            return True
++        out.write(line)
++        out.flush()
++
++
++def _stop_tree(proc, q, out):
++    """pytest samt xdist-Workern beenden: SIGINT (pytest zeigt seine Zusammenfassung),
++    dann SIGTERM, dann SIGKILL. Ausgabe bis zum Ende weiter durchreichen (specs §5).
++    Ein weiteres Strg+C springt zur naechsten Stufe."""
++    for sig, wait_s in (("int", 15), ("term", 5), ("kill", 5)):
++        _signal_group(proc, sig)
++        try:
++            if _drain(q, out, time.monotonic() + wait_s) and proc.poll() is not None:
++                break
++        except (KeyboardInterrupt, _TbTestStop):
++            out.write("\ntb --test: erneuter Abbruch, nächste Stufe …\n")
++            out.flush()
++        if proc.poll() is not None:
++            break
++    if os.name != "nt":
++        _signal_group(proc, "kill")  # Reste der Gruppe (Worker), falls der Controller zuerst ging
++    proc.wait()
++
++
++def _raise_stop(signum, frame):
++    raise _TbTestStop(signum)
++
++
+ def run_test_runs(runs, notices, out=None):
+-    """Fuehrt die Laeufe nacheinander aus, Ausgabe zeilenweise live nach `out`."""
++    """Fuehrt die Laeufe nacheinander aus, Ausgabe zeilenweise live nach `out`.
++    pytest laeuft in eigener Prozessgruppe; bei Abbruch wird die ganze Gruppe beendet."""
+     out = sys.stdout if out is None else out
+     codes, results = [], []
+-    for run in runs:
+-        out.write(f"\n▶ {run.label}\n  {' '.join(str(c) for c in run.cmd)}\n")
+-        out.flush()
+-        proc = subprocess.Popen(
+-            [str(c) for c in run.cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+-            text=True, encoding="utf-8", errors="replace", bufsize=1, cwd=str(run.cwd),
+-            env={**os.environ, **run.env, "PYTHONUNBUFFERED": "1"},
+-        )
+-        try:
+-            for line in iter(proc.stdout.readline, ""):
+-                out.write(line)
+-                out.flush()
+-            code = proc.wait()
+-        except KeyboardInterrupt:
+-            proc.terminate()
++    old_handlers = {}
++    if threading.current_thread() is threading.main_thread():
++        for name in ("SIGTERM", "SIGHUP"):
++            if hasattr(signal, name):
++                num = getattr(signal, name)
++                old_handlers[num] = signal.signal(num, _raise_stop)
++    try:
++        for run in runs:
++            out.write(f"\n▶ {run.label}\n  {' '.join(str(c) for c in run.cmd)}\n")
++            out.flush()
++            proc = subprocess.Popen(
++                [str(c) for c in run.cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
++                text=True, encoding="utf-8", errors="replace", bufsize=1, cwd=str(run.cwd),
++                env={**os.environ, **run.env, "PYTHONUNBUFFERED": "1"}, **_popen_group_kwargs(),
++            )
++            q = _start_pump(proc)
+             try:
+-                proc.wait(timeout=10)
+-            except subprocess.TimeoutExpired:
+-                proc.kill()
+-                proc.wait()
+-            codes.append(130)
+-            results.append((run.label, 130))
+-            break
+-        finally:
+-            proc.stdout.close()
+-        # pytest 2 = abgebrochen (z. B. Sammelfehler) -> rot, nicht Bedienfehler
+-        codes.append(1 if code == 2 else code)
+-        results.append((run.label, code))
++                _drain(q, out, None)
++                code = proc.wait()
++            except (KeyboardInterrupt, _TbTestStop):
++                out.write("\ntb --test: Abbruch, beende pytest und seine Worker …\n")
++                out.flush()
++                _stop_tree(proc, q, out)
++                codes.append(130)
++                results.append((run.label, 130))
++                break
++            finally:
++                proc.stdout.close()
++            # pytest 2 = abgebrochen (z. B. Sammelfehler) -> rot, nicht Bedienfehler
++            codes.append(1 if code == 2 else code)
++            results.append((run.label, code))
++    finally:
++        for num, h in old_handlers.items():
++            signal.signal(num, h)
+     if notices or results:
+         out.write("\n── tb --test ──\n")
+         for label, code in results:
