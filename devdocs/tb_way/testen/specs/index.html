@@ -3192,7 +3192,7 @@ Kurzfassung für alle: <a href="../konvention/"><code>konvention.md</code></a>. 
 </tr>
 </tbody>
 </table>
-<p>pytest-Codes werden zuerst übersetzt: 1, 2 (abgebrochen), 3 (interner Fehler) → 1 · 4 (pytest-Bedienfehler, z. B. falsche Option nach <code>--</code>) → 2 · 5 (nichts gesammelt) → 0. Danach gewinnt über mehrere Läufe der höchste (130 vor 2 vor 1 vor 0).</p>
+<p>Sammelfehler brechen keinen Lauf ab (E23). pytest-Codes werden zuerst übersetzt: 1, 2 (abgebrochen), 3 (interner Fehler) → 1 · 4 (pytest-Bedienfehler, z. B. falsche Option nach <code>--</code>) → 2 · 5 (nichts gesammelt) → 0. Danach gewinnt über mehrere Läufe der höchste (130 vor 2 vor 1 vor 0).</p>
 <p><strong>Achtung beim Lesen:</strong> Ein pytest-Abbruch (2) wird also zu tb-Exit 1, nicht zu 2. Exit 2 heißt bei <code>tb --test</code> immer: falsch aufgerufen.</p>
 <h2 id="6-ci-e14">6. CI (E14)<a class="headerlink" href="#6-ci-e14" title="Permanent link">&para;</a></h2>
 <ul>
@@ -3503,7 +3503,15 @@ Kurzfassung für alle: <a href="../konvention/"><code>konvention.md</code></a>. 
 </tr>
 <tr>
 <td>E21</td>
-<td><code>tb_logger</code> und <code>kurse</code> bekommen je einen <strong>eigenen pytest-Lauf</strong> (gleiche venv), Folge von README-Regel 11: tb_logger D1; <code>kurse</code> ersetzt beim Import <code>sys.modules["toolboxv2"]</code> (in OODA 4 gefunden). Tabelle <code>OWN_PROCESS</code> im Namespace. <em>Zur Bestätigung im OODA-4-Gate</em></td>
+<td><code>tb_logger</code> und <code>kurse</code> bekommen je einen <strong>eigenen pytest-Lauf</strong> (gleiche venv), Folge von README-Regel 11: tb_logger D1; <code>kurse</code> ersetzt beim Import <code>sys.modules["toolboxv2"]</code> (in OODA 4 gefunden). Tabelle <code>OWN_PROCESS</code> im Namespace. Bestätigt mit der Freigabe von OODA 4</td>
+</tr>
+<tr>
+<td>E22</td>
+<td>F11: <code>tests/gui_tray/test_tauri_cli_and_onboarding.py</code> nutzt <code>monkeypatch.setattr</code> statt <code>subprocess.run</code> global zu ersetzen</td>
+</tr>
+<tr>
+<td>E23</td>
+<td>Jeder pytest-Lauf von <code>tb --test</code> läuft mit <code>--continue-on-collection-errors</code>: ein Sammelfehler bleibt rot (Exit 1), die übrigen Tests laufen trotzdem, seriell wie parallel</td>
 </tr>
 </tbody>
 </table>

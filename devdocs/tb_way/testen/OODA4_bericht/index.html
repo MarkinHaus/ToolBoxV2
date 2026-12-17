@@ -2871,6 +2871,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#7-nachtrag-nach-der-freigabe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Nachtrag nach der Freigabe
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2899,7 +2910,7 @@
 <h1 id="ooda-4-bericht-tb-test">OODA 4 Bericht: <code>tb --test</code><a class="headerlink" href="#ooda-4-bericht-tb-test" title="Permanent link">&para;</a></h1>
 <blockquote>
 <p>Grundlage: <a href="../specs/"><code>specs.md</code></a> (E1–E21), eingefrorene Tests <code>toolboxv2/tests/test_core/test_testeingang.py</code>. Master: <code>6d8b7a7</code>.
-<strong>Stand: zur Freigabe.</strong></p>
+<strong>Stand: freigegeben</strong> (Owner, mit Frage 1 = a, Frage 2 = a; E21 bestätigt). Nachtrag in §7.</p>
 </blockquote>
 <h2 id="1-ergebnis">1. Ergebnis<a class="headerlink" href="#1-ergebnis" title="Permanent link">&para;</a></h2>
 <table>
@@ -3114,6 +3125,32 @@
 </tr>
 </tbody>
 </table>
+<h2 id="7-nachtrag-nach-der-freigabe">7. Nachtrag nach der Freigabe<a class="headerlink" href="#7-nachtrag-nach-der-freigabe" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Umsetzung</th>
+<th>Prüfung</th>
+<th>Gegenprobe</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>E22 (F11)</td>
+<td><code>test_frontend_build_baut_im_paketroot_und_installiert_subpakete</code>: Parameter <code>monkeypatch</code>, <code>monkeypatch.setattr(tauri_cli.subprocess, "run", …)</code></td>
+<td>gui_tray-Datei + <code>test_cli_version</code> + <code>test_gitignore</code> im selben Prozess: 14 grün</td>
+<td>alte Zeile: dieselbe Folge gab <code>'_Run' object has no attribute 'stdout'</code></td>
+</tr>
+<tr>
+<td>E23 (F14)</td>
+<td><code>--continue-on-collection-errors</code> in allen Läufen (<code>build_test_runs</code>)</td>
+<td>seriell mit 1 Sammelfehler: 13 grün + 1 error, Exit 1; parallel: 14 grün + 1 error, Exit 1</td>
+<td>ohne Schalter seriell: <code>1 error</code>, kein Test lief</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Gate danach</strong> (gleiche Baseline <code>6d8b7a7</code>): gemeinsam 5048 Tests, <strong>neu rot: 0</strong>. Nur im neuen Lauf: 31 rot (vorher 35; die 4 F11-Opfer sind weg). Hauptlauf 108 s, tb_logger 23 s, kurse 5 s.</p>
 
 
 
