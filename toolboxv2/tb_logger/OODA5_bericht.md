@@ -24,6 +24,7 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | Gate auf neuem master (`c7e2ec6` vs. Merge `76e6336`) | vorher 2415: 2351 grün · 20 rot · 44 skip → nachher 2429: 2365 grün · 20 rot · 44 skip · **neu rot: 0**; 8 alte Logger-Tests entfallen (in OODA 4 ersetzt); tb_logger 82/82. Merge-Konflikte: `specs.md`, `tests/_helpers.py` = freigegebene Branch-Fassung (E21/E22, D1); `conftest.py` beide Blöcke; `utils/system/tb_logger.py` bleibt gelöscht |
 | Gate-Zwischenstände `66e6e16` / `2bfc078` | 2 bzw. 1 neu rot: eigener D10-Test (lief nicht in eigenem Prozess) und F34 erneut (§2), behoben. Davor `6c13f16`: neu rot 0 |
 | Gate-Zwischenstand `ba88eb7` | 2 neu rot → F33 + Tauri-Kopie (§2), behoben. 1. Lauf hing im bekannten isaa-`test_vfs_mount` (`Thread.start`, alt, schon in OODA 4), wiederholt |
+| Gate auf `e39e906` (base 2427: 2360 grün · 23 rot · 44 skip) vs. `ff29b43` (F41–F46) | nachher 2443: 2375 grün · 23 rot · 45 skip · **neu rot: 0**; 16 neue Tests grün, 1 skip (echter Windows-Lock-Test); tb_logger 82/82. Lauf davor 1 neu rot: `test_profiler::test_call_chain_integrity` 29 statt 30 Aufrufe (cProfile, kein tb_logger-Code; in 21 Läufen 1× rot, einzeln 5/5 grün) → an Owner |
 
 ## 2. Gefunden und sofort behoben (je mit Gegenprobe)
 
