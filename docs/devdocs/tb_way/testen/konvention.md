@@ -1,7 +1,7 @@
 # Testen im TB-Weg: `tb --test`
 
 > Konvention, vom Owner entschieden (E1–E15 in [`OODA1_analyse.md`](OODA1_analyse.md), E16–E19 in [`specs.md`](specs.md)).
-> **Stand: Ziel.** `tb --test` kann das erst nach OODA 4. Bis dahin gelten die Befehle in §5.
+> **Stand: umgesetzt** (OODA 4, siehe [`OODA4_bericht.md`](OODA4_bericht.md)).
 
 ## 1. Eine Anlaufstelle
 
@@ -33,7 +33,7 @@ tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
 ## 3. Bereiche (Namespace)
 
 - Bereich und Stufe stehen als **Namespace in der Wurzel-`conftest.py`** (sie sieht alle Testorte): eine Tabelle Bereich → Pfade + einzelne Dateien, dazu die slow- und online-Einträge.
-- Bereiche: `core`, `mini`, `web`, `isaa`, `clis`, `exotic`, `manifest`, `tb_logger`, `container`, `isaa_ui`, `videoflow`, `desktop`, `repo`, `registry`, `llm_gateway`. `com` kommt mit tb_com dazu.
+- Bereiche: `core`, `mini`, `web`, `isaa`, `clis`, `exotic`, `manifest`, `tb_logger`, `container`, `isaa_ui`, `videoflow`, `desktop`, `repo`, `kurse`, `registry`, `llm_gateway`. `com` kommt mit tb_com dazu.
 - `registry` und `llm_gateway` laufen in ihrer eigenen venv. Fehlt der Checkout oder die venv, meldet `tb --test` das und überspringt nur diesen Bereich.
 - Die Testdateien bleiben reines unittest, ohne pytest-Marker im Testcode.
 - Ein Bereich ist mehr als ein Ordner. Beispiel `manifest`: `tb_manifest/tests` plus die zugehörigen Dateien in `toolboxv2/tests`.
@@ -45,9 +45,12 @@ tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
 - **Live-Ausgabe im Terminal:** Jede Zeile von pytest erscheint sofort. Nichts wird gepuffert oder verschluckt.
 - Das Ergebnis zählt gegen die Baseline: dieselbe Auswahl, derselbe Befehl → „neu rot: 0“.
 
-## 5. Bis zur Umsetzung (heute gültig)
+## 5. Wo was steht
 
-| Zweck | Befehl |
+| Was | Wo |
 |---|---|
-| Hauptsuite wie CI | `MOCK_EXTERNAL_SERVICES=true IS_OFFLINE_DB=true python -m pytest toolboxv2/tests/ -m "not icli2_betrieb"` |
-| Ein Baustein | Befehle in `tb_way/<baustein>/02_entwickeln.md` (z. B. `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`) |
+| Bereiche, Stufen-Listen, Ausschlüsse, Hooks | Wurzel-`conftest.py` (`AREAS`, `SLOW`, `ONLINE`, `EXCLUDED`, `OWN_PROCESS`, `OWN_RUN`) |
+| Aufruf, Läufe, Exit-Codes | `toolboxv2/__main__.py` (`run_test_command`) |
+| Regeln im Detail | [`specs.md`](specs.md) |
+| Neuer langsamer Test | Nodeid in `SLOW` eintragen; der Wächter meldet ihn sonst |
+| Neuer Baustein | eine Zeile in `AREAS`; ersetzt er `sys.modules["toolboxv2"]` oder startet die App ihn, auch in `OWN_PROCESS` |

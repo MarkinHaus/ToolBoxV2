@@ -11,10 +11,10 @@
 ## Tests ausführen
 
 ```bash
-python -m pytest -q toolboxv2/tb_logger/tests
+tb --test tb_logger
 ```
 
-Immer **im eigenen pytest-Prozess** laufen lassen, nicht zusammen mit Tests, die die App starten: Der App-Singleton startet tb_logger, und dieser Zustand bleibt im Prozess. `LoggerCase.setUp` beendet einen fremd gestarteten Logger (D1).
+`tb --test` startet `tb_logger` immer **im eigenen pytest-Prozess** (`OWN_PROCESS` in der Wurzel-`conftest.py`), nicht zusammen mit Tests, die die App starten. Grund: Der App-Singleton startet tb_logger, und dieser Zustand bleibt im Prozess. `LoggerCase.setUp` beendet einen fremd gestarteten Logger (D1).
 
 ## Testwerkzeuge (`tests/_helpers.py`)
 
