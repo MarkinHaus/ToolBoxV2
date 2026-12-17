@@ -42,17 +42,11 @@ class TestProfilePresetsHaveEnvOverrides(unittest.TestCase):
 class TestProfileEnvOverridesApplied(unittest.TestCase):
     """E2: env_overrides are applied in the layering logic."""
 
-    def test_mini_preset_has_warning_logging(self):
-        preset = _init._resolve_preset("mini")
-        self.assertEqual(preset["env_overrides"]["TOOLBOX_LOGGING_LEVEL"], "WARNING")
-
-    def test_desktop_preset_has_info_logging(self):
-        preset = _init._resolve_preset("desktop")
-        self.assertEqual(preset["env_overrides"]["TOOLBOX_LOGGING_LEVEL"], "INFO")
-
-    def test_server_preset_has_info_logging(self):
-        preset = _init._resolve_preset("server")
-        self.assertEqual(preset["env_overrides"]["TOOLBOX_LOGGING_LEVEL"], "INFO")
+    def test_presets_do_not_set_the_legacy_logging_env(self):
+        """tb_logger E15: levels come from the manifest; TOOLBOX_LOGGING_LEVEL has no effect."""
+        for name in ("mini", "colab", "desktop", "local", "developer", "server"):
+            preset = _init._resolve_preset(name)
+            self.assertNotIn("TOOLBOX_LOGGING_LEVEL", preset.get("env_overrides", {}), name)
 
     def test_env_overrides_override_base_is_offline_db(self):
         """env_overrides can override IS_OFFLINE_DB set by preset."""
@@ -75,8 +69,8 @@ class TestEnvOverridesLayeringOrder(unittest.TestCase):
         # This is the line we added:
         layered.update(preset.get("env_overrides", {}))
 
-        self.assertIn("TOOLBOX_LOGGING_LEVEL", layered)
-        self.assertEqual(layered["TOOLBOX_LOGGING_LEVEL"], "WARNING")
+        self.assertEqual(layered["DB_MODE_KEY"], preset["db"])
+        self.assertNotIn("TOOLBOX_LOGGING_LEVEL", layered)          # tb_logger E15
 
     def test_caller_env_overrides_preset_overrides(self):
         """Explicit caller env= should win over env_overrides."""

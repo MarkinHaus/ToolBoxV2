@@ -27,6 +27,41 @@ if not os.environ.get("TB_TEST_DATA_LOCK"):
         os.environ[_var] = os.path.join(_iso, _sub)
     os.environ["TB_TEST_DATA_LOCK"] = "1"
 
+# tb_logger (F34): a test that starts the App in its own temp TB_HOME also starts the
+# logger thread there, which keeps writing into logs/. Deleting that folder (in the test
+# body, a cleanup or tearDown) then races the thread: "Directory not empty".
+# Rule, in one place: before a folder is deleted, stop a logger whose logs_dir is in it.
+import shutil as _shutil  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
+
+_orig_rmtree = _shutil.rmtree
+
+
+def _stop_logger_inside(path):
+    tbl = sys.modules.get("toolboxv2.tb_logger")
+    eng = getattr(tbl, "_engine", None)
+    if eng is None or not eng.alive():
+        return
+    try:
+        root = os.path.realpath(os.fspath(path))
+        logs = os.path.realpath(str(eng.s.logs_dir))
+        inside = os.path.commonpath([logs, root]) == root
+    except (TypeError, ValueError):
+        return
+    if inside:
+        tbl.shutdown(timeout=1.0)
+
+
+def _rmtree(path, *args, **kwargs):
+    _stop_logger_inside(path)
+    return _orig_rmtree(path, *args, **kwargs)
+
+
+_rmtree.avoids_symlink_attacks = _orig_rmtree.avoids_symlink_attacks
+_shutil.rmtree = _rmtree
+if getattr(_tempfile, "_rmtree", None) is _orig_rmtree:   # TemporaryDirectory binds it at import
+    _tempfile._rmtree = _rmtree
+
 # No local embedding model in the default test run: every agent/memory setup would
 # otherwise download (HF) and load an ONNX model - e.g. test_context_load 154 s -> 1.9 s.
 # Config switch, not a mock (testing_guide Regel 1). Real-embedder runs: TB_EMBED_LOCAL=1.

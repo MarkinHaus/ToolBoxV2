@@ -33,7 +33,7 @@ try:
     from toolboxv2 import get_logger
 except ImportError:
     try:
-        from ..system.tb_logger import get_logger
+        from ...tb_logger import get_logger
     except ImportError:
 
         def get_logger():
@@ -966,7 +966,7 @@ class WSWorker:
         """
         global logger
         from ..system.getting_and_closing_app import get_app
-        print("WS_WORKER:: ",get_app().set_logger(True, self.worker_id))
+        get_app()                      # App.__init__ starts tb_logger (manifest levels)
         get_logger().info("WS_WORKER:: ")
         logger = get_logger()
         # Signal handlers (Unix only)

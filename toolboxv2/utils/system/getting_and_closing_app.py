@@ -6,7 +6,7 @@ import sys
 import time
 
 from ..extras.Style import Style
-from .tb_logger import get_logger
+from ...tb_logger import get_logger
 from .types import AppArgs, AppType
 from toolboxv2.tb_manifest import pids_dir
 

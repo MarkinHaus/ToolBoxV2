@@ -26,7 +26,7 @@ import requests
 from pydantic import BaseModel
 
 from toolboxv2.tb_manifest.schema import TBManifest
-from toolboxv2.utils.system.tb_logger import AuditLogger
+from toolboxv2.tb_logger import AuditLogger
 from ..extras import generate_test_cases
 from ..extras.blobs import BlobStorage
 from ..extras.Style import Spinner
@@ -1778,7 +1778,6 @@ class AppType:
     is_server:bool = False
 
     logger: logging.Logger
-    logging_filename: str
     audit_logger: AuditLogger
 
     api_allowed_mods_list: list[str] = []
@@ -2264,9 +2263,6 @@ class AppType:
 
     @staticmethod
     async def disconnect(*args, **kwargs):
-        """proxi attr"""
-
-    def set_logger(self, debug=False, logger_prefix=None):
         """proxi attr"""
 
     @property

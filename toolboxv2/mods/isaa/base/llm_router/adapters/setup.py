@@ -8,6 +8,7 @@ from .zai import ZAIAdapter
 from .anthropic import AnthropicAdapter
 from .minimax import MiniMaxAdapter
 from .cactuscompute import CactusComputeAdapter
+from .strata import StrataAdapter
 
 
 def setup_default_adapters(router: CompletionRouter, env: dict | None = None):
@@ -70,6 +71,9 @@ def setup_default_adapters(router: CompletionRouter, env: dict | None = None):
     # the engine + weights download themselves. Naming a model `needle/needle3`
     # routes here. Always registered (like Ollama).
     router.register("needle", CactusComputeAdapter())
+
+    # Local Strata server. No key required. Reasoning level via model suffix :off/:low/:high/:xhigh
+    router.register("strata", StrataAdapter(os.getenv("STRATA_BASE_URL")), env_key_name="STRATA_API_KEY")
 
     # Ollama (always available)
     ollama_base = _get("OLLAMA_BASE_URL", "http://localhost:11434")

@@ -404,10 +404,7 @@ except ImportError:
     (AppArgs, MainToolType, AppType, ToolBoxError,
      ToolBoxInterfaces, ToolBoxResult, ToolBoxInfo, ToolBoxResultBM) = [None] * 8
 
-try:
-    from .utils.system.tb_logger import get_logger, setup_logging
-except ImportError:
-    get_logger = setup_logging = None
+from .tb_logger import get_logger
 
 try:
     from .utils.system.getting_and_closing_app import get_app
@@ -492,7 +489,7 @@ except ImportError:
 __all__ = [
     "App", "ToolBox_over", "MainTool", "FileHandler",
     "Style", "Spinner", "remove_styles",
-    "AppArgs", "setup_logging", "get_logger",
+    "AppArgs", "get_logger",
     "flows_dict", "get_app", "TBEF",
     "Result", "ApiResult", "RequestData", "Code",
     "init_cwd", "tb_root_dir", "__init_cwd__", "__version__",

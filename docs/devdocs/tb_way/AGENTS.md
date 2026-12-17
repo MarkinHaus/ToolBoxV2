@@ -25,12 +25,14 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 - Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.
 - Tests nur über `tb --test` ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Details und die bis zur Umsetzung gültigen Befehle: [`testen/konvention.md`](testen/konvention.md).
 - Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
+- Tests eines Bausteins, den die App mitstartet, im eigenen pytest-Prozess ausführen.
 
 ## Bausteine
 
 | Baustein | Lesen vor dem Ändern |
 |---|---|
 | `tb_manifest` | [Aufbau](tb_manifest/01_aufbau.md) → [Entwickeln & Testen](tb_manifest/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_manifest/03_verwendung.md) |
+| `tb_logger` | [Aufbau](tb_logger/01_aufbau.md) → [Entwickeln & Testen](tb_logger/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_logger/03_verwendung.md) |
 
 ## Weitere Regeln
 

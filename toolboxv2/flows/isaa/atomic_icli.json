@@ -31,10 +31,6 @@
       "path": "toolboxv2/utils/manifest/loader.py",
       "sha256": "4b091432bddcc2e9fc73b7e3ae9e48d7f3d23a17380db73f2d1f792c8d312ac6"
     },
-    "toolboxv2.utils.system.tb_logger": {
-      "path": "toolboxv2/utils/system/tb_logger.py",
-      "sha256": "ff10f8b8bd258b4ca53cc12f9424eda9483aa10866c1faa8561062a0ff357820"
-    },
     "toolboxv2.utils.extras.live_debugger": {
       "path": "toolboxv2/utils/extras/live_debugger.py",
       "sha256": "5d0abba20bdd516c7634061bc4f2c6ec0d0611faf55789688943027c39b90d69"
@@ -42,10 +38,6 @@
     "toolboxv2.utils.manifest.schema": {
       "path": "toolboxv2/utils/manifest/schema.py",
       "sha256": "86714fbdf2add6d252a6d536b015c201a4e3dd7b3f62c59b796e8175c5e69874"
-    },
-    "toolboxv2.utils.system.observability_adapter": {
-      "path": "toolboxv2/utils/system/observability_adapter.py",
-      "sha256": "0541325b5800325365c8609224ab4faf412204c59a982f19b873a7787588b37d"
     },
     "toolboxv2.utils.extras.db.minio_helper": {
       "path": "toolboxv2/utils/extras/db/minio_helper.py",

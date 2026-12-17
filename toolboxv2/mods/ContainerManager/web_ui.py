@@ -667,7 +667,7 @@ html,body { height:100%; background:var(--term-bg); color:var(--term-fg); font-f
           <div class="manifest-body">
             <label class="mf-toggle"><input type="checkbox" id="mfObsDashboard"> Enable dashboard (OpenObserve)</label>
             <label class="mf-toggle"><input type="checkbox" id="mfObsSync"> Enable log sync to MinIO</label>
-            <label class="mf-toggle"><input type="checkbox" id="mfObsCleanup"> Enable automatic log cleanup</label>
+            <label class="mf-toggle"><input type="checkbox" id="mfObsSendError"> Send errors to OpenObserve (tb_logger)</label>
             <div class="mf-hint">Dashboard/MinIO endpoints are set via SERVICES above.</div>
           </div>
         </details>
@@ -1084,7 +1084,7 @@ async function loadHostManifest() {
   if (m.observability) {
     document.getElementById('mfObsDashboard').checked = !!(m.observability.dashboard && m.observability.dashboard.enabled);
     document.getElementById('mfObsSync').checked = !!(m.observability.sync && m.observability.sync.enabled);
-    document.getElementById('mfObsCleanup').checked = !!(m.observability.cleanup && m.observability.cleanup.enabled);
+    document.getElementById('mfObsSendError').checked = !!(m.observability.send && m.observability.send.error);
   }
   updateSectionIndicators();
   toast('host manifest loaded', 'success');

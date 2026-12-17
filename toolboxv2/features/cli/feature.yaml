@@ -20,7 +20,6 @@ files:
   - "utils/clis/k.py"
   - "utils/clis/llm_gateway_cli.py"
   - "utils/clis/manifest_cli.py"
-  - "utils/clis/observability_helper.py"
   - "utils/clis/service_manager.py"
   - "utils/clis/user_dashboard.py"
   - "utils/clis/user_manager.py"
