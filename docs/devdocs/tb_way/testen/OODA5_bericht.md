@@ -1,6 +1,6 @@
 # OODA 5 Bericht: `tb --test` im Betrieb
 
-> Grundlage: OODA 4 (freigegeben), master `6d8b7a7`. Linux, Python 3.13, 4 Kerne. **Stand: zur Freigabe.**
+> Grundlage: OODA 4 (freigegeben), master `dd19864`. Lokal: Linux, Python 3.13, 4 Kerne. Echtes GitHub-CI: Ubuntu, macOS, Windows × Python 3.10–3.13. **Stand: zur Freigabe.**
 
 ## 1. Ergebnis
 
@@ -14,6 +14,7 @@
 | Bestandsaufrufe | `--test --kwargs registry`, `--test -n test` (alte CI), `-n test --test`, `--kwargs 0=-x` | alle Exit 2 mit Hinweis auf die neue Form; Hinweis zu `-n` geschärft |
 | icli-Tool `tb_run_tests` | genau sein Befehl `python -m toolboxv2 --test -- -x` | stoppt nach dem 1. Fehler, 39 s (Tool-Limit 300 s), alle 5 Läufe mit Kopf + Ergebnis |
 | CI-Nachbau | frische venv, Schritte wie `py-check` (`pip install uv pytest pytest-asyncio pytest-xdist pytest-timeout`, `-e isaa`, `-e ".[web]"`), `tb --test -- --tb=short -rfE` | Installation 9 s, Lauf 137 s, Exit 1 (alte rote Tests). Gegen Gate 3: **1 Test mehr rot** = F17 |
+| **Echtes GitHub-CI** | `build.yml` per `workflow_dispatch` auf dem Branch (Lauf 50167779220), alle Python-Jobs | Alle Läufe laufen durch, Live-Ausgabe und Zusammenfassung im Log. Hauptlauf vorher (alter Befehl, `097e5a9`): Ubuntu 250 rot in 12 min, Windows 264 rot in 16 min. Jetzt: Ubuntu/macOS 168 rot in ~3 min, Windows 188 rot in ~8 min (alte rote Tests, Umgebung). `tb_logger` 98 grün (Win: F22), `kurse` 13, `llm_gateway` 99 grün, `registry` 60 grün + F16 (+ F21). F12/F17/F19 in keinem Job mehr rot. Nichts veröffentlicht (Tauri-Build rot, kein `nightly`) |
 | online | `tb --test --online -- --timeout=120` | 263 gelaufen in 408 s: 206 grün, 57 rot, 1 Fehler, alle durch Umgebung (Netz hier gesperrt: LLM, MinIO, Registry; `textual` fehlt in der Mess-venv). Gegenprobe icli2-Betrieb mit dem **alten** CI-Befehl: dieselben 7 rot. `tb_logger`/`kurse` ohne online-Tests: Exit 5 → 0 |
 
 ## 2. Behoben in OODA 5 (eigener Bereich)
@@ -33,13 +34,15 @@
 |---|---|---|
 | F16 | `tb-registry/tests/test_health.py`: Fixture `client` fehlt (3 Fehler, auch ohne `tb`) | Owner: nicht beheben, notiert in `tb-registry/README.md` |
 | F18 | icli-Tool `tb_run_tests` kürzt die Ausgabe auf die **ersten** 6000 Zeichen: das sind Kopfzeile und Fortschrittspunkte, die Fehler stehen am Ende | letzte 6000 Zeichen nehmen |
+| F20 | `utils/system/cache.py` `FileCache`: `shelve.open(self.filename)` ignoriert `folder` → Cache landet im **cwd** (Produkt: isaa, WhatsAppTb, toolbox). Linux räumt per `cleanup` weg; macOS (`.db.db`) und Windows (`.bak/.dat/.dir`) nicht → Schreibschutz rot in 5 CI-Jobs | `os.path.join(folder, filename)`; Bereich `mini`, nicht meiner |
+| F21 | `registry`: 22 Tests starten `docker compose up` (MinIO); auf Runnern mit Docker scheitert der Pull von `minio/mc:latest` („pull access denied“) → 22 Fehler; ohne Docker übersprungen | Image anpinnen/ersetzen; eigentlich Stufe online (eigene venv kennt keine Stufen) |
+| F22 | `tb_logger` nur auf Windows: 2 Tests lesen Dateien ohne `encoding` (`UnicodeDecodeError` cp1252); 1× `TwoProcessesTest` doppelte Einträge (Sender-Lock) | Bereich tb_logger-Owner |
 
 ## 4. Nicht geprüft
 
 | Was | Warum |
 |---|---|
-| Windows, macOS | kein Rechner verbunden (`list_computer_folders` leer) |
-| echtes GitHub-CI | `workflow_dispatch` von `build.yml` baut **und veröffentlicht**; nicht ohne dein OK |
+| Abbruch (Strg+C) auf Windows/macOS | nur Linux geprüft; CI kann kein Strg+C senden, kein Rechner verbunden. Laufen + Ausgabe auf Windows/macOS: im echten CI geprüft |
 
 ## 5. Vorschlag: neue Tests (brauchen Freigabe)
 
