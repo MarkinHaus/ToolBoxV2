@@ -290,7 +290,7 @@ class LoggerCase(unittest.TestCase):
 def run_python(code: str, args=(), env=None, cwd=None, isolated=True):
     cmd = [sys.executable] + (["-I"] if isolated else []) + ["-c", code, *args]
     return subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True,
-                          timeout=SUBPROCESS_TIMEOUT)
+                          encoding="utf-8", errors="replace", timeout=SUBPROCESS_TIMEOUT)
 
 
 # Child prelude: register toolboxv2 as a bare namespace so only tb_logger and
