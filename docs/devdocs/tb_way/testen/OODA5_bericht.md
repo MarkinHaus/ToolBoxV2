@@ -22,14 +22,16 @@
 |---|---|---|---|---|
 | B1 | SIGINT nur an `tb`: 1 xdist-Worker blieb; SIGTERM: pytest + 3 Worker blieben | `tb` beendete nur den pytest-Controller, kein Handler für SIGTERM/SIGHUP; `readline()` blockierte Fristen | pytest in eigener Prozessgruppe; Abbruch → SIGINT an die Gruppe, Ausgabe weiter (Lese-Thread), nach 15 s SIGTERM, dann SIGKILL; SIGTERM/SIGHUP wie Strg+C; 2. Strg+C → nächste Stufe. Windows: `CREATE_NEW_PROCESS_GROUP`, `CTRL_BREAK_EVENT`, `taskkill /T` (**nicht geprüft**) | alter Code: Waisen wie oben |
 | B2 | `llm_gateway`: 0 Tests gesammelt, Exit 5 → zählte grün | eigener pytest-Lauf fand die Repo-`pyproject.toml` (rootdir = Repo) und die Wurzel-`conftest.py`, deren Bereichsfilter alles verwarf | `OWN_RUN`: `--rootdir=. --confcutdir=.` und `-c pyproject.toml` des eigenen Ordners | alter Befehl: `collected 0 items` |
+| F12 | `docs/.docs_index.json` (15 MB) im Checkout nach jedem vollen Lauf | `test_mcp/test_server.py::test_call_tool_unknown` bootete die echte App; `docs_init()` indizierte `docs/` des Checkouts (gefunden per Audit-Hook auf `os.replace`) | Test wie seine Nachbarn: App als initialisiert, keine echte App (Datei 38 s → 0,7 s; aus `SLOW` gestrichen). Schreibschutz-Meldung steht jetzt in eigener Zeile | ohne Fix: Datei entsteht |
+| F17 | `test_fallback_tray`: in CI rot ohne Pillow | Tray **zeichnete** sein Icon mit Pillow | Tray lädt das App-Icon `utils/extras/tray_icon.png` (Kopie von `src-tauri/icons/128x128.png`, in `package-data`). Test: Datei + `package-data` ohne Pillow; Laden nur mit Pillow, sonst sauber übersprungen (ohne Pillow läuft pystray ohnehin nicht) | Zeile in `package-data` weg → rot; Datei weg → rot. Wheel gebaut: Icon drin, lädt aus `site-packages` |
+| F19 | `test_core/test_tb_logger_test_isolation.py` im echten CI (Ubuntu 3.12) rot: „logger in the deleted folder still running“ | 6 `test_tb_logger_*.py` lagen in `test_core` → Hauptlauf; eine App im selben Worker startete den Logger neu (Regel 11) | die 6 Dateien gehören zum Bereich `tb_logger` (eigener Prozess). `tb --test tb_logger`: 98 grün (vorher 82) | `core` sammelt sie nicht mehr |
+| CI | echter GitHub-Runner: `registry`, `llm_gateway` „übersprungen: keine venv“ | CI legte die eigenen venvs nie an | Schritt „Eigene venvs“ in `build.yml` vor `tb --test`: `uv venv … --python 3.12`, `uv pip install --python <venv>` (`python -m uv` zielt sonst auf den Aufrufer, lokal gefunden) | lokal im sauberen Worktree: registry 60 grün + 3 F16, gateway 99 grün |
 
 ## 3. Funde (gemeldet, nicht behoben)
 
 | # | Fund | Vorschlag |
 |---|---|---|
-| F12 | ein Test schreibt `docs/.docs_index.json` (15 MB) ins Checkout, in jedem vollen Lauf; Schreibschutz meldet es (Lauf rot) | Test suchen und `docs_root` auf einen Temp-Ordner setzen |
-| F16 | `tb-registry/tests/test_health.py`: Fixture `client` fehlt (3 Fehler, auch ohne `tb`) | Fixture in `tb-registry/tests/conftest.py` |
-| F17 | `tests/gui_tray/test_fallback_tray.py` braucht Pillow; in der CI-Installation (`.[web]`) fehlt es → in CI rot, seit `desktop` läuft | Pillow in die Test-Installation der CI **oder** Test überspringt sauber ohne Pillow |
+| F16 | `tb-registry/tests/test_health.py`: Fixture `client` fehlt (3 Fehler, auch ohne `tb`) | Owner: nicht beheben, notiert in `tb-registry/README.md` |
 | F18 | icli-Tool `tb_run_tests` kürzt die Ausgabe auf die **ersten** 6000 Zeichen: das sind Kopfzeile und Fortschrittspunkte, die Fehler stehen am Ende | letzte 6000 Zeichen nehmen |
 
 ## 4. Nicht geprüft
