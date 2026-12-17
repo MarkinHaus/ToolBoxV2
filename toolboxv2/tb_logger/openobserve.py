@@ -155,7 +155,9 @@ def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     exe = shutil.which("docker")
     if not exe:
         raise ServerSetupError("docker not found on PATH; install Docker to run OpenObserve locally")
-    proc = subprocess.run([exe, *args], capture_output=True, text=True, timeout=DOCKER_TIMEOUT)
+    # docker writes UTF-8; the Windows default (cp1252) would raise on some bytes (F46)
+    proc = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=DOCKER_TIMEOUT)
     if check and proc.returncode != 0:
         raise ServerSetupError(f"docker {args[0]} failed ({proc.returncode}): "
                                f"{(proc.stderr or proc.stdout).strip()[:500]}")
