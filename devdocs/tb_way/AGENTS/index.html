@@ -2896,7 +2896,7 @@
 <li>Funde außerhalb des Auftrags melden, nicht still beheben.</li>
 <li>Der Bericht nennt „blockiert“ mit Grund.</li>
 <li>Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.</li>
-<li>Tests nur über <code>tb --test</code> ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Details und die bis zur Umsetzung gültigen Befehle: <a href="../testen/konvention/"><code>testen/konvention.md</code></a>.</li>
+<li>Tests nur über <code>tb --test</code> ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Bereich wählen: <code>tb --test manifest</code>; pytest-Optionen nach <code>--</code>. Details: <a href="../testen/konvention/"><code>testen/konvention.md</code></a>.</li>
 <li>Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.</li>
 <li>Tests eines Bausteins, den die App mitstartet, im eigenen pytest-Prozess ausführen.</li>
 </ul>

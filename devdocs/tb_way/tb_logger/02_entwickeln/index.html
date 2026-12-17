@@ -2895,9 +2895,9 @@
 <li>Neue Datenfelder → in <code>anonymize</code> prüfen: Schreiben ohne Anonymisierung gibt es nicht.</li>
 </ul>
 <h2 id="tests-ausfuhren">Tests ausführen<a class="headerlink" href="#tests-ausfuhren" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>toolboxv2/tb_logger/tests
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>tb<span class="w"> </span>--test<span class="w"> </span>tb_logger
 </code></pre></div>
-<p>Immer <strong>im eigenen pytest-Prozess</strong> laufen lassen, nicht zusammen mit Tests, die die App starten: Der App-Singleton startet tb_logger, und dieser Zustand bleibt im Prozess. <code>LoggerCase.setUp</code> beendet einen fremd gestarteten Logger (D1).</p>
+<p><code>tb --test</code> startet <code>tb_logger</code> immer <strong>im eigenen pytest-Prozess</strong> (<code>OWN_PROCESS</code> in der Wurzel-<code>conftest.py</code>), nicht zusammen mit Tests, die die App starten. Grund: Der App-Singleton startet tb_logger, und dieser Zustand bleibt im Prozess. <code>LoggerCase.setUp</code> beendet einen fremd gestarteten Logger (D1).</p>
 <h2 id="testwerkzeuge-tests_helperspy">Testwerkzeuge (<code>tests/_helpers.py</code>)<a class="headerlink" href="#testwerkzeuge-tests_helperspy" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

@@ -2972,10 +2972,9 @@
 </table>
 <h2 id="3-testen">3. Testen<a class="headerlink" href="#3-testen" title="Permanent link">&para;</a></h2>
 <h3 id="befehle">Befehle<a class="headerlink" href="#befehle" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>discover<span class="w"> </span>-s<span class="w"> </span>toolboxv2/tb_manifest/tests<span class="w"> </span>-t<span class="w"> </span>.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>tb<span class="w"> </span>--test<span class="w"> </span>manifest
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>toolboxv2/tests/test_core/test_legacy_env_warning.py<span class="w"> </span>toolboxv2/tests/test_core/test_tb_home_layout_clean.py<span class="w"> </span>toolboxv2/tests/test_mini/test_manifest
-</code></pre></div>
+<p>Der Bereich <code>manifest</code> umfasst <code>tb_manifest/tests</code> und die zugehörigen Dateien in <code>toolboxv2/tests</code> (Tabelle in der Wurzel-<code>conftest.py</code>, siehe <a href="../../testen/konvention/"><code>testen/konvention.md</code></a>).</p>
 <h3 id="so-sehen-tests-hier-aus-nach-testing_guidemd">So sehen Tests hier aus (nach <code>testing_guide.md</code>)<a class="headerlink" href="#so-sehen-tests-hier-aus-nach-testing_guidemd" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>unittest</strong>, jeder Test mit eigenem Temp-Ordner als <code>TB_HOME</code> (<code>mock.patch.dict(os.environ, {"TB_HOME": tmp})</code>). Den echten <code>TB_HOME</code> nie berühren. Das prüft der Schreibschutz in <code>tests/conftest.py</code>.</li>
