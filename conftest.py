@@ -129,6 +129,20 @@ ONLINE = frozenset({
 })
 
 SLOW = frozenset({
+    # OODA 4: vom Waechter gemeldet (Gate-Lauf, 4 Kerne)
+    'toolboxv2/tests/test_isaa/test_mcp/test_server.py::TestToolExecution::test_call_tool_unknown',
+    'toolboxv2/tests/test_core/test_testeingang.py::TestTbHomePerWorker',
+    'toolboxv2/tests/test_core/test_testeingang.py::TestConftestOnlineWinsInTable',
+    'toolboxv2/tests/test_core/test_testeingang.py::TestConftestSelection',
+    'toolboxv2/tests/test_core/test_testeingang.py::TestSlowWatcher',
+    'toolboxv2/tests/test_core/test_testeingang.py::TestTbEntryPoint',
+    'toolboxv2/tests/test_isaa/test_base/test_agent/test_vfs/test_vfs_pooling.py::TestPollIntegration',
+    'toolboxv2/tests/test_mini/test_cloudm/test_cloudm_types.py::TestUserIntegration::test_user_to_user_creator_conversion',
+    'toolboxv2/tb_logger/tests/test_engine.py::ShutdownTimeoutTest',
+    'toolboxv2/tb_logger/tests/test_engine.py::NonBlockingTest::test_emit_does_not_wait_for_slow_network',
+    'toolboxv2/tb_logger/tests/test_send.py::LoudOnceTest::test_outage_one_line_recovery_one_line',
+    'toolboxv2/tb_logger/tests/test_send.py::AnswerTest::test_401_loud_once_then_pause',
+    # OODA 1: Messung seriell
     'toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py::TestBrodcast::test_make_known',
     'toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py::TestBrodcast::test_start_client',
     'toolboxv2/tests/test_core/test_cli_version.py::CliVersionTest::test_version_exits_cleanly',
@@ -267,7 +281,11 @@ def _isolate_tb_home():
 # Schreibschutz (testing_guide Regel 6.3): echte Ordner bestimmen, BEVOR umgebogen wird.
 from toolboxv2.tests.schreibschutz import Schreibschutz  # noqa: E402
 
-_SCHREIBSCHUTZ = Schreibschutz()
+from pathlib import Path as _Path  # noqa: E402
+
+# Das Checkout dieses Laufs ist der Ordner dieser conftest.py (bei einem Lauf in einem
+# fremden Baum, z. B. dem Fake-Baum der Testeingang-Tests, also nicht das echte Repo).
+_SCHREIBSCHUTZ = Schreibschutz(repo=_Path(__file__).resolve().parent)
 _isolate_tb_home()
 
 # Kein lokales Embedding-Modell im Testlauf (Config-Schalter, kein Mock). Echt: TB_EMBED_LOCAL=1.

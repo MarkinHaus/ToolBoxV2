@@ -1512,6 +1512,11 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
         paths = [os.path.relpath(repo_root / p, cwd).replace("\\", "/") for p in ns.AREAS[a]]
         runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths,
                                                     "-ra", "--color=yes", *pa], cwd, dict(env)))
+    excluded = dict(getattr(ns, "EXCLUDED", {}) or {})
+    if excluded:
+        n = len(excluded)
+        notices.append(f"ausgeschlossen: {n} {'Eintrag' if n == 1 else 'Einträge'} "
+                       f"(EXCLUDED in conftest.py, mit Grund)")
     return runs, notices
 
 
