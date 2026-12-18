@@ -37,6 +37,7 @@ tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
 - `registry` und `llm_gateway` laufen in ihrer eigenen venv. Fehlt der Checkout oder die venv, meldet `tb --test` das und überspringt nur diesen Bereich.
 - Die Testdateien bleiben reines unittest, ohne pytest-Marker im Testcode.
 - Ein Bereich ist mehr als ein Ordner. Beispiel `manifest`: `tb_manifest/tests` plus die zugehörigen Dateien in `toolboxv2/tests`.
+- **Neuer Test für einen Baustein, den die App mitstartet** (z. B. tb_logger): in den Ordner des Bausteins (`toolboxv2/tb_logger/tests`). Liegt er doch in `toolboxv2/tests`, dann seine Datei in `AREAS["tb_logger"]` eintragen. Sonst läuft er im Hauptprozess und kann flackern (README-Regel 11, OODA 5 F19).
 - Default: **alle Bereiche**.
 
 ## 4. Ausführung

@@ -51,11 +51,13 @@ AREAS = {
                  "toolboxv2/tests/test_mini/test_manifest"),
     # Regel 11: alles, was den Logger startet, im eigenen Prozess (auch die tb_logger-Tests in test_core)
     "tb_logger": ("toolboxv2/tb_logger/tests",
+                  "toolboxv2/tests/test_core/test_tb_logger_auth_case.py",
                   "toolboxv2/tests/test_core/test_tb_logger_d10_d11.py",
                   "toolboxv2/tests/test_core/test_tb_logger_handlers_restored.py",
                   "toolboxv2/tests/test_core/test_tb_logger_review_win.py",
                   "toolboxv2/tests/test_core/test_tb_logger_server_up_state.py",
                   "toolboxv2/tests/test_core/test_tb_logger_test_isolation.py",
+                  "toolboxv2/tests/test_core/test_tb_logger_token_name.py",
                   "toolboxv2/tests/test_core/test_tb_logger_unwritable_home.py"),
     "container": ("toolboxv2/mods/ContainerManager/tests",),
     "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),

@@ -28,8 +28,8 @@ args = sys.argv[1:]
 entry = {"argv": args}
 if "--env-file" in args:
     p = Path(args[args.index("--env-file") + 1])
-    entry["env_file"] = {"path": str(p), "text": p.read_text(), "mode": oct(p.stat().st_mode & 0o777)}
-with log.open("a") as f:
+    entry["env_file"] = {"path": str(p), "text": p.read_text(encoding="utf-8"), "mode": oct(p.stat().st_mode & 0o777)}
+with log.open("a", encoding="utf-8") as f:
     f.write(json.dumps(entry) + "\n")
 state = log.with_suffix(".running")
 cmd = args[0] if args else ""

@@ -36,7 +36,7 @@
 | F18 | icli-Tool `tb_run_tests` kürzt die Ausgabe auf die **ersten** 6000 Zeichen: das sind Kopfzeile und Fortschrittspunkte, die Fehler stehen am Ende | Owner: Tool wird entfernt (macht der Owner selbst) |
 | F20 | `utils/system/cache.py` `FileCache`: `shelve.open(self.filename)` ignoriert `folder` → Cache landet im **cwd** (Produkt: isaa, WhatsAppTb, toolbox). Linux räumt per `cleanup` weg; macOS (`.db.db`) und Windows (`.bak/.dat/.dir`) nicht → Schreibschutz rot in 5 CI-Jobs | `os.path.join(folder, filename)`; Bereich `mini`, nicht meiner |
 | F21 | `registry`: 22 Tests starten `docker compose up` (MinIO); auf Runnern mit Docker scheitert der Pull von `minio/mc:latest` („pull access denied“) → 22 Fehler; ohne Docker übersprungen | Image anpinnen/ersetzen; eigentlich Stufe online (eigene venv kennt keine Stufen) |
-| F22 | `tb_logger` nur auf Windows: 2 Tests lesen Dateien ohne `encoding` (`UnicodeDecodeError` cp1252); 1× `TwoProcessesTest` doppelte Einträge (Sender-Lock) | Bereich tb_logger-Owner |
+| F22 | `tb_logger` nur auf Windows: 2 Tests lesen Dateien ohne `encoding` (`UnicodeDecodeError` cp1252); 1× `TwoProcessesTest` doppelte Einträge (Sender-Lock) | **behoben** vom tb_logger-Owner in `7ed2bb3` (Encoding, Sender-Lock-Byte); siehe §6 |
 
 ## 4. Nicht geprüft
 
@@ -54,3 +54,21 @@
 | `TestEigeneVenvSammeltEigenenBaum` | `OWN_RUN`-Ordner wie `llm-gateway` (`pyproject.toml` ohne pytest-Abschnitt), echte venv → `1 passed`, Exit 0 | 2 s | ohne `--rootdir/--confcutdir/-c` → rot (Repo-`conftest.py` lädt). Erste Fassung mit pytest-Abschnitt blieb ohne Fix grün → Aufbau korrigiert |
 
 Allein und im Gesamtlauf (`tb --test core`) grün, keine Prozesse übrig, Schreibschutz still.
+
+## 6. Nachtrag nach der Freigabe (Owner: „encoding hinzufügen, master prüfen“)
+
+Grundlage: master `7ed2bb3` (tb_logger-Windows-Fixes) gemergt.
+
+| Was | Ergebnis |
+|---|---|
+| `charmap`-Fehler im echten Windows-CI | 4 Tests: `tb_logger/tests/test_cli.py:47` und `test_openobserve.py:131` (in `7ed2bb3` behoben); `test_core/test_manifest_legacy_observability.py:45` und `tests/gui_tray/test_tauri_cli_and_onboarding.py:144` (liest `__main__.py`, das seit OODA 4 Umlaute enthält) → jetzt `encoding="utf-8"`; dazu das Fake-Docker-Skript in `test_openobserve.py` |
+| Gegenprobe ohne Windows | Plugin fängt jedes `read_text`/`open` ohne Encoding aus einer Testdatei ab (`-X warn_default_encoding`, Hülle um `io.text_encoding`). Alter Stand: genau die 4 CI-Zeilen; neuer Stand: keine davon |
+| übrige Stellen ohne Encoding | 354 Zeilen im Standardlauf, fast alle ASCII-Inhalt (`"{}"`, PIDs, Code) → unter cp1252 harmlos, im Windows-CI nicht rot. Gemeldet, nicht angefasst (F24) |
+| 2 neue tb_logger-Tests in `test_core` (`auth_case`, `token_name`) | zu `AREAS["tb_logger"]` (eigener Prozess, wie F19): `tb --test tb_logger` 106 grün. Regel in `konvention.md` §3 |
+| `build.yml` | Tests laufen richtig (echter CI-Lauf §1, alle 3 OS). Auf master erst nach Anwenden dieses Patches mit `registry`/`llm_gateway` |
+| `release.yml` | **kein** Testlauf, nur Smoke-Test der Binaries. Rot seit mindestens 19.11., unabhängig von `tb --test` (F23). Kommentar am `--test`-Aufruf auf das neue Verhalten (Exit 2 ohne Checkout) korrigiert |
+
+| # | Fund | Vorschlag |
+|---|---|---|
+| F23 | Release-Binaries: macOS/Windows stürzen schon bei `--version` ab: `__main__.py:42` `from .utils.toolbox import App` (relativer Import, seit `b6cfd10`), Nuitka kompiliert `__main__.py` als Skript. Linux: Build-Container ohne `libc6-dev` (`limits.h`), Compiler mit `Error -9` (Speicher) beendet | absoluter Import `from toolboxv2.utils.toolbox import App as TbApp`; `libc6-dev` in die apt-Liste, weniger parallele Jobs |
+| F24 | 354 Datei-Zugriffe ohne `encoding` in Tests (meist ASCII) | bei Gelegenheit je Bereich, Regel: `encoding="utf-8"` immer angeben |

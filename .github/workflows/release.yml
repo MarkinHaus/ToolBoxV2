@@ -67,7 +67,7 @@ jobs:
           chmod +x build/toolbox-linux-x64
           ./build/toolbox-linux-x64 --version
           ./build/toolbox-linux-x64 -l
-          ./build/toolbox-linux-x64 --test || echo 'WARN: --test rc!=0 (expected R4 clear-error without tb-registry)'
+          ./build/toolbox-linux-x64 --test || echo 'WARN: --test rc!=0 (erwartet: Exit 2 "Tests gibt es nur im Checkout", das Binary hat keinen Checkout; tb_way/testen/konvention.md)'
 
       - name: GLIBC hard check (must be <= 2.31)
         run: |
