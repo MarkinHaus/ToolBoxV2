@@ -20,27 +20,42 @@ index 5d2ec56..ff8bf73 100644
        - name: Run Tests
          env:
            MOCK_EXTERNAL_SERVICES: "true"
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 0c7774d..85d4398 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -67,7 +67,7 @@ jobs:
+           chmod +x build/toolbox-linux-x64
+           ./build/toolbox-linux-x64 --version
+           ./build/toolbox-linux-x64 -l
+-          ./build/toolbox-linux-x64 --test || echo 'WARN: --test rc!=0 (expected R4 clear-error without tb-registry)'
++          ./build/toolbox-linux-x64 --test || echo 'WARN: --test rc!=0 (erwartet: Exit 2 "Tests gibt es nur im Checkout", das Binary hat keinen Checkout; tb_way/testen/konvention.md)'
+ 
+       - name: GLIBC hard check (must be <= 2.31)
+         run: |
 diff --git a/conftest.py b/conftest.py
-index 181844d..be797c8 100644
+index 181844d..6656eb7 100644
 --- a/conftest.py
 +++ b/conftest.py
-@@ -49,7 +49,14 @@ AREAS = {
+@@ -49,7 +49,16 @@ AREAS = {
                   "toolboxv2/tests/test_core/test_tb_home_layout_clean.py",
                   "toolboxv2/tests/test_core/test_manifest_save_env_syntax.py",
                   "toolboxv2/tests/test_mini/test_manifest"),
 -    "tb_logger": ("toolboxv2/tb_logger/tests",),
 +    # Regel 11: alles, was den Logger startet, im eigenen Prozess (auch die tb_logger-Tests in test_core)
 +    "tb_logger": ("toolboxv2/tb_logger/tests",
++                  "toolboxv2/tests/test_core/test_tb_logger_auth_case.py",
 +                  "toolboxv2/tests/test_core/test_tb_logger_d10_d11.py",
 +                  "toolboxv2/tests/test_core/test_tb_logger_handlers_restored.py",
 +                  "toolboxv2/tests/test_core/test_tb_logger_review_win.py",
 +                  "toolboxv2/tests/test_core/test_tb_logger_server_up_state.py",
 +                  "toolboxv2/tests/test_core/test_tb_logger_test_isolation.py",
++                  "toolboxv2/tests/test_core/test_tb_logger_token_name.py",
 +                  "toolboxv2/tests/test_core/test_tb_logger_unwritable_home.py"),
      "container": ("toolboxv2/mods/ContainerManager/tests",),
      "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
      "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
-@@ -129,8 +136,10 @@ ONLINE = frozenset({
+@@ -129,8 +138,10 @@ ONLINE = frozenset({
  })
  
  SLOW = frozenset({
@@ -52,7 +67,7 @@ index 181844d..be797c8 100644
      'toolboxv2/tests/test_core/test_testeingang.py::TestTbHomePerWorker',
      'toolboxv2/tests/test_core/test_testeingang.py::TestConftestOnlineWinsInTable',
      'toolboxv2/tests/test_core/test_testeingang.py::TestConftestSelection',
-@@ -427,7 +436,9 @@ def pytest_sessionfinish(session, exitstatus):
+@@ -427,7 +438,9 @@ def pytest_sessionfinish(session, exitstatus):
      """Hat ein Test echte Zustandsordner veraendert, scheitert der Lauf (Regel 6.3)."""
      text = _SCHREIBSCHUTZ.unterschiede()
      if text:
@@ -96,10 +111,10 @@ index 3d1f81d..0a410b3 100644
  - [`agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung (Hypothese, roter Test, Gegenprobe, Gate)
 diff --git a/docs/devdocs/tb_way/testen/OODA5_bericht.md b/docs/devdocs/tb_way/testen/OODA5_bericht.md
 new file mode 100644
-index 0000000..adab22d
+index 0000000..0cb0430
 --- /dev/null
 +++ b/docs/devdocs/tb_way/testen/OODA5_bericht.md
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,74 @@
 +# OODA 5 Bericht: `tb --test` im Betrieb
 +
 +> Grundlage: OODA 4 (freigegeben), master `dd19864`. Lokal: Linux, Python 3.13, 4 Kerne. Echtes GitHub-CI: Ubuntu, macOS, Windows × Python 3.10–3.13. **Stand: freigegeben** (Owner, mit E24: Wächter-Tests eingefroren).
@@ -138,7 +153,7 @@ index 0000000..adab22d
 +| F18 | icli-Tool `tb_run_tests` kürzt die Ausgabe auf die **ersten** 6000 Zeichen: das sind Kopfzeile und Fortschrittspunkte, die Fehler stehen am Ende | Owner: Tool wird entfernt (macht der Owner selbst) |
 +| F20 | `utils/system/cache.py` `FileCache`: `shelve.open(self.filename)` ignoriert `folder` → Cache landet im **cwd** (Produkt: isaa, WhatsAppTb, toolbox). Linux räumt per `cleanup` weg; macOS (`.db.db`) und Windows (`.bak/.dat/.dir`) nicht → Schreibschutz rot in 5 CI-Jobs | `os.path.join(folder, filename)`; Bereich `mini`, nicht meiner |
 +| F21 | `registry`: 22 Tests starten `docker compose up` (MinIO); auf Runnern mit Docker scheitert der Pull von `minio/mc:latest` („pull access denied“) → 22 Fehler; ohne Docker übersprungen | Image anpinnen/ersetzen; eigentlich Stufe online (eigene venv kennt keine Stufen) |
-+| F22 | `tb_logger` nur auf Windows: 2 Tests lesen Dateien ohne `encoding` (`UnicodeDecodeError` cp1252); 1× `TwoProcessesTest` doppelte Einträge (Sender-Lock) | Bereich tb_logger-Owner |
++| F22 | `tb_logger` nur auf Windows: 2 Tests lesen Dateien ohne `encoding` (`UnicodeDecodeError` cp1252); 1× `TwoProcessesTest` doppelte Einträge (Sender-Lock) | **behoben** vom tb_logger-Owner in `7ed2bb3` (Encoding, Sender-Lock-Byte); siehe §6 |
 +
 +## 4. Nicht geprüft
 +
@@ -156,8 +171,26 @@ index 0000000..adab22d
 +| `TestEigeneVenvSammeltEigenenBaum` | `OWN_RUN`-Ordner wie `llm-gateway` (`pyproject.toml` ohne pytest-Abschnitt), echte venv → `1 passed`, Exit 0 | 2 s | ohne `--rootdir/--confcutdir/-c` → rot (Repo-`conftest.py` lädt). Erste Fassung mit pytest-Abschnitt blieb ohne Fix grün → Aufbau korrigiert |
 +
 +Allein und im Gesamtlauf (`tb --test core`) grün, keine Prozesse übrig, Schreibschutz still.
++
++## 6. Nachtrag nach der Freigabe (Owner: „encoding hinzufügen, master prüfen“)
++
++Grundlage: master `7ed2bb3` (tb_logger-Windows-Fixes) gemergt.
++
++| Was | Ergebnis |
++|---|---|
++| `charmap`-Fehler im echten Windows-CI | 4 Tests: `tb_logger/tests/test_cli.py:47` und `test_openobserve.py:131` (in `7ed2bb3` behoben); `test_core/test_manifest_legacy_observability.py:45` und `tests/gui_tray/test_tauri_cli_and_onboarding.py:144` (liest `__main__.py`, das seit OODA 4 Umlaute enthält) → jetzt `encoding="utf-8"`; dazu das Fake-Docker-Skript in `test_openobserve.py` |
++| Gegenprobe ohne Windows | Plugin fängt jedes `read_text`/`open` ohne Encoding aus einer Testdatei ab (`-X warn_default_encoding`, Hülle um `io.text_encoding`). Alter Stand: genau die 4 CI-Zeilen; neuer Stand: keine davon |
++| übrige Stellen ohne Encoding | 354 Zeilen im Standardlauf, fast alle ASCII-Inhalt (`"{}"`, PIDs, Code) → unter cp1252 harmlos, im Windows-CI nicht rot. Gemeldet, nicht angefasst (F24) |
++| 2 neue tb_logger-Tests in `test_core` (`auth_case`, `token_name`) | zu `AREAS["tb_logger"]` (eigener Prozess, wie F19): `tb --test tb_logger` 106 grün. Regel in `konvention.md` §3 |
++| `build.yml` | Tests laufen richtig (echter CI-Lauf §1, alle 3 OS). Auf master erst nach Anwenden dieses Patches mit `registry`/`llm_gateway` |
++| `release.yml` | **kein** Testlauf, nur Smoke-Test der Binaries. Rot seit mindestens 19.11., unabhängig von `tb --test` (F23). Kommentar am `--test`-Aufruf auf das neue Verhalten (Exit 2 ohne Checkout) korrigiert |
++
++| # | Fund | Vorschlag |
++|---|---|---|
++| F23 | Release-Binaries: macOS/Windows stürzen schon bei `--version` ab: `__main__.py:42` `from .utils.toolbox import App` (relativer Import, seit `b6cfd10`), Nuitka kompiliert `__main__.py` als Skript. Linux: Build-Container ohne `libc6-dev` (`limits.h`), Compiler mit `Error -9` (Speicher) beendet | absoluter Import `from toolboxv2.utils.toolbox import App as TbApp`; `libc6-dev` in die apt-Liste, weniger parallele Jobs |
++| F24 | 354 Datei-Zugriffe ohne `encoding` in Tests (meist ASCII) | bei Gelegenheit je Bereich, Regel: `encoding="utf-8"` immer angeben |
 diff --git a/docs/devdocs/tb_way/testen/konvention.md b/docs/devdocs/tb_way/testen/konvention.md
-index b3bb2a9..a5382fb 100644
+index b3bb2a9..ff27950 100644
 --- a/docs/devdocs/tb_way/testen/konvention.md
 +++ b/docs/devdocs/tb_way/testen/konvention.md
 @@ -1,7 +1,7 @@
@@ -169,6 +202,14 @@ index b3bb2a9..a5382fb 100644
  
  ## 1. Eine Anlaufstelle
  
+@@ -37,6 +37,7 @@ tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
+ - `registry` und `llm_gateway` laufen in ihrer eigenen venv. Fehlt der Checkout oder die venv, meldet `tb --test` das und überspringt nur diesen Bereich.
+ - Die Testdateien bleiben reines unittest, ohne pytest-Marker im Testcode.
+ - Ein Bereich ist mehr als ein Ordner. Beispiel `manifest`: `tb_manifest/tests` plus die zugehörigen Dateien in `toolboxv2/tests`.
++- **Neuer Test für einen Baustein, den die App mitstartet** (z. B. tb_logger): in den Ordner des Bausteins (`toolboxv2/tb_logger/tests`). Liegt er doch in `toolboxv2/tests`, dann seine Datei in `AREAS["tb_logger"]` eintragen. Sonst läuft er im Hauptprozess und kann flackern (README-Regel 11, OODA 5 F19).
+ - Default: **alle Bereiche**.
+ 
+ ## 4. Ausführung
 diff --git a/docs/devdocs/tb_way/testen/specs.md b/docs/devdocs/tb_way/testen/specs.md
 index ebc261b..18ba860 100644
 --- a/docs/devdocs/tb_way/testen/specs.md
@@ -276,6 +317,19 @@ index d36c619..c13b8e4 100644
  def test_debug_logfile_wird_best_effort_angehaengt(fallback_tray, tmp_path, monkeypatch):
      """pythonw hat kein stdout - der Tray muss trotzdem diagnostizierbar sein."""
      monkeypatch.setenv("TB_TRAY_LOG_DIR", str(tmp_path))
+diff --git a/tests/gui_tray/test_tauri_cli_and_onboarding.py b/tests/gui_tray/test_tauri_cli_and_onboarding.py
+index 047d35d..fa7309e 100644
+--- a/tests/gui_tray/test_tauri_cli_and_onboarding.py
++++ b/tests/gui_tray/test_tauri_cli_and_onboarding.py
+@@ -141,7 +141,7 @@ def test_daemon_setzt_tb_tray_url_vor_tray_start():
+     """Der Daemon lauscht auf 6587 - Tray und Tauri müssen dieselbe URL sehen."""
+     from pathlib import Path
+ 
+-    src = (Path(__file__).resolve().parents[2] / "toolboxv2" / "__main__.py").read_text()
++    src = (Path(__file__).resolve().parents[2] / "toolboxv2" / "__main__.py").read_text(encoding="utf-8")
+     assert 'os.environ["TB_TRAY_URL"] = _tray_url' in src
+     assert src.index('os.environ["TB_TRAY_URL"] = _tray_url') < src.index(
+         "from toolboxv2.utils.extras.fallback_tray import run_fallback_tray"
 diff --git a/toolboxv2/__main__.py b/toolboxv2/__main__.py
 index 516cec3..e6e53f2 100644
 --- a/toolboxv2/__main__.py
@@ -469,6 +523,34 @@ index 516cec3..e6e53f2 100644
      if notices or results:
          out.write("\n── tb --test ──\n")
          for label, code in results:
+diff --git a/toolboxv2/tb_logger/tests/test_openobserve.py b/toolboxv2/tb_logger/tests/test_openobserve.py
+index ea46442..50cbbd7 100644
+--- a/toolboxv2/tb_logger/tests/test_openobserve.py
++++ b/toolboxv2/tb_logger/tests/test_openobserve.py
+@@ -28,8 +28,8 @@ args = sys.argv[1:]
+ entry = {"argv": args}
+ if "--env-file" in args:
+     p = Path(args[args.index("--env-file") + 1])
+-    entry["env_file"] = {"path": str(p), "text": p.read_text(), "mode": oct(p.stat().st_mode & 0o777)}
+-with log.open("a") as f:
++    entry["env_file"] = {"path": str(p), "text": p.read_text(encoding="utf-8"), "mode": oct(p.stat().st_mode & 0o777)}
++with log.open("a", encoding="utf-8") as f:
+     f.write(json.dumps(entry) + "\n")
+ state = log.with_suffix(".running")
+ cmd = args[0] if args else ""
+diff --git a/toolboxv2/tests/test_core/test_manifest_legacy_observability.py b/toolboxv2/tests/test_core/test_manifest_legacy_observability.py
+index 23a1720..cec1840 100644
+--- a/toolboxv2/tests/test_core/test_manifest_legacy_observability.py
++++ b/toolboxv2/tests/test_core/test_manifest_legacy_observability.py
+@@ -42,7 +42,7 @@ class LegacyObservabilityKeysTest(unittest.TestCase):
+         m = tm.get_manifest(reload=True)
+         self.assertEqual(m.observability.cleanup.max_age_days, 7)      # still applied
+         tm.save_manifest(m)
+-        obs = yaml.safe_load((self.home / "tb-manifest.yaml").read_text())["observability"]
++        obs = yaml.safe_load((self.home / "tb-manifest.yaml").read_text(encoding="utf-8"))["observability"]
+         self.assertNotIn("slow_on_init", obs)
+         self.assertNotIn("flush_interval", obs["dashboard"])
+         self.assertNotIn("enabled", obs["cleanup"])
 diff --git a/toolboxv2/tests/test_core/test_testeingang_waechter.py b/toolboxv2/tests/test_core/test_testeingang_waechter.py
 new file mode 100644
 index 0000000..c4a3611
