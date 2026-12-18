@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from toolboxv2 import tb_manifest as tm
 
@@ -128,17 +128,46 @@ def token_name(m) -> str:
     return f"{TOKEN_PREFIX}-{inst}-{tag}" if inst else f"{TOKEN_PREFIX}-{tag}"
 
 
+def organizations(endpoint: Endpoint, auth: str) -> List[Tuple[str, str]]:
+    """GET /api/organizations -> [(identifier, name)] the account can see; [] if unknown."""
+    try:
+        code, resp = _http(endpoint, "GET", endpoint.path("api", "organizations"), b"",
+                           {"Authorization": auth})
+        if code != 200:
+            return []
+        return [(str(o.get("identifier", "")), str(o.get("name", "")))
+                for o in json.loads(resp).get("data", []) if o.get("identifier")]
+    except (ServerSetupError, ValueError, AttributeError, TypeError):
+        return []
+
+
+def _org_hint(endpoint: Endpoint, auth: str, org: str) -> str:
+    """O2 creates an org only on a root ingest, never for a token: name the ones that exist (F48)."""
+    orgs = organizations(endpoint, auth)
+    if not orgs:
+        return (f"; organization `{org}` does not exist and this account sees none: create one "
+                f"in the OpenObserve web UI, then pass its identifier with --org")
+    listed = ", ".join(f"`{i}`" + (f" ({n})" if n and n != i else "") for i, n in orgs)
+    return (f"; organization `{org}` does not exist. Organizations of this account: {listed}. "
+            f"Use: tb logs connect {endpoint.display} --org {orgs[0][0]}")
+
+
 def create_token(endpoint: Endpoint, org: str, user: str, password: str,
                  name: str) -> Tuple[str, str]:
     """POST /api/{org}/ingestion-tokens -> (name, token). Needs an admin/root account."""
     body = json.dumps({"name": name,
                        "description": "tb_logger: send logs from ToolBoxV2"}).encode()
+    auth = basic_auth(user, password)
     code, resp = _http(endpoint, "POST", endpoint.path("api", org, "ingestion-tokens"), body,
-                       {"Authorization": basic_auth(user, password),
-                        "Content-Type": "application/json"})
+                       {"Authorization": auth, "Content-Type": "application/json"})
     if code != 200:
         hint = ""
-        if "already exists" in str(resp):
+        if code == 401:
+            hint = (f"; login refused for `{user}`: use the e-mail and password you sign in to "
+                    f"the OpenObserve web UI with")
+        elif code == 404 and "organization not found" in str(resp).lower():
+            hint = _org_hint(endpoint, auth, org)
+        elif "already exists" in str(resp):
             hint = (f"; token `{name}` belongs to this installation: if {tm.env_file()} lost "
                     f"OPENOBSERVE_INGEST_TOKEN, disable `{name}` in OpenObserve and set "
                     f"app.instance_id to a new value")

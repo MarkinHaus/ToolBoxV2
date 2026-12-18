@@ -258,6 +258,14 @@ class O2:
         except (OSError, urllib.error.URLError):
             return False
 
+    def organizations(self):
+        """(http code, [(identifier, name)]) of the orgs this login sees."""
+        code, body = self.call("GET", "/api/organizations")
+        if code != 200 or not isinstance(body, dict):
+            return code, []
+        return code, [(str(o.get("identifier", "")), str(o.get("name", "")))
+                      for o in body.get("data", []) if isinstance(o, dict) and o.get("identifier")]
+
     def streams(self) -> set:
         code, body = self.call("GET", f"/api/{self.org}/streams?type=logs")
         if code != 200 or not isinstance(body, dict):
@@ -476,6 +484,19 @@ def main() -> int:
             if not o2.healthy():
                 raise Abort("O2 antwortet nicht auf /healthz")
             head.append(f"- O2-Version: {o2.version()}")
+            # F48: login and org first, before anything is written to the O2
+            code, orgs = o2.organizations()
+            if code == 401:
+                record("1.1b", f"Login `{user}`", False,
+                       "HTTP 401: E-Mail/Passwort wie beim Login in der O2-Weboberfläche")
+                raise Abort("Login abgelehnt")
+            ids = [i for i, _ in orgs]
+            listed = ", ".join(f"`{i}`" + (f" ({n})" if n and n != i else "") for i, n in orgs) or "keine"
+            record("1.1b", f"Login und Organisation `{a.org}`", a.org in ids, f"Organisationen: {listed}")
+            if a.org not in ids:
+                raise Abort(f"Organisation `{a.org}` gibt es nicht. Neu starten mit --org "
+                            f"{ids[0] if ids else '<identifier>'}" + ("" if ids else
+                            " (erst in der O2-Weboberfläche eine Organisation anlegen)"))
             gate = Proxy(target.hostname, target.port or 80).start()
             via = f"http://127.0.0.1:{gate.port}"
             p = run_py(homes["local"], SETUP, port, "", "-", "", instance, a.org)
