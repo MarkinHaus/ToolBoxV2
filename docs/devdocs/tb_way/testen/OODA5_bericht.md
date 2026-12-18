@@ -33,7 +33,7 @@
 | # | Fund | Vorschlag |
 |---|---|---|
 | F16 | `tb-registry/tests/test_health.py`: Fixture `client` fehlt (3 Fehler, auch ohne `tb`) | Owner: nicht beheben, notiert in `tb-registry/README.md` |
-| F18 | icli-Tool `tb_run_tests` kürzt die Ausgabe auf die **ersten** 6000 Zeichen: das sind Kopfzeile und Fortschrittspunkte, die Fehler stehen am Ende | letzte 6000 Zeichen nehmen |
+| F18 | icli-Tool `tb_run_tests` kürzt die Ausgabe auf die **ersten** 6000 Zeichen: das sind Kopfzeile und Fortschrittspunkte, die Fehler stehen am Ende | Owner: Tool wird entfernt (macht der Owner selbst) |
 | F20 | `utils/system/cache.py` `FileCache`: `shelve.open(self.filename)` ignoriert `folder` → Cache landet im **cwd** (Produkt: isaa, WhatsAppTb, toolbox). Linux räumt per `cleanup` weg; macOS (`.db.db`) und Windows (`.bak/.dat/.dir`) nicht → Schreibschutz rot in 5 CI-Jobs | `os.path.join(folder, filename)`; Bereich `mini`, nicht meiner |
 | F21 | `registry`: 22 Tests starten `docker compose up` (MinIO); auf Runnern mit Docker scheitert der Pull von `minio/mc:latest` („pull access denied“) → 22 Fehler; ohne Docker übersprungen | Image anpinnen/ersetzen; eigentlich Stufe online (eigene venv kennt keine Stufen) |
 | F22 | `tb_logger` nur auf Windows: 2 Tests lesen Dateien ohne `encoding` (`UnicodeDecodeError` cp1252); 1× `TwoProcessesTest` doppelte Einträge (Sender-Lock) | Bereich tb_logger-Owner |
