@@ -34,7 +34,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 10. **Bestandsnutzer zählen.** Vor dem Abschluss läuft der Altzustand (alte `.env`, altes Profil, alte Volumes) gegen den neuen Code.
 11. **Prozesszustand isolieren.** Tests eines Bausteins, den die App beim Start mitstartet (z. B. `tb_logger`), laufen in einem eigenen pytest-Prozess. Sonst wirkt der Zustand aus anderen Tests hinein. (tb_logger, D1)
 12. **Echte Umgebung schlägt Annahmen.** Docker mit Nicht-root-User und root-eigenem Mount, `python -I`, eigenes `HOME`: So fand OODA 5 von tb_logger zwei Crashes und eine zu offene `.env`.
-13. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(umgesetzt in OODA 4: [Specs](testen/specs.md), [OODA 4](testen/OODA4_bericht.md), [OODA 5](testen/OODA5_bericht.md) zur Freigabe)*.
+13. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(umgesetzt in OODA 4: [Specs](testen/specs.md), [OODA 4](testen/OODA4_bericht.md), [OODA 5](testen/OODA5_bericht.md), abgeschlossen)*.
 
 ## 4. Rollen
 

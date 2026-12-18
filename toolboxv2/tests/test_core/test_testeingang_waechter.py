@@ -1,5 +1,7 @@
 """OODA 5 Testeingang: Waechter fuer die Fixes B1 und B2 (OODA5_bericht.md §2).
 
+EINGEFROREN (Owner-Freigabe OODA 5, E24). Aendern nur mit OK des Owners.
+
 Jeder Test ist die Handpruefung aus dem Bericht, automatisiert (testing_guide Regel 13): derselbe
 Eingang wie `tb --test` (`run_test_command(argv, repo)` in einem eigenen Prozess, nur das Repo ist
 ein kleiner Fake-Baum im Temp-Ordner), dasselbe Beobachten von aussen (Exit-Code, Ausgabe,

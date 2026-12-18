@@ -188,4 +188,6 @@ T11 hat beim Schreiben 7 Testdateien gefunden, die heute **nirgends** laufen (OO
 | E22 | F11: `tests/gui_tray/test_tauri_cli_and_onboarding.py` nutzt `monkeypatch.setattr` statt `subprocess.run` global zu ersetzen |
 | E23 | Jeder pytest-Lauf von `tb --test` läuft mit `--continue-on-collection-errors`: ein Sammelfehler bleibt rot (Exit 1), die übrigen Tests laufen trotzdem, seriell wie parallel |
 
-Tests sind **eingefroren** (Owner, OODA 3).
+| E24 | OODA 5: Wächter-Tests für B1 (Abbruch ohne übrige Prozesse) und B2 (eigene venv sammelt eigenen Baum) in `test_testeingang_waechter.py`; Testing-Guide Regel 13 „Der Test ist die Handprüfung“ |
+
+Tests sind **eingefroren** (Owner): `test_testeingang.py` seit OODA 3, `test_testeingang_waechter.py` seit OODA 5 (E24).

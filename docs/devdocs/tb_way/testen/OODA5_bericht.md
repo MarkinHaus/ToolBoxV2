@@ -1,6 +1,6 @@
 # OODA 5 Bericht: `tb --test` im Betrieb
 
-> Grundlage: OODA 4 (freigegeben), master `dd19864`. Lokal: Linux, Python 3.13, 4 Kerne. Echtes GitHub-CI: Ubuntu, macOS, Windows × Python 3.10–3.13. **Stand: zur Freigabe.**
+> Grundlage: OODA 4 (freigegeben), master `dd19864`. Lokal: Linux, Python 3.13, 4 Kerne. Echtes GitHub-CI: Ubuntu, macOS, Windows × Python 3.10–3.13. **Stand: freigegeben** (Owner, mit E24: Wächter-Tests eingefroren).
 
 ## 1. Ergebnis
 
@@ -44,7 +44,7 @@
 |---|---|
 | Abbruch (Strg+C) auf Windows/macOS | nur Linux geprüft; CI kann kein Strg+C senden, kein Rechner verbunden. Laufen + Ausgabe auf Windows/macOS: im echten CI geprüft |
 
-## 5. Neue Wächter-Tests (Owner: „ja, Tests schreiben“; einfrieren nach Freigabe)
+## 5. Neue Wächter-Tests (eingefroren, E24)
 
 `toolboxv2/tests/test_core/test_testeingang_waechter.py`, Stufe slow. Jeder Test ist die Handprüfung aus §1/§2 als Test (`testing_guide.md` Regel 13, neu): Eingang `run_test_command(argv, repo)` in eigenem Prozess wie `tb --test`, nur das Repo ist ein Fake-Baum im Temp-Ordner. Kein Mock.
 

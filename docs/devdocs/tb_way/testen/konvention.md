@@ -1,7 +1,7 @@
 # Testen im TB-Weg: `tb --test`
 
 > Konvention, vom Owner entschieden (E1–E15 in [`OODA1_analyse.md`](OODA1_analyse.md), E16–E19 in [`specs.md`](specs.md)).
-> **Stand: umgesetzt** (OODA 4, [`OODA4_bericht.md`](OODA4_bericht.md)); Betrieb geprüft in [`OODA5_bericht.md`](OODA5_bericht.md).
+> **Stand: umgesetzt** (OODA 4, [`OODA4_bericht.md`](OODA4_bericht.md)); Betrieb geprüft und abgeschlossen in [`OODA5_bericht.md`](OODA5_bericht.md).
 
 ## 1. Eine Anlaufstelle
 
