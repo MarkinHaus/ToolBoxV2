@@ -40,7 +40,7 @@ class RequestShapeTest(LoggerCase):
         self.tbl.flush()
         for p in self.home.rglob("*"):
             if p.is_file():
-                self.assertNotIn(INGEST_TOKEN, p.read_text(errors="ignore"), p)
+                self.assertNotIn(INGEST_TOKEN, p.read_text(encoding="utf-8", errors="ignore"), p)
 
 
 class CategorySwitchTest(LoggerCase):
@@ -115,7 +115,7 @@ class AnswerTest(LoggerCase):
         self.assertTrue(self.tbl.flush())
         rej = list((self.logs / "rejected").glob("error-*.jsonl"))
         self.assertEqual(len(rej), 1)
-        self.assertIn("rejected one", rej[0].read_text())
+        self.assertIn("rejected one", rej[0].read_text(encoding="utf-8"))
         self.assertEqual([r["msg"] for r in srv.records(E)], ["after"])
         self.assertEqual(len(self.stderr_lines()), 1)
 

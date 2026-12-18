@@ -44,7 +44,7 @@ class CliTest(LoggerCase):
         code, _ = self.run_cli("send", "on", "system")
         self.assertEqual(code, 0)
         self.assertTrue(tm.get_manifest(reload=True).observability.send.system)
-        text = (self.home / "tb-manifest.yaml").read_text()
+        text = (self.home / "tb-manifest.yaml").read_text(encoding="utf-8")
         self.assertIn("${OPENOBSERVE_INGEST_TOKEN:}", text)
         code, _ = self.run_cli("send", "off", "error")
         self.assertFalse(tm.get_manifest(reload=True).observability.send.error)

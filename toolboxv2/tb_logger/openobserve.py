@@ -6,6 +6,8 @@ written anywhere. The token goes to TB_HOME/.env, the endpoint to the manifest.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -22,7 +24,7 @@ from .sender import Client, Endpoint, EndpointRefused, HttpError, basic_auth, me
 from .settings import read_env_file
 
 CONTAINER = "tb-openobserve"
-TOKEN_NAME = "tb-logger"
+TOKEN_PREFIX = "tb-logger"
 USER_ENV = "OPENOBSERVE_INGEST_USER"
 TOKEN_ENV = "OPENOBSERVE_INGEST_TOKEN"
 HEALTH_TIMEOUT = 90.0
@@ -111,16 +113,37 @@ def healthy(endpoint: Endpoint) -> bool:
     return code == 200
 
 
-def create_token(endpoint: Endpoint, org: str, user: str, password: str) -> Tuple[str, str]:
+def token_name(m) -> str:
+    """D13: one token name per installation, stable across runs.
+
+    O2 refuses a second token with the same name (HTTP 400) and cannot delete tokens, so a
+    fixed name would lock out every further installation. `instance_id` keeps it readable
+    (default `tbv2_main` is shared by many installs); the tag comes from this installation's
+    TB_LOG_SALT (HMAC, the salt cannot be recovered). O2 allows [A-Za-z0-9_-], <= 256 chars.
+    """
+    from .settings import ensure_salt
+    salt = ensure_salt(m.observability.salt or "")
+    inst = re.sub(r"[^A-Za-z0-9_-]+", "-", str(m.app.instance_id or "")).strip("-_")[:40]
+    tag = hmac.new(salt.encode(), b"o2-ingest-token", hashlib.sha256).hexdigest()[:8]
+    return f"{TOKEN_PREFIX}-{inst}-{tag}" if inst else f"{TOKEN_PREFIX}-{tag}"
+
+
+def create_token(endpoint: Endpoint, org: str, user: str, password: str,
+                 name: str) -> Tuple[str, str]:
     """POST /api/{org}/ingestion-tokens -> (name, token). Needs an admin/root account."""
-    body = json.dumps({"name": TOKEN_NAME,
+    body = json.dumps({"name": name,
                        "description": "tb_logger: send logs from ToolBoxV2"}).encode()
     code, resp = _http(endpoint, "POST", endpoint.path("api", org, "ingestion-tokens"), body,
                        {"Authorization": basic_auth(user, password),
                         "Content-Type": "application/json"})
     if code != 200:
+        hint = ""
+        if "already exists" in str(resp):
+            hint = (f"; token `{name}` belongs to this installation: if {tm.env_file()} lost "
+                    f"OPENOBSERVE_INGEST_TOKEN, disable `{name}` in OpenObserve and set "
+                    f"app.instance_id to a new value")
         raise ServerSetupError(f"creating the ingestion token on {endpoint.display} failed: "
-                               f"HTTP {code} {message_of(resp)}")
+                               f"HTTP {code} {message_of(resp)}{hint}")
     try:
         data = json.loads(resp)["data"]
         return str(data["name"]), str(data["token"])
@@ -223,7 +246,7 @@ def server_up() -> dict:
         time.sleep(1.0)
     env = read_env_file(tm.env_file())
     if not env.get(TOKEN_ENV):
-        name, token = create_token(local, ing.org or "default", email, password)
+        name, token = create_token(local, ing.org or "default", email, password, token_name(m))
         set_env_vars({USER_ENV: name, TOKEN_ENV: token},
                      "# tb_logger: OpenObserve ingestion token (tb logs server up)")
     endpoint = ing.endpoint if "${" not in ing.endpoint else ""
@@ -251,7 +274,7 @@ def connect(endpoint: str, org: str = "default", *, admin_user: Optional[str] = 
     if admin_password is None:
         import getpass
         admin_password = getpass.getpass("Password (used once, not stored): ")
-    name, token = create_token(ep, org, admin_user, admin_password)
+    name, token = create_token(ep, org, admin_user, admin_password, token_name(m))
     set_env_vars({USER_ENV: name, TOKEN_ENV: token},
                  "# tb_logger: OpenObserve ingestion token (tb logs connect)")
     _save_ingest(endpoint=endpoint.rstrip("/"), org=org)

@@ -128,7 +128,7 @@ class ServerUpTest(_O2Case):
         values = dotenv_values(self.home / ".env")
         self.assertEqual(values["OPENOBSERVE_INGEST_TOKEN"], tok["token"])
         self.assertEqual(values["OPENOBSERVE_INGEST_USER"], tok["name"])
-        text = (self.home / "tb-manifest.yaml").read_text()
+        text = (self.home / "tb-manifest.yaml").read_text(encoding="utf-8")
         self.assertNotIn(tok["token"], text)
         self.assertNotIn(ROOT_PW, text)
         m = tm.get_manifest(reload=True)
@@ -165,7 +165,7 @@ class ConnectTest(_O2Case):
         self.assertEqual(tm.get_manifest(reload=True).observability.ingest.endpoint, srv.endpoint)
         for p in self.home.rglob("*"):
             if p.is_file():
-                self.assertNotIn("Adm1n-Secret!", p.read_text(errors="ignore"), p)
+                self.assertNotIn("Adm1n-Secret!", p.read_text(encoding="utf-8", errors="ignore"), p)
 
     def test_connect_refuses_plain_http_remote(self):
         self.manifest(5080)

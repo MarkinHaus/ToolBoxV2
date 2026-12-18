@@ -56,7 +56,6 @@ _B = r"(?<![A-Za-z0-9_-])"            # token start
 _E = r"(?![A-Za-z0-9_-])"             # token end
 _PATTERNS = [
     # (regex, group to redact)
-    (re.compile(r"\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/=-]{8,})"), 3),
     (re.compile(_B + r"(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"), 1),
     (re.compile(_B + r"(o2oi_[A-Za-z0-9_-]{3,})" + _E), 1),
     (re.compile(_B + r"(sk-[A-Za-z0-9_-]{17,})" + _E), 1),
@@ -64,6 +63,23 @@ _PATTERNS = [
     (re.compile(_B + r"(xox[abposr]-[A-Za-z0-9-]{5,})" + _E), 1),
     (re.compile(r"(://[^/\s:@]+:)([^/\s@]+)(@)"), 2),
 ]
+# F41 (owner review 2026-12-17): auth schemes are case-insensitive (RFC 9110), so `bearer x`
+# must go too. Exact `Bearer`/`Basic` keep the P6 rule (>= 8); other spellings and `token`
+# only when the value looks like a credential, so prose like "basic configuration" stays.
+_SCHEME = re.compile(r"(?i)(?<![A-Za-z0-9_-])(bearer|basic|token)(\s+)([A-Za-z0-9._~+/=-]{8,})")
+# Header style `Authorization: <scheme> <value>` (the key rules only knew `k=v` and JSON).
+_HEADER = re.compile(r"(?i)(?<![A-Za-z0-9_-])((?:proxy-)?authorization|x-api-key|api-key|"
+                     r"x-auth-token|x-access-token)(\s*:\s*)((?:bearer|basic|token|digest|negotiate|"
+                     r"apikey|key|hmac)\s+)?([^\s,;\"']+)")
+
+
+def _scheme_sub(m: re.Match) -> str:
+    scheme, value = m.group(1), m.group(3)
+    looks = len(value) >= 20 or any(c.isdigit() or c in "+/=._~-" for c in value)
+    if scheme in ("Bearer", "Basic") or looks:
+        return _replace_group(m, 3)
+    return m.group(0)
+
 _KV = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)(=)([^\s&;,\"']+)")
 _JSON_KV = re.compile(r"\"([^\"\\]+)\"(\s*:\s*)\"((?:[^\"\\]|\\.)*)\"")
 
@@ -154,6 +170,9 @@ class Anonymizer:
 
     # -- secrets -----------------------------------------------------------------
     def _secrets(self, s: str) -> str:
+        if ":" in s:
+            s = _HEADER.sub(lambda m: _replace_group(m, 4), s)    # scheme stays readable
+        s = _SCHEME.sub(_scheme_sub, s)
         for rx, group in _PATTERNS:
             s = rx.sub(lambda m, g=group: _replace_group(m, g), s)
         if "=" in s:

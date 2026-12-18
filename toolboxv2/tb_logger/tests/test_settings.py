@@ -52,7 +52,7 @@ class SaltTest(LoggerCase):
         self.assertRegex(salt or "", r"^[0-9a-f]{64}$")
         if os.name == "posix":
             self.assertEqual(stat.S_IMODE(env_file.stat().st_mode), 0o600)
-        self.assertNotIn(salt, (self.home / "tb-manifest.yaml").read_text())
+        self.assertNotIn(salt, (self.home / "tb-manifest.yaml").read_text(encoding="utf-8"))
         audit = self.tbl.AuditLogger(self.tbl.get_logger())
         audit.log_action("user_42", "A", "/r")
         self.tbl.shutdown()

@@ -47,7 +47,7 @@ class FormatTest(LoggerCase):
         self.tbl.flush()
         (rec,) = self.lines("error")
         self.assertFalse({"host", "hostname", "node"} & set(rec))
-        self.assertNotIn(socket.gethostname(), (self.files("error")[0]).read_text())
+        self.assertNotIn(socket.gethostname(), (self.files("error")[0]).read_text(encoding="utf-8"))
 
 
 class CategoryTest(LoggerCase):
@@ -124,7 +124,7 @@ class AuditTest(LoggerCase):
         self.assertEqual(second["audit"]["status"], "FAILURE")
         self.assertEqual(second["audit"]["details"], {"field": "email", "password": "[REDACTED]"})
         self.assertEqual(second["extra"]["ip"], "203.0.113.0")
-        text = "".join(f.read_text() for f in self.files("audit"))
+        text = "".join(f.read_text(encoding="utf-8") for f in self.files("audit"))
         self.assertNotIn("user_42", text)
         self.assertNotIn("hunter22", text)
 
