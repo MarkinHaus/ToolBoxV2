@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -57,7 +57,7 @@
     
       <link rel="stylesheet" href="../../assets/stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -3240,7 +3240,7 @@ Bei Ausfall des Ziels geht nichts verloren, es wird nachgesendet.</p>
 </tr>
 <tr>
 <td><code>tb logs connect &lt;url&gt; [--org default]</code></td>
-<td>an ein vorhandenes O2 anbinden: legt mit dem Admin-Login einmal ein Ingestion-Token an (nur das Token wird gespeichert, in <code>.env</code>)</td>
+<td>an ein vorhandenes O2 anbinden: legt mit dem Admin-Login einmal ein Ingestion-Token <code>tb-logger-&lt;instance_id&gt;-&lt;8 hex&gt;</code> an (eigener Name je Installation; nur das Token wird gespeichert, in <code>.env</code>)</td>
 </tr>
 </tbody>
 </table>
