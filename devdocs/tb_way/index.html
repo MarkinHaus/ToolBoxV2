@@ -2962,7 +2962,7 @@ Erstes Beispiel dieses Wegs: <code>tb_manifest</code> (Dezember 2026), 5 OODA-Sc
 <li><strong>Bestandsnutzer zählen.</strong> Vor dem Abschluss läuft der Altzustand (alte <code>.env</code>, altes Profil, alte Volumes) gegen den neuen Code.</li>
 <li><strong>Prozesszustand isolieren.</strong> Tests eines Bausteins, den die App beim Start mitstartet (z. B. <code>tb_logger</code>), laufen in einem eigenen pytest-Prozess. Sonst wirkt der Zustand aus anderen Tests hinein. (tb_logger, D1)</li>
 <li><strong>Echte Umgebung schlägt Annahmen.</strong> Docker mit Nicht-root-User und root-eigenem Mount, <code>python -I</code>, eigenes <code>HOME</code>: So fand OODA 5 von tb_logger zwei Crashes und eine zu offene <code>.env</code>.</li>
-<li><strong>Ein Testeingang.</strong> Getestet wird über <code>tb --test</code>: Bereiche als Namespace in <code>conftest.py</code>, Stufen fast (&lt; 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: <a href="testen/konvention/"><code>testen/konvention.md</code></a> <em>(umgesetzt in OODA 4: <a href="testen/specs/">Specs</a>, <a href="testen/OODA4_bericht/">Bericht</a>; OODA 5 offen)</em>.</li>
+<li><strong>Ein Testeingang.</strong> Getestet wird über <code>tb --test</code>: Bereiche als Namespace in <code>conftest.py</code>, Stufen fast (&lt; 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: <a href="testen/konvention/"><code>testen/konvention.md</code></a> <em>(umgesetzt in OODA 4: <a href="testen/specs/">Specs</a>, <a href="testen/OODA4_bericht/">OODA 4</a>, <a href="testen/OODA5_bericht/">OODA 5</a>, abgeschlossen)</em>.</li>
 </ol>
 <h2 id="4-rollen">4. Rollen<a class="headerlink" href="#4-rollen" title="Permanent link">&para;</a></h2>
 <table>
@@ -3014,7 +3014,7 @@ Erstes Beispiel dieses Wegs: <code>tb_manifest</code> (Dezember 2026), 5 OODA-Sc
 <h2 id="6-siehe-auch">6. Siehe auch<a class="headerlink" href="#6-siehe-auch" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="testen/konvention/"><code>testen/konvention.md</code></a>: wie Tests ausgeführt werden (<code>tb --test</code>)</li>
-<li><a href="../testing_guide/"><code>testing_guide.md</code></a>: wie Tests aussehen müssen (Regeln 1–12)</li>
+<li><a href="../testing_guide/"><code>testing_guide.md</code></a>: wie Tests aussehen müssen (Regeln 1–13)</li>
 <li><a href="../agent_arbeitsprotokoll/"><code>agent_arbeitsprotokoll.md</code></a>: Ablauf je Einzeländerung (Hypothese, roter Test, Gegenprobe, Gate)</li>
 </ul>
 

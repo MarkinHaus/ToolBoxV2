@@ -2999,6 +2999,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#regel-13-der-test-ist-die-handprufung" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Regel 13 – Der Test ist die Handprüfung
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3053,7 +3064,7 @@
 
 <h1 id="testen-in-toolboxv2-leitfaden-und-anti-muster">Testen in ToolBoxV2 – Leitfaden und Anti-Muster<a class="headerlink" href="#testen-in-toolboxv2-leitfaden-und-anti-muster" title="Permanent link">&para;</a></h1>
 <blockquote>
-<p>Stand 2026-11-17. Verbindlich für jeden Contributor und jeden Agenten-Lauf.
+<p>Stand 2026-12-18 (Regel 13 neu). Erstfassung 2026-11-17. Verbindlich für jeden Contributor und jeden Agenten-Lauf.
 Anlass: Prüfung von <code>master</code> @ <code>c36c3dc</code>. Die neuen Konto- und Sync-Funktionen waren in den Unit-Tests grün (Konto 67 passed, Sync 229 passed), im Betrieb aber an mindestens sechs Stellen kaputt. Die Tests hatten genau die Stellen weggepatcht oder nicht ausgeführt, an denen die Fehler saßen.
 Arbeitsablauf für Agenten: <code>docs/devdocs/agent_arbeitsprotokoll.md</code>.</p>
 </blockquote>
@@ -3237,6 +3248,14 @@ Arbeitsablauf für Agenten: <code>docs/devdocs/agent_arbeitsprotokoll.md</code>.
 <p>Kein <code>except Exception: pass</code> im Produktcode. Wird ein Fehler bewusst behandelt, dann mit einem konkreten Typ und einem Zustand, den ein Test sehen kann (z. B. <code>state="error", error="..."</code>). Ein fehlendes Pflichtpaket bricht den Start ab oder schaltet die Funktion sichtbar ab, und dafür gibt es einen Test.</p>
 <h3 id="regel-12-zeitlimit">Regel 12 – Zeitlimit<a class="headerlink" href="#regel-12-zeitlimit" title="Permanent link">&para;</a></h3>
 <p>Jeder Test hat ein Zeitlimit (in der CI <code>timeout-minutes</code> am Job, für Tests mit Netz- oder Thread-Anteil ein Limit im Test). Ein hängender Test soll <strong>einen</strong> Test rot machen, nicht den Job nach 6 Stunden abbrechen (so geschehen: 3.10/ubuntu, Lauf 44002714075).</p>
+<h3 id="regel-13-der-test-ist-die-handprufung">Regel 13 – Der Test ist die Handprüfung<a class="headerlink" href="#regel-13-der-test-ist-die-handprufung" title="Permanent link">&para;</a></h3>
+<p>Ein Test macht genau das, was ein Mensch bei der Prüfung von Hand tun würde, nur automatisch und jedes Mal: Er benutzt <strong>denselben Eingang</strong> (Befehl, HTTP-Anfrage, Datei, Signal), wartet <strong>wie ein Mensch</strong> auf das sichtbare Ergebnis und <strong>beobachtet von außen</strong>: Exit-Code, Ausgabe, Dateien, Prozesse, die noch laufen. Was ein Mensch dabei nie sehen würde (interne Aufrufe, private Felder), ist kein Prüfziel.</p>
+<ol>
+<li><strong>Erst die Handprüfung, dann der Test.</strong> Jede Handprüfung, die einen Fehler gefunden oder einen Fix bestätigt hat (OODA-Bericht, Review), wird ein Test, ein „Wächter“. Sein Docstring nennt die Handprüfung in einem Satz: was getan, was erwartet.</li>
+<li><strong>Wie ein Prüfer nach Liste.</strong> Der Test arbeitet die Punkte ab, die ein Prüfer abhaken würde (z. B. „Exit 130“, „Zusammenfassung sichtbar“, „kein Prozess übrig“), jeden als eigene Prüfung mit klarer Meldung. Ein Prüfer schreibt nicht „ok“, wenn er etwas nicht gesehen hat: Kein Schritt wird übersprungen, kein Ergebnis angenommen.</li>
+<li><strong>Ehrlich gegen den echten Fall.</strong> Der Testaufbau bildet den Fall nach, in dem der Fehler im Betrieb auftrat, nicht einen bequemeren. Beispiel: Der Wächter für B2 (OODA 5 Testeingang) war mit einer <code>pyproject.toml</code> <strong>mit</strong> pytest-Abschnitt auch ohne Fix grün; erst die Form wie in <code>llm-gateway</code> (ohne Abschnitt) machte ihn rot. Ohne Gegenprobe (Regel 7) wäre das nicht aufgefallen.</li>
+<li><strong>Was nicht automatisch geht, steht im Bericht.</strong> Lässt sich eine Handprüfung (noch) nicht automatisieren, z. B. Strg+C unter Windows, bleibt sie im Bericht unter „nicht geprüft“ mit Grund. Ein <code>skip</code> darf nur das sagen und nichts verstecken.</li>
+</ol>
 <hr />
 <h2 id="3-prufliste-fur-jeden-test-review">3. Prüfliste für jeden Test (Review)<a class="headerlink" href="#3-prufliste-fur-jeden-test-review" title="Permanent link">&para;</a></h2>
 <table>
@@ -3292,6 +3311,16 @@ Arbeitsablauf für Agenten: <code>docs/devdocs/agent_arbeitsprotokoll.md</code>.
 <td>9</td>
 <td>Liest der Test Quelltext (<code>inspect.getsource</code>, Textsuche) statt auszuführen?</td>
 <td>nein</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Macht der Test, was die Handprüfung täte: gleicher Eingang, Ergebnis von außen beobachtet (Regel 13)?</td>
+<td>ja</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Bildet der Aufbau den echten Fehlerfall nach (Gegenprobe rot gesehen)?</td>
+<td>ja</td>
 </tr>
 </tbody>
 </table>

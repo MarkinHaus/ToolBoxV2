@@ -2888,7 +2888,7 @@
 <h1 id="testen-im-tb-weg-tb-test">Testen im TB-Weg: <code>tb --test</code><a class="headerlink" href="#testen-im-tb-weg-tb-test" title="Permanent link">&para;</a></h1>
 <blockquote>
 <p>Konvention, vom Owner entschieden (E1–E15 in <a href="../OODA1_analyse/"><code>OODA1_analyse.md</code></a>, E16–E19 in <a href="../specs/"><code>specs.md</code></a>).
-<strong>Stand: umgesetzt</strong> (OODA 4, siehe <a href="../OODA4_bericht/"><code>OODA4_bericht.md</code></a>).</p>
+<strong>Stand: umgesetzt</strong> (OODA 4, <a href="../OODA4_bericht/"><code>OODA4_bericht.md</code></a>); Betrieb geprüft und abgeschlossen in <a href="../OODA5_bericht/"><code>OODA5_bericht.md</code></a>.</p>
 </blockquote>
 <h2 id="1-eine-anlaufstelle">1. Eine Anlaufstelle<a class="headerlink" href="#1-eine-anlaufstelle" title="Permanent link">&para;</a></h2>
 <p><code>tb --test</code> ist der einzige Testeingang: für Menschen, Agenten und CI. Kein Agent baut sich einen eigenen pytest-Befehl. Fehlt etwas, wird <code>tb --test</code> erweitert.</p>
@@ -2962,6 +2962,7 @@
 <li><code>registry</code> und <code>llm_gateway</code> laufen in ihrer eigenen venv. Fehlt der Checkout oder die venv, meldet <code>tb --test</code> das und überspringt nur diesen Bereich.</li>
 <li>Die Testdateien bleiben reines unittest, ohne pytest-Marker im Testcode.</li>
 <li>Ein Bereich ist mehr als ein Ordner. Beispiel <code>manifest</code>: <code>tb_manifest/tests</code> plus die zugehörigen Dateien in <code>toolboxv2/tests</code>.</li>
+<li><strong>Neuer Test für einen Baustein, den die App mitstartet</strong> (z. B. tb_logger): in den Ordner des Bausteins (<code>toolboxv2/tb_logger/tests</code>). Liegt er doch in <code>toolboxv2/tests</code>, dann seine Datei in <code>AREAS["tb_logger"]</code> eintragen. Sonst läuft er im Hauptprozess und kann flackern (README-Regel 11, OODA 5 F19).</li>
 <li>Default: <strong>alle Bereiche</strong>.</li>
 </ul>
 <h2 id="4-ausfuhrung">4. Ausführung<a class="headerlink" href="#4-ausfuhrung" title="Permanent link">&para;</a></h2>
