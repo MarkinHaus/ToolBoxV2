@@ -19,8 +19,10 @@ ROOT = ("root@example.com", "R00t-Pass#1")
 
 
 class _OrgO2:
-    def __init__(self, orgs):
-        self.orgs = dict(orgs)                       # identifier -> name
+    def __init__(self, orgs, version="v1.2.0", materialized=None):
+        self.orgs = dict(orgs)                       # identifier -> name (as listed)
+        self.version = version
+        self.real = set(self.orgs if materialized is None else materialized)
         self.tokens = {}
         outer = self
 
@@ -41,6 +43,8 @@ class _OrgO2:
                 return self.headers.get("Authorization") == want
 
             def do_GET(self):
+                if self.path == "/config":
+                    return self._send(200, {"version": outer.version})
                 if not self._login_ok():
                     return self._send(401, {"code": 401, "message": "Unauthorized Access"})
                 if self.path == "/api/organizations":
@@ -53,7 +57,7 @@ class _OrgO2:
                 if not self._login_ok():
                     return self._send(401, {"code": 401, "message": "Unauthorized Access"})
                 org = self.path.strip("/").split("/")[1]
-                if org not in outer.orgs:
+                if org not in outer.real:
                     return self._send(404, {"code": 404, "message": "Organization not found"})
                 tok = "o2oi_" + secrets.token_hex(16)
                 outer.tokens[org] = tok
@@ -76,8 +80,8 @@ class ConnectOrgTest(_O2Case):
         os.environ.pop("OPENOBSERVE_INGEST_TOKEN", None)
         self.manifest(5080)
 
-    def _fake(self, orgs):
-        f = _OrgO2(orgs)
+    def _fake(self, orgs, **kw):
+        f = _OrgO2(orgs, **kw)
         self.addCleanup(f.close)
         return f
 
@@ -104,6 +108,18 @@ class ConnectOrgTest(_O2Case):
     def test_no_org_at_all_says_create_one(self):
         msg = self._fail(self._fake({}))
         self.assertIn("sees none", msg)
+
+    def test_listed_org_refused_names_version_not_missing(self):
+        """Owner's O2 v0.60.0: `default` listed, but no ingestion-token API -> 404."""
+        msg = self._fail(self._fake({"default": "default"}, version="v0.60.0", materialized=()))
+        self.assertIn("OpenObserve v0.60.0 lists `default` but refuses it", msg)
+        self.assertIn(f"tested with {self.o2.TESTED_VERSION}", msg)
+        self.assertNotIn("does not exist", msg)
+
+    def test_listed_org_refused_on_tested_version_says_no_data_yet(self):
+        msg = self._fail(self._fake({"default": "default"}, materialized=()))
+        self.assertIn("`default` has never received data", msg)
+        self.assertNotIn("update the container", msg)
 
     def test_wrong_login_says_what_to_use(self):
         msg = self._fail(self._fake({"default": "default"}), login=(ROOT[0], "wrong-pass"))

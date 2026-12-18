@@ -128,6 +128,24 @@ def token_name(m) -> str:
     return f"{TOKEN_PREFIX}-{inst}-{tag}" if inst else f"{TOKEN_PREFIX}-{tag}"
 
 
+# the pinned image (tb_manifest) is the tested one
+TESTED_VERSION = tm.schema.OPENOBSERVE_IMAGE.rsplit(":", 1)[-1]
+
+
+def _vtuple(v: str) -> tuple:
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(v or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def server_version(endpoint: Endpoint) -> str:
+    """GET /config -> "v1.2.0"; "" if unknown."""
+    try:
+        code, resp = _http(endpoint, "GET", endpoint.path("config"))
+        return str(json.loads(resp).get("version", "")) if code == 200 else ""
+    except (ServerSetupError, ValueError, AttributeError, TypeError):
+        return ""
+
+
 def organizations(endpoint: Endpoint, auth: str) -> List[Tuple[str, str]]:
     """GET /api/organizations -> [(identifier, name)] the account can see; [] if unknown."""
     try:
@@ -144,6 +162,14 @@ def organizations(endpoint: Endpoint, auth: str) -> List[Tuple[str, str]]:
 def _org_hint(endpoint: Endpoint, auth: str, org: str) -> str:
     """O2 creates an org only on a root ingest, never for a token: name the ones that exist (F48)."""
     orgs = organizations(endpoint, auth)
+    if org in [i for i, _ in orgs]:
+        ver = server_version(endpoint)
+        if _vtuple(ver) and _vtuple(ver) < _vtuple(TESTED_VERSION):
+            return (f"; OpenObserve {ver} lists `{org}` but refuses it here: this version has no "
+                    f"ingestion-token API. tb_logger is tested with {TESTED_VERSION}: update the "
+                    f"container (`tb logs server up` installs {TESTED_VERSION})")
+        return (f"; OpenObserve {ver or '(unknown version)'} lists `{org}` but refuses it here: "
+                f"`{org}` has never received data (O2 creates an org on its first ingest by root)")
     if not orgs:
         return (f"; organization `{org}` does not exist and this account sees none: create one "
                 f"in the OpenObserve web UI, then pass its identifier with --org")

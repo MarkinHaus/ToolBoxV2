@@ -322,26 +322,15 @@ REGISTRY_MINIO_ENDPOINT=minio:9000          # Override if registry uses differen
 CLERK_SECRET_KEY=
 CLERK_PUBLISHABLE_KEY=
 
-# -- Observability -----------------------------------------------------------
-#   OPENOBSERVE_ENDPOINT      = http://localhost:5080
-#   OPENOBSERVE_USER          = root@example.com
+# -- Observability (tb_logger, docs/reference/logs.md) ----------------------
+# Written by ToolBox itself (do not copy from here):
+#   TB_LOG_SALT               = generated on first start (pseudonyms, one per installation)
+#   OPENOBSERVE_INGEST_USER   = set by `tb logs server up` / `tb logs connect`
+#   OPENOBSERVE_INGEST_TOKEN  = set by `tb logs server up` / `tb logs connect`
+# Set by you when used:
+#   OPENOBSERVE_ENDPOINT      = https://o2.example.com  (empty = nothing is sent)
+#   OPENOBSERVE_ROOT_EMAIL    = root@example.com        (local O2 from `tb logs server up`)
+#   OPENOBSERVE_ROOT_PASSWORD = <password>
+#   OPENOBSERVE_USER          = read access for o2_intel / dashboard
 #   OPENOBSERVE_PASSWORD      = <password>
-#   OPENOBSERVE_ORG           = default
-#   OPENOBSERVE_DATA_DIR      = ./openobserve-data
-#   OPENOBSERVE_PORT          = 5080
-#   OPENOBSERVE_DOCKER_IMAGE  = public.ecr.aws/zinclabs/openobserve:latest
-#   OPENOBSERVE_CONTAINER     = toolbox-openobserve
-#
-#   # Storage backend - default: disk. Set these for MinIO-backed:
-#   OPENOBSERVE_STORAGE       = disk | s3
-#   OPENOBSERVE_S3_ENDPOINT   = http://localhost:9000
-#   OPENOBSERVE_S3_ACCESS_KEY = <key>
-#   OPENOBSERVE_S3_SECRET_KEY = <secret>
-#   OPENOBSERVE_S3_BUCKET     = openobserve-data
-#
-#   # Historical import:
-#   OPENOBSERVE_IMPORT_ENABLED = false | true
-#   OPENOBSERVE_IMPORT_BUCKET  = system-audit-logs
-#   OPENOBSERVE_IMPORT_PREFIX  =
-#   OPENOBSERVE_IMPORT_FROM    =
-#   OPENOBSERVE_IMPORT_TO      =
+# Image (pinned openobserve v1.2.0), port, data dir: tb-manifest.yaml observability.server
