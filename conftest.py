@@ -49,7 +49,16 @@ AREAS = {
                  "toolboxv2/tests/test_core/test_tb_home_layout_clean.py",
                  "toolboxv2/tests/test_core/test_manifest_save_env_syntax.py",
                  "toolboxv2/tests/test_mini/test_manifest"),
-    "tb_logger": ("toolboxv2/tb_logger/tests",),
+    # Regel 11: alles, was den Logger startet, im eigenen Prozess (auch die tb_logger-Tests in test_core)
+    "tb_logger": ("toolboxv2/tb_logger/tests",
+                  "toolboxv2/tests/test_core/test_tb_logger_auth_case.py",
+                  "toolboxv2/tests/test_core/test_tb_logger_d10_d11.py",
+                  "toolboxv2/tests/test_core/test_tb_logger_handlers_restored.py",
+                  "toolboxv2/tests/test_core/test_tb_logger_review_win.py",
+                  "toolboxv2/tests/test_core/test_tb_logger_server_up_state.py",
+                  "toolboxv2/tests/test_core/test_tb_logger_test_isolation.py",
+                  "toolboxv2/tests/test_core/test_tb_logger_token_name.py",
+                  "toolboxv2/tests/test_core/test_tb_logger_unwritable_home.py"),
     "container": ("toolboxv2/mods/ContainerManager/tests",),
     "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
     "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
@@ -129,8 +138,10 @@ ONLINE = frozenset({
 })
 
 SLOW = frozenset({
+    # OODA 5: Waechter B1/B2 (echte Unterprozesse)
+    'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestAbbruchOhneWaisen',
+    'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestEigeneVenvSammeltEigenenBaum',
     # OODA 4: vom Waechter gemeldet (Gate-Lauf, 4 Kerne)
-    'toolboxv2/tests/test_isaa/test_mcp/test_server.py::TestToolExecution::test_call_tool_unknown',
     'toolboxv2/tests/test_core/test_testeingang.py::TestTbHomePerWorker',
     'toolboxv2/tests/test_core/test_testeingang.py::TestConftestOnlineWinsInTable',
     'toolboxv2/tests/test_core/test_testeingang.py::TestConftestSelection',
@@ -427,7 +438,9 @@ def pytest_sessionfinish(session, exitstatus):
     """Hat ein Test echte Zustandsordner veraendert, scheitert der Lauf (Regel 6.3)."""
     text = _SCHREIBSCHUTZ.unterschiede()
     if text:
-        session.config.get_terminal_writer().line(f"SCHREIBSCHUTZ: {text}", red=True)
+        tw = session.config.get_terminal_writer()
+        tw.line()                                  # eigene Zeile, nicht hinter der Fortschrittsanzeige
+        tw.line(f"SCHREIBSCHUTZ: {text}", red=True)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 def pytest_configure(config):

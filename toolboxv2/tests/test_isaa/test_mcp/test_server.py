@@ -210,6 +210,10 @@ class TestToolExecution(IsolatedTestCase):
     @async_test
     async def test_call_tool_unknown(self):
         """Test calling unknown tool."""
+        # Wie die Nachbartests: keine echte App booten. Sonst indiziert docs_init() das docs/
+        # des Checkouts und schreibt docs/.docs_index.json hinein (F12, OODA 5 Testeingang).
+        self.server._initialized = True
+        self.server._app = Mock()
         results = await self.server.call_tool("unknown_tool", {})
 
         self.assertEqual(len(results), 1)

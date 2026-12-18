@@ -13,12 +13,12 @@ from __future__ import annotations
 import atexit
 import json
 import logging
-import math
 import os
 import subprocess
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
 DEFAULT_TRAY_URL = "http://127.0.0.1:8467"
 _TRAY_STATE_TIMEOUT = 1.5
@@ -90,38 +90,16 @@ def fetch_tray_state() -> dict | None:
 # Icon
 # --------------------------------------------------------------------------- #
 
-def create_gear_icon():
-    """Draw a gear with a blue T and a white V. Requires Pillow."""
-    from PIL import Image, ImageDraw
+#: App-Icon (Kopie von simple-core/src-tauri/icons/128x128.png), liegt im Wheel (package-data).
+TRAY_ICON = Path(__file__).with_name("tray_icon.png")
 
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
 
-    cx, cy = 32, 32
-    r_outer, r_inner = 22, 14
-    num_teeth, tooth_width, tooth_depth = 8, 8, 6
+def load_tray_icon():
+    """Das ausgelieferte App-Icon als RGBA-Bild. Pillow braucht pystray ohnehin."""
+    from PIL import Image
 
-    for i in range(num_teeth):
-        angle = i * (2 * math.pi / num_teeth)
-        x1 = cx + (r_outer - tooth_depth) * math.cos(angle)
-        y1 = cy + (r_outer - tooth_depth) * math.sin(angle)
-        x2 = cx + (r_outer + tooth_depth) * math.cos(angle)
-        y2 = cy + (r_outer + tooth_depth) * math.sin(angle)
-        draw.line([x1, y1, x2, y2], fill=(128, 128, 128, 255), width=tooth_width)
-
-    draw.ellipse([cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer],
-                 fill=(128, 128, 128, 255))
-    draw.ellipse([cx - r_inner, cy - r_inner, cx + r_inner, cy + r_inner],
-                 fill=(0, 0, 0, 0))
-
-    # blue T
-    draw.line([22, 24, 42, 24], fill=(0, 102, 204, 255), width=4)
-    draw.line([32, 24, 32, 44], fill=(0, 102, 204, 255), width=4)
-    # white V
-    draw.line([25, 34, 32, 46], fill=(255, 255, 255, 255), width=3)
-    draw.line([32, 46, 39, 34], fill=(255, 255, 255, 255), width=3)
-
-    return img
+    with Image.open(TRAY_ICON) as img:
+        return img.convert("RGBA")
 
 
 # --------------------------------------------------------------------------- #
@@ -447,7 +425,7 @@ def run_fallback_tray(tb_app) -> None:
     try:
         icon = pystray.Icon(
             "tb_tray_runner",
-            icon=create_gear_icon(),
+            icon=load_tray_icon(),
             title="ToolBox Tray Runner",
             menu=pystray.Menu(lambda: build_menu_items(tb_app)),
         )

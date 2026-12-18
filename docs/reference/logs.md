@@ -98,7 +98,7 @@ Zugangsdaten stehen nur in `.env` (im Manifest als `${VAR}`). `--debug` setzt Da
 | `tb logs flush` | jetzt schreiben und senden (bis 30 s) |
 | `tb logs cleanup` | sofort aufräumen: nie Ungesendetes, `audit` nur bei `keep_audit: false` |
 | `tb logs server up\|down\|status` | lokales O2 in Docker (Container `tb-openobserve`) |
-| `tb logs connect <url> [--org default]` | an ein vorhandenes O2 anbinden: legt mit dem Admin-Login einmal ein Ingestion-Token `tb-logger-<instance_id>-<8 hex>` an (eigener Name je Installation; nur das Token wird gespeichert, in `.env`) |
+| `tb logs connect <url> [--org default]` | an ein vorhandenes O2 anbinden: legt mit dem Admin-Login einmal ein Ingestion-Token `tb-logger-<instance_id>-<8 hex>` an (eigener Name je Installation; nur das Token wird gespeichert, in `.env`). `--org` ist der *Identifier* einer vorhandenen Organisation; gibt es sie nicht, nennt die Meldung die vorhandenen |
 
 ## OpenObserve
 

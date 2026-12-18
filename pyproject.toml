@@ -50,6 +50,7 @@ toolboxv2 = [
     "utils/extras/db/**/*",
     "utils/extras/notification.py",
     "utils/extras/registry_client.py",
+    "utils/extras/tray_icon.png",      # Fallback-Tray-Icon (pystray)
     "utils/extras/event_manager.py",
 
     # ── CLI einzelne Files ──

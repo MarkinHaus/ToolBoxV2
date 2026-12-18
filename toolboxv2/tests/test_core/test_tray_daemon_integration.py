@@ -294,7 +294,7 @@ class TestFallbackTrayImportable(unittest.TestCase):
         mod = importlib.import_module("toolboxv2.utils.extras.fallback_tray")
         self.assertTrue(hasattr(mod, "run_fallback_tray"))
         self.assertTrue(hasattr(mod, "cleanup_active_tray"))
-        self.assertTrue(hasattr(mod, "create_gear_icon"))
+        self.assertTrue(hasattr(mod, "load_tray_icon"))
 
 
 class TestServiceManagerAutostart(unittest.TestCase):
