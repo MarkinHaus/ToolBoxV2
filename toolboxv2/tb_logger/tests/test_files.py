@@ -110,7 +110,7 @@ class SendStateTest(LoggerCase):
         self.tbl.get_logger().error("one")
         self.assertTrue(self.tbl.flush())
         f = self.files("error")[0]
-        state = json.loads((self.logs / ".send-state.json").read_text())
+        state = json.loads((self.logs / ".send-state.json").read_text(encoding="utf-8"))
         self.assertEqual(state, {f.name: f.stat().st_size})
 
 
