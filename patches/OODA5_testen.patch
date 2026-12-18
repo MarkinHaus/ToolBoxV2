@@ -21,7 +21,7 @@ index 5d2ec56..ff8bf73 100644
          env:
            MOCK_EXTERNAL_SERVICES: "true"
 diff --git a/conftest.py b/conftest.py
-index 181844d..2734057 100644
+index 181844d..be797c8 100644
 --- a/conftest.py
 +++ b/conftest.py
 @@ -49,7 +49,14 @@ AREAS = {
@@ -40,15 +40,19 @@ index 181844d..2734057 100644
      "container": ("toolboxv2/mods/ContainerManager/tests",),
      "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
      "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
-@@ -130,7 +137,6 @@ ONLINE = frozenset({
+@@ -129,8 +136,10 @@ ONLINE = frozenset({
+ })
  
  SLOW = frozenset({
++    # OODA 5: Waechter B1/B2 (echte Unterprozesse)
++    'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestAbbruchOhneWaisen',
++    'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestEigeneVenvSammeltEigenenBaum',
      # OODA 4: vom Waechter gemeldet (Gate-Lauf, 4 Kerne)
 -    'toolboxv2/tests/test_isaa/test_mcp/test_server.py::TestToolExecution::test_call_tool_unknown',
      'toolboxv2/tests/test_core/test_testeingang.py::TestTbHomePerWorker',
      'toolboxv2/tests/test_core/test_testeingang.py::TestConftestOnlineWinsInTable',
      'toolboxv2/tests/test_core/test_testeingang.py::TestConftestSelection',
-@@ -427,7 +433,9 @@ def pytest_sessionfinish(session, exitstatus):
+@@ -427,7 +436,9 @@ def pytest_sessionfinish(session, exitstatus):
      """Hat ein Test echte Zustandsordner veraendert, scheitert der Lauf (Regel 6.3)."""
      text = _SCHREIBSCHUTZ.unterschiede()
      if text:
@@ -59,8 +63,19 @@ index 181844d..2734057 100644
          session.exitstatus = pytest.ExitCode.TESTS_FAILED
  
  def pytest_configure(config):
+diff --git a/docs/devdocs/tb_way/AGENTS.md b/docs/devdocs/tb_way/AGENTS.md
+index 06c94b8..1aa0aae 100644
+--- a/docs/devdocs/tb_way/AGENTS.md
++++ b/docs/devdocs/tb_way/AGENTS.md
+@@ -36,5 +36,5 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
+ 
+ ## Weitere Regeln
+ 
+-- [`../testing_guide.md`](../testing_guide.md): Testregeln 1–12
++- [`../testing_guide.md`](../testing_guide.md): Testregeln 1–13
+ - [`../agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung
 diff --git a/docs/devdocs/tb_way/README.md b/docs/devdocs/tb_way/README.md
-index 3d1f81d..e57a282 100644
+index 3d1f81d..e816f44 100644
 --- a/docs/devdocs/tb_way/README.md
 +++ b/docs/devdocs/tb_way/README.md
 @@ -34,7 +34,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
@@ -72,12 +87,19 @@ index 3d1f81d..e57a282 100644
  
  ## 4. Rollen
  
+@@ -58,5 +58,5 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
+ ## 6. Siehe auch
+ 
+ - [`testen/konvention.md`](testen/konvention.md): wie Tests ausgeführt werden (`tb --test`)
+-- [`testing_guide.md`](../testing_guide.md): wie Tests aussehen müssen (Regeln 1–12)
++- [`testing_guide.md`](../testing_guide.md): wie Tests aussehen müssen (Regeln 1–13)
+ - [`agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung (Hypothese, roter Test, Gegenprobe, Gate)
 diff --git a/docs/devdocs/tb_way/testen/OODA5_bericht.md b/docs/devdocs/tb_way/testen/OODA5_bericht.md
 new file mode 100644
-index 0000000..8b26952
+index 0000000..c4ada33
 --- /dev/null
 +++ b/docs/devdocs/tb_way/testen/OODA5_bericht.md
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,56 @@
 +# OODA 5 Bericht: `tb --test` im Betrieb
 +
 +> Grundlage: OODA 4 (freigegeben), master `dd19864`. Lokal: Linux, Python 3.13, 4 Kerne. Echtes GitHub-CI: Ubuntu, macOS, Windows × Python 3.10–3.13. **Stand: zur Freigabe.**
@@ -124,12 +146,16 @@ index 0000000..8b26952
 +|---|---|
 +| Abbruch (Strg+C) auf Windows/macOS | nur Linux geprüft; CI kann kein Strg+C senden, kein Rechner verbunden. Laufen + Ausgabe auf Windows/macOS: im echten CI geprüft |
 +
-+## 5. Vorschlag: neue Tests (brauchen Freigabe)
++## 5. Neue Wächter-Tests (Owner: „ja, Tests schreiben“; einfrieren nach Freigabe)
 +
-+| Test | Prüft |
-+|---|---|
-+| Abbruch ohne Waisen | `tb --test` auf Fake-Baum mit `-n 2`, SIGTERM an `tb` → Exit 130, kein Prozess der Gruppe übrig (POSIX) |
-+| `OWN_RUN` eigener Baum | Fake-`OWN_RUN`-Ordner mit eigener `pyproject.toml` und Test → wird gesammelt (nicht 0) |
++`toolboxv2/tests/test_core/test_testeingang_waechter.py`, Stufe slow. Jeder Test ist die Handprüfung aus §1/§2 als Test (`testing_guide.md` Regel 13, neu): Eingang `run_test_command(argv, repo)` in eigenem Prozess wie `tb --test`, nur das Repo ist ein Fake-Baum im Temp-Ordner. Kein Mock.
++
++| Test | Handprüfung | grün | Gegenprobe |
++|---|---|---|---|
++| `TestAbbruchOhneWaisen` (POSIX) | 2 Worker laufen, SIGTERM nur an `tb` → Exit 130, „── tb --test ──“ sichtbar, Worker + pytest weg | 4 s | ohne SIGTERM-Handler → rot; ohne eigene Prozessgruppe → rot |
++| `TestEigeneVenvSammeltEigenenBaum` | `OWN_RUN`-Ordner wie `llm-gateway` (`pyproject.toml` ohne pytest-Abschnitt), echte venv → `1 passed`, Exit 0 | 2 s | ohne `--rootdir/--confcutdir/-c` → rot (Repo-`conftest.py` lädt). Erste Fassung mit pytest-Abschnitt blieb ohne Fix grün → Aufbau korrigiert |
++
++Allein und im Gesamtlauf (`tb --test core`) grün, keine Prozesse übrig, Schreibschutz still.
 diff --git a/docs/devdocs/tb_way/testen/konvention.md b/docs/devdocs/tb_way/testen/konvention.md
 index b3bb2a9..b2738f7 100644
 --- a/docs/devdocs/tb_way/testen/konvention.md
@@ -142,6 +168,44 @@ index b3bb2a9..b2738f7 100644
 +> **Stand: umgesetzt** (OODA 4, [`OODA4_bericht.md`](OODA4_bericht.md)); Betrieb geprüft in [`OODA5_bericht.md`](OODA5_bericht.md).
  
  ## 1. Eine Anlaufstelle
+ 
+diff --git a/docs/devdocs/testing_guide.md b/docs/devdocs/testing_guide.md
+index 5860157..f1b0782 100644
+--- a/docs/devdocs/testing_guide.md
++++ b/docs/devdocs/testing_guide.md
+@@ -1,6 +1,6 @@
+ # Testen in ToolBoxV2 – Leitfaden und Anti-Muster
+ 
+-> Stand 2026-11-17. Verbindlich für jeden Contributor und jeden Agenten-Lauf.
++> Stand 2026-12-18 (Regel 13 neu). Erstfassung 2026-11-17. Verbindlich für jeden Contributor und jeden Agenten-Lauf.
+ > Anlass: Prüfung von `master` @ `c36c3dc`. Die neuen Konto- und Sync-Funktionen waren in den Unit-Tests grün (Konto 67 passed, Sync 229 passed), im Betrieb aber an mindestens sechs Stellen kaputt. Die Tests hatten genau die Stellen weggepatcht oder nicht ausgeführt, an denen die Fehler saßen.
+ > Arbeitsablauf für Agenten: `docs/devdocs/agent_arbeitsprotokoll.md`.
+ 
+@@ -118,6 +118,16 @@ Kein `except Exception: pass` im Produktcode. Wird ein Fehler bewusst behandelt,
+ 
+ Jeder Test hat ein Zeitlimit (in der CI `timeout-minutes` am Job, für Tests mit Netz- oder Thread-Anteil ein Limit im Test). Ein hängender Test soll **einen** Test rot machen, nicht den Job nach 6 Stunden abbrechen (so geschehen: 3.10/ubuntu, Lauf 44002714075).
+ 
++
++### Regel 13 – Der Test ist die Handprüfung
++
++Ein Test macht genau das, was ein Mensch bei der Prüfung von Hand tun würde, nur automatisch und jedes Mal: Er benutzt **denselben Eingang** (Befehl, HTTP-Anfrage, Datei, Signal), wartet **wie ein Mensch** auf das sichtbare Ergebnis und **beobachtet von außen**: Exit-Code, Ausgabe, Dateien, Prozesse, die noch laufen. Was ein Mensch dabei nie sehen würde (interne Aufrufe, private Felder), ist kein Prüfziel.
++
++1. **Erst die Handprüfung, dann der Test.** Jede Handprüfung, die einen Fehler gefunden oder einen Fix bestätigt hat (OODA-Bericht, Review), wird ein Test, ein „Wächter“. Sein Docstring nennt die Handprüfung in einem Satz: was getan, was erwartet.
++2. **Wie ein Prüfer nach Liste.** Der Test arbeitet die Punkte ab, die ein Prüfer abhaken würde (z. B. „Exit 130“, „Zusammenfassung sichtbar“, „kein Prozess übrig“), jeden als eigene Prüfung mit klarer Meldung. Ein Prüfer schreibt nicht „ok“, wenn er etwas nicht gesehen hat: Kein Schritt wird übersprungen, kein Ergebnis angenommen.
++3. **Ehrlich gegen den echten Fall.** Der Testaufbau bildet den Fall nach, in dem der Fehler im Betrieb auftrat, nicht einen bequemeren. Beispiel: Der Wächter für B2 (OODA 5 Testeingang) war mit einer `pyproject.toml` **mit** pytest-Abschnitt auch ohne Fix grün; erst die Form wie in `llm-gateway` (ohne Abschnitt) machte ihn rot. Ohne Gegenprobe (Regel 7) wäre das nicht aufgefallen.
++4. **Was nicht automatisch geht, steht im Bericht.** Lässt sich eine Handprüfung (noch) nicht automatisieren, z. B. Strg+C unter Windows, bleibt sie im Bericht unter „nicht geprüft“ mit Grund. Ein `skip` darf nur das sagen und nichts verstecken.
++
+ ---
+ 
+ ## 3. Prüfliste für jeden Test (Review)
+@@ -133,6 +143,8 @@ Jeder Test hat ein Zeitlimit (in der CI `timeout-minutes` am Job, für Tests mit
+ | 7 | Betrifft die Änderung Paket/Imports → Paket-Test (Regel 8) gelaufen? | ja |
+ | 8 | `unittest`, kein `skip`/`xfail`/`importorskip` als Ausweg? | ja |
+ | 9 | Liest der Test Quelltext (`inspect.getsource`, Textsuche) statt auszuführen? | nein |
++| 10 | Macht der Test, was die Handprüfung täte: gleicher Eingang, Ergebnis von außen beobachtet (Regel 13)? | ja |
++| 11 | Bildet der Aufbau den echten Fehlerfall nach (Gegenprobe rot gesehen)? | ja |
+ 
+ ---
  
 diff --git a/pyproject.toml b/pyproject.toml
 index e34fc8a..4de4a92 100644
@@ -393,6 +457,172 @@ index 516cec3..e6e53f2 100644
      if notices or results:
          out.write("\n── tb --test ──\n")
          for label, code in results:
+diff --git a/toolboxv2/tests/test_core/test_testeingang_waechter.py b/toolboxv2/tests/test_core/test_testeingang_waechter.py
+new file mode 100644
+index 0000000..dfceadf
+--- /dev/null
++++ b/toolboxv2/tests/test_core/test_testeingang_waechter.py
+@@ -0,0 +1,160 @@
++"""OODA 5 Testeingang: Waechter fuer die Fixes B1 und B2 (OODA5_bericht.md §2).
++
++Jeder Test ist die Handpruefung aus dem Bericht, automatisiert (testing_guide Regel 13): derselbe
++Eingang wie `tb --test` (`run_test_command(argv, repo)` in einem eigenen Prozess, nur das Repo ist
++ein kleiner Fake-Baum im Temp-Ordner), dasselbe Beobachten von aussen (Exit-Code, Ausgabe,
++laufende Prozesse). Kein Mock. Reines unittest.
++"""
++import os
++import re
++import signal
++import subprocess
++import sys
++import sysconfig
++import tempfile
++import textwrap
++import time
++import unittest
++from pathlib import Path
++
++REPO = Path(__file__).resolve().parents[3]
++ROOT_CONFTEST = REPO / "conftest.py"
++
++# genau der Aufruf aus main_runner (`tb --test …`), nur mit frei waehlbarem Repo
++TB_TEST = ("import sys; from pathlib import Path; from toolboxv2.__main__ import run_test_command; "
++           "sys.exit(run_test_command(sys.argv[2:], Path(sys.argv[1])))")
++
++
++def _fake_repo(tables, files):
++    root = Path(tempfile.mkdtemp(prefix="tb_waechter_"))
++    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
++    (root / "conftest.py").write_text(ROOT_CONFTEST.read_text(encoding="utf-8")
++                                      + "\n\n# --- Test-Tabellen ---\n" + textwrap.dedent(tables),
++                                      encoding="utf-8")
++    for rel, body in files.items():
++        p = root / rel
++        p.parent.mkdir(parents=True, exist_ok=True)
++        p.write_text(textwrap.dedent(body), encoding="utf-8")
++    return root
++
++
++def _env():
++    return {k: v for k, v in os.environ.items()
++            if k not in ("PYTEST_XDIST_WORKER", "PYTEST_XDIST_WORKER_COUNT", "PYTEST_ADDOPTS")}
++
++
++def _alive(pid):
++    try:
++        os.kill(pid, 0)
++    except ProcessLookupError:
++        return False
++    except PermissionError:
++        return True
++    return True
++
++
++@unittest.skipUnless(os.name == "posix", "Abbruch unter Windows ungeprueft (OODA5_bericht §4)")
++class TestAbbruchOhneWaisen(unittest.TestCase):
++    """B1. Handpruefung: `tb --test` laeuft mit 2 Workern, SIGTERM nur an `tb`
++    -> Exit 130, Zusammenfassung sichtbar, kein pytest-Prozess bleibt uebrig."""
++
++    def test_sigterm_an_tb(self):
++        marks = Path(tempfile.mkdtemp(prefix="tb_waechter_pids_"))
++        repo = _fake_repo('''
++            AREAS = {"alpha": ("alpha",)}
++            OWN_RUN = {}
++            OWN_PROCESS = ()
++            SLOW = frozenset({"alpha/test_lang.py::TestLang::test_a", "alpha/test_lang.py::TestLang::test_b",
++                              "alpha/test_lang2.py::TestLang2::test_c"})
++            ONLINE = frozenset()
++            EXCLUDED = {}
++        ''', {
++            "alpha/test_lang.py": f"""
++                import os, time, unittest
++                def _mark(name):
++                    open(os.path.join({str(marks)!r}, name), "w").write(f"{{os.getpid()}} {{os.getppid()}}")
++                class TestLang(unittest.TestCase):
++                    def test_a(self): _mark("a"); time.sleep(120)
++                    def test_b(self): _mark("b"); time.sleep(120)
++            """,
++            "alpha/test_lang2.py": f"""
++                import os, time, unittest
++                class TestLang2(unittest.TestCase):
++                    def test_c(self):
++                        open(os.path.join({str(marks)!r}, "c"), "w").write(f"{{os.getpid()}} {{os.getppid()}}")
++                        time.sleep(120)
++            """,
++        })
++        tb = subprocess.Popen([sys.executable, "-c", TB_TEST, str(repo), "alpha", "--", "-n", "2"],
++                              cwd=repo, env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
++                              text=True)
++        self.addCleanup(lambda: tb.poll() is None and tb.kill())
++        deadline = time.time() + 90
++        while len(list(marks.iterdir())) < 2 and time.time() < deadline and tb.poll() is None:
++            time.sleep(0.2)
++        pids = set()
++        for f in marks.iterdir():
++            pids.update(int(x) for x in f.read_text().split())    # Worker + pytest-Controller
++        self.assertEqual(len(list(marks.iterdir())), 2, "zwei Worker sollten laufen")
++
++        tb.send_signal(signal.SIGTERM)
++        out, _ = tb.communicate(timeout=60)
++
++        self.assertEqual(tb.returncode, 130, out)
++        self.assertIn("── tb --test ──", out)                       # nichts verschluckt
++        deadline = time.time() + 10
++        while any(_alive(p) for p in pids) and time.time() < deadline:
++            time.sleep(0.2)
++        self.assertEqual({p for p in pids if _alive(p)}, set(), "pytest-Prozesse blieben uebrig")
++
++
++class TestEigeneVenvSammeltEigenenBaum(unittest.TestCase):
++    """B2. Handpruefung: Bereich mit eigener venv (OWN_RUN) in einem Ordner mit eigener
++    pyproject.toml -> dessen Tests werden gesammelt und laufen (vorher: 0 gesammelt, Exit 5 -> gruen)."""
++
++    def test_eigener_baum(self):
++        repo = _fake_repo('''
++            AREAS = {"alpha": ("alpha",), "eigen": ("eigen/tests",)}
++            OWN_RUN = {"eigen": ("eigen", "eigen/.venv")}
++            OWN_PROCESS = ()
++            SLOW = frozenset()
++            ONLINE = frozenset()
++            EXCLUDED = {}
++        ''', {
++            "alpha/test_alpha.py": """
++                import unittest
++                class TestAlpha(unittest.TestCase):
++                    def test_alpha(self): pass
++            """,
++            # wie llm-gateway: pyproject.toml OHNE pytest-Abschnitt. Ohne Fix sucht pytest dann
++            # weiter oben, findet die Repo-Wurzel und deren conftest.py verwirft alles (B2).
++            "eigen/pyproject.toml": """
++                [project]
++                name = "eigen"
++                version = "0.1.0"
++            """,
++            "eigen/tests/test_eigen.py": """
++                def test_eigen_laeuft():
++                    assert True
++            """,
++        })
++        # echte venv; sie sieht die Pakete dieses Interpreters (pytest) ueber eine .pth-Datei
++        venv = repo / "eigen" / ".venv"
++        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=120)
++        vpy = subprocess.run([str(venv / ("Scripts" if os.name == "nt" else "bin") / Path(sys.executable).name),
++                              "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
++                             capture_output=True, text=True, check=True, timeout=60).stdout.strip()
++        here = {sysconfig.get_paths()["purelib"], sysconfig.get_paths()["platlib"]}
++        Path(vpy, "tb_waechter.pth").write_text("\n".join(sorted(here)) + "\n", encoding="utf-8")
++
++        r = subprocess.run([sys.executable, "-c", TB_TEST, str(repo), "eigen"], cwd=repo, env=_env(),
++                           capture_output=True, text=True, timeout=180)
++        out = re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)    # Farben (--color=yes)
++        self.assertEqual(r.returncode, 0, out)
++        self.assertIn("eigen · eigene venv", out)
++        self.assertRegex(out, r"\b1 passed\b", "Test im eigenen Baum nicht gelaufen")
++        self.assertNotIn("collected 0 items", out)
++
++
++if __name__ == "__main__":
++    unittest.main()
 diff --git a/toolboxv2/tests/test_core/test_tray_daemon_integration.py b/toolboxv2/tests/test_core/test_tray_daemon_integration.py
 index 16480c6..516f31c 100644
 --- a/toolboxv2/tests/test_core/test_tray_daemon_integration.py
