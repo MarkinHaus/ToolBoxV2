@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from toolboxv2 import tb_manifest as tm
+from toolboxv2.tb_manifest.schema import OPENOBSERVE_IMAGE
 
 from .sender import Client, Endpoint, EndpointRefused, HttpError, basic_auth, message_of
 from .settings import read_env_file
@@ -129,7 +130,7 @@ def token_name(m) -> str:
 
 
 # the pinned image (tb_manifest) is the tested one
-TESTED_VERSION = tm.schema.OPENOBSERVE_IMAGE.rsplit(":", 1)[-1]
+TESTED_VERSION = OPENOBSERVE_IMAGE.rsplit(":", 1)[-1]
 
 
 def _vtuple(v: str) -> tuple:
