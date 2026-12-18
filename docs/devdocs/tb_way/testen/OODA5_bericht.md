@@ -44,9 +44,13 @@
 |---|---|
 | Abbruch (Strg+C) auf Windows/macOS | nur Linux geprüft; CI kann kein Strg+C senden, kein Rechner verbunden. Laufen + Ausgabe auf Windows/macOS: im echten CI geprüft |
 
-## 5. Vorschlag: neue Tests (brauchen Freigabe)
+## 5. Neue Wächter-Tests (Owner: „ja, Tests schreiben“; einfrieren nach Freigabe)
 
-| Test | Prüft |
-|---|---|
-| Abbruch ohne Waisen | `tb --test` auf Fake-Baum mit `-n 2`, SIGTERM an `tb` → Exit 130, kein Prozess der Gruppe übrig (POSIX) |
-| `OWN_RUN` eigener Baum | Fake-`OWN_RUN`-Ordner mit eigener `pyproject.toml` und Test → wird gesammelt (nicht 0) |
+`toolboxv2/tests/test_core/test_testeingang_waechter.py`, Stufe slow. Jeder Test ist die Handprüfung aus §1/§2 als Test (`testing_guide.md` Regel 13, neu): Eingang `run_test_command(argv, repo)` in eigenem Prozess wie `tb --test`, nur das Repo ist ein Fake-Baum im Temp-Ordner. Kein Mock.
+
+| Test | Handprüfung | grün | Gegenprobe |
+|---|---|---|---|
+| `TestAbbruchOhneWaisen` (POSIX) | 2 Worker laufen, SIGTERM nur an `tb` → Exit 130, „── tb --test ──“ sichtbar, Worker + pytest weg | 4 s | ohne SIGTERM-Handler → rot; ohne eigene Prozessgruppe → rot |
+| `TestEigeneVenvSammeltEigenenBaum` | `OWN_RUN`-Ordner wie `llm-gateway` (`pyproject.toml` ohne pytest-Abschnitt), echte venv → `1 passed`, Exit 0 | 2 s | ohne `--rootdir/--confcutdir/-c` → rot (Repo-`conftest.py` lädt). Erste Fassung mit pytest-Abschnitt blieb ohne Fix grün → Aufbau korrigiert |
+
+Allein und im Gesamtlauf (`tb --test core`) grün, keine Prozesse übrig, Schreibschutz still.

@@ -136,6 +136,9 @@ ONLINE = frozenset({
 })
 
 SLOW = frozenset({
+    # OODA 5: Waechter B1/B2 (echte Unterprozesse)
+    'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestAbbruchOhneWaisen',
+    'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestEigeneVenvSammeltEigenenBaum',
     # OODA 4: vom Waechter gemeldet (Gate-Lauf, 4 Kerne)
     'toolboxv2/tests/test_core/test_testeingang.py::TestTbHomePerWorker',
     'toolboxv2/tests/test_core/test_testeingang.py::TestConftestOnlineWinsInTable',

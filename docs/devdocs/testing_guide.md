@@ -1,6 +1,6 @@
 # Testen in ToolBoxV2 – Leitfaden und Anti-Muster
 
-> Stand 2026-11-17. Verbindlich für jeden Contributor und jeden Agenten-Lauf.
+> Stand 2026-12-18 (Regel 13 neu). Erstfassung 2026-11-17. Verbindlich für jeden Contributor und jeden Agenten-Lauf.
 > Anlass: Prüfung von `master` @ `c36c3dc`. Die neuen Konto- und Sync-Funktionen waren in den Unit-Tests grün (Konto 67 passed, Sync 229 passed), im Betrieb aber an mindestens sechs Stellen kaputt. Die Tests hatten genau die Stellen weggepatcht oder nicht ausgeführt, an denen die Fehler saßen.
 > Arbeitsablauf für Agenten: `docs/devdocs/agent_arbeitsprotokoll.md`.
 
@@ -118,6 +118,16 @@ Kein `except Exception: pass` im Produktcode. Wird ein Fehler bewusst behandelt,
 
 Jeder Test hat ein Zeitlimit (in der CI `timeout-minutes` am Job, für Tests mit Netz- oder Thread-Anteil ein Limit im Test). Ein hängender Test soll **einen** Test rot machen, nicht den Job nach 6 Stunden abbrechen (so geschehen: 3.10/ubuntu, Lauf 44002714075).
 
+
+### Regel 13 – Der Test ist die Handprüfung
+
+Ein Test macht genau das, was ein Mensch bei der Prüfung von Hand tun würde, nur automatisch und jedes Mal: Er benutzt **denselben Eingang** (Befehl, HTTP-Anfrage, Datei, Signal), wartet **wie ein Mensch** auf das sichtbare Ergebnis und **beobachtet von außen**: Exit-Code, Ausgabe, Dateien, Prozesse, die noch laufen. Was ein Mensch dabei nie sehen würde (interne Aufrufe, private Felder), ist kein Prüfziel.
+
+1. **Erst die Handprüfung, dann der Test.** Jede Handprüfung, die einen Fehler gefunden oder einen Fix bestätigt hat (OODA-Bericht, Review), wird ein Test, ein „Wächter“. Sein Docstring nennt die Handprüfung in einem Satz: was getan, was erwartet.
+2. **Wie ein Prüfer nach Liste.** Der Test arbeitet die Punkte ab, die ein Prüfer abhaken würde (z. B. „Exit 130“, „Zusammenfassung sichtbar“, „kein Prozess übrig“), jeden als eigene Prüfung mit klarer Meldung. Ein Prüfer schreibt nicht „ok“, wenn er etwas nicht gesehen hat: Kein Schritt wird übersprungen, kein Ergebnis angenommen.
+3. **Ehrlich gegen den echten Fall.** Der Testaufbau bildet den Fall nach, in dem der Fehler im Betrieb auftrat, nicht einen bequemeren. Beispiel: Der Wächter für B2 (OODA 5 Testeingang) war mit einer `pyproject.toml` **mit** pytest-Abschnitt auch ohne Fix grün; erst die Form wie in `llm-gateway` (ohne Abschnitt) machte ihn rot. Ohne Gegenprobe (Regel 7) wäre das nicht aufgefallen.
+4. **Was nicht automatisch geht, steht im Bericht.** Lässt sich eine Handprüfung (noch) nicht automatisieren, z. B. Strg+C unter Windows, bleibt sie im Bericht unter „nicht geprüft“ mit Grund. Ein `skip` darf nur das sagen und nichts verstecken.
+
 ---
 
 ## 3. Prüfliste für jeden Test (Review)
@@ -133,6 +143,8 @@ Jeder Test hat ein Zeitlimit (in der CI `timeout-minutes` am Job, für Tests mit
 | 7 | Betrifft die Änderung Paket/Imports → Paket-Test (Regel 8) gelaufen? | ja |
 | 8 | `unittest`, kein `skip`/`xfail`/`importorskip` als Ausweg? | ja |
 | 9 | Liest der Test Quelltext (`inspect.getsource`, Textsuche) statt auszuführen? | nein |
+| 10 | Macht der Test, was die Handprüfung täte: gleicher Eingang, Ergebnis von außen beobachtet (Regel 13)? | ja |
+| 11 | Bildet der Aufbau den echten Fehlerfall nach (Gegenprobe rot gesehen)? | ja |
 
 ---
 

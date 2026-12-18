@@ -36,5 +36,5 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 
 ## Weitere Regeln
 
-- [`../testing_guide.md`](../testing_guide.md): Testregeln 1–12
+- [`../testing_guide.md`](../testing_guide.md): Testregeln 1–13
 - [`../agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung

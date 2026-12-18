@@ -58,5 +58,5 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 ## 6. Siehe auch
 
 - [`testen/konvention.md`](testen/konvention.md): wie Tests ausgeführt werden (`tb --test`)
-- [`testing_guide.md`](../testing_guide.md): wie Tests aussehen müssen (Regeln 1–12)
+- [`testing_guide.md`](../testing_guide.md): wie Tests aussehen müssen (Regeln 1–13)
 - [`agent_arbeitsprotokoll.md`](../agent_arbeitsprotokoll.md): Ablauf je Einzeländerung (Hypothese, roter Test, Gegenprobe, Gate)
