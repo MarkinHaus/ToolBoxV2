@@ -24,6 +24,12 @@ uv run tb-registry
 uv run pytest
 ```
 
+Aus der Repo-Wurzel: `tb --test registry` (braucht `tb-registry/.venv`, also vorher `uv sync` hier).
+
+### Bekannter Fehler (offen)
+
+`tests/test_health.py` nutzt eine Fixture `client`, die `tests/conftest.py` nicht anbietet. Die 3 Health-Tests enden deshalb mit `ERROR at setup` (`fixture 'client' not found`), auch ohne `tb --test`. Gefunden in OODA 5 Testeingang (F16, `docs/devdocs/tb_way/testen/OODA5_bericht.md`), bewusst nicht behoben.
+
 ## API Endpoints
 
 - `GET /api/v1/health` - Health check

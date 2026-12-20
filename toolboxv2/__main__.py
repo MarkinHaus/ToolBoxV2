@@ -1369,6 +1369,9 @@ def parse_args():
 
 from dataclasses import dataclass, field as _dc_field
 import importlib.util as _ilu
+import queue
+import signal
+import threading
 
 _TB_TEST_TIERS = ("fast", "slow", "online")
 
@@ -1429,6 +1432,10 @@ def parse_test_argv(argv, areas):
             raise TbTestUsageError(
                 "`--kwargs` gibt es für --test nicht mehr. Neu: `tb --test registry` "
                 "(Bereiche als Wörter), pytest-Optionen nach `--`: `tb --test -- -x`")
+        elif a in ("-n", "--name"):
+            raise TbTestUsageError(
+                f"`{a}` (App-Name) gehört nicht zu tb --test. Worker-Zahl für pytest nach `--`: "
+                "`tb --test -- -n 4`")
         elif a.startswith("-"):
             raise TbTestUsageError(
                 f"`{a}` gehört nicht zu tb --test. pytest-Optionen stehen nach `--`: "
@@ -1513,7 +1520,12 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
             notices.append(f"{a} übersprungen: keine venv unter {venv}")
             continue
         paths = [os.path.relpath(repo_root / p, cwd).replace("\\", "/") for p in ns.AREAS[a]]
-        runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths,
+        # Eigener Baum: eigene Wurzel und Konfiguration, nie die Wurzel-conftest.py des Repos
+        # (sonst filtert deren Bereichsauswahl alles weg: 0 Tests, Exit 5, OODA 5 B2).
+        own_cfg = ["--rootdir=.", "--confcutdir=."]
+        if (cwd / "pyproject.toml").is_file():
+            own_cfg += ["-c", "pyproject.toml"]
+        runs.append(TbTestRun(f"{a} · eigene venv", [str(py), "-m", "pytest", *paths, *own_cfg,
                                                     "-ra", "--color=yes", "--continue-on-collection-errors",
                                                     *pa], cwd, dict(env)))
     excluded = dict(getattr(ns, "EXCLUDED", {}) or {})
@@ -1536,38 +1548,125 @@ def combine_exit_codes(codes):
     return max(norm, key=_EXIT_RANK.get, default=0)
 
 
-def run_test_runs(runs, notices, out=None):
-    """Fuehrt die Laeufe nacheinander aus, Ausgabe zeilenweise live nach `out`."""
-    out = sys.stdout if out is None else out
-    codes, results = [], []
-    for run in runs:
-        out.write(f"\n▶ {run.label}\n  {' '.join(str(c) for c in run.cmd)}\n")
-        out.flush()
-        proc = subprocess.Popen(
-            [str(c) for c in run.cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace", bufsize=1, cwd=str(run.cwd),
-            env={**os.environ, **run.env, "PYTHONUNBUFFERED": "1"},
-        )
+class _TbTestStop(Exception):
+    """Abbruch von aussen (Strg+C, SIGTERM, SIGHUP) waehrend eines Laufs."""
+
+
+def _popen_group_kwargs():
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _signal_group(proc, sig):
+    if os.name == "nt":
+        if sig == "int":
+            proc.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    num = {"int": signal.SIGINT, "term": signal.SIGTERM, "kill": signal.SIGKILL}[sig]
+    try:
+        os.killpg(proc.pid, num)
+    except ProcessLookupError:
+        pass
+
+
+def _start_pump(proc):
+    """Liest die Ausgabe in einem eigenen Thread: der Hauptthread bleibt fuer Signale und
+    Fristen frei, auch wenn pytest lange nichts schreibt. None = Ende der Ausgabe."""
+    q = queue.Queue()
+
+    def pump():
         try:
             for line in iter(proc.stdout.readline, ""):
-                out.write(line)
-                out.flush()
-            code = proc.wait()
-        except KeyboardInterrupt:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-            codes.append(130)
-            results.append((run.label, 130))
-            break
+                q.put(line)
         finally:
-            proc.stdout.close()
-        # pytest 2 = abgebrochen (z. B. Sammelfehler) -> rot, nicht Bedienfehler
-        codes.append(1 if code == 2 else code)
-        results.append((run.label, code))
+            q.put(None)
+
+    threading.Thread(target=pump, name="tb-test-pump", daemon=True).start()
+    return q
+
+
+def _drain(q, out, until):
+    """Zeilen bis zur Frist `until` (monotonic) oder bis zum Ende ausgeben. True = Ende."""
+    while True:
+        left = None if until is None else until - time.monotonic()
+        if left is not None and left <= 0:
+            return False
+        try:
+            line = q.get(timeout=0.2 if left is None else min(0.2, left))
+        except queue.Empty:
+            continue
+        if line is None:
+            return True
+        out.write(line)
+        out.flush()
+
+
+def _stop_tree(proc, q, out):
+    """pytest samt xdist-Workern beenden: SIGINT (pytest zeigt seine Zusammenfassung),
+    dann SIGTERM, dann SIGKILL. Ausgabe bis zum Ende weiter durchreichen (specs §5).
+    Ein weiteres Strg+C springt zur naechsten Stufe."""
+    for sig, wait_s in (("int", 15), ("term", 5), ("kill", 5)):
+        _signal_group(proc, sig)
+        try:
+            if _drain(q, out, time.monotonic() + wait_s) and proc.poll() is not None:
+                break
+        except (KeyboardInterrupt, _TbTestStop):
+            out.write("\ntb --test: erneuter Abbruch, nächste Stufe …\n")
+            out.flush()
+        if proc.poll() is not None:
+            break
+    if os.name != "nt":
+        _signal_group(proc, "kill")  # Reste der Gruppe (Worker), falls der Controller zuerst ging
+    proc.wait()
+
+
+def _raise_stop(signum, frame):
+    raise _TbTestStop(signum)
+
+
+def run_test_runs(runs, notices, out=None):
+    """Fuehrt die Laeufe nacheinander aus, Ausgabe zeilenweise live nach `out`.
+    pytest laeuft in eigener Prozessgruppe; bei Abbruch wird die ganze Gruppe beendet."""
+    out = sys.stdout if out is None else out
+    codes, results = [], []
+    old_handlers = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):
+            if hasattr(signal, name):
+                num = getattr(signal, name)
+                old_handlers[num] = signal.signal(num, _raise_stop)
+    try:
+        for run in runs:
+            out.write(f"\n▶ {run.label}\n  {' '.join(str(c) for c in run.cmd)}\n")
+            out.flush()
+            proc = subprocess.Popen(
+                [str(c) for c in run.cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace", bufsize=1, cwd=str(run.cwd),
+                env={**os.environ, **run.env, "PYTHONUNBUFFERED": "1"}, **_popen_group_kwargs(),
+            )
+            q = _start_pump(proc)
+            try:
+                _drain(q, out, None)
+                code = proc.wait()
+            except (KeyboardInterrupt, _TbTestStop):
+                out.write("\ntb --test: Abbruch, beende pytest und seine Worker …\n")
+                out.flush()
+                _stop_tree(proc, q, out)
+                codes.append(130)
+                results.append((run.label, 130))
+                break
+            finally:
+                proc.stdout.close()
+            # pytest 2 = abgebrochen (z. B. Sammelfehler) -> rot, nicht Bedienfehler
+            codes.append(1 if code == 2 else code)
+            results.append((run.label, code))
+    finally:
+        for num, h in old_handlers.items():
+            signal.signal(num, h)
     if notices or results:
         out.write("\n── tb --test ──\n")
         for label, code in results:

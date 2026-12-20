@@ -1,7 +1,7 @@
 # Testen im TB-Weg: `tb --test`
 
 > Konvention, vom Owner entschieden (E1–E15 in [`OODA1_analyse.md`](OODA1_analyse.md), E16–E19 in [`specs.md`](specs.md)).
-> **Stand: umgesetzt** (OODA 4, siehe [`OODA4_bericht.md`](OODA4_bericht.md)).
+> **Stand: umgesetzt** (OODA 4, [`OODA4_bericht.md`](OODA4_bericht.md)); Betrieb geprüft und abgeschlossen in [`OODA5_bericht.md`](OODA5_bericht.md).
 
 ## 1. Eine Anlaufstelle
 
@@ -37,6 +37,7 @@ tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
 - `registry` und `llm_gateway` laufen in ihrer eigenen venv. Fehlt der Checkout oder die venv, meldet `tb --test` das und überspringt nur diesen Bereich.
 - Die Testdateien bleiben reines unittest, ohne pytest-Marker im Testcode.
 - Ein Bereich ist mehr als ein Ordner. Beispiel `manifest`: `tb_manifest/tests` plus die zugehörigen Dateien in `toolboxv2/tests`.
+- **Neuer Test für einen Baustein, den die App mitstartet** (z. B. tb_logger): in den Ordner des Bausteins (`toolboxv2/tb_logger/tests`). Liegt er doch in `toolboxv2/tests`, dann seine Datei in `AREAS["tb_logger"]` eintragen. Sonst läuft er im Hauptprozess und kann flackern (README-Regel 11, OODA 5 F19).
 - Default: **alle Bereiche**.
 
 ## 4. Ausführung

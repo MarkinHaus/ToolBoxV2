@@ -149,6 +149,17 @@ jobs:
           python -m uv pip install -e ".[web]" --system
         working-directory: ${{ github.workspace }}
 
+      # Bereiche mit eigener venv (OWN_RUN: registry, llm_gateway). Ohne sie überspringt tb --test
+      # beide nur mit Hinweis. --python <venv-Ordner>: `python -m uv` zielt sonst auf den Aufrufer.
+      # 3.12 erfüllt beide requires-python (registry >=3.11, gateway >=3.12), uv lädt es bei Bedarf.
+      - name: Eigene venvs (registry, llm_gateway)
+        shell: bash
+        run: |
+          python -m uv venv tb-registry/.venv --python 3.12
+          python -m uv pip install --python tb-registry/.venv -e "tb-registry[dev]"
+          python -m uv venv llm-gateway/.venv --python 3.12
+          python -m uv pip install --python llm-gateway/.venv -r llm-gateway/requirements.txt pytest pytest-asyncio
+
       - name: Run Tests
         env:
           MOCK_EXTERNAL_SERVICES: "true"

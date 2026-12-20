@@ -42,7 +42,7 @@ class LegacyObservabilityKeysTest(unittest.TestCase):
         m = tm.get_manifest(reload=True)
         self.assertEqual(m.observability.cleanup.max_age_days, 7)      # still applied
         tm.save_manifest(m)
-        obs = yaml.safe_load((self.home / "tb-manifest.yaml").read_text())["observability"]
+        obs = yaml.safe_load((self.home / "tb-manifest.yaml").read_text(encoding="utf-8"))["observability"]
         self.assertNotIn("slow_on_init", obs)
         self.assertNotIn("flush_interval", obs["dashboard"])
         self.assertNotIn("enabled", obs["cleanup"])
