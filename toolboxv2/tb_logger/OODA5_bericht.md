@@ -28,6 +28,7 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | Gate auf master `dd19864` (base 2408: 2363 grün · 9 rot · 36 skip, 88 abgewählt durch neues Root-`conftest.py`) vs. Merge + D16 `2b99422` | nachher 2416: 2371 grün · 9 rot · 36 skip · **neu rot: 0**; 8 neue Tests (D13, F41) grün; tb_logger 82/82. Merge-Konflikte `o2_check.py`, `logs.md`, `OODA5_bericht.md`: master-Seite war nur der Inhalt früherer Patches → Branch-Fassung |
 | Gate auf master `dd19864` vs. `0ca14d0` (F48) | nachher 2420: 2375 grün · 9 rot · 36 skip · **neu rot: 0**; 4 neue Tests grün; tb_logger 82/82 |
 | Gate auf master `dd19864` vs. `f337e40` (F49) | nachher 2422: 2377 grün · 9 rot · 36 skip · **neu rot: 0**; tb_logger 82/82. Davor: 1. Lauf hing im isaa-Deadlock F42 (gleicher Stack, `mount_poll_registry.py:473`); 2. Lauf: eingefrorener `test_isolation` rot durch meinen `tm.schema`-Zugriff (vor dem Commit nur die neuen Tests laufen lassen) → expliziter Import, behoben |
+| Gate auf master `f24d676` (base 2422: 2377 grün · 9 rot · 36 skip) vs. Merge `ba32a1f` (F49) | nachher 2424: 2379 grün · 9 rot · 36 skip · **neu rot: 0**; tb_logger 82/82. Merge: 5 Konfliktdateien auf master = F48-Stand → Branch-Fassung; Owner-Änderung `test_openobserve.py` (UTF-8 im Fake-Docker, wie D16) übernommen. 1. Lauf hing in F42 (`test_vfs_pooling.py:407`, 4. Mal) |
 
 ## 2. Gefunden und sofort behoben (je mit Gegenprobe)
 
