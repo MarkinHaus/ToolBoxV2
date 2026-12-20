@@ -1802,6 +1802,24 @@ class FlowAgent:
     # MAIN ENTRY POINT (your existing a_run should work with this)
     # =========================================================================
 
+    def _live_run_ctx(self, engine, session_id: str):
+        """ctx des laufenden Laufs der Session - nur wenn ein lebender Task ihn ausfuehrt (F2).
+
+        Ein ctx mit status 'running' ohne lebenden _owner_task ist ein Ghost (Abbruch,
+        Crash, nie iterierter Generator): er wird geheilt und die Nachricht laeuft ueber
+        den normalen Auto-Resume-/Neustart-Pfad statt in den Sidecar."""
+        rid = engine._session_last_run.get(session_id)
+        ctx = engine._active_executions.get(rid) if rid else None
+        if ctx is None or ctx.status != "running":
+            return None
+        task = getattr(ctx, "_owner_task", None)
+        if task is not None and not task.done():
+            return ctx
+        pending = rid in getattr(engine, "_pending_finalize_tasks", {})
+        logger.warning(f"[Sidecar] ghost run {rid} in session {session_id} healed")
+        ctx.status = "learning" if pending else "paused"
+        return None
+
     async def _sidecar_ping(self, _run_ctx, query: str, session_id: str, session=None):
         """Ping running session: answer from live ctx. Model has exactly ONE tool: steering.
         steering injects an instruction as a user message into the running working_history.
@@ -1900,9 +1918,8 @@ class FlowAgent:
 
         # Sidecar: session actively running -> answer from live ctx, do NOT disturb the run
         if not execution_id and not is_new_ctx:
-            _rid = engine._session_last_run.get(session_id)
-            _run_ctx = engine._active_executions.get(_rid) if _rid else None
-            if _run_ctx is not None and _run_ctx.status == "running":
+            _run_ctx = self._live_run_ctx(engine, session_id)
+            if _run_ctx is not None:
                 _reply, _ = await self._sidecar_ping(_run_ctx, query, session_id, session=session)
                 return (_reply, _run_ctx) if get_ctx else _reply
 
@@ -2187,9 +2204,8 @@ class FlowAgent:
 
         # Sidecar: session actively running -> stream answer from live ctx, run untouched
         if not execution_id and not is_new_ctx:
-            _rid = engine._session_last_run.get(session_id)
-            _run_ctx = engine._active_executions.get(_rid) if _rid else None
-            if _run_ctx is not None and _run_ctx.status == "running":
+            _run_ctx = self._live_run_ctx(engine, session_id)
+            if _run_ctx is not None:
                 yield {"type": "status", "status_msg": "Sidecar: answering while main run continues"}
                 _reply, _steered = await self._sidecar_ping(_run_ctx, query, session_id, session=session)
                 if _steered:

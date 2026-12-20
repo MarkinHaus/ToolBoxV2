@@ -17,6 +17,7 @@ Author: ISAA Team
 from __future__ import annotations
 
 import asyncio
+import re
 import atexit
 import json
 import logging
@@ -94,7 +95,7 @@ class JobDefinition:
     query: str
     trigger: TriggerConfig
     status: str = "active"         # active / paused / disabled / expired
-    session_id: str = "default"
+    session_id: str = ""             # leer/"default" -> eigene Session job-<name> (run_session)
     timeout_seconds: int = 300
     max_retries: int = 0
     created_at: str = ""
@@ -118,6 +119,14 @@ class JobDefinition:
         valid = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
         valid["trigger"] = TriggerConfig.from_dict(trigger_data)
         return cls(**valid)
+
+    def run_session(self) -> str:
+        """Session, in der der Job laeuft: nie die Chat-Session 'default'."""
+        s = (self.session_id or "").strip()
+        if not s or s == "default":
+            slug = re.sub(r"[^A-Za-z0-9_-]+", "-", self.name or "").strip("-")[:40]
+            s = f"job-{slug or self.job_id}"
+        return s
 
     @staticmethod
     def generate_id() -> str:
@@ -922,6 +931,8 @@ class JobScheduler:
     async def _fire_job(self, job: JobDefinition):
         """Fire a job: call the fire_callback, update stats, emit events."""
         import time
+        if job.job_id in self._firing:
+            return  # F5: kein Doppel-Fire (manuelles fire waehrend der Job laeuft)
         self._firing.add(job.job_id)
         job._last_fired_ts = time.time()
         job.last_run_at = datetime.now(timezone.utc).isoformat()

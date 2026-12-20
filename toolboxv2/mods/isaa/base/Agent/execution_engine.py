@@ -2207,6 +2207,13 @@ BEISPIELE:
     # MAIN EXECUTION LOOP
     # =========================================================================
 
+    def _release_dead_run(self, ctx: "ExecutionContext") -> None:
+        """Lauf endet ohne Finalize (Abbruch): terminal setzen und aus der Registry nehmen."""
+        ctx.status = "cancelled"
+        self._active_executions.pop(ctx.run_id, None)
+        if self._session_last_run.get(ctx.session_id) == ctx.run_id:
+            self._session_last_run.pop(ctx.session_id, None)
+
     async def execute(
         self,
         query: str,
@@ -2251,10 +2258,16 @@ BEISPIELE:
             return (result, None) if get_ctx else result
 
         ctx, session, is_resume = await self._setup_context(query, session_id, max_iterations, ctx)
+        ctx.status = "running"
+        ctx._owner_task = asyncio.current_task()  # Liveness fuer das Sidecar-Gate (F2)
 
-        max_iterations, trigger_kw, trigger_skill = await self._setup_init(
-            ctx, session, query, max_iterations, is_resume
-        )
+        try:
+            max_iterations, trigger_kw, trigger_skill = await self._setup_init(
+                ctx, session, query, max_iterations, is_resume
+            )
+        except BaseException:
+            self._release_dead_run(ctx)
+            raise
 
         # fix3: signal memory-index backfill to yield while an agent run is active
         # (consumer: vfs_memory_bridge.AGENT_YIELD; lazy import avoids cycles)
@@ -2459,14 +2472,23 @@ BEISPIELE:
                     ctx.status = "max_iterations"
             ctx.last_response = final_response if isinstance(final_response, str) else str(final_response or "")
             await self._record_and_finalize(ctx, session, query, final_response, success, trigger_kw, trigger_skill, persist_blocking)
+        except asyncio.CancelledError:
+            # F1: Job-Timeout (wait_for) / task.cancel(): terminal + deregistrieren, dann weiterreichen
+            success = False
+            self._release_dead_run(ctx)
+            raise
         except Exception as e:
             log.exception("[Engine] CRASH")
             self.live.log(f"[CRASH] {type(e).__name__}: {e}", logging.ERROR)
             success = False
+            if ctx.status == "running":
+                ctx.status = "paused"  # F1: fortsetzbar, aber nie mehr 'running'
             crash_msg = f"\n\n⚠️ INTERNAL ERROR: {type(e).__name__}: {e}"
             final_response = (
                     final_response + crash_msg) if final_response else f"Agent crashed: {type(e).__name__}: {e}"
         finally:
+            if ctx.status == "running" and ctx.run_id not in self._pending_finalize_tasks:
+                ctx.status = "paused"  # F1: letzter Guard
             # OBS: IMMER end_run, auch bei crash
             _obs = getattr(self.agent, 'obs', None)
             if _obs and _obs.active_run():
@@ -2506,10 +2528,14 @@ BEISPIELE:
             return _dream_stream_wrapper, ctx
 
         ctx, session, is_resume = await self._setup_context(query, session_id, max_iterations, ctx)
+        # F4: erst der iterierende Generator macht den Lauf 'running' (B6)
+        ctx.status = "paused"
 
         async def stream_generator(ctx: ExecutionContext):
             """Generator that yields chunks during execution"""
             nonlocal session, max_iterations
+            ctx.status = "running"
+            ctx._owner_task = asyncio.current_task()
 
             final_response = None
             success = True
@@ -2530,9 +2556,14 @@ BEISPIELE:
                 }
 
 
-            max_iterations, trigger_kw, trigger_skill = await self._setup_init(
-                ctx, session, query, max_iterations, is_resume
-            )
+            try:
+                max_iterations, trigger_kw, trigger_skill = await self._setup_init(
+                    ctx, session, query, max_iterations, is_resume
+                )
+            except BaseException:
+                if ctx.status == "running":
+                    ctx.status = "paused"  # F4: Init-Fehler vor dem Loop (B6)
+                raise
             # Helper to enrich chunks
             def enrich(chunk):
                 chunk.setdefault("agent", agent_name)
@@ -2979,7 +3010,8 @@ BEISPIELE:
             finally:
                 # OBS: IMMER end_run, auch bei crash
                 _obs = getattr(self.agent, 'obs', None)
-                ctx.status = "paused"
+                if ctx.status == "running":
+                    ctx.status = "paused"  # F4: andere Endstatus nicht ueberschreiben (B12)
                 if _obs and _obs.active_run():
                     _obs.end_run(success=success, final_answer=final_response or "CRASH")
             yield enrich(
@@ -3037,6 +3069,8 @@ BEISPIELE:
         is_sub = self.is_sub_agent
 
         # --- Init (nur wenn nicht resumed) ---
+        ctx.status = "running"
+        ctx._owner_task = asyncio.current_task()
         if not is_resume:
             yield {
                 "type": "status",
@@ -3044,9 +3078,14 @@ BEISPIELE:
                 "agent": agent_name,
                 "iter": 0,
             }
-        max_iterations, trigger_kw, trigger_skill = await self._setup_init(
-            ctx, session, query, max_iterations, is_resume
-        )
+        try:
+            max_iterations, trigger_kw, trigger_skill = await self._setup_init(
+                ctx, session, query, max_iterations, is_resume
+            )
+        except BaseException:
+            if ctx.status == "running":
+                ctx.status = "paused"
+            raise
 
         # --- enrich (same as stream_generator) ---
         def enrich(chunk):
@@ -3398,12 +3437,13 @@ BEISPIELE:
                 final_response = (
                         final_response + crash_msg) if final_response else f"Agent crashed: {type(e).__name__}: {e}"
             finally:
+                if ctx.status == "running":
+                    ctx.status = "paused"  # F4: auch bei aclose/CancelledError (B5)
                 # OBS: IMMER end_run, auch bei crash
                 _obs = getattr(self.agent, 'obs', None)
                 if _obs and _obs.active_run():
                     _obs.end_run(success=success, final_answer=final_response or "CRASH")
 
-            ctx.status = "paused"
             yield enrich(
                 {"type": "done", "success": success, "final_answer": final_response}
             )
@@ -3790,6 +3830,8 @@ BEISPIELE:
         finalize_coro = self._finalize_run(
             ctx, session, query, final_response, success, trigger_kw, trigger_skill
         )
+        if ctx.status == "running":
+            ctx.status = "learning"  # F3: Loop ist fertig, kein Sidecar-Fenster bis Finalize (B4)
         if persist_blocking:
             await finalize_coro
         else:
