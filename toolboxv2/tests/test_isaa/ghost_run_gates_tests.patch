@@ -1,9 +1,9 @@
 diff --git a/toolboxv2/tests/test_isaa/test_base/test_agent/test_ghost_run_gates.py b/toolboxv2/tests/test_isaa/test_base/test_agent/test_ghost_run_gates.py
 new file mode 100644
-index 0000000..d4a76db
+index 0000000..5ef18b3
 --- /dev/null
 +++ b/toolboxv2/tests/test_isaa/test_base/test_agent/test_ghost_run_gates.py
-@@ -0,0 +1,491 @@
+@@ -0,0 +1,564 @@
 +"""
 +Ghost-Run-Gates: kein Lauf darf auf status="running" stehen bleiben, wenn kein
 +Task ihn mehr ausfuehrt, und das Sidecar-Gate in a_run/a_stream darf nur echte,
@@ -20,6 +20,8 @@ index 0000000..d4a76db
 +  F2  Sidecar-Gate prueft Liveness ueber ctx._owner_task, heilt Ghosts    (B3)
 +  F3  Finalize-Fenster: Status vor create_task(_finalize_run) terminal   (B4)
 +  F4  Generator-Pfade: Init im try, Status-Reset im finally              (B5, B6)
++  F7  Tools laufen in der Session des Laufs (ctx.session_id), nicht in
++      agent.active_session; agent.is_running entfaellt                     (B11)
 +
 +Vertrag, auf den sich die Tests stuetzen:
 +  * ExecutionEngine._active_executions / _session_last_run (bestehende API)
@@ -339,7 +341,6 @@ index 0000000..d4a76db
 +    agent = FlowAgent.__new__(FlowAgent)  # ohne __init__: keine LLM-/Session-Infrastruktur
 +    agent.amd = SimpleNamespace(name="ghost-test", fast_llm_model="x", complex_llm_model="x")
 +    agent.active_session = SESSION
-+    agent.is_running = False
 +    agent.session_manager = SimpleNamespace(get_or_create=AsyncMock(return_value=MagicMock()))
 +    agent.init_session_tools = lambda session: None
 +    agent._get_execution_engine = lambda human_online=None: engine
@@ -464,6 +465,78 @@ index 0000000..d4a76db
 +        agent = _make_agent(engine)
 +        self.assertEqual(await agent.a_run("weiter", session_id=SESSION), "RESUMED")
 +        agent._sidecar_ping.assert_not_awaited()
++
++
++# =============================================================================
++# B11 - Tool-Routing paralleler Laeufe, is_running
++# =============================================================================
++
++class TestToolSessionRouting(unittest.IsolatedAsyncioTestCase):
++    """F7: ein Tool-Aufruf laeuft in der Session SEINES Laufs, auch wenn parallel ein Job laeuft."""
++
++    def _tc(self, name="vfs_read", args=None):
++        import json as _json
++        tc = MagicMock()
++        tc.id = "call_1"
++        tc.function.name = name
++        tc.function.arguments = _json.dumps(args or {"path": "/notes.md"})
++        return tc
++
++    async def test_b11_engine_passes_run_session_to_tools(self):
++        engine = _make_engine()
++        engine.agent.arun_function = AsyncMock(return_value="ok")
++        engine.agent.active_session = "job-report"   # zuletzt gestarteter Lauf: der Job
++        ctx = execution_engine.ExecutionContext()
++        ctx.run_id, ctx.session_id = "chat", SESSION  # aufrufender Lauf: der Chat
++
++        await engine._execute_tool_call(ctx, self._tc())
++
++        engine.agent.arun_function.assert_awaited()
++        self.assertEqual(engine.agent.arun_function.await_args.kwargs.get("_session_id"), SESSION,
++                         "B11: Tool des Chat-Laufs wird nicht mit der Chat-Session aufgerufen")
++
++    async def test_b11_arun_function_uses_given_session_not_active_session(self):
++        agent = FlowAgent.__new__(FlowAgent)
++        agent.active_session = "job-report"
++        session = MagicMock()
++        session.is_tool_allowed.return_value = True
++        agent.session_manager = SimpleNamespace(get=MagicMock(return_value=session))
++        agent.tool_manager = SimpleNamespace(execute=AsyncMock(return_value="ok"))
++
++        await agent.arun_function("vfs_read", _session_id=SESSION, path="/notes.md")
++
++        agent.session_manager.get.assert_called_with(SESSION)
++        kwargs = agent.tool_manager.execute.await_args.kwargs
++        self.assertEqual(kwargs.get("_session_id"), SESSION,
++                         "B11: arun_function routet in agent.active_session statt in die Lauf-Session")
++        self.assertEqual(kwargs.get("path"), "/notes.md")
++
++    async def test_arun_function_without_session_falls_back_to_active_session(self):
++        """Gruen vor und nach dem Fix: Aufrufer ohne Lauf-Kontext behalten das alte Verhalten."""
++        agent = FlowAgent.__new__(FlowAgent)
++        agent.active_session = "work"
++        agent.session_manager = SimpleNamespace(get=MagicMock(return_value=None))
++        agent.tool_manager = SimpleNamespace(execute=AsyncMock(return_value="ok"))
++
++        await agent.arun_function("vfs_read", path="/x")
++
++        self.assertEqual(agent.tool_manager.execute.await_args.kwargs.get("_session_id"), "work")
++
++
++class TestIsRunningRemoved(unittest.IsolatedAsyncioTestCase):
++    """F7: agent.is_running war ein globales Bool ohne Leser, das nach Sidecar-Antworten auf True blieb."""
++
++    async def test_b11_a_run_does_not_set_is_running(self):
++        engine = _FakeEngine()
++        _register(engine, "running", owner=asyncio.ensure_future(asyncio.sleep(3600)))
++        agent = _make_agent(engine)
++        try:
++            await agent.a_run("Zwischenfrage", session_id=SESSION)   # Sidecar-Pfad
++            await agent.a_run("neu", session_id="other")             # normaler Pfad
++        finally:
++            engine._active_executions["R1"]._owner_task.cancel()
++        self.assertFalse(hasattr(agent, "is_running"),
++                         "B11: a_run setzt noch das globale agent.is_running")
 +
 +
 +# =============================================================================

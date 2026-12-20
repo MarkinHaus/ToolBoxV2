@@ -429,7 +429,6 @@ class FlowAgent:
         self.stream_callback = stream_callback
         self._rule_config_path = rule_config_path
 
-        self.is_running = False
         self.active_session: str | None = None
         self.active_execution_id: str | None = None
 
@@ -1595,7 +1594,7 @@ class FlowAgent:
             tool_name = tc.function.name
             tool_args = json.loads(tc.function.arguments or "{}")
             try:
-                result = await self.arun_function(tool_name, **tool_args)
+                result = await self.arun_function(tool_name, _session_id=session_id, **tool_args)
             except Exception as e:
                 result = f"Error: {str(e)}"
             tool_response = {
@@ -1612,17 +1611,22 @@ class FlowAgent:
     # CORE: arun_function
     # =========================================================================
 
-    async def arun_function(self, function_name: str, **kwargs) -> Any:
-        if self.active_session:
-            session = self.session_manager.get(self.active_session)
+    async def arun_function(self, function_name: str, _session_id: str | None = None, **kwargs) -> Any:
+        """Tool ausfuehren - in der Session des aufrufenden Laufs.
+
+        _session_id: Session des Laufs (die Engine gibt ctx.session_id mit). Nur ohne
+        Angabe gilt agent.active_session; das ist agent-global und zeigt bei parallelen
+        Laeufen (Job + Chat) auf den zuletzt gestarteten Lauf, nicht auf den Aufrufer."""
+        session_id = _session_id or self.active_session
+        if session_id:
+            session = self.session_manager.get(session_id)
             if session and not session.is_tool_allowed(function_name):
                 raise PermissionError(
-                    f"Tool '{function_name}' restricted in session '{self.active_session}'"
+                    f"Tool '{function_name}' restricted in session '{session_id}'"
                 )
 
-        start_time = time.perf_counter()
         result = await self.tool_manager.execute(
-            function_name, _session_id=self.active_session, **kwargs
+            function_name, _session_id=session_id, **kwargs
         )
 
         return result
@@ -1904,7 +1908,6 @@ class FlowAgent:
             session_id = getattr(self, "active_session", None) or "default"
 
         self.active_session = session_id
-        self.is_running = True
 
         is_new_ctx = False
         if query.strip().endswith("#new-ctx"):
@@ -1968,7 +1971,6 @@ class FlowAgent:
             traceback.print_exc()
             return f"Error: {str(e)}"
         finally:
-            self.is_running = False
             await self.save()
 
     # =========================================================================
@@ -2182,7 +2184,6 @@ class FlowAgent:
             session_id = self.active_session or "default"
 
         self.active_session = session_id
-        self.is_running = True
 
         is_new_ctx = False
         if query.strip().endswith("#new-ctx"):
@@ -2261,7 +2262,6 @@ class FlowAgent:
             traceback.print_exc()
             yield {"type": "error", "error": str(e)}
         finally:
-            self.is_running = False
             await self.save()
 
     async def a_stream_verbose(
@@ -4632,7 +4632,6 @@ class FlowAgent:
 
     async def close(self, no_save=False):
         """Clean shutdown."""
-        self.is_running = False
         engine = self._get_execution_engine()
         if engine:
             await engine.wait_all_pending_finalizes()

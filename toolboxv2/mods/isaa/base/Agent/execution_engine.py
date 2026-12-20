@@ -4539,13 +4539,13 @@ BEISPIELE:
 
             if is_core or is_loaded:
                 try:
-                    result = await self.agent.arun_function(f_name, **f_args)
+                    result = await self.agent.arun_function(f_name, _session_id=ctx.session_id, **f_args)
                     result = str(result) if result is not None else "Success (no output)"
                 except Exception as e:
                     result = f"Error executing {f_name}: {str(e)}"
             else:
                 try:
-                    result = await self.agent.arun_function(f_name, **f_args)
+                    result = await self.agent.arun_function(f_name, _session_id=ctx.session_id, **f_args)
                     result = str(result) if result is not None else "Success (no output)"
                 except Exception as e:
                     ctx.add_tool(f_name, 1, "auto-detect-use")
