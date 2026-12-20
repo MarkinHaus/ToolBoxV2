@@ -102,6 +102,12 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
 .callout.info{border-color:#2f6db3;background:#0e1b2c}
 .seqwrap{overflow:auto}
 .small{font-size:12.5px}
+.st{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;font-weight:600;margin-left:4px}
+.st.fixed{background:#0f2e1a;color:#8ee59d;border:1px solid #2c6e3b}
+.st.dropped{background:#2a2f37;color:#c9d1d9;border:1px solid #4b5563}
+.st.accepted{background:#0e1b2c;color:#9ecbff;border:1px solid #2f6db3}
+.bug.done{opacity:.92}
+.statusgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 14px;font-size:13px}
 .hide{display:none}
 </style>
 </head>
@@ -110,7 +116,10 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
   <h1>FlowAgent: State Machine, Jobs, Sessions und Steering</h1>
   <p>Interaktive Karte der Laufzustände (<code>ExecutionContext.status</code>), der Routing-Entscheidung in <code>a_run</code>/<code>a_stream</code> (Sidecar → Auto-Resume → neuer Lauf) und der Job-Pfade.
   Ziel: der <b>Ghost-Modus</b>. Nach einem Job, der nicht in seiner eigenen Session lief, steht ein Lauf intern auf <code>running</code>, obwohl kein Task ihn mehr ausführt. Deshalb landet jede neue Anfrage dieser Session im Sidecar.
-  Stand: Code auf Branch <code>claude/nice-edison-16hz63</code>; Pfade relativ zu <code>toolboxv2/mods/isaa/</code>.</p>
+  Pfade relativ zu <code>toolboxv2/mods/isaa/</code>.</p>
+  <p><span class="st fixed">umgesetzt</span> F1–F5, Tool-Routing pro Lauf-Session und Entfernung von <code>is_running</code> auf Branch <code>claude/nice-edison-16hz63</code> (Commits <code>aa8eac5</code>, <code>82ffe7c</code>).
+  <span class="st dropped">verworfen</span> F6, das Erzwingen neuer Kontexte für Jobs und F8.
+  Zeilenangaben in Analyse und Bug-Katalog beziehen sich auf den Stand <b>vor</b> den Fixes; der Tab „Fix-Plan &amp; Stand“ nennt die aktuellen Stellen.</p>
 </header>
 <nav id="tabs">
   <button data-t="overview" class="on">Überblick &amp; Ghost-Ursache</button>
@@ -120,7 +129,7 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
   <button data-t="seq">Sequenzen</button>
   <button data-t="sim">Simulator</button>
   <button data-t="bugs">Bug-Katalog</button>
-  <button data-t="fix">Fix-Plan</button>
+  <button data-t="fix">Fix-Plan &amp; Stand</button>
 </nav>
 <main>
 
@@ -128,8 +137,18 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
 <section id="overview" class="on">
   <div class="grid2">
     <div>
+      <div class="panel" style="margin-bottom:12px">
+        <h3>Stand nach den Fixes</h3>
+        <div class="callout ok small" style="margin-top:0">
+          <b>Der Ghost-Modus ist behoben.</b> Ein Job-Timeout oder Crash hinterlässt keinen <code>running</code>-Lauf mehr (F1, F3, F4).
+          Das Sidecar-Gate antwortet nur noch, wenn der Task des Laufs lebt; ein verbliebener Ghost wird automatisch geheilt und normal fortgesetzt (F2).
+          Jobs ohne Session oder mit <code>"default"</code> laufen in <code>job-&lt;name&gt;</code> (F5), und Tools laufen in der Session ihres eigenen Laufs, auch wenn parallel ein Job läuft.
+          Belegt durch 30 Gate-Tests (<code>toolboxv2/tests/test_isaa/ghost_run_gates_tests.patch</code>): vor den Fixes 24 rot, danach alle grün; in den bestehenden Suites wird nichts neu rot.
+        </div>
+        <div id="statusGrid" class="statusgrid"></div>
+      </div>
       <div class="panel">
-        <h3>Kurzfassung</h3>
+        <h3>Ausgangslage (vor den Fixes)</h3>
         <p>Pro Agent gibt es <b>eine</b> Engine mit zwei Tabellen: <code>_active_executions[run_id] → ctx</code> und <code>_session_last_run[session_id] → run_id</code>.
         Ob eine neue Nachricht als <b>Sidecar</b> beantwortet wird, entscheidet <b>nur</b> <code>ctx.status == "running"</code> des letzten Laufs der Session
         (<span class="ref">flow_agent.py:1901-1907</span>, <span class="ref">flow_agent.py:2188-2199</span>). Ob ein Task diesen Lauf noch ausführt, wird nicht geprüft.</p>
@@ -171,8 +190,8 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
         </div>
         <h4>Globale Agent-Felder (pro Agent, nicht pro Session)</h4>
         <div class="kv small">
-          <span><code>active_session</code></span><span>wird von jedem Lauf überschrieben, auch von Jobs (<span class="ref">flow_agent.py:1888, 2167</span>, <span class="ref">execution_engine.py:3430</span>)</span>
-          <span><code>is_running</code></span><span>ein Bool für alle Sessions; bleibt nach einer Sidecar-Antwort auf <code>True</code></span>
+          <span><code>active_session</code></span><span>wird weiter von jedem Lauf gesetzt, ist aber nur noch Fallback: Tools bekommen die Session ihres Laufs (<code>_session_id</code>). <span class="st fixed">umgesetzt</span></span>
+          <span><code>is_running</code></span><span>entfernt: globales Bool ohne Leser, blieb nach Sidecar-Antworten auf <code>True</code>. <span class="st fixed">umgesetzt</span></span>
         </div>
         <h4>Bugs nach Schwere</h4>
         <div id="sevSummary" class="small"></div>
@@ -208,7 +227,7 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
     <button class="btn" data-eng="page">Page-Engine (compat_v3)</button>
     <span style="width:16px"></span>
     <label class="chk"><input type="checkbox" id="smBugOnly"> nur Bug-Übergänge hervorheben</label>
-    <label class="chk"><input type="checkbox" id="smFixed"> mit Fixes</label>
+    <label class="chk"><input type="checkbox" id="smFixed" checked> Stand nach Fixes (aktuell)</label>
   </div>
   <div class="grid2">
     <div>
@@ -245,7 +264,7 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
           </select>
           <label class="chk"><input type="checkbox" id="rtExec"> execution_id übergeben</label>
           <label class="chk"><input type="checkbox" id="rtNew"> Query endet mit <code>#new-ctx</code></label>
-          <label class="chk"><input type="checkbox" id="rtFix"> mit Fix (Liveness-Check)</label>
+          <label class="chk"><input type="checkbox" id="rtFix" checked> Stand nach Fix (F2 Liveness-Check)</label>
         </div>
         <div id="rtResult"></div>
       </div>
@@ -268,7 +287,7 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
 <section id="sim">
   <div class="panel" style="margin-bottom:12px">
     <h3>Simulator der Engine-Registry</h3>
-    <p class="muted small">Bildet die V3-Logik vereinfacht nach: <code>_active_executions</code>, <code>_session_last_run</code>, Status, Task-Liveness und Routing in <code>a_run</code>/<code>a_stream</code>. Mit <b>Fixes</b> greifen die Korrekturen aus dem Fix-Plan.</p>
+    <p class="muted small">Bildet die V3-Logik vereinfacht nach: <code>_active_executions</code>, <code>_session_last_run</code>, Status, Task-Liveness und Routing in <code>a_run</code>/<code>a_stream</code>. „Stand nach Fixes“ ist voreingestellt; ohne Häkchen läuft der alte Code. Szenarien mit beiden Einstellungen vergleichen.</p>
     <div class="toolbar">
       <span class="muted">Szenario:</span>
       <button class="btn" data-preset="p1">① Ghost durch Job-Timeout (Modul-Pfad)</button>
@@ -276,6 +295,7 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
       <button class="btn" data-preset="p3">③ Finalize-Fenster</button>
       <button class="btn" data-preset="p4">④ icli2: Job in Chat-Session „work“</button>
       <button class="btn" data-preset="p5">⑤ Job auto-resumed Chat-Kontext</button>
+      <button class="btn" data-preset="p6">⑥ Job bewusst in Chat-Session</button>
     </div>
     <div class="toolbar">
       <span class="muted">Job-Pfad:</span>
@@ -283,10 +303,10 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
       <span class="muted">Chat-Session:</span>
       <select id="optChat"><option>default</option><option>work</option></select>
       <span class="muted">Job.session_id:</span>
-      <select id="optJobSess"><option value="default">"default" (Default)</option><option value="chat">= aktuelle Chat-Session (icli2 /job)</option><option value="own">job-report (eigene)</option></select>
+      <select id="optJobSess"><option value="default">nicht gesetzt / "default"</option><option value="icli2job">/job in icli2 (erbte Chat-Session)</option><option value="explicit">bewusst = Chat-Session</option><option value="own">job-report (eigene)</option></select>
       <span class="muted">Chat-Einstieg:</span>
       <select id="optChatMode"><option value="stream">a_stream</option><option value="sync">a_run</option></select>
-      <label class="chk"><input type="checkbox" id="optFix"> <b>Fixes aktiv</b></label>
+      <label class="chk"><input type="checkbox" id="optFix" checked> <b>Stand nach Fixes</b></label>
       <button class="btn red" id="simReset">Zurücksetzen</button>
     </div>
     <div class="toolbar">
@@ -332,6 +352,8 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
     <span style="width:12px"></span>
     <span class="muted">Bereich:</span>
     <select id="bugArea"><option value="all">alle</option><option>Ghost</option><option>Job</option><option>Session</option><option>Steering</option><option>Global</option></select>
+    <span class="muted">Stand:</span>
+    <select id="bugStatus"><option value="all">alle</option><option value="fixed">behoben</option><option value="dropped">verworfen</option><option value="accepted">akzeptiert</option></select>
   </div>
   <div class="bugs" id="bugList"></div>
 </section>
@@ -349,85 +371,85 @@ pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:10
    DATA: Bugs
    ===================================================================== */
 const BUGS = [
- {id:"B1", sev:"krit", area:["Ghost","Job"], title:"CancelledError in execute() hinterlässt status=running",
+ {id:"B1", status:"fixed", fixref:"F1", sev:"krit", area:["Ghost","Job"], title:"CancelledError in execute() hinterlässt status=running",
   where:"execution_engine.py:2462 (except Exception) · 2210-2476",
   trigger:"Job-Timeout: asyncio.wait_for in job_manager.py:937 und headless_runner.py:147 cancelt agent.a_run → engine.execute(). Ebenso jedes task.cancel() von außen (Shutdown, UI-Stop ohne cancel_execution).",
   effect:"CancelledError ist BaseException und wird von `except Exception` nicht gefangen. Kein Status-Wechsel, kein _record_and_finalize, kein Commit in die Session-History. ctx bleibt in _active_executions mit status=running, _session_last_run[session] zeigt weiter darauf → GHOST. Ist die Session die Chat-Session (\"default\"), gehen ab jetzt alle Chat-Nachrichten an den Sidecar.",
   fix:"F1: `except asyncio.CancelledError: ctx.status = \"cancelled\"; unregister; raise` plus `finally`-Guard, der `running` nie stehen lässt.",
   edges:["e_ghost_run"], seq:"s1"},
- {id:"B2", sev:"krit", area:["Ghost"], title:"Crash-Pfad in execute() setzt keinen Status",
+ {id:"B2", status:"fixed", fixref:"F1", sev:"krit", area:["Ghost"], title:"Crash-Pfad in execute() setzt keinen Status",
   where:"execution_engine.py:2462-2468",
   trigger:"Jede Exception im Loop (LLM-Fehler außerhalb des inneren try, Tool-Dispatch, _setup_init innerhalb des try, Finalize-Scheduling).",
   effect:"final_response = \"Agent crashed…\" wird zurückgegeben, ctx.status bleibt running → GHOST. Im Stream-Pfad setzt das finally (2982) dagegen auf paused, deshalb tritt das Problem nur in a_run auf, also bei Jobs, Headless, Sub-Calls und Chains.",
   fix:"F1: im except ctx.status = \"paused\" (fortsetzbar) bzw. \"failed\" + _session_last_run aufräumen.",
   edges:["e_ghost_run"], seq:"s1"},
- {id:"B3", sev:"krit", area:["Ghost","Steering"], title:"Sidecar-Gate prüft nur das Status-Flag, keine Liveness",
+ {id:"B3", status:"fixed", fixref:"F2", sev:"krit", area:["Ghost","Steering"], title:"Sidecar-Gate prüft nur das Status-Flag, keine Liveness",
   where:"flow_agent.py:1901-1907 (a_run) · 2188-2199 (a_stream) · _sidecar_ping 1805-1854",
   trigger:"Jeder Ghost (B1, B2, B4, B5, B6).",
   effect:"Jede neue Nachricht der Session wird aus dem eingefrorenen working_history des toten Laufs beantwortet (Modell 'fast', nur Tool 'steering'). [STEERING]-Anweisungen werden in einen ctx gehängt, den kein Loop mehr liest. Ein Self-Heal fehlt, das Problem bleibt bis zum Neustart oder bis /runs reset.",
   fix:"F2: ctx kennt seinen Owner-Task; Gate = status==running AND owner lebt. Sonst heilen: status → paused, weiter mit Auto-Resume.",
   edges:["e_ghost_loop"], seq:"s1"},
- {id:"B4", sev:"hoch", area:["Ghost"], title:"Finalize-Fenster: execute() kehrt zurück, Status bleibt running",
+ {id:"B4", status:"fixed", fixref:"F3 + F2", sev:"hoch", area:["Ghost"], title:"Finalize-Fenster: execute() kehrt zurück, Status bleibt running",
   where:"execution_engine.py:3790-3797 (_record_and_finalize → create_task) · 2147-2148 / 2200-2202 (_finalize_run)",
   trigger:"Jeder erfolgreiche a_run-Lauf (non-stream). _finalize_run läuft als Hintergrund-Task (persist_blocking=False) und macht zuerst _commit_run_slow (LLM-Summary).",
   effect:"Zwischen Rückgabe der Antwort und Ende des Finalize steht ctx auf running. Eine Folge-Nachricht in diesem Fenster (Job → Chat, Chain-Schritt 2, Discord-Doppelnachricht) geht an den Sidecar statt in einen neuen Lauf. Hängt das Finalize (LLM-Timeout) oder wird es beim Shutdown gecancelt, wird der Lauf zum dauerhaften Ghost.",
   fix:"F3: Status synchron vor create_task auf \"learning\" setzen (resume behandelt learning bereits als 'fertig'); _finalize_run mit try/finally, das running nie stehen lässt.",
   edges:["e_ghost_run","e_run_learn_fix"], seq:"s3"},
- {id:"B5", sev:"mittel", area:["Ghost"], title:"_execute_generator: Status-Reset liegt nach dem finally",
+ {id:"B5", status:"fixed", fixref:"F4", sev:"mittel", area:["Ghost"], title:"_execute_generator: Status-Reset liegt nach dem finally",
   where:"execution_engine.py:3393-3409",
   trigger:"Stream-Konsument bricht ab (aclose / CancelledError / GeneratorExit), Modell ist ollama* oder cerebras* (Non-Stream-Fallback).",
   effect:"`ctx.status = \"paused\"` (3406) steht hinter try/finally und wird beim Abbruch übersprungen → GHOST. stream_generator hat dieselbe Zeile korrekt im finally (2982).",
   fix:"F4: Zeile in den finally-Block verschieben, CancelledError/GeneratorExit explizit behandeln.",
   edges:["e_ghost_gen"]},
- {id:"B6", sev:"mittel", area:["Ghost"], title:"running wird gesetzt, bevor ein Task den Lauf besitzt",
+ {id:"B6", status:"fixed", fixref:"F4", sev:"mittel", area:["Ghost"], title:"running wird gesetzt, bevor ein Task den Lauf besitzt",
   where:"_setup_context 3448-3449 (Default-Status running, 1054) · resume() 6941 · _setup_init vor try (2533, 3047) · page/compat_v3.py:285",
   trigger:"resume(stream=True) oder execute_stream() liefert (stream_func, ctx). Wird der Generator nie iteriert (Client trennt vor dem 1. Chunk, Exception im Aufrufer) oder scheitert _setup_init (Skills/Persona/Tools) bzw. wird dort gecancelt, greift kein finally.",
   effect:"ctx steht auf running, ohne dass ein Loop existiert → GHOST. Betrifft auch die Page-Engine (resume setzt running vor gen()).",
   fix:"F4: running erst im Generator setzen (erste Zeile im try); _setup_init in den try ziehen; Owner-Task beim Eintritt registrieren.",
   edges:["e_ghost_init"]},
- {id:"B7", sev:"hoch", area:["Job","Session"], title:"Jobs laufen per Default in der Chat-Session \"default\"",
+ {id:"B7", status:"fixed", fixref:"F5", sev:"hoch", area:["Job","Session"], title:"Jobs laufen per Default in der Chat-Session \"default\"",
   where:"job_manager.py:97 · job_tools.py:137 · job_api_models.py:25 · module.py:749 · headless_runner.py:148 · icli2/backend.py:242",
   trigger:"Job ohne explizite session_id (Agent-Tool createJob, module.job_add, Headless). In icli2 mappt nur job_session() (watch.py:51) \"default\" auf job-<name>. Ein /job, das in Session „work“ angelegt wird, bekommt session_id=\"work\" und läuft damit in der Chat-Session.",
   effect:"Job und Chat teilen _session_last_run[session]. Das ist die Voraussetzung dafür, dass ein Job-Ghost (B1) den Chat lahmlegt und dass B8 auftritt.",
   fix:"F5: Session-Auflösung zentral im JobScheduler (job-<name>, wenn leer oder \"default\"); icli2 /job nicht die Chat-Session erben lassen.",
   edges:["a_job_agent"]},
- {id:"B8", sev:"hoch", area:["Job","Session","Steering"], title:"Geteilte Session: Job und Chat übernehmen gegenseitig ihren Kontext",
+ {id:"B8", status:"fixed", fixref:"F5 (bewusst gesetzte Chat-Session bleibt erlaubt)", sev:"hoch", area:["Job","Session","Steering"], title:"Geteilte Session: Job und Chat übernehmen gegenseitig ihren Kontext",
   where:"flow_agent.py:1909-1923 (Auto-Resume) · 1901-1907 (Sidecar)",
   trigger:"Job und Chat nutzen dieselbe Session (B7).",
   effect:"(a) Job feuert, Chat-ctx ist paused (jeder Stream-Lauf endet so) → engine.resume hängt die Job-Query mit 'Continue with old task…' an den Chat-Kontext. (b) Job feuert, während der Chat läuft → der Job wird als Sidecar-Ping beantwortet, gilt nach Sekunden als 'completed' ohne Arbeit und steuert eventuell den Chat-Lauf per [STEERING]. (c) Chat schreibt, während der Job läuft → der Chat steuert den Job.",
-  fix:"F5 (Isolation) und F7: Job-Läufe nie per Sidecar/Auto-Resume routen (execution_id/new_ctx für Jobs).",
+  fix:"F5 (Isolation). Ein Erzwingen neuer Kontexte für Jobs wurde verworfen: wer einem Job bewusst eine Chat-Session gibt, bekommt dieses Verhalten.",
   edges:["e_resume"], seq:"s4"},
- {id:"B9", sev:"mittel", area:["Job"], title:"Job-Timeout beendet den Lauf in icli2 nicht",
+ {id:"B9", status:"dropped", fixref:"F6 verworfen", sev:"mittel", area:["Job"], title:"Job-Timeout beendet den Lauf in icli2 nicht",
   where:"icli2/engine.py:274-281 (spawn wartet auf run.result) · job_manager.py:937",
   trigger:"Job läuft über icli2 (_fire_job → Engine.spawn) und überschreitet timeout_seconds.",
   effect:"wait_for cancelt nur das Future run.result. run.task (_chat → a_stream) läuft weiter. Der Job-Viewer zeigt 'timeout', der Agent arbeitet aber weiter und hält die Session (Sidecar ist dann legitim, für den Nutzer aber unerwartet). Im Modul-Pfad wird dagegen hart gecancelt (→ B1). Beide Pfade verhalten sich also gegensätzlich.",
-  fix:"F6: in spawn() bei CancelledError run.task.cancel() (→ _chat → backend.stop → cancel_execution).",
+  fix:"Verworfen (F6). Bewusst offen: ein icli2-Job läuft nach seinem Timeout weiter.",
   edges:[], seq:"s4"},
- {id:"B10", sev:"mittel", area:["Job","Steering"], title:"job_fire aus einem laufenden Lauf steuert den Aufrufer selbst",
+ {id:"B10", status:"fixed", fixref:"F5", sev:"mittel", area:["Job","Steering"], title:"job_fire aus einem laufenden Lauf steuert den Aufrufer selbst",
   where:"job_tools.py:252-262 · job_manager.py:922 (kein _firing-Check in _fire_job)",
   trigger:"Agent ruft fireJob für einen Job mit session_id == eigene Session (Default \"default\"). Manuelles /job fire, während der Job schon läuft.",
   effect:"a_run sieht den eigenen Lauf als running → die Job-Query wird zum Sidecar-Ping an sich selbst ([STEERING] in den eigenen Kontext). Ein Doppel-Fire ist möglich, weil _firing nur in _tick geprüft wird.",
   fix:"F5 + _firing-Check in _fire_job selbst.",
   edges:[]},
- {id:"B11", sev:"niedrig", area:["Global","Session"], title:"active_session und is_running sind agent-global",
+ {id:"B11", status:"fixed", fixref:"Tool-Routing + is_running entfernt", sev:"niedrig", area:["Global","Session"], title:"Tools laufen in active_session statt in der Session ihres Laufs; is_running global",
   where:"flow_agent.py:1888-1889, 2167-2168, 3037 · execution_engine.py:3430",
   trigger:"Jeder Lauf, auch Jobs und Resume; Sidecar-Return vor dem try/finally.",
-  effect:"Nach einem Job zeigt active_session auf die Job-Session. Aufrufe ohne session_id (Tools, Audio, Sub-Calls) landen dann dort. is_running bleibt nach einer Sidecar-Antwort True. Bei parallelen Läufen setzt der erste fertige Lauf is_running=False, obwohl andere noch laufen.",
-  fix:"F7: Jobs setzen active_session nicht; is_running als Zähler oder aus _active_executions ableiten.",
+  effect:"Kern des Problems: arun_function führte JEDES Tool mit _session_id=agent.active_session aus (flow_agent.py:1615-1625). Läuft parallel ein Job, prüfen die Tool-Aufrufe des Chat-Laufs Rechte und session-gebundene Tools gegen die Job-Session. Nach einem Job zeigt active_session auf die Job-Session; Aufrufe ohne session_id landen dort. is_running bleibt nach einer Sidecar-Antwort True. Bei parallelen Läufen setzt der erste fertige Lauf is_running=False, obwohl andere noch laufen.",
+  fix:"Umgesetzt: arun_function(_session_id=…) – die Engine gibt ctx.session_id mit, die Page-Engine CURRENT_SESSION; active_session ist nur noch Fallback. agent.is_running entfernt.",
   edges:[]},
- {id:"B12", sev:"niedrig", area:["Ghost","Session"], title:"stream_generator überschreibt jeden Endstatus mit paused",
+ {id:"B12", status:"fixed", fixref:"F4", sev:"niedrig", area:["Ghost","Session"], title:"stream_generator überschreibt jeden Endstatus mit paused",
   where:"execution_engine.py:2978-2983",
   trigger:"Jeder Stream-Lauf.",
   effect:"max_iterations/completed gehen verloren, deshalb ist jeder fertige Chat 'paused'. Folgen: Eviction-Stufe 1 (completed) greift für Stream-Läufe nie, _collect_paused (icli2) speichert jeden fertigen Chat als 'pausiert', und ein Job in derselben Session resumed diesen Kontext (B8a). Läuft das finally erst später (Generator nicht explizit geschlossen, siehe a_stream: inneres stream_func wird bei aclose nicht geschlossen), bleibt bis zur GC running stehen.",
   fix:"F4: nur `if ctx.status == \"running\": ctx.status = \"paused\"`; im a_stream den inneren Generator per `aclosing()` schließen.",
   edges:["e_run_pause_stream"]},
- {id:"B13", sev:"niedrig", area:["Steering"], title:"Steering-Race: Anweisung kommt nach der letzten Iteration",
+ {id:"B13", status:"accepted", fixref:"kein Fix nötig: Auto-Resume liest die Anweisung beim nächsten Turn", sev:"niedrig", area:["Steering"], title:"Steering-Race: Anweisung kommt nach der letzten Iteration",
   where:"flow_agent.py:1847-1849 · execution_engine.py:3831 (clean_messages) · 3836 (_maybe_compact_history)",
   trigger:"Sidecar-LLM-Aufruf dauert, währenddessen beendet der Haupt-Lauf seine letzte Iteration oder komprimiert die History.",
   effect:"Die [STEERING]-Nachricht hängt am ctx, wird aber nie gelesen (oder wird wegkomprimiert). Anders als bei Hintergrund-Shell-Meldungen (watch.py _followup) startet kein Folgelauf. Die Anweisung geht still verloren und taucht erst beim nächsten Resume wieder auf.",
-  fix:"F8: nach dem Append prüfen, ob der Lauf noch lebt; sonst wie watch._followup einen Folgelauf starten.",
+  fix:"Kein Fix (F8 verworfen): die Anweisung bleibt im working_history; die nächste Nachricht setzt genau diesen Kontext per Auto-Resume fort und liest sie dann.",
   edges:["e_steer"], seq:"s2"},
- {id:"B14", sev:"mittel", area:["Steering","Session"], title:"UI und Backend entscheiden 'Nachsteuerung' unterschiedlich",
+ {id:"B14", status:"fixed", fixref:"F2 (Backend prüft Liveness)", sev:"mittel", area:["Steering","Session"], title:"UI und Backend entscheiden 'Nachsteuerung' unterschiedlich",
   where:"icli2/engine.py:387-389 (steer aus eigenen _runs, nur origin==chat) vs. flow_agent.py:2188 (ctx.status)",
   trigger:"Ghost oder Job-Lauf in derselben Session.",
   effect:"Die UI zeigt einen neuen Lauf (steer=\"\"), das Backend beantwortet ihn aber als Sidecar. Der Nutzer sieht sofortige, kurze Antworten ohne Tool-Aufrufe, also genau das Ghost-Symptom. Die UI kennt die Wahrheit (lebende Tasks) und könnte den Ghost erkennen.",
@@ -459,11 +481,13 @@ function showTab(id){ $$("#tabs button").forEach(b=>b.classList.toggle("on", b.d
 $$("#tabs button").forEach(b=> b.onclick = ()=>showTab(b.dataset.t));
 
 /* Severity summary */
+const STL={fixed:"behoben",dropped:"verworfen",accepted:"akzeptiert"};
+$("#statusGrid").innerHTML = BUGS.map(b=>`<div><a href="#" data-gobug="${b.id}" class="tag ${b.sev}">${b.id}</a> <span class="st ${b.status}">${STL[b.status]}</span> <span class="muted">${esc(b.fixref)}</span></div>`).join("");
 (function(){
   const order=[["krit","kritisch"],["hoch","hoch"],["mittel","mittel"],["niedrig","niedrig"]];
   $("#sevSummary").innerHTML = order.map(([k,l])=>{
     const list=BUGS.filter(b=>b.sev===k);
-    return `<div style="margin:4px 0"><span class="tag ${k}">${l} · ${list.length}</span> ${list.map(b=>`<a href="#" data-gobug="${b.id}">${b.id}</a>`).join(", ")}</div>`;
+    return `<div style="margin:4px 0"><span class="tag ${k}">${l} · ${list.length}</span> ${list.map(b=>`<a href="#" data-gobug="${b.id}">${b.id}</a>${b.status==="fixed"?"✓":""}`).join(", ")}</div>`;
   }).join("");
 })();
 
@@ -552,7 +576,7 @@ const ARCH_NODES = [
   N("modjob",450,600,240,54,"module._fire_job_callback\na_run(session_id=job.session_id)","job"),
   N("arun",740,120,250,70,"FlowAgent.a_run / a_stream\nSidecar → Auto-Resume → neu","agent"),
   N("sidecar",740,300,240,54,"_sidecar_ping\nfast-LLM + Tool 'steering'","agent"),
-  N("globals",740,470,240,54,"Agent-Globals\nactive_session · is_running","reg"),
+  N("globals",740,470,240,54,"Agent-Globals\nactive_session (nur Fallback)","reg"),
   N("v3",1050,120,250,62,"ExecutionEngine (V3)\nexecute / execute_stream / resume","eng"),
   N("page",1000,250,220,54,"PageExecutionEngine\ncompat_v3 (engine='page')","eng"),
   N("fin",1030,420,250,62,"_record_and_finalize\n→ bg _finalize_run (Lock/Session)","eng"),
@@ -566,18 +590,19 @@ const ARCH_EDGES = [
   {id:"a_chat",from:"chat",to:"arun",label:"a_stream(session)",ldy:-8},
   {id:"a_widget",from:"widget",to:"chat",label:"Engine.spawn",ldx:60},
   {id:"a_br",from:"bridges",to:"arun",label:"a_run / a_stream",bend:-20},
-  {id:"a_tools",from:"jtools",to:"sched",label:"add_job / _fire_job",ldx:80},
+  {id:"a_jt",from:"jtools",to:"sched",label:"add_job / _fire_job",ldx:80},
   {id:"a_sched_icli",from:"sched",to:"icli2job",label:"wait_for(timeout)",kind:"bug",bend:20},
-  {id:"a_sched_mod",from:"sched",to:"modjob",label:"wait_for(timeout)",kind:"bug",bend:-10},
-  {id:"a_head",from:"headless",to:"modjob",label:"wait_for(a_run)",kind:"bug",bend:-10,ldy:10},
+  {id:"a_sched_mod",from:"sched",to:"modjob",label:"wait_for(timeout)",bend:-10},
+  {id:"a_head",from:"headless",to:"modjob",label:"wait_for(a_run)",bend:-10,ldy:10},
   {id:"a_icli_chat",from:"icli2job",to:"chat",label:"spawn → await run.result",kind:"bug",bend:70},
-  {id:"a_job_agent",from:"modjob",to:"arun",label:"session='default'!",kind:"bug",bend:-90},
+  {id:"a_job_agent",from:"modjob",to:"arun",label:"run_session() → job-<name> (F5)",kind:"fix",bend:-90},
   {id:"a_side",from:"arun",to:"sidecar",label:"ctx.status=='running'",kind:"side"},
   {id:"a_glob",from:"arun",to:"globals",label:"setzt",bend:-190},
   {id:"a_v3",from:"arun",to:"v3",label:"execute / resume"},
   {id:"a_page",from:"arun",to:"page",label:"engine='page'",ldy:12},
   {id:"a_reg",from:"v3",to:"reg",label:"_setup_context"},
-  {id:"a_reg_read",from:"reg",to:"arun",label:"Sidecar-Gate liest nur den Status",bend:95,kind:"bug"},
+  {id:"a_reg_read",from:"reg",to:"arun",label:"Gate: Status + Owner-Task lebt (F2)",bend:95,kind:"fix"},
+  {id:"a_tools",from:"v3",to:"sess",label:"Tools mit ctx.session_id",kind:"fix",bend:-60},
   {id:"a_steer",from:"sidecar",to:"reg",label:"[STEERING] → working_history",kind:"side",bend:150},
   {id:"a_side_sess",from:"sidecar",to:"sess",label:"add_message(query)",ldy:10},
   {id:"a_fin",from:"v3",to:"fin",label:"create_task",bend:-160},
@@ -597,10 +622,10 @@ const ARCH_INFO = {
   headless:{t:"Headless-Runner",refs:["extras/jobs/headless_runner.py:130-170"],d:"OS-geweckter Prozess: wait_for(agent.a_run(job.query, session_id=job.session_id)). Gleiches Cancel-Problem wie der Modul-Pfad (Ghost lebt nur bis Prozessende, wird aber über OBS-Checkpoint evtl. cold-resumed).",bugs:["B1","B7"]},
   jtools:{t:"Job-Tools des Agenten",refs:["extras/jobs/job_tools.py:124-262"],d:"createJob mit session_id='default' als Default. fireJob startet _fire_job fire-and-forget. Läuft der Job in derselben Session wie der Aufrufer, steuert er den Aufrufer selbst.",bugs:["B7","B10"]},
   icli2job:{t:"icli2 Job-Callback",refs:["backend.py:165-180","watch.py:51-58","engine.py:274-281"],d:"Ersetzt den Scheduler-Callback. job_session(): leer oder 'default' → job-<name>, sonst die gesetzte Session (bei /job also die aktuelle Chat-Session!). spawn wartet auf run.result; ein Timeout cancelt nur dieses Future, der Lauf läuft weiter.",bugs:["B7","B9"]},
-  modjob:{t:"module._fire_job_callback",refs:["module.py:737-749"],d:"Ruft agent.a_run(job.query, session_id=job.session_id) direkt auf, ohne Session-Mapping. Default ist 'default', also die Chat-Session. Wird beim Timeout gecancelt → B1.",bugs:["B1","B7","B8"]},
+  modjob:{t:"module._fire_job_callback",refs:["module.py:737-749"],d:"Jetzt: agent.a_run(job.query, session_id=job.run_session()) → eigene Session job-<name> (F5); ein Timeout räumt den Lauf auf (F1). Vorher: session_id direkt durchgereicht, Default 'default' = Chat-Session, Timeout hinterließ einen Ghost.",bugs:["B1","B7","B8"]},
   arun:{t:"FlowAgent.a_run / a_stream",refs:["base/Agent/flow_agent.py:1856-1955 (a_run)","flow_agent.py:2139-2249 (a_stream)"],d:"Reihenfolge: (1) session_id auflösen (fehlend → active_session). (2) active_session/is_running setzen. (3) Sidecar, wenn _session_last_run[s] auf ctx mit status=='running' zeigt. (4) Auto-Resume des letzten ctx (paused/max_iterations/completed/cancelled). (5) neuer Lauf. Sidecar-Return passiert vor try/finally, deshalb wird is_running nie zurückgesetzt.",bugs:["B3","B8","B11"]},
   sidecar:{t:"_sidecar_ping",refs:["flow_agent.py:1805-1854"],d:"Speichert die Query in die Session-History, ruft ein fast-LLM mit working_history des laufenden ctx und genau einem Tool `steering` auf. Bei Tool-Call wird `[STEERING] …` als user-Message an ctx.working_history gehängt. Es gibt keine Rückmeldung, ob der Lauf das je liest.",bugs:["B3","B13"]},
-  globals:{t:"Agent-Globals",refs:["flow_agent.py:432, 1888-1889, 1954, 2167-2168, 2248","execution_engine.py:3430"],d:"active_session: Default-Ziel für Aufrufe ohne session_id, wird von jedem Lauf (auch Job, Resume) überschrieben. is_running: ein Bool für alle parallelen Läufe.",bugs:["B11"]},
+  globals:{t:"Agent-Globals (nach Fix: is_running entfernt, active_session nur Fallback für Tools)",refs:["flow_agent.py:432, 1888-1889, 1954, 2167-2168, 2248","execution_engine.py:3430"],d:"active_session: Default-Ziel für Aufrufe ohne session_id, wird von jedem Lauf (auch Job, Resume) überschrieben. is_running: ein Bool für alle parallelen Läufe.",bugs:["B11"]},
   v3:{t:"ExecutionEngine (V3)",refs:["execution_engine.py:2210-2476 (execute)","2478-3014 (execute_stream)","3016-3409 (_execute_generator)","6910-6975 (resume)"],d:"Drei Loop-Varianten mit unterschiedlicher Endbehandlung: execute (try/except Exception, kein Status im except), stream_generator (finally setzt paused), _execute_generator (paused nach dem finally). Nur der Stream-Pfad ist gegen Abbruch robust.",bugs:["B1","B2","B4","B5","B6","B12"]},
   page:{t:"PageExecutionEngine",refs:["base/Agent/page/compat_v3.py:83-330","page/isaa.py:1196"],d:"Gleiche Tabellen-API (_active_executions/_session_last_run). Behandelt CancelledError/GeneratorExit → cancelled und Exception → failed korrekt. resume() setzt running aber schon, bevor der Generator läuft (B6), und prüft den Vorstatus nicht.",bugs:["B6"]},
   reg:{t:"Registry (pro Agent / Engine)",refs:["execution_engine.py:1894-1895","3448-3449 (_setup_context)","6707-6740 (_evict_if_over_limit)"],d:"_active_executions: run_id → ExecutionContext (status, working_history…). _session_last_run: session → run_id. Diese beiden Tabellen plus ctx.status sind die gesamte Laufzeit-State-Machine. Es gibt kein Feld für Owner-Task oder Heartbeat.",bugs:["B3"]},
@@ -611,15 +636,16 @@ const ARCH_INFO = {
   resumejson:{t:"icli2 resume.json",refs:["backend.py:255-296"],d:"Beim Beenden: alle paused/max_iterations-ctx speichern (wegen B12 praktisch jeder Chat). Beim Start: als paused wiederherstellen, _session_last_run.setdefault.",bugs:["B12"]},
 };
 const ARCH_EINFO = {
-  a_sched_mod:"wait_for cancelt beim Timeout den kompletten a_run-Stack → CancelledError in execute() → B1.",
+  a_sched_mod:"wait_for cancelt beim Timeout den kompletten a_run-Stack. Vorher: CancelledError in execute() → Ghost (B1). Jetzt (F1): Lauf wird cancelled und deregistriert.",
   a_sched_icli:"wait_for cancelt nur das Future aus spawn(); der eigentliche Lauf (run.task) läuft weiter → B9.",
   a_head:"Wie a_sched_mod, im OS-geweckten Prozess.",
   a_icli_chat:"Engine.spawn startet einen normalen _Run (origin=job) und wartet auf dessen result-Future.",
-  a_job_agent:"Kein Session-Mapping: job.session_id ist per Default 'default' = Chat-Session → B7/B8.",
+  a_job_agent:"Vorher: kein Session-Mapping, job.session_id war per Default 'default' = Chat-Session (B7/B8). Jetzt (F5): job.run_session() – leer oder 'default' → job-<name>; eine bewusst gesetzte Session bleibt.",
+  a_tools:"Jetzt: die Engine ruft arun_function(f_name, _session_id=ctx.session_id). Vorher liefen alle Tool-Aufrufe in agent.active_session, also in der Session des zuletzt gestarteten Laufs (B11).",
   a_side:"Gate: _active_executions[_session_last_run[s]].status == 'running'. Keine Liveness-Prüfung → B3.",
   a_steer:"[STEERING] user-Message wird an ctx.working_history gehängt; nur ein lebender Loop liest sie → B13.",
-  a_reg_read:"Das Gate liest nur den Status. Ein Ghost sieht deshalb genau aus wie ein lebender Lauf.",
-  a_fin:"persist_blocking=False: create_task(_finalize_run). execute() kehrt sofort zurück, status bleibt running → B4.",
+  a_reg_read:"Vorher: das Gate las nur den Status, ein Ghost sah aus wie ein lebender Lauf (B3). Jetzt (F2): _live_run_ctx prüft zusätzlich ctx._owner_task und heilt Ghosts.",
+  a_fin:"persist_blocking=False: create_task(_finalize_run). Vorher blieb status bis zum Ende des Finalize running (B4). Jetzt (F3): vorher schon learning.",
   a_fin_reg:"Erst hier wird der Lauf terminal (completed).",
   a_runs:"Manuelle Heilung eines Ghosts (status → paused).",
 };
@@ -666,8 +692,11 @@ const SM_V3_EDGES = [
   {id:"e_ghost_reset",from:"ghost",to:"paused",label:"/runs reset (manuell)",kind:"fix",bend:-30,ldy:22},
 ];
 const SM_FIX_EDGES = [
+  {id:"e_f1_cancel",from:"running",to:"cancelled",label:"F1: CancelledError\n→ cancelled + deregistriert",kind:"fix",bend:-60,ldy:-10},
+  {id:"e_f4_new",from:"new",to:"paused",label:"F4: Stream registriert,\nnoch nicht iteriert",kind:"fix",bend:-60,ldx:-40,ldy:30},
   {id:"e_run_learn_fix",from:"running",to:"learning",label:"F3: sofort learning",kind:"fix",bend:40,ldx:50},
   {id:"e_ghost_heal",from:"ghost",to:"paused",label:"F2: Self-Heal im Gate (Owner-Task tot)",kind:"fix",bend:30,ldy:-16},
+  {id:"e_f1_crash",from:"running",to:"paused",label:"F1/F4: Exception, aclose,\nInit-Fehler → paused",kind:"fix",bend:-110,ldx:-150,ldy:75},
 ];
 const SM_PAGE_NODES = [
   S("new",110,300,"neu\n_new_ctx()","#6e7681","status='running' vor Iteration"),
@@ -721,8 +750,11 @@ const SM_EINFO = {
   e_ghost_loop:["flow_agent.py:1901-1907, 2188-2199","Jede Nachricht: _sidecar_ping auf dem toten ctx. Antwort aus eingefrorener History, [STEERING] wird angehängt und nie gelesen."],
   e_ghost_reset:["extras/icli2/watch.py:194-196","/runs → reset: ctx.status = 'paused'. Danach Auto-Resume."],
   e_ghost_stop:["extras/icli2/watch.py:191-193","/runs → stop: cancel_execution → aus den Tabellen entfernt."],
-  e_run_learn_fix:["Fix F3","In _record_and_finalize vor create_task: if ctx.status == 'running': ctx.status = 'learning'. Das schließt das Finalize-Fenster."],
-  e_ghost_heal:["Fix F2","Gate prüft ctx._owner_task; ist er fertig oder fehlt er, wird status auf paused gesetzt und normal resumed."],
+  e_run_learn_fix:["F3 · execution_engine.py:3834","Umgesetzt: in _record_and_finalize vor create_task: if ctx.status == 'running': ctx.status = 'learning'. Kein Sidecar-Fenster mehr nach einer a_run-Antwort; _finalize_run setzt danach completed."],
+  e_ghost_heal:["F2 · flow_agent.py:1809 (_live_run_ctx), 1924, 2208","Umgesetzt: das Gate prüft ctx._owner_task. Ist der Task fertig oder fehlt er, wird der ctx geheilt (paused, bzw. learning wenn noch ein Finalize läuft) und die Nachricht geht über Auto-Resume. Log: '[Sidecar] ghost run … healed'. Bleibt als Sicherheitsnetz, falls doch ein Pfad 'running' stehen lässt."],
+  e_f1_cancel:["F1 · execution_engine.py:2210 (_release_dead_run), 2475-2479","Umgesetzt: except asyncio.CancelledError → status cancelled, aus _active_executions und _session_last_run entfernt, Fehler wird weitergereicht (wait_for sieht weiter TimeoutError)."],
+  e_f1_crash:["F1 · execution_engine.py:2485, 2491 · F4 · 2565, 3014, 3441","Umgesetzt: Exception in execute() → paused; finally-Guard; Stream: _setup_init-Fehler, aclose und CancelledError setzen running → paused; andere Endstatus (max_iterations) bleiben erhalten."],
+  e_f4_new:["F4 · execution_engine.py:2531-2538","Umgesetzt: execute_stream registriert den ctx als paused; erst der iterierende Generator setzt running und _owner_task. Ein nie gelesener Stream ist damit kein Ghost."],
   p_cancel:["page/compat_v3.py:194-198","Korrekt: CancelledError/GeneratorExit → cancelled (wenn running), dann re-raise."],
   p_fail:["page/compat_v3.py:199-209","Korrekt: jede Exception → failed + error/done-Chunks."],
   e_ghost_init:["page/compat_v3.py:274-296","resume setzt running und gibt gen zurück; wird gen nie iteriert, bleibt running."],
@@ -738,7 +770,7 @@ function drawSM(){
     Object.entries(r.edgeEls).forEach(([id,g])=>{ const e=edges.find(x=>x.id===id); if(e.kind!=="bug") g.classList.add("dim"); });
     Object.entries(r.nodeEls).forEach(([id,g])=>{ if(!edges.some(e=>e.kind==="bug"&&(e.from===id||e.to===id))) g.classList.add("dim"); });
   }
-  if(fixed && smEngine==="v3"){ const t=el("text",{x:620,y:640,"text-anchor":"middle",fill:"#8ee59d","font-size":13},svg); t.textContent="Mit F1–F4 gibt es keinen Weg mehr nach GHOST; ein Rest-Ghost wird im Gate geheilt (F2)."; }
+  if(fixed && smEngine==="v3"){ const t=el("text",{x:620,y:645,"text-anchor":"middle",fill:"#8ee59d","font-size":13},svg); t.textContent="Stand nach Fixes: kein Weg mehr nach GHOST; ein Rest-Ghost wird im Gate geheilt (F2). Häkchen oben entfernen = Stand vorher."; }
 }
 function smShowNode(n){ selectIn($("#smSvg"),n.id); const bugs=BUGS.filter(b=>b.edges.some(e=>[...SM_V3_EDGES,...SM_PAGE_EDGES].some(x=>x.id===e&&(x.from===n.id||x.to===n.id)))).map(b=>b.id);
   $("#smInfo").innerHTML=`<h3>${esc(n.label.split("\n")[0])}</h3><p>${fmtCode(SM_INFO[n.id]||"")}</p><p class="muted small">${esc(n.badge||"")}</p>${bugs.length?`<h4>Bugs</h4>${bugTags(bugs)}`:""}`; }
@@ -747,8 +779,9 @@ function smShowEdge(e){ selectIn($("#smSvg"),e.id); const inf=SM_EINFO[e.id]||["
 function smSelectEdge(id){
   const inPage = SM_PAGE_EDGES.some(e=>e.id===id) && !SM_V3_EDGES.some(e=>e.id===id);
   const inFix = SM_FIX_EDGES.some(e=>e.id===id);
+  const isBug = [...SM_V3_EDGES,...SM_PAGE_EDGES].some(e=>e.id===id&&e.kind==="bug");
   smEngine = inPage?"page":"v3"; $$("[data-eng]").forEach(b=>b.classList.toggle("on",b.dataset.eng===smEngine));
-  $("#smFixed").checked = inFix; drawSM();
+  $("#smFixed").checked = inFix || !isBug; drawSM();
   const all=[...SM_V3_EDGES,...SM_PAGE_EDGES,...SM_FIX_EDGES]; const e=all.find(x=>x.id===id); if(e) smShowEdge(e);
 }
 $$("[data-eng]").forEach(b=>b.onclick=()=>{ smEngine=b.dataset.eng; $$("[data-eng]").forEach(x=>x.classList.toggle("on",x===b)); drawSM(); });
@@ -761,9 +794,9 @@ drawSM();
 const FLOW = [
   {id:"f0",t:"Einstieg: a_run(query, session_id) / a_stream(…)",s:"flow_agent.py:1856 / 2139",info:"Aufrufer: icli2-Chat (a_stream), Jobs im Modul/Headless-Pfad (a_run), Bridges, Chains, Sub-Calls."},
   {id:"f1",t:"session_id fehlt? → active_session or 'default'",s:"flow_agent.py:1885-1886",info:"Nur eine FEHLENDE session_id folgt active_session. Weil Jobs active_session überschreiben (B11), landen Aufrufe ohne session_id nach einem Job in der Job-Session.",bugs:["B11"]},
-  {id:"f2",t:"active_session = session_id · is_running = True",s:"flow_agent.py:1888-1889",info:"Agent-global. Wird vor dem Sidecar-Check gesetzt; der Sidecar-Return läuft nicht durch das finally, deshalb wird is_running nie zurückgesetzt.",bugs:["B11"]},
+  {id:"f2",t:"active_session = session_id",s:"flow_agent.py:1888 (is_running entfernt)",info:"Agent-global, nur noch Fallback für Tool-Aufrufe ohne Lauf-Session; Tools eines Laufs bekommen ctx.session_id. is_running wurde entfernt (vorher: blieb nach Sidecar-Antworten auf True).",bugs:["B11"]},
   {id:"f3",t:"Query endet mit #new-ctx? → is_new_ctx",s:"flow_agent.py:1891-1894",info:"#new-ctx überspringt Sidecar UND Auto-Resume. Der einzige Bypass für Nutzer, um einen Ghost zu umgehen (startet aber nur einen neuen Lauf; der Ghost bleibt registriert, bis _session_last_run überschrieben wird)."},
-  {id:"f4",t:"Sidecar-Gate: ctx = _active_executions[_session_last_run[s]]; ctx.status == 'running'?",s:"flow_agent.py:1901-1907 / 2188-2199",info:"Bedingung: kein execution_id, kein #new-ctx, letzter Lauf der Session hat status 'running'. Es gibt keine Prüfung, ob ein Task diesen Lauf ausführt.",bugs:["B3"],gate:true},
+  {id:"f4",t:"Sidecar-Gate: _live_run_ctx(engine, s) → status 'running' UND _owner_task lebt?",s:"jetzt flow_agent.py:1809 / 1924 / 2208 (vorher 1901-1907 / 2188-2199)",info:"Vorher: nur ctx.status == 'running', ohne Liveness-Prüfung (B3). Jetzt (F2): Sidecar nur, wenn der Task des Laufs lebt. Sonst wird der ctx geheilt (paused, oder learning bei laufendem Finalize) und es geht mit Auto-Resume weiter.",bugs:["B3"],gate:true},
   {id:"f5",t:"Auto-Resume: engine.resume(last_run_id, content=query)",s:"flow_agent.py:1909-1923 / 2201-2219",info:"Für paused/max_iterations/completed/cancelled: Query wird an den alten ctx gehängt ('Continue with old task…'). Bei 'learning' oder Fehler → 'Error:' → neuer Lauf.",bugs:["B8"]},
   {id:"f6",t:"Neuer Lauf: engine.execute(…) / execute_stream(…)",s:"flow_agent.py:1928-1944 / 2221-2240",info:"_setup_context registriert ctx (status running) und überschreibt _session_last_run[s]. Damit wird ein alter Ghost dieser Session 'überdeckt' (bleibt aber in _active_executions).",bugs:["B6"]},
 ];
@@ -845,6 +878,34 @@ const SEQS = {
    [0,1,"a_run(q2, s) sofort danach"],[1,4,"Gate: R1 running ✔","bug"],[1,5,"Sidecar statt neuem Lauf","bug"],
    [3,4,"R1 → learning → completed (zu spät)"],
   ]},
+ s5:{name:"⑤ Nach Fix: Job-Timeout → Chat normal", desc:"Gleicher Auslöser wie ①, Stand nach F1/F2/F5: der Job läuft in job-report, der Abbruch räumt die Registry auf, der Chat bleibt unberührt. Behebt B1, B3, B7.",
+  parts:["JobScheduler","module callback","FlowAgent","ExecutionEngine","Registry","User/Chat"],
+  msgs:[
+   [0,1,"_fire_job → wait_for(callback, 300s)"],
+   [1,2,"a_run(query, session_id=job.run_session() = 'job-report')"],
+   [2,3,"execute(query, 'job-report')"],
+   [3,4,"runs[R1]=running, _owner_task=Task J, last['job-report']=R1"],
+   [0,1,"TIMEOUT → cancel()"],
+   [1,3,"CancelledError"],
+   [3,4,"F1: R1 → cancelled, aus beiden Tabellen entfernt; raise"],
+   [0,0,"job.last_result='timeout'"],
+   [5,2,"a_stream('Hallo?', 'default')"],
+   [2,4,"Gate (F2): last['default'] → Chat-ctx? lebt ein Task? nein"],
+   [2,3,"Auto-Resume bzw. neuer Lauf in 'default'"],
+   [3,5,"echte Antwort mit Tools in Session 'default'"],
+  ]},
+ s6:{name:"⑥ Nach Fix: Tools paralleler Läufe", desc:"Chat in 'default' und Job in 'job-report' laufen gleichzeitig. active_session zeigt auf den zuletzt gestarteten Lauf (Job), die Tools des Chats laufen trotzdem in 'default'. Behebt B11.",
+  parts:["Chat-Lauf (default)","Job-Lauf (job-report)","FlowAgent","ToolManager","Session default","Session job-report"],
+  msgs:[
+   [0,2,"a_stream(…, 'default') → active_session='default'"],
+   [1,2,"a_run(…, 'job-report') → active_session='job-report'"],
+   [0,2,"Tool vfs_read: arun_function(_session_id=ctx.session_id='default')"],
+   [2,3,"execute(_session_id='default')"],
+   [3,4,"session-gebundenes Tool von 'default' ✔"],
+   [1,2,"Tool shell: arun_function(_session_id='job-report')"],
+   [3,5,"session-gebundenes Tool von 'job-report' ✔"],
+   [2,2,"vorher: beide mit active_session='job-report' (B11)","bug"],
+  ]},
  s4:{name:"④ icli2: Job in Chat-Session + Timeout", desc:"/job in Session 'work' angelegt → session_id='work' → Job läuft in der Chat-Session. Chat-Nachricht steuert den Job; Timeout beendet den Job nicht (B7, B8c, B9, B14).",
   parts:["JobScheduler","icli2 backend","icli2 Engine","FlowAgent","Registry","User/Chat"],
   msgs:[
@@ -895,9 +956,18 @@ function opt(){ return {path:$("#optPath").value, chat:$("#optChat").value, jobS
 function L(cls,msg){ SIM.log.push([cls,msg]); }
 function isGhost(r){ return r && r.status==="running" && !r.owner; }
 function jobSession(o){
-  let s = o.jobSess==="own" ? "job-report" : (o.jobSess==="chat" ? o.chat : "default");
-  if(o.fix && (s==="default"||s===o.chat) && o.jobSess!=="own"){ L("fix",`F5: Job-Session isoliert: '${s}' → 'job-report'`); s="job-report"; }
-  else if(o.path==="icli2" && s==="default"){ L("info","icli2 job_session(): 'default' → 'job-report'"); s="job-report"; }
+  let stored;
+  if(o.jobSess==="own") stored="job-report";
+  else if(o.jobSess==="explicit") stored=o.chat;
+  else if(o.jobSess==="icli2job") stored = o.fix ? "" : o.chat;      // F5: /job erbt die Chat-Session nicht mehr
+  else stored = o.fix ? "" : "default";                                 // F5: Default "" statt "default"
+  let s = stored;
+  if(!s || s==="default"){
+    if(o.fix){ L("fix",`F5: run_session(): '${stored}' → 'job-report'`); s="job-report"; }
+    else if(o.path==="icli2"){ L("info","icli2 job_session(): 'default' → 'job-report'"); s="job-report"; }
+    else s="default";
+  }
+  if(o.jobSess==="explicit" && s===o.chat) L("info",`Job.session_id bewusst = Chat-Session '${s}': bleibt so (kein Zwang)`);
   return s;
 }
 function evict(exclude){
@@ -905,22 +975,21 @@ function evict(exclude){
 }
 function route(session, origin, mode){
   const o=opt();
-  SIM.active=session; SIM.isRunning=true;
-  if(origin==="job" && o.fix){ /* F7: jobs never become sidecar / auto-resume */ }
+  SIM.active=session; if(!o.fix) SIM.isRunning=true;
   const lid=SIM.last[session], ctx=lid?SIM.runs[lid]:null;
-  if(ctx && ctx.status==="running" && !(origin==="job"&&o.fix)){
+  if(ctx && ctx.status==="running"){
     if(o.fix && !ctx.owner){ ctx.status="paused"; L("fix",`F2: ${ctx.id} ist Ghost (Owner-Task tot) → status=paused`); }
     else {
       const ghost=!ctx.owner;
-      L(ghost?"bug":"side",`${origin}@${session} → SIDECAR auf ${ctx.id}${ghost?" (GHOST!)":""} · Antwort aus eingefrorener History`);
+      L(ghost?"bug":"side",`${origin}@${session} → SIDECAR auf ${ctx.id}${ghost?" (GHOST!) · Antwort aus eingefrorener History":" · lebender Lauf, Sidecar ist korrekt"}`);
       if(origin==="job") L("bug",`B8c: Job-Query wird als Sidecar-Ping beantwortet → Job 'completed' ohne Arbeit; evtl. [STEERING] in ${ctx.id}`);
       if(ghost) L("bug",`[STEERING] an ${ctx.id} angehängt, liest niemand (B3) · is_running bleibt True (B11)`);
+      if(!ghost && o.fix) L("info",`Steering wird vom lebenden Lauf gelesen; kommt es zu spät, liest Auto-Resume es beim nächsten Turn (B13)`);
       else if(ctx.origin!==origin) L("bug",`B8: ${origin} steuert fremden ${ctx.origin}-Lauf ${ctx.id}`);
       return {kind:"sidecar", id:ctx.id};
     }
   }
-  if(ctx && origin==="job" && o.fix && ctx.status==="running"){ L("fix","F7: Job-Lauf erzwingt neuen ctx (kein Sidecar)"); }
-  else if(ctx && RESUMABLE.includes(ctx.status) && !(origin==="job"&&o.fix)){
+  if(ctx && RESUMABLE.includes(ctx.status)){
     if(ctx.origin!==origin){ L("bug",`B8a: ${origin} auto-resumed ${ctx.origin}-Kontext ${ctx.id} ('Continue with old task…')`); ctx.origin=ctx.origin+"+"+origin; }
     ctx.status="running"; ctx.owner=true; ctx.mode=mode; ctx.fin=null;
     L("act",`${origin}@${session} → AUTO-RESUME ${ctx.id} (status → running)`);
@@ -970,8 +1039,7 @@ function jobTimeout(){
   if(!r||!r.owner){ L("info","Kein laufender Job-Lauf"); return; }
   SIM.jobState="timeout";
   if(o.path==="icli2"){
-    if(o.fix){ L("fix","F6: spawn cancelt run.task → _chat → backend.stop"); uiStop(id); }
-    else L("bug",`Timeout cancelt nur run.result-Future, ${id} läuft weiter, hält Session '${r.session}' (B9)`);
+    L("bug",`Timeout cancelt nur run.result-Future, ${id} läuft weiter, hält Session '${r.session}' (B9${o.fix?", F6 verworfen":""})`);
   } else cancelTask(id,"Job-Timeout");
   SIM.jobRun = SIM.runs[id]&&SIM.runs[id].owner?id:null;
 }
@@ -997,7 +1065,7 @@ function render(){
     }).join(""):`<tr><td colspan="7" class="muted">leer</td></tr>`);
   const sessions=[...new Set(["default","work","job-report",...Object.keys(SIM.last)])];
   $("#simSess").innerHTML = `<tr><th>Session</th><th>_session_last_run</th><th>Nächste Nachricht →</th></tr>`+sessions.map(s=>{ const [c,t]=nextRoute(s); return `<tr><td class="mono">${s}${s===o.chat?' <span class="tag">Chat</span>':''}</td><td class="mono">${SIM.last[s]||"–"}</td><td><span class="route ${c}">${esc(t)}</span></td></tr>`; }).join("");
-  $("#simGlobals").innerHTML = `<span>active_session</span><span class="mono">${esc(SIM.active)}</span><span>is_running</span><span class="mono">${SIM.isRunning}</span><span>Job 'report'</span><span>${esc(SIM.jobState)}</span><span>Ghosts</span><span>${Object.values(SIM.runs).filter(isGhost).map(r=>`<span class="pill st-ghost">${r.id}</span>`).join(" ")||"keine"}</span>`;
+  $("#simGlobals").innerHTML = `<span>active_session</span><span class="mono">${esc(SIM.active)}</span><span>is_running</span><span class="mono">${o.fix?'<span class="dim">entfernt</span>':SIM.isRunning}</span><span>Tool-Session</span><span>${o.fix?'Session des eigenen Laufs (ctx.session_id)':'<span style="color:#ff9a93">active_session = '+esc(SIM.active)+' für ALLE Läufe (B11)</span>'}</span><span>Job 'report'</span><span>${esc(SIM.jobState)}</span><span>Ghosts</span><span>${Object.values(SIM.runs).filter(isGhost).map(r=>`<span class="pill st-ghost">${r.id}</span>`).join(" ")||"keine"}</span>`;
   $("#simLog").innerHTML = SIM.log.map(([c,m],i)=>`<div class="${c}"><span class="dim">${String(i+1).padStart(2,"0")}</span> ${esc(m)}</div>`).join("");
   $("#simLog").scrollTop=1e9;
   $$("#simRuns [data-a]").forEach(b=>b.onclick=()=>{ const id=b.dataset.run; ({final:endNormal,crash,cancel:x=>cancelTask(x,"extern"),pause:pauseRun,fin:finDone,reset:resetRun,stop:uiStop})[b.dataset.a](id); render(); });
@@ -1011,14 +1079,16 @@ $("#aJobTimeout").onclick=()=>{ jobTimeout(); render(); };
 function setOpts(p){ for(const [k,v] of Object.entries(p)){ const e=$(k); if(e.type==="checkbox") e.checked=v; else e.value=v; } }
 const PRESETS = {
   p1:()=>{ setOpts({"#optPath":"module","#optChat":"default","#optJobSess":"default","#optChatMode":"stream"});
-    L("info","── ① Chat in 'default', danach Job (session_id='default') mit Timeout ──");
+    L("info","── ① Chat in 'default', danach Job (session_id='default') mit Timeout; zweite Nachricht trifft den fortgesetzten Lauf ──");
     chat(); endNormal(lastId()); finDone(lastId()); fireJob(); jobTimeout(); L("info","── Nutzer schreibt erneut ──"); chat(); chat(); },
   p2:()=>{ setOpts({"#optPath":"module","#optChat":"default","#optJobSess":"default","#optChatMode":"sync"});
     L("info","── ② a_run-Lauf crasht ──"); chat(); crash(lastId()); chat(); },
   p3:()=>{ setOpts({"#optPath":"module","#optChat":"default","#optJobSess":"default","#optChatMode":"sync"});
     L("info","── ③ a_run endet, Finalize läuft noch ──"); chat(); const id=lastId(); endNormal(id); chat(); finDone(id); chat(); },
-  p4:()=>{ setOpts({"#optPath":"icli2","#optChat":"work","#optJobSess":"chat","#optChatMode":"stream"});
+  p4:()=>{ setOpts({"#optPath":"icli2","#optChat":"work","#optJobSess":"icli2job","#optChatMode":"stream"});
     L("info","── ④ icli2: Chat in 'work', /job angelegt in 'work' ──"); chat(); endNormal(lastId()); finDone(lastId()); fireJob(); chat(); jobTimeout(); chat(); },
+  p6:()=>{ setOpts({"#optPath":"module","#optChat":"default","#optJobSess":"explicit","#optChatMode":"stream"});
+    L("info","── ⑥ Job mit bewusst gesetzter Chat-Session: kein Zwang, aber kein Ghost mehr ──"); chat(); endNormal(lastId()); finDone(lastId()); fireJob(); jobTimeout(); chat(); },
   p5:()=>{ setOpts({"#optPath":"module","#optChat":"default","#optJobSess":"default","#optChatMode":"stream"});
     L("info","── ⑤ Chat fertig (paused), Job feuert in derselben Session ──"); chat(); endNormal(lastId()); finDone(lastId()); fireJob(); },
 };
@@ -1031,168 +1101,145 @@ simReset(); L("info","Bereit. Szenario wählen oder Aktionen ausführen. 'Fixes 
    ===================================================================== */
 let bugSev="all";
 function drawBugs(){
-  const area=$("#bugArea").value;
-  $("#bugList").innerHTML = BUGS.filter(b=>(bugSev==="all"||b.sev===bugSev)&&(area==="all"||b.area.includes(area))).map(b=>`
-   <div class="bug ${b.sev}" id="bug-${b.id}">
-    <h3><span class="tag ${b.sev}">${b.id} · ${b.sev}</span> ${esc(b.title)}</h3>
+  const area=$("#bugArea").value, bst=$("#bugStatus").value;
+  $("#bugList").innerHTML = BUGS.filter(b=>(bugSev==="all"||b.sev===bugSev)&&(area==="all"||b.area.includes(area))&&(bst==="all"||b.status===bst)).map(b=>`
+   <div class="bug ${b.sev}${b.status==="fixed"?" done":""}" id="bug-${b.id}">
+    <h3><span class="tag ${b.sev}">${b.id} · ${b.sev}</span><span class="st ${b.status}">${STL[b.status]}</span> ${esc(b.title)}</h3>
     <div>${b.area.map(a=>`<span class="tag">${a}</span>`).join("")}</div>
     <dl>
      <dt>Ort</dt><dd class="ref">${esc(b.where)}</dd>
      <dt>Auslöser</dt><dd>${fmtCode(b.trigger)}</dd>
      <dt>Wirkung</dt><dd>${fmtCode(b.effect)}</dd>
      <dt>Fix</dt><dd>${fmtCode(b.fix)}</dd>
+     <dt>Stand</dt><dd><span class="st ${b.status}">${STL[b.status]}</span> ${esc(b.fixref)}</dd>
      <dt>Zeigen</dt><dd>${b.edges.filter(e=>[...SM_V3_EDGES,...SM_PAGE_EDGES,...SM_FIX_EDGES].some(x=>x.id===e)).map(e=>`<a href="#" data-goedge="${e}">State-Übergang</a>`).join(" · ")||""}${b.seq?` · <a href="#" data-goseq="${b.seq}">Sequenz</a>`:""}</dd>
     </dl>
    </div>`).join("");
 }
 $$("#bugFilter [data-sev]").forEach(b=>b.onclick=()=>{ bugSev=b.dataset.sev; $$("#bugFilter [data-sev]").forEach(x=>x.classList.toggle("on",x===b)); drawBugs(); });
-$("#bugArea").onchange=drawBugs; drawBugs();
+$("#bugArea").onchange=drawBugs; $("#bugStatus").onchange=drawBugs; drawBugs();
 
 /* =====================================================================
    FIX PLAN
    ===================================================================== */
 const FIXES = [
- {id:"F1",t:"execute(): Abbruch und Crash dürfen running nie stehen lassen",bugs:["B1","B2"],where:"execution_engine.py:2462-2476",code:
-`<span class="cm">        # 5. Main loop</span>
-        try:
-            ...
-            await self._record_and_finalize(...)
+ {id:"F1",st:"fixed",t:"execute(): Abbruch und Crash lassen nie running stehen",bugs:["B1","B2"],where:"execution_engine.py:2210 (_release_dead_run), 2259-2270, 2475-2491",code:
+`<span class="add">+   def _release_dead_run(self, ctx):
++       """Lauf endet ohne Finalize (Abbruch): terminal setzen und aus der Registry nehmen."""
++       ctx.status = "cancelled"
++       self._active_executions.pop(ctx.run_id, None)
++       if self._session_last_run.get(ctx.session_id) == ctx.run_id:
++           self._session_last_run.pop(ctx.session_id, None)</span>
+    ...
 <span class="add">+       except asyncio.CancelledError:
-+           # Job-Timeout (wait_for), task.cancel(): terminal + deregistrieren
-+           ctx.status = "cancelled"
-+           self._active_executions.pop(ctx.run_id, None)
-+           if self._session_last_run.get(ctx.session_id) == ctx.run_id:
-+               self._session_last_run.pop(ctx.session_id, None)
++           success = False
++           self._release_dead_run(ctx)
 +           raise</span>
         except Exception as e:
             log.exception("[Engine] CRASH")
-<span class="add">+           ctx.status = "paused"          # fortsetzbar, aber nie mehr 'running'</span>
-            ...
+<span class="add">+           if ctx.status == "running":
++               ctx.status = "paused"</span>
         finally:
 <span class="add">+           if ctx.status == "running" and ctx.run_id not in self._pending_finalize_tasks:
-+               ctx.status = "paused"          # letzter Guard</span>
-            _obs = ...`},
- {id:"F2",t:"Liveness statt Flag: Owner-Task am ctx, Gate mit Self-Heal",bugs:["B3","B14"],where:"execution_engine.py (_setup_context / Generator-Eintritt) · flow_agent.py:1901, 2188",code:
-`<span class="cm"># execution_engine.py: beim echten Loop-Eintritt (execute bzw. erste Zeile im stream try)</span>
-<span class="add">+ctx._owner_task = asyncio.current_task()</span>
++               ctx.status = "paused"</span>`},
+ {id:"F2",st:"fixed",t:"Sidecar nur für lebende Läufe; Ghosts werden geheilt",bugs:["B3","B14"],where:"flow_agent.py:1809 (_live_run_ctx), 1924, 2208 · execution_engine.py:2262, 2538, 3073 (_owner_task)",code:
+`<span class="add">+   def _live_run_ctx(self, engine, session_id):
++       rid = engine._session_last_run.get(session_id)
++       ctx = engine._active_executions.get(rid) if rid else None
++       if ctx is None or ctx.status != "running":
++           return None
++       task = getattr(ctx, "_owner_task", None)
++       if task is not None and not task.done():
++           return ctx                                   # echter Lauf → Sidecar
++       pending = rid in getattr(engine, "_pending_finalize_tasks", {})
++       logger.warning(f"[Sidecar] ghost run {rid} in session {session_id} healed")
++       ctx.status = "learning" if pending else "paused"
++       return None</span>
 
-<span class="cm"># flow_agent.py: ein Helfer für a_run UND a_stream</span>
-<span class="add">+def _live_run_ctx(self, engine, session_id):
-+    rid = engine._session_last_run.get(session_id)
-+    ctx = engine._active_executions.get(rid) if rid else None
-+    if ctx is None or ctx.status != "running":
-+        return None
-+    task = getattr(ctx, "_owner_task", None)
-+    pending = rid in getattr(engine, "_pending_finalize_tasks", {})
-+    if task is not None and not task.done():
-+        return ctx                       # echter Lauf → Sidecar ok
-+    logger.warning(f"[Sidecar] ghost run {rid} in {session_id} healed")
-+    ctx.status = "learning" if pending else "paused"
-+    return None</span>
-
-<span class="del">-_rid = engine._session_last_run.get(session_id)
--_run_ctx = engine._active_executions.get(_rid) if _rid else None
--if _run_ctx is not None and _run_ctx.status == "running":</span>
-<span class="add">+_run_ctx = self._live_run_ctx(engine, session_id)
-+if _run_ctx is not None:</span>`},
- {id:"F3",t:"Finalize-Fenster schließen",bugs:["B4"],where:"execution_engine.py:3790-3797 · 2111",code:
+<span class="cm"># a_run / a_stream</span>
+<span class="del">-   _rid = engine._session_last_run.get(session_id)
+-   _run_ctx = engine._active_executions.get(_rid) if _rid else None
+-   if _run_ctx is not None and _run_ctx.status == "running":</span>
+<span class="add">+   _run_ctx = self._live_run_ctx(engine, session_id)
++   if _run_ctx is not None:</span>`},
+ {id:"F3",st:"fixed",t:"Finalize-Fenster geschlossen",bugs:["B4"],where:"execution_engine.py:3833-3834",code:
 `        finalize_coro = self._finalize_run(...)
 <span class="add">+       if ctx.status == "running":
-+           ctx.status = "learning"      # Loop ist fertig; resume() behandelt learning als 'neu starten'</span>
-        if persist_blocking:
-            await finalize_coro
-        else:
-            task = asyncio.create_task(finalize_coro)
-
-<span class="cm"># _finalize_run: Endzustand in try/finally, damit ein gecanceltes oder hängendes Finalize nichts hinterlässt</span>
-<span class="add">+       try:
-+           async with session_lock: ...
-+       finally:
-+           if ctx.status in ("running", "learning"):
-+               ctx.status = "completed"</span>`},
- {id:"F4",t:"Generator-Pfade: Status erst im try setzen, Reset im finally",bugs:["B5","B6","B12"],where:"execution_engine.py:2533, 2978-2983, 3047, 3393-3409, 6941 · flow_agent.py:2207-2213",code:
-`<span class="cm"># stream_generator / _execute_generator</span>
-<span class="del">-max_iterations, trigger_kw, trigger_skill = await self._setup_init(...)
--try:</span>
-<span class="add">+try:
-+    ctx.status = "running"; ctx._owner_task = asyncio.current_task()
-+    max_iterations, trigger_kw, trigger_skill = await self._setup_init(...)</span>
++           ctx.status = "learning"   # Loop fertig, kein Sidecar-Fenster bis Finalize</span>
+        if persist_blocking: ...`},
+ {id:"F4",st:"fixed",t:"Stream-Pfade: running nur, solange ein Generator iteriert",bugs:["B5","B6","B12"],where:"execution_engine.py:2531-2538, 2559-2566, 3012-3014, 3071-3085, 3439-3441",code:
+`<span class="cm"># execute_stream</span>
+<span class="add">+   ctx.status = "paused"                 # erst der Generator macht den Lauf 'running'</span>
+    async def stream_generator(ctx):
+<span class="add">+       ctx.status = "running"
++       ctx._owner_task = asyncio.current_task()
++       try:  _setup_init(...)
++       except BaseException:  running → paused; raise</span>
     ...
-finally:
-<span class="del">-    ctx.status = "paused"</span>
-<span class="add">+    if ctx.status == "running":
-+        ctx.status = "paused"</span>
+    finally:
+<span class="del">-       ctx.status = "paused"</span>
+<span class="add">+       if ctx.status == "running":
++           ctx.status = "paused"             # max_iterations bleibt erhalten</span>
+<span class="cm"># _execute_generator: dasselbe; Reset jetzt im finally statt danach</span>`},
+ {id:"F5",st:"fixed",t:"Jobs in eigener Session, kein Doppel-Fire",bugs:["B7","B8","B10"],where:"job_manager.py:98, 123 (run_session), 935 · module.py:749 · headless_runner.py:148 · job_tools.py:137 · icli2/backend.py:242",code:
+`<span class="del">-   session_id: str = "default"</span>
+<span class="add">+   session_id: str = ""     # leer/"default" -> eigene Session job-&lt;name&gt;
 
-<span class="cm"># resume(): nicht vorab 'running' setzen (macht der Generator), z. B. 'resuming'
-# a_stream: inneren Generator deterministisch schließen</span>
-<span class="add">+from contextlib import aclosing
-+async with aclosing(stream_func(resume_ctx)) as gen:
-+    async for chunk in gen:
-+        yield chunk</span>`},
- {id:"F5",t:"Jobs immer in eigener Session, Session-Auflösung zentral",bugs:["B7","B8","B10"],where:"job_manager.py:97, 922 · module.py:749 · headless_runner.py:148 · job_tools.py:137 · icli2/backend.py:242 · watch.py:51",code:
-`<span class="cm"># job_manager.py</span>
-<span class="del">-    session_id: str = "default"</span>
-<span class="add">+    session_id: str = ""               # leer → job-&lt;name&gt;
-
-+    def run_session(self) -> str:
-+        s = (self.session_id or "").strip()
-+        if not s or s == "default":
-+            s = "job-" + re.sub(r"[^A-Za-z0-9_-]+", "-", self.name).strip("-")[:40]
-+        return s</span>
++   def run_session(self) -> str:
++       s = (self.session_id or "").strip()
++       if not s or s == "default":
++           slug = re.sub(r"[^A-Za-z0-9_-]+", "-", self.name or "").strip("-")[:40]
++           s = f"job-{slug or self.job_id}"
++       return s</span>
 
 <span class="cm"># module.py / headless_runner.py</span>
-<span class="del">-return await agent.a_run(job.query, session_id=job.session_id)</span>
-<span class="add">+return await agent.a_run(job.query, session_id=job.run_session())</span>
+<span class="add">+   agent.a_run(job.query, session_id=job.run_session())</span>
+<span class="cm"># _fire_job</span>
+<span class="add">+   if job.job_id in self._firing:
++       return</span>
+<span class="cm"># icli2 /job: session_id="" statt der aktuellen Chat-Session; createJob-Default ""</span>`},
+ {id:"Routing",st:"fixed",t:"Tools in der Session ihres Laufs; is_running entfernt",bugs:["B11"],where:"flow_agent.py:1597, 1614-1630 · execution_engine.py:4542, 4548 · page/isaa.py:345",code:
+`<span class="del">-   async def arun_function(self, function_name, **kwargs):
+-       ... self.tool_manager.execute(function_name, _session_id=self.active_session, **kwargs)</span>
+<span class="add">+   async def arun_function(self, function_name, _session_id=None, **kwargs):
++       session_id = _session_id or self.active_session      # active_session nur Fallback
++       ... self.tool_manager.execute(function_name, _session_id=session_id, **kwargs)</span>
 
-<span class="cm"># _fire_job: Doppel-Fire auch bei manuellem fire verhindern</span>
-<span class="add">+if job.job_id in self._firing:
-+    return</span>
+<span class="cm"># Engine / Page-Engine / run_tool_response</span>
+<span class="add">+   await self.agent.arun_function(f_name, _session_id=ctx.session_id, **f_args)
++   await self.agent.arun_function(name, _session_id=sid, **args)      # CURRENT_SESSION</span>
 
-<span class="cm"># icli2/backend.py _do_job_add: Chat-Session nicht erben</span>
-<span class="del">-query=query.strip(), trigger=trigger, session_id=self.session,</span>
-<span class="add">+query=query.strip(), trigger=trigger, session_id="",</span>`},
- {id:"F6",t:"Job-Timeout muss den Lauf in icli2 wirklich beenden",bugs:["B9"],where:"extras/icli2/engine.py:274-281",code:
-`    run = self._start(agent, session, query, kind=kind, stream=stream)
-    if on_start is not None:
-        on_start(run.id)
-<span class="del">-   return await run.result</span>
-<span class="add">+   try:
-+       return await run.result
-+   except asyncio.CancelledError:
-+       run.ended = "stopped"
-+       if run.task and not run.task.done():
-+           run.task.cancel()          # → _chat → backend.stop → cancel_execution
-+       raise</span>`},
- {id:"F7",t:"Job-Läufe nie als Sidecar oder Auto-Resume routen; Globals entschärfen",bugs:["B8","B10","B11"],where:"flow_agent.py:1856-1955, 2139-2249",code:
-`<span class="cm"># Job-Callbacks: a_run(..., force_new=True) bzw. Query mit '#new-ctx'</span>
-<span class="add">+if kwargs.get("force_new"):
-+    is_new_ctx = True</span>
-
-<span class="cm"># active_session nur für interaktive Aufrufe setzen</span>
-<span class="add">+if not kwargs.get("background"):
-+    self.active_session = session_id</span>
-
-<span class="cm"># is_running aus der Registry ableiten statt Bool</span>
-<span class="add">+@property
-+def is_running(self):
-+    eng = self._execution_engine_cache
-+    return bool(eng) and any(c.status == "running" and getattr(c, "_owner_task", None)
-+                             and not c._owner_task.done() for c in eng._active_executions.values())</span>`},
- {id:"F8",t:"Steering-Zustellung bestätigen",bugs:["B13"],where:"flow_agent.py:1846-1849",code:
-`            if instr:
-                msg = {"role": "user", "content": f"[STEERING] {instr}"}
-                _run_ctx.working_history.append(msg)
-                steered = True
-<span class="add">+               # Wie watch._followup: endet der Lauf, ohne die Nachricht gelesen zu haben,
-+               # Folgelauf in derselben Session starten (Resume mit instr als content).
-+               asyncio.create_task(self._steering_followup(_run_ctx, msg, instr, session_id))</span>`},
+<span class="del">-   self.is_running = True / False       # 6 Stellen, kein Leser</span>`},
+ {id:"F6",st:"dropped",t:"Job-Timeout beendet den icli2-Lauf",bugs:["B9"],where:"–",code:`<span class="cm">Verworfen. Hinweis: F6 hätte keinen Timeout für alle Läufe eingeführt; spawn hat selbst
+keinen. Es hätte nur den Lauf mitbeendet, wenn der Aufrufer von spawn abgebrochen wird
+(Job-Timeout, Shutdown einer Bridge). Ein icli2-Job läuft nach seinem Timeout weiter.</span>`},
+ {id:"F7",st:"dropped",t:"Jobs neuen Kontext erzwingen",bugs:["B8"],where:"–",code:`<span class="cm">Verworfen: wer einem Job bewusst eine Chat-Session gibt, bekommt Sidecar/Auto-Resume wie im Chat.
+Ein Ghost entsteht dabei nicht mehr (F1/F2).</span>`},
+ {id:"F8",st:"accepted",t:"Steering-Zustellung bestätigen",bugs:["B13"],where:"–",code:`<span class="cm">Nicht nötig: eine zu spät angekommene [STEERING]-Anweisung bleibt im working_history;
+die nächste Nachricht setzt genau diesen Kontext per Auto-Resume fort und liest sie dann.</span>`},
 ];
-$("#fixList").innerHTML = `<h3>Fix-Plan (Reihenfolge = Priorität)</h3>
-<p class="muted small">F1 und F2 beseitigen das beobachtete Ghost-Verhalten: F1 verhindert neue Ghosts im Hauptpfad, F2 heilt jeden verbleibenden Ghost automatisch. F5 sorgt dafür, dass ein Job-Problem nie mehr den Chat trifft. Die Snippets sind Skizzen und kein fertiger Patch.</p>
-<div class="callout info small"><b>Test-Idee (pytest, ohne LLM):</b> MockAgent aus <code>tests/test_isaa/test_base/test_agent/test_execution_engine.py</code>, LLM-Call mit <code>asyncio.sleep(10)</code> patchen,
-<code>await asyncio.wait_for(engine.execute("x","default"), 0.1)</code> → erwartet <code>TimeoutError</code>, danach assert <code>engine._session_last_run.get("default") is None or engine.get_execution(rid).status != "running"</code>.
-Heute schlägt der Assert fehl (B1).</div>`+
-FIXES.map(f=>`<div style="margin-top:16px"><h4 style="text-transform:none;color:var(--text);font-size:14px">${f.id} · ${esc(f.t)} ${bugTags(f.bugs)}</h4><div class="ref">${esc(f.where)}</div><pre>${f.code}</pre></div>`).join("");
+const TESTS = [
+ ["test_base/test_agent/test_ghost_run_gates.py","TestExecuteNeverLeavesRunning","B1, B2","Job-Timeout per wait_for, externes cancel(), Crash: kein running-ctx ohne lebenden Task; CancelledError wird weitergereicht"],
+ ["","TestFinalizeWindow","B4","Status nach execute() nicht running, auch wenn Finalize läuft oder gecancelt wird"],
+ ["","TestStreamPathsNeverLeaveRunning","B5, B6, B12","Init-Fehler, nie iterierter Stream, aclose im Fallback-Generator, max_iterations bleibt"],
+ ["","TestSidecarGate","B3, B4, B14","Ghost (a_run/a_stream) → kein Sidecar, Heilung + Auto-Resume; lebender Lauf bleibt Sidecar; paused wird fortgesetzt"],
+ ["","TestToolSessionRouting","B11","Engine gibt ctx.session_id an Tools; arun_function nutzt die übergebene Session; Fallback active_session"],
+ ["","TestIsRunningRemoved","B11","a_run setzt kein agent.is_running mehr"],
+ ["","TestJobTimeoutThenChat","B1 + B3","End-to-End: Job-Timeout in der Chat-Session, danach echte Antwort statt Sidecar"],
+ ["test_jobs/test_job_session_isolation.py","Modul, Headless, createJob, icli2 /job","B7","Job ohne Session oder mit 'default' läuft in job-<name>; bewusst gesetzte Session bleibt"],
+ ["","TestNoDoubleFire","B10","zweites _fire_job während der Job läuft startet keinen zweiten Lauf"],
+];
+const FSTL={fixed:"umgesetzt",dropped:"verworfen",accepted:"nicht nötig"};
+$("#fixList").innerHTML = `<h3>Fix-Plan &amp; Stand</h3>
+<div class="callout ok small" style="margin-top:4px"><b>Auf dem Branch umgesetzt:</b> F1–F5 (<code>aa8eac5</code>), Tool-Routing pro Lauf-Session und Entfernung von <code>is_running</code> (<code>82ffe7c</code>).
+Beide Änderungen liegen auch als Patch vor: <code>toolboxv2/tests/test_isaa/ghost_run_fixes.patch</code> (Quellcode, 8 Dateien) und <code>toolboxv2/tests/test_isaa/ghost_run_gates_tests.patch</code> (30 Tests).
+Auf dem Originalstand: nur Test-Patch → 24 rot, 6 grün; mit Fix-Patch → 30 grün. Bestehende Suites (Execution-Engine, Page-Engine, FlowAgent, Jobs, icli2): nichts neu rot.</div>
+<pre>git apply toolboxv2/tests/test_isaa/ghost_run_fixes.patch          <span class="cm"># nur auf dem Originalstand nötig</span>
+git apply toolboxv2/tests/test_isaa/ghost_run_gates_tests.patch
+pytest toolboxv2/tests/test_isaa/test_base/test_agent/test_ghost_run_gates.py toolboxv2/tests/test_isaa/test_jobs/test_job_session_isolation.py -v</pre>
+<h4>Tests (Gate → Bug)</h4>
+<table class="small"><tr><th>Datei</th><th>Klasse</th><th>Bugs</th><th>prüft</th></tr>${TESTS.map(t=>`<tr><td class="mono">${esc(t[0])}</td><td class="mono">${esc(t[1])}</td><td>${t[2].split(/[ ,+]+/).filter(Boolean).map(x=>bugTags([x])).join(" ")}</td><td>${esc(t[3])}</td></tr>`).join("")}</table>`+
+FIXES.map(f=>`<div style="margin-top:16px"><h4 style="text-transform:none;color:var(--text);font-size:14px">${f.id} · ${esc(f.t)} <span class="st ${f.st}">${FSTL[f.st]}</span> ${bugTags(f.bugs)}</h4><div class="ref">${esc(f.where)}</div><pre>${f.code}</pre></div>`).join("");
 </script>
 </body>
 </html>
