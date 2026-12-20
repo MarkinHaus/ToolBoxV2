@@ -11,6 +11,8 @@ Quellen der statischen Tokens (nur bewiesene Dispatcher-Argumente):
 - /job     fire|pause|remove <job> (app.py job-Dispatch -> backend._do_job);
            jedes andere 1. Token ist der Beginn einer Job-Definition (job_add)
 
+- /mcp     Vorlagen fuer neue Server (TEMPLATES, nur per Tab) und ein Hinweis an 2. Position
+
 Dynamische Werte (Agenten, Sessions, Jobs, Modelle, ...) liefert die Engine ueber
 LIST <art>; DYNAMIC sagt, an welcher Position welche Liste gilt, suggest() verbindet beides.
 """
@@ -45,6 +47,19 @@ DYNAMIC: dict[str, tuple[tuple[int, str], ...]] = {
     "/plugin": ((1, "plugins"),),                # nach remove (Name eines installierten Plugins)
 }
 _DYNAMIC_AFTER = {"/job": {"fire", "pause", "remove"}, "/plugin": {"remove"}}
+
+# Vorlagen/Hilfen fuer neue MCP-Server (/mcp -> backend._do_mcp_add -> connect.parse_mcp_spec).
+# Tab fuegt sie ein, Enter uebernimmt sie nie (is_template): danach Platzhalter anpassen.
+MCP_JSON_TEMPLATE = '/mcp "name": {\n  "command": "npx",\n  "args": ["-y", "paket"],\n  "env": {}\n}'
+TEMPLATES: dict[str, tuple[tuple[str, str, str], ...]] = {
+    "/mcp": (
+        (MCP_JSON_TEMPLATE, "+ JSON-Vorlage", 'wie .mcp.json; ganzes {"mcpServers": …} einfügen geht auch'),
+        ("/mcp name npx -y paket", "+ name befehl …", "stdio-Server; KEY=wert vor dem Befehl setzt env"),
+        ("/mcp name http://localhost:8000/mcp", "+ name URL", "HTTP-Server (streamable-http)"),
+    ),
+}
+_TEMPLATE_INSERTS = {t[0] for ts in TEMPLATES.values() for t in ts}
+MCP_ARG_HINT = ("befehl [args …]", "oder KEY=wert … befehl  ·  oder http(s)://…/mcp  ·  Enter verbindet und speichert")
 _SKIP_VALUES = {"*", "+", ""}                    # Sonderzeilen der Picker (alle, neu)
 
 
@@ -122,7 +137,26 @@ def suggest(text: str, rows: list[dict] | None = None, limit: int = 8) -> list[t
         rest = [r for r in cand if r not in first and (_fuzzy(word, r["value"]) or _fuzzy(word, r.get("label", "")))]
         out += [(head + r["value"] + tail, r.get("label") or r["value"], r.get("hint", ""))
                 for r in first + rest]
-    return out[:limit]
+    tpl = _templates(cmd, pos, word, parts, rows)
+    return out[:limit - len(tpl)] + tpl
+
+
+def _templates(cmd: str, pos: int, word: str, parts: list[str], rows: list[dict] | None) -> list[tuple[str, str, str]]:
+    """Hilfen zum Anlegen: an 1. Stelle die Vorlagen (leer oder JSON angefangen), an 2. Stelle
+    nach einem neuen Namen ein Hinweis, was folgt (Einfuegen = Zeile bleibt, wie sie ist)."""
+    if cmd not in TEMPLATES:
+        return []
+    if pos == 0 and (not word or word[0] in '{"'):
+        return list(TEMPLATES[cmd])
+    known = {r.get("value") for r in rows or ()}
+    if cmd == "/mcp" and pos == 1 and parts[1] not in known and not word.startswith("http"):
+        return [(" ".join(parts), *MCP_ARG_HINT)]
+    return []
+
+
+def is_template(insert: str, text: str = "") -> bool:
+    """Vorlage oder reiner Hinweis? Dann fuehrt Enter die getippte Zeile aus, statt sie zu ersetzen."""
+    return insert in _TEMPLATE_INSERTS or (bool(text) and insert.strip() == text.strip())
 
 
 def is_exact(text: str, rows: list[dict] | None = None) -> bool:

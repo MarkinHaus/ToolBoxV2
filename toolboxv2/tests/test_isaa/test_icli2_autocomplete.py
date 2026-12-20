@@ -98,3 +98,42 @@ def test_app_integrity_via_ast():
     assert cmds is not None
     assert subs
     assert set(ac.SUBCOMMANDS) <= cmds
+
+
+def test_mcp_templates_first_slot():
+    """/mcp : vorhandene Server, danach die Vorlagen zum Anlegen (auch bei angefangenem JSON)."""
+    rows = [{"value": "+", "label": "+ neu", "hint": ""}, {"value": "fs", "label": "✓ fs", "hint": "npx"}]
+    got = ac.suggest("/mcp ", rows)
+    assert got[0] == ("/mcp fs", "✓ fs", "npx")
+    assert [g[1] for g in got[1:]] == ["+ JSON-Vorlage", "+ name befehl …", "+ name URL"]
+    assert got[1][0] == ac.MCP_JSON_TEMPLATE and "\n" in ac.MCP_JSON_TEMPLATE
+    assert [g[1] for g in ac.suggest('/mcp {', rows)] == ["+ JSON-Vorlage", "+ name befehl …", "+ name URL"]
+    assert [g[1] for g in ac.suggest('/mcp "', rows)][0] == "+ JSON-Vorlage"
+    assert ac.suggest("/mcp f", rows) == [("/mcp fs", "✓ fs", "npx")]       # Name angefangen: keine Vorlagen
+    assert len(ac.suggest("/mcp ", [{"value": f"s{i}", "label": f"s{i}"} for i in range(20)])) == 8
+    assert [g[1] for g in ac.suggest("/mcp ", [{"value": f"s{i}", "label": f"s{i}"} for i in range(20)])][-3:] == \
+        ["+ JSON-Vorlage", "+ name befehl …", "+ name URL"]                  # Vorlagen fallen nie weg
+
+
+def test_mcp_hint_second_slot():
+    rows = [{"value": "fs", "label": "fs"}]
+    got = ac.suggest("/mcp neu ", rows)
+    assert got == [("/mcp neu ", *ac.MCP_ARG_HINT)]
+    assert ac.is_template(got[0][0].strip(), "/mcp neu")                      # Enter fuehrt aus, ersetzt nichts
+    assert ac.suggest("/mcp neu np", rows)[0][0] == "/mcp neu np"
+    assert ac.suggest("/mcp neu http://x", rows) == []
+    assert ac.suggest("/mcp fs ", rows) == []                                  # bekannter Server: kein Hinweis
+    assert ac.suggest("/mcp neu npx ", rows) == []
+
+
+def test_mcp_templates_never_on_enter():
+    for insert, _label, _hint in ac.TEMPLATES["/mcp"]:
+        assert ac.is_template(insert)
+    assert not ac.is_template("/mcp fs", "/mcp f")
+    assert not ac.is_exact("/mcp {", [])
+
+
+def test_templates_are_commands():
+    src = Path(ac.__file__).with_name("app.py").read_text(encoding="utf-8")
+    for cmd in ac.TEMPLATES:
+        assert f'"{cmd}": (' in src

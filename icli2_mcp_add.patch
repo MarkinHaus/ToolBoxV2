@@ -1,0 +1,600 @@
+diff --git a/toolboxv2/mods/isaa/extras/icli2/app.py b/toolboxv2/mods/isaa/extras/icli2/app.py
+index de36273..7b35eab 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/app.py
++++ b/toolboxv2/mods/isaa/extras/icli2/app.py
+@@ -44,7 +44,7 @@ END_MARK = {"done": "", "failed": f"{SYM['fail']} fehlgeschlagen", "stopped": "
+ # Befehl -> (Argument-Hinweis, Beschreibung). Reihenfolge = Reihenfolge in der Palette.
+ # Spiegel von autocomplete.SUBCOMMANDS (AST-pruefbar; Quelle: autocomplete.py)
+ from toolboxv2.mods.isaa.extras.icli2.autocomplete import SUBCOMMANDS as _AC_SUBS
+-from toolboxv2.mods.isaa.extras.icli2.autocomplete import dynamic_kind, is_exact, suggest
++from toolboxv2.mods.isaa.extras.icli2.autocomplete import MCP_JSON_TEMPLATE, dynamic_kind, is_exact, is_template, suggest
+ from toolboxv2.mods.isaa.extras.icli2.widget_app import map_widget_event  # Widgets (W5)
+ from toolboxv2.mods.isaa.extras.icli2.widgets import InlineCard, WidgetModal
+ 
+@@ -62,7 +62,8 @@ COMMANDS: dict[str, tuple[str, str]] = {
+     "/network": ("[datei]", "Agent-Network laden, ohne Argument: aktuelles speichern"),
+     "/feature": ("[name]", "Features des Agenten an/aus"),
+     "/skill": ("[name]", "Skill für die nächsten Nachrichten an/aus"),
+-    "/mcp": ("[name befehl …]", "MCP-Server verbinden/trennen, mit Befehl: neu anlegen"),
++    "/mcp": ("[name | name befehl … | name URL | JSON]",
++             "MCP-Server an/aus; neu per Befehl (KEY=wert davor = env), URL oder .mcp.json-JSON"),
+     "/plugin": ("[name | install <quelle> | remove <name> | market [quelle]]",
+                 "Plugins an/aus, installieren, entfernen, Marketplace"),
+     "/discord": ("[befehl …]", "Discord-Anbindung (wie in der alten icli)"),
+@@ -127,6 +128,11 @@ def omni_line(state: dict, spin: str) -> str:
+ 
+ 
+ ALIASES = {"/quit": "/q", "/exit": "/q"}
++MULTILINE_COMMANDS = {"/mcp"}   # duerfen mehrzeilig sein (eingefuegtes JSON); sonst ist Mehrzeiliges Chat
++
++
++def _multiline_command(text: str) -> bool:
++    return text.split(None, 1)[0].lower() in MULTILINE_COMMANDS
+ STALL_SECONDS = 5.0       # ab hier meldet der Wachhund (nur im Debug-Modus), wo die Engine haengt
+ QUEUE_MAX = 5             # so viele /-Befehle duerfen gleichzeitig auf die Engine warten
+ QUEUE_SHOW = 0.25         # erst ab dieser Wartezeit erscheint ein Befehl in der Warteschlange
+@@ -861,7 +867,7 @@ class ICli2(App):
+             self.history.append(text)
+             self.engine.send(P.DO, action="remember", text=text)
+         self._hist_pos = len(self.history)
+-        if text.startswith("/") and "\n" not in text:
++        if text.startswith("/") and ("\n" not in text or _multiline_command(text)):
+             await self._command(text)
+             return
+         self._tag += 1
+@@ -872,13 +878,14 @@ class ICli2(App):
+         self.engine.send(P.CHAT, query=text, agent=self.agent, session=self.session, tag=tag)
+ 
+     async def _command(self, text: str) -> None:
+-        name, _, arg = text.partition(" ")
++        name, arg = (text.split(None, 1) + [""])[:2]     # auch "/mcp\n{…}" (eingefuegtes JSON)
+         name, arg = ALIASES.get(name.lower(), name.lower()), arg.strip()
+         if name not in LOCAL_COMMANDS and len(self.queue) >= QUEUE_MAX:
+             await self._note(f"{text}: {QUEUE_MAX} Befehle warten schon auf die Engine – "
+                              f"bitte kurz warten", "warn")
+             return
+-        label = text if len(text) <= 60 else text[:59] + "…"
++        label = " ".join(text.split())
++        label = label if len(label) <= 60 else label[:59] + "…"
+         do = lambda action, **kw: self._send_q(label, P.DO, action=action, **kw)   # noqa: E731
+         ask = lambda what: self._send_q(label, P.LIST, what=what)                  # noqa: E731
+         if name == "/":
+@@ -942,7 +949,8 @@ class ICli2(App):
+         elif name == "/skill":
+             do("skill", name=arg) if arg else ask("skills")
+         elif name == "/mcp":
+-            (do("mcp_add", spec=arg) if " " in arg else do("mcp", name=arg)) if arg else ask("mcp")
++            (do("mcp_add", spec=arg) if any(c.isspace() for c in arg) or arg[0] in '{["'
++             else do("mcp", name=arg)) if arg else ask("mcp")
+         elif name == "/plugin":
+             sub, _, rest = arg.partition(" ")
+             rest = rest.strip()
+@@ -1002,7 +1010,13 @@ class ICli2(App):
+             elif what in ("features", "skills", "plugins"):
+                 send(P.DO, action=what[:-1], name=value)
+             elif what == "mcp":
+-                send(P.DO, action="mcp", name=value)
++                if value == "+":                         # neuer Server: Vorlage zum Ausfuellen
++                    self.prompt.set_text(MCP_JSON_TEMPLATE)
++                    self.prompt.focus()
++                    self.run_worker(self._note("Vorlage anpassen (Shift+Enter = neue Zeile), Enter verbindet – "
++                                               'ein kopiertes {"mcpServers": …} geht genauso', "info"))
++                else:
++                    send(P.DO, action="mcp", name=value)
+             elif what in ("discord", "telegram"):
+                 send(P.DO, action=what, args=value)
+             elif what == "market":                       # Plugin aus dem Marketplace installieren
+@@ -1145,6 +1159,8 @@ class ICli2(App):
+             return False
+         text = self.prompt.text.strip()
+         insert = self.completions[self._complete_pos][0].strip()
++        if is_template(insert, text):                    # Vorlage nur per Tab, Hinweis aendert nichts
++            return False
+         if text.startswith("/vfs"):                      # Ordner (endet auf /) wird wie getippt gezeigt
+             return not text.endswith("/") and text != "/vfs" and insert.startswith(text) and insert != text
+         if " " in text:                                  # Argument: fertiger Wert -> ausfuehren
+diff --git a/toolboxv2/mods/isaa/extras/icli2/autocomplete.py b/toolboxv2/mods/isaa/extras/icli2/autocomplete.py
+index e0c835a..d73f526 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/autocomplete.py
++++ b/toolboxv2/mods/isaa/extras/icli2/autocomplete.py
+@@ -11,6 +11,8 @@ Quellen der statischen Tokens (nur bewiesene Dispatcher-Argumente):
+ - /job     fire|pause|remove <job> (app.py job-Dispatch -> backend._do_job);
+            jedes andere 1. Token ist der Beginn einer Job-Definition (job_add)
+ 
++- /mcp     Vorlagen fuer neue Server (TEMPLATES, nur per Tab) und ein Hinweis an 2. Position
++
+ Dynamische Werte (Agenten, Sessions, Jobs, Modelle, ...) liefert die Engine ueber
+ LIST <art>; DYNAMIC sagt, an welcher Position welche Liste gilt, suggest() verbindet beides.
+ """
+@@ -45,6 +47,19 @@ DYNAMIC: dict[str, tuple[tuple[int, str], ...]] = {
+     "/plugin": ((1, "plugins"),),                # nach remove (Name eines installierten Plugins)
+ }
+ _DYNAMIC_AFTER = {"/job": {"fire", "pause", "remove"}, "/plugin": {"remove"}}
++
++# Vorlagen/Hilfen fuer neue MCP-Server (/mcp -> backend._do_mcp_add -> connect.parse_mcp_spec).
++# Tab fuegt sie ein, Enter uebernimmt sie nie (is_template): danach Platzhalter anpassen.
++MCP_JSON_TEMPLATE = '/mcp "name": {\n  "command": "npx",\n  "args": ["-y", "paket"],\n  "env": {}\n}'
++TEMPLATES: dict[str, tuple[tuple[str, str, str], ...]] = {
++    "/mcp": (
++        (MCP_JSON_TEMPLATE, "+ JSON-Vorlage", 'wie .mcp.json; ganzes {"mcpServers": …} einfügen geht auch'),
++        ("/mcp name npx -y paket", "+ name befehl …", "stdio-Server; KEY=wert vor dem Befehl setzt env"),
++        ("/mcp name http://localhost:8000/mcp", "+ name URL", "HTTP-Server (streamable-http)"),
++    ),
++}
++_TEMPLATE_INSERTS = {t[0] for ts in TEMPLATES.values() for t in ts}
++MCP_ARG_HINT = ("befehl [args …]", "oder KEY=wert … befehl  ·  oder http(s)://…/mcp  ·  Enter verbindet und speichert")
+ _SKIP_VALUES = {"*", "+", ""}                    # Sonderzeilen der Picker (alle, neu)
+ 
+ 
+@@ -122,7 +137,26 @@ def suggest(text: str, rows: list[dict] | None = None, limit: int = 8) -> list[t
+         rest = [r for r in cand if r not in first and (_fuzzy(word, r["value"]) or _fuzzy(word, r.get("label", "")))]
+         out += [(head + r["value"] + tail, r.get("label") or r["value"], r.get("hint", ""))
+                 for r in first + rest]
+-    return out[:limit]
++    tpl = _templates(cmd, pos, word, parts, rows)
++    return out[:limit - len(tpl)] + tpl
++
++
++def _templates(cmd: str, pos: int, word: str, parts: list[str], rows: list[dict] | None) -> list[tuple[str, str, str]]:
++    """Hilfen zum Anlegen: an 1. Stelle die Vorlagen (leer oder JSON angefangen), an 2. Stelle
++    nach einem neuen Namen ein Hinweis, was folgt (Einfuegen = Zeile bleibt, wie sie ist)."""
++    if cmd not in TEMPLATES:
++        return []
++    if pos == 0 and (not word or word[0] in '{"'):
++        return list(TEMPLATES[cmd])
++    known = {r.get("value") for r in rows or ()}
++    if cmd == "/mcp" and pos == 1 and parts[1] not in known and not word.startswith("http"):
++        return [(" ".join(parts), *MCP_ARG_HINT)]
++    return []
++
++
++def is_template(insert: str, text: str = "") -> bool:
++    """Vorlage oder reiner Hinweis? Dann fuehrt Enter die getippte Zeile aus, statt sie zu ersetzen."""
++    return insert in _TEMPLATE_INSERTS or (bool(text) and insert.strip() == text.strip())
+ 
+ 
+ def is_exact(text: str, rows: list[dict] | None = None) -> bool:
+diff --git a/toolboxv2/mods/isaa/extras/icli2/connect.py b/toolboxv2/mods/isaa/extras/icli2/connect.py
+index fdee17a..bf3ae1f 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/connect.py
++++ b/toolboxv2/mods/isaa/extras/icli2/connect.py
+@@ -3,6 +3,7 @@
+ Genutzt: MCPSessionManager.get_session_with_timeout/_cleanup_session, _register_mcp_session,
+ agent.tool_manager.unregister, skills_manager.import_skill. Speicherorte wie die alte icli:
+   MCP:     <data_dir>/Agents/<agent>/agent.json -> mcp.servers[{name, command, args, env, transport[, url]}]
++  Neue Server: parse_mcp_spec() liest Einzeiler (name [KEY=wert …] befehl …, name URL) und .mcp.json-JSON.
+   Plugins: <appdata>/icli/plugins/<plugin>/.claude-plugin/plugin.json (+ skills/, .mcp.json)
+ Neu: <appdata>/icli/plugins_disabled.json (deaktivierte Plugins; die alte icli laedt immer alle).
+ Plugin-Hooks werden hier nicht ausgefuehrt (kein Host-Lebenszyklus im Backend).
+@@ -11,11 +12,129 @@ from __future__ import annotations
+ 
+ import asyncio
+ import json
++import re
+ import shlex
+ from datetime import datetime
+ from pathlib import Path
+ 
+-MCP_BEISPIEL = "Beispiel:  fs npx @modelcontextprotocol/server-filesystem /pfad   oder  web http://localhost:8000/mcp"
++MCP_BEISPIEL = ('Beispiel:  /mcp fs npx -y @modelcontextprotocol/server-filesystem /pfad  ·  '
++                '/mcp gh GITHUB_TOKEN=xyz npx -y @modelcontextprotocol/server-github  ·  '
++                '/mcp web http://localhost:8000/mcp  ·  '
++                '/mcp "name": {"command": "npx", "args": ["-y", "paket"], "env": {"KEY": "wert"}}')
++
++_NAME_OK = re.compile(r"[A-Za-z0-9_.-]+")
++_ENV_PAIR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
++
++
++# ------------------------------------------------- MCP-Angabe lesen (Einzeiler oder JSON)
++def _json_candidates(text: str):
++    """Fassungen eines (kopierten) JSON-Stuecks: wie getippt, in {} gefasst, ohne ueberzaehlige
++    schliessende Klammern am Ende ('"x": {...} }' aus einer groesseren Datei herauskopiert)."""
++    s = text.strip().rstrip(",").strip()
++    for _ in range(4):
++        yield s
++        yield "{" + s + "}"
++        if not s.endswith("}"):
++            return
++        s = s[:-1].rstrip().rstrip(",").rstrip()
++
++
++def _load_json(text: str):
++    first: ValueError | None = None
++    for cand in _json_candidates(text):
++        try:
++            return json.loads(cand)
++        except ValueError as ex:
++            first = first or ex
++    raise ValueError(f"JSON nicht lesbar ({first}). {MCP_BEISPIEL}")
++
++
++def _server_map(data) -> dict:
++    """Server-Abschnitt in {name: cfg}: {"mcpServers": {...}}, {name: cfg, ...}, {"name": .., "command": ..},
++    [{"name": .., ...}] oder agent.json-Form {"mcp": {"servers": [...]}}."""
++    if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict):
++        data = data["mcpServers"]
++        if data:
++            return data
++    if isinstance(data, dict) and isinstance((data.get("mcp") or {}).get("servers") if isinstance(data.get("mcp"), dict) else None, list):
++        data = data["mcp"]["servers"]
++    if isinstance(data, dict) and isinstance(data.get("name"), str) and ("command" in data or "url" in data):
++        data = [data]
++    if isinstance(data, list):
++        out = {}
++        for e in data:
++            if not isinstance(e, dict) or not isinstance(e.get("name"), str):
++                raise ValueError("Jeder Eintrag der Liste braucht einen \"name\"")
++            out[e["name"]] = {k: v for k, v in e.items() if k != "name"}
++        return out
++    if isinstance(data, dict) and data and all(isinstance(v, dict) for v in data.values()):
++        return data
++    raise ValueError(f"Keine MCP-Server gefunden. Erwartet: {{\"mcpServers\": {{name: {{...}}}}}} oder \"name\": {{...}}. "
++                     f"{MCP_BEISPIEL}")
++
++
++def _normalize(name: str, raw: dict) -> dict:
++    """Eine Server-Angabe (Claude-Code-/agent.json-Form) in die Form, die der MCPSessionManager erwartet."""
++    if not _NAME_OK.fullmatch(name or ""):
++        raise ValueError(f"Ungueltiger Servername '{name}' - erlaubt sind Buchstaben, Ziffern, _ . -")
++    if not isinstance(raw, dict):
++        raise ValueError(f"MCP {name}: Angabe muss ein Objekt sein")
++    transport = str(raw.get("transport") or raw.get("type") or "").lower()
++    url = raw.get("url")
++    env = raw.get("env") or {}
++    if not isinstance(env, dict):
++        raise ValueError(f"MCP {name}: \"env\" muss ein Objekt sein, z. B. {{\"KEY\": \"wert\"}}")
++    env = {str(k): str(v) for k, v in env.items()}
++    if url or transport in ("http", "streamable-http", "sse"):
++        if transport == "sse":
++            raise ValueError(f"MCP {name}: Transport 'sse' wird vom MCPSessionManager nicht unterstuetzt "
++                             f"- nur stdio und http (streamable-http)")
++        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
++            raise ValueError(f"MCP {name}: \"url\" (http:// oder https://) fehlt")
++        cfg = {"command": "", "args": [], "transport": "http", "env": env, "url": url}
++        if isinstance(raw.get("headers"), dict):
++            cfg["headers"] = {str(k): str(v) for k, v in raw["headers"].items()}
++        return cfg
++    if transport not in ("", "stdio"):
++        raise ValueError(f"MCP {name}: unbekannter Transport '{transport}' - stdio oder http")
++    command, args = raw.get("command"), raw.get("args") or []
++    if not isinstance(command, str) or not command.strip():
++        raise ValueError(f"MCP {name}: \"command\" fehlt, z. B. \"command\": \"npx\"")
++    if isinstance(args, str):
++        args = shlex.split(args)
++    if not isinstance(args, list):
++        raise ValueError(f"MCP {name}: \"args\" muss eine Liste sein")
++    return {"command": command.strip(), "args": [str(a) for a in args], "transport": "stdio", "env": env}
++
++
++def parse_mcp_spec(spec: str) -> dict[str, dict]:
++    """Angabe hinter /mcp -> {name: cfg}. Formen:
++      name befehl [args …]               stdio-Server
++      name KEY=wert … befehl [args …]    mit Umgebungsvariablen
++      name http(s)://host/mcp            HTTP-Server (streamable-http)
++      JSON wie in .mcp.json: {"mcpServers": {...}}, {name: {...}} oder nur "name": {...} (auch mehrzeilig)"""
++    text = (spec or "").strip()
++    if not text:
++        raise ValueError(f"Keine Angabe. {MCP_BEISPIEL}")
++    if text[0] in "{[\"":
++        servers = _server_map(_load_json(text))
++        return {n: _normalize(n, c) for n, c in servers.items()}
++    try:
++        parts = shlex.split(text)
++    except ValueError:
++        parts = []
++    if len(parts) < 2:
++        raise ValueError(f"Ungueltige Angabe. {MCP_BEISPIEL}")
++    name, rest = parts[0], parts[1:]
++    if len(rest) == 1 and rest[0].startswith(("http://", "https://")):
++        return {name: _normalize(name, {"url": rest[0]})}
++    env = {}
++    while rest and _ENV_PAIR.match(rest[0]):
++        k, _, v = rest.pop(0).partition("=")
++        env[k] = v
++    if not rest:
++        raise ValueError(f"MCP {name}: Befehl fehlt nach den Umgebungsvariablen. {MCP_BEISPIEL}")
++    return {name: _normalize(name, {"command": rest[0], "args": rest[1:], "env": env})}
+ 
+ 
+ # ------------------------------------------------- Plugin-Parser (1:1 aus icli.py)
+@@ -157,7 +276,8 @@ class ConnectMixin:
+         live = set(getattr(mgr, "sessions", None) or {})
+         cfgs = {s["name"]: s for s in await asyncio.to_thread(self._mcp_servers_cfg)}
+         cfgs.update({n: {"name": n} for n in live - set(cfgs)})  # verbunden, aber nicht in agent.json
+-        rows = []
++        rows = [{"value": "+", "label": "+ neuen MCP-Server anlegen",
++                 "hint": "Vorlage in die Eingabe (JSON wie .mcp.json)"}]
+         for n, c in sorted(cfgs.items()):
+             hint = _short(c.get("url") or " ".join([str(c.get("command", "")), *map(str, c.get("args") or [])]).strip())
+             if n in live:
+@@ -177,21 +297,30 @@ class ConnectMixin:
+         return {"text": f"MCP {name} verbunden ({n} Tools)"}
+ 
+     async def _do_mcp_add(self, spec: str) -> dict:
+-        try:
+-            parts = shlex.split(spec or "")
+-        except ValueError:
+-            parts = []
+-        if len(parts) < 2:
+-            raise ValueError(f"Ungueltige Angabe. {MCP_BEISPIEL}")
+-        name, rest = parts[0], parts[1:]
+-        if len(rest) == 1 and rest[0].startswith(("http://", "https://")):
+-            cfg = {"command": "", "args": [], "transport": "sse" if "sse" in rest[0] else "http", "env": {}, "url": rest[0]}
++        servers = parse_mcp_spec(spec)                   # ValueError mit Beispiel, bevor etwas verbunden wird
++        agent, done, failed = await self._agent(), [], []
++        for name, cfg in servers.items():
++            try:
++                n = await self._mcp_connect(agent, name, cfg)
++            except Exception as ex:
++                failed.append(f"{name}: {ex}")
++                continue
++            saved = await asyncio.to_thread(self._mcp_persist, name, cfg)
++            env = f", env: {', '.join(cfg['env'])}" if cfg.get("env") else ""
++            done.append((f"MCP {name} verbunden ({n} Tools{env})", saved))
++        if not done:
++            raise RuntimeError("; ".join(failed))
++        lines = [t for t, _ in done]
++        if all(s for _, s in done):
++            lines[-1] += ", in agent.json gespeichert" if len(done) == 1 else ""
++            lines += ["alle in agent.json gespeichert"] if len(done) > 1 else []
+         else:
+-            cfg = {"command": rest[0], "args": rest[1:], "transport": "stdio", "env": {}}
+-        n = await self._mcp_connect(await self._agent(), name, cfg)
+-        if await asyncio.to_thread(self._mcp_persist, name, cfg):
+-            return {"text": f"MCP {name} verbunden ({n} Tools), in agent.json gespeichert"}
+-        return {"text": f"MCP {name} verbunden ({n} Tools), agent.json fehlt - nicht gespeichert", "level": "warn"}
++            lines[-1] += ", agent.json fehlt - nicht gespeichert"
++        lines += [f"✕ {f}" for f in failed]
++        out = {"text": "\n".join(lines)}
++        if failed or not all(s for _, s in done):
++            out["level"] = "warn"
++        return out
+ 
+     def _mcp_persist(self, name: str, cfg: dict) -> bool:
+         p = self._agent_json()
+diff --git a/toolboxv2/mods/isaa/extras/icli2/tests/check_connect.py b/toolboxv2/mods/isaa/extras/icli2/tests/check_connect.py
+index f13e675..5caa0a0 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/tests/check_connect.py
++++ b/toolboxv2/mods/isaa/extras/icli2/tests/check_connect.py
+@@ -61,11 +61,13 @@ pl = tmp / "icli" / "plugins" / "demo"; (pl / ".claude-plugin").mkdir(parents=Tr
+ async def main():
+     b = B()
+     title, rows = await b._rows_mcp()
++    assert rows[0]["value"] == "+" and rows[0]["label"].startswith("+ "), rows   # neuer Server: Vorlage
++    rows = rows[1:]
+     assert len(rows) == 1 and set(rows[0]) == {"value", "label", "hint"}
+     assert rows[0]["value"] == "fs" and rows[0]["label"] == "· fs" and len(rows[0]["hint"]) <= 60 and "Tools" not in rows[0]["hint"], rows
+     r = await b._do_mcp("fs"); assert r["text"] == "MCP fs verbunden (2 Tools)", r
+     assert "fs_a" in b.a.tool_manager._registry
+-    rows = (await b._rows_mcp())[1]
++    rows = (await b._rows_mcp())[1][1:]
+     assert rows[0]["label"] == "✓ fs" and rows[0]["hint"].endswith("2 Tools"), rows
+     r = await b._do_mcp("fs"); assert r["text"] == "MCP fs getrennt", r
+     assert list(b.a.tool_manager._registry) == ["other_x"]
+@@ -81,6 +83,36 @@ async def main():
+     for bad in ("", "nurname", "'offen"):
+         try: await b._do_mcp_add(bad); assert 0, bad
+         except ValueError as e: assert "Beispiel" in str(e)
++    # JSON wie aus .mcp.json kopiert: ganze Datei, nur der Server-Abschnitt, mit ueberzaehligen Klammern, mit env
++    def saved(): return {s["name"]: s for s in json.loads((adir / "agent.json").read_text())["mcp"]["servers"]}
++    sculta = {"command": "npx", "args": ["-y", "-p", "sculta-3d", "sculta-mcp"], "transport": "stdio", "env": {}}
++    r = await b._do_mcp_add('{\n  "mcpServers": {\n    "sculta": {\n      "command": "npx",\n'
++                            '      "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]\n    }\n  }\n}')
++    assert r["text"] == "MCP sculta verbunden (2 Tools), in agent.json gespeichert" and "level" not in r, r
++    assert saved()["sculta"] == {"name": "sculta", **sculta}, saved()["sculta"]
++    assert b.a.tool_manager._registry.get("sculta_a"), b.a.tool_manager._registry
++    r = await b._do_mcp_add('"sculta2": {\n      "command": "npx",\n      "args": ["-y", "-p", "sculta-3d", "sculta-mcp"],\n'
++                            '      "env": {"API_KEY": "geheim", "N": 3}\n    }\n  }\n}')
++    assert r["text"] == "MCP sculta2 verbunden (2 Tools, env: API_KEY, N), in agent.json gespeichert", r
++    assert "geheim" not in r["text"]
++    assert saved()["sculta2"]["env"] == {"API_KEY": "geheim", "N": "3"}, saved()["sculta2"]
++    r = await b._do_mcp_add('{"a1": {"command": "node", "args": "srv.js --port 1"}, "w1": {"type": "http", "url": "https://x.y/mcp",'
++                            ' "headers": {"Authorization": "Bearer t"}}}')
++    assert r["text"].splitlines() == ["MCP a1 verbunden (2 Tools)", "MCP w1 verbunden (2 Tools)", "alle in agent.json gespeichert"], r
++    assert saved()["a1"]["args"] == ["srv.js", "--port", "1"]
++    assert saved()["w1"] == {"name": "w1", "command": "", "args": [], "transport": "http", "env": {},
++                             "url": "https://x.y/mcp", "headers": {"Authorization": "Bearer t"}}, saved()["w1"]
++    r = await b._do_mcp_add('{"name": "alt", "command": "uvx", "args": ["mcp-server-git"]}')   # Form der alten icli
++    assert r["text"].startswith("MCP alt verbunden") and saved()["alt"]["command"] == "uvx", r
++    r = await b._do_mcp_add("gh GITHUB_TOKEN=abc X=1 npx -y @modelcontextprotocol/server-github")   # Einzeiler mit env
++    assert saved()["gh"] == {"name": "gh", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"],
++                             "transport": "stdio", "env": {"GITHUB_TOKEN": "abc", "X": "1"}}, saved()["gh"]
++    for bad, msg in (('{"x": {"args": ["a"]}}', '"command" fehlt'), ('"x": {"command": "npx", "env": "A=1"}', '"env"'),
++                     ('{"x": {"type": "sse", "url": "http://h/sse"}}', "sse"), ('{"x y": {"command": "a"}}', "Servername"),
++                     ('{"x": {"type": "http"}}', '"url"'), ('{kaputt', "JSON nicht lesbar"), ("[1]", '"name"'),
++                     ('{"mcpServers": {}}', "Keine MCP-Server"), ("nur A=1", "Befehl fehlt")):
++        try: await b._do_mcp_add(bad); assert 0, bad
++        except ValueError as e: assert msg in str(e), (bad, e)
+     state["fail"] = True
+     try: await b._do_mcp_add("x cmd"); assert 0
+     except RuntimeError as e: assert "fehlgeschlagen" in str(e)
+diff --git a/toolboxv2/mods/isaa/extras/icli2/tests/check_ui.py b/toolboxv2/mods/isaa/extras/icli2/tests/check_ui.py
+index db56fcd..a33aa96 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/tests/check_ui.py
++++ b/toolboxv2/mods/isaa/extras/icli2/tests/check_ui.py
+@@ -76,7 +76,7 @@ class Fake:
+                 "sessions":{"title":"Session wechseln","rows":[R("+"),R("default","aktiv"),R("work")]},
+                 "features":{"title":"Features","rows":[R("coder","aus"),R("execute","aus")]},
+                 "skills":{"title":"Skills","rows":[R("sk1","trigger")]},
+-                "mcp":{"title":"MCP-Server","rows":[R("fs","npx …")]},
++                "mcp":{"title":"MCP-Server","rows":[R("+","neu"),R("fs","npx …")]},
+                 "plugins":{"title":"Plugins","rows":[R("demo","2 Skills")]},
+                 "market":{"title":"Marketplace","rows":[R("owner/tool","offiziell · Werkzeug"),R("","nicht erreichbar")]},
+                 "markets":{"title":"Marketplaces","rows":[R("owner/market")]},
+@@ -356,8 +356,42 @@ async def main():
+         assert ("feature",{"name":"coder"}) in fake.log and app.features==["coder"] and "coder" in str(app.query_one("#head").render())
+         await cmd("/feature execute"); assert ("feature",{"name":"execute"}) in fake.log
+         await cmd("/skill",""); assert ("skill",{"name":"sk1"}) in fake.log
+-        await cmd("/mcp",""); assert ("mcp",{"name":"fs"}) in fake.log
++        await cmd("/mcp","fs"); assert ("mcp",{"name":"fs"}) in fake.log
+         await cmd("/mcp git uvx mcp-server-git"); assert ("mcp_add",{"spec":"git uvx mcp-server-git"}) in fake.log
++        # neuer Server: "+" im Picker legt die JSON-Vorlage in die Eingabe, nichts wird gesendet
++        from toolboxv2.mods.isaa.extras.icli2.autocomplete import MCP_JSON_TEMPLATE
++        n_log = len(fake.log)
++        await pilot.press(*"/mcp"); await pilot.press("enter"); await pilot.pause(0.3); assert isinstance(app.screen,P_)
++        await pilot.press("enter"); await pilot.pause(0.3)
++        assert not isinstance(app.screen,P_) and app.prompt.text == MCP_JSON_TEMPLATE, app.prompt.text
++        assert not [e for e in fake.log[n_log:] if e[0] in ("mcp", "mcp_add")], fake.log[n_log:]
++        app.prompt.set_text("")
++        # eingefuegtes, mehrzeiliges JSON (wie aus .mcp.json kopiert) geht als Befehl an mcp_add, nicht in den Chat
++        for pasted in ('/mcp "sculta": {\n  "command": "npx",\n  "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]\n}',
++                       '/mcp\n{\n  "mcpServers": {\n    "sculta": {"command": "npx", "args": ["-y"]}\n  }\n}'):
++            app.prompt.set_text(pasted); await pilot.pause(0.1)
++            assert not app.completions, app.completions
++            await pilot.press("enter"); await pilot.pause(0.3)
++            spec = pasted.split(None, 1)[1]
++            assert ("mcp_add", {"spec": spec}) in fake.log, (pasted, fake.log[-3:])
++        # Autocomplete: Vorlagen an 1. Stelle (Tab fuegt ein), Enter fuehrt sie nie aus
++        await pilot.press(*"/mcp"); await pilot.press("space"); await pilot.pause(0.4)
++        labels = [c[1] for c in app.completions]
++        assert "+ JSON-Vorlage" in labels and "+ name befehl …" in labels and "+ name URL" in labels, labels
++        while app.completions[app._complete_pos][1] != "+ JSON-Vorlage": await pilot.press("down")
++        await pilot.press("tab"); await pilot.pause(0.2)
++        assert app.prompt.text == MCP_JSON_TEMPLATE and not app.completions, app.prompt.text
++        app.prompt.set_text("")
++        n_log = len(fake.log)
++        await pilot.press(*"/mcp"); await pilot.press("space"); await pilot.press(*"{"); await pilot.pause(0.3)
++        assert app.completions and app.completions[0][1] == "+ JSON-Vorlage", app.completions
++        await pilot.press("enter"); await pilot.pause(0.3)
++        assert ("mcp_add", {"spec": "{"}) in fake.log[n_log:], fake.log[n_log:]   # getippte Zeile, nicht die Vorlage
++        # Hinweis an 2. Stelle nach neuem Namen
++        await pilot.press(*"/mcp"); await pilot.press("space"); await pilot.press(*"neu"); await pilot.press("space"); await pilot.pause(0.3)
++        assert app.completions and app.completions[0][1] == "befehl [args …]", app.completions
++        await pilot.press(*"npx"); await pilot.press("space"); await pilot.press(*"x"); await pilot.press("enter"); await pilot.pause(0.3)
++        assert ("mcp_add", {"spec": "neu npx x"}) in fake.log, fake.log[-3:]
+         await cmd("/plugin",""); assert ("plugin",{"name":"demo"}) in fake.log
+         await cmd("/discord","conn"); assert ("discord",{"args":"connect"}) in fake.log
+         await cmd("/discord send #a hallo"); assert ("discord",{"args":"send #a hallo"}) in fake.log
+diff --git a/toolboxv2/mods/isaa/extras/mcp_session_manager.py b/toolboxv2/mods/isaa/extras/mcp_session_manager.py
+index ef640a1..c0132a7 100644
+--- a/toolboxv2/mods/isaa/extras/mcp_session_manager.py
++++ b/toolboxv2/mods/isaa/extras/mcp_session_manager.py
+@@ -220,7 +220,7 @@ class MCPSessionManager:
+             env = server_config.get('env', {})
+             transport_type = server_config.get('transport', 'stdio')
+ 
+-            if not command:
++            if not command and transport_type == 'stdio':  # http braucht nur die url
+                 eprint(f"No command specified for MCP server {server_name}")
+                 return None
+ 
+diff --git a/toolboxv2/tests/test_isaa/test_icli2_autocomplete.py b/toolboxv2/tests/test_isaa/test_icli2_autocomplete.py
+index 2744db5..e705b50 100644
+--- a/toolboxv2/tests/test_isaa/test_icli2_autocomplete.py
++++ b/toolboxv2/tests/test_isaa/test_icli2_autocomplete.py
+@@ -98,3 +98,42 @@ def test_app_integrity_via_ast():
+     assert cmds is not None
+     assert subs
+     assert set(ac.SUBCOMMANDS) <= cmds
++
++
++def test_mcp_templates_first_slot():
++    """/mcp : vorhandene Server, danach die Vorlagen zum Anlegen (auch bei angefangenem JSON)."""
++    rows = [{"value": "+", "label": "+ neu", "hint": ""}, {"value": "fs", "label": "✓ fs", "hint": "npx"}]
++    got = ac.suggest("/mcp ", rows)
++    assert got[0] == ("/mcp fs", "✓ fs", "npx")
++    assert [g[1] for g in got[1:]] == ["+ JSON-Vorlage", "+ name befehl …", "+ name URL"]
++    assert got[1][0] == ac.MCP_JSON_TEMPLATE and "\n" in ac.MCP_JSON_TEMPLATE
++    assert [g[1] for g in ac.suggest('/mcp {', rows)] == ["+ JSON-Vorlage", "+ name befehl …", "+ name URL"]
++    assert [g[1] for g in ac.suggest('/mcp "', rows)][0] == "+ JSON-Vorlage"
++    assert ac.suggest("/mcp f", rows) == [("/mcp fs", "✓ fs", "npx")]       # Name angefangen: keine Vorlagen
++    assert len(ac.suggest("/mcp ", [{"value": f"s{i}", "label": f"s{i}"} for i in range(20)])) == 8
++    assert [g[1] for g in ac.suggest("/mcp ", [{"value": f"s{i}", "label": f"s{i}"} for i in range(20)])][-3:] == \
++        ["+ JSON-Vorlage", "+ name befehl …", "+ name URL"]                  # Vorlagen fallen nie weg
++
++
++def test_mcp_hint_second_slot():
++    rows = [{"value": "fs", "label": "fs"}]
++    got = ac.suggest("/mcp neu ", rows)
++    assert got == [("/mcp neu ", *ac.MCP_ARG_HINT)]
++    assert ac.is_template(got[0][0].strip(), "/mcp neu")                      # Enter fuehrt aus, ersetzt nichts
++    assert ac.suggest("/mcp neu np", rows)[0][0] == "/mcp neu np"
++    assert ac.suggest("/mcp neu http://x", rows) == []
++    assert ac.suggest("/mcp fs ", rows) == []                                  # bekannter Server: kein Hinweis
++    assert ac.suggest("/mcp neu npx ", rows) == []
++
++
++def test_mcp_templates_never_on_enter():
++    for insert, _label, _hint in ac.TEMPLATES["/mcp"]:
++        assert ac.is_template(insert)
++    assert not ac.is_template("/mcp fs", "/mcp f")
++    assert not ac.is_exact("/mcp {", [])
++
++
++def test_templates_are_commands():
++    src = Path(ac.__file__).with_name("app.py").read_text(encoding="utf-8")
++    for cmd in ac.TEMPLATES:
++        assert f'"{cmd}": (' in src
+diff --git a/toolboxv2/tests/test_isaa/test_icli2_mcp_spec.py b/toolboxv2/tests/test_isaa/test_icli2_mcp_spec.py
+new file mode 100644
+index 0000000..1697f10
+--- /dev/null
++++ b/toolboxv2/tests/test_isaa/test_icli2_mcp_spec.py
+@@ -0,0 +1,67 @@
++# -*- coding: utf-8 -*-
++"""/mcp in der icli2: connect.parse_mcp_spec liest Einzeiler und .mcp.json-JSON (rein, ohne Agent)."""
++import pytest
++
++from toolboxv2.mods.isaa.extras.icli2.connect import parse_mcp_spec
++
++SCULTA = {"command": "npx", "args": ["-y", "-p", "sculta-3d", "sculta-mcp"], "transport": "stdio", "env": {}}
++
++GANZE_DATEI = '''{
++  "mcpServers": {
++    "sculta": {
++      "command": "npx",
++      "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]
++    }
++  }
++}'''
++# nur der Server-Abschnitt, so wie er aus der Datei kopiert wird (mit den schliessenden Klammern dahinter)
++ABSCHNITT = '''"sculta": {
++      "command": "npx",
++      "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]
++    }
++  }'''
++
++
++@pytest.mark.parametrize("spec", [GANZE_DATEI, ABSCHNITT, ABSCHNITT + "\n}", ABSCHNITT.rsplit("}", 1)[0],
++                                  ABSCHNITT.rsplit("}", 1)[0] + ",",
++                                  '{"sculta": {"command": "npx", "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]}}',
++                                  '{"name": "sculta", "command": "npx", "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]}',
++                                  '[{"name": "sculta", "command": "npx", "args": "-y -p sculta-3d sculta-mcp"}]',
++                                  '{"mcp": {"servers": [{"name": "sculta", "command": "npx", "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]}]}}',
++                                  "sculta npx -y -p sculta-3d sculta-mcp"])
++def test_sculta_forms(spec):
++    assert parse_mcp_spec(spec) == {"sculta": SCULTA}
++
++
++def test_env_json_and_oneliner():
++    got = parse_mcp_spec('"s": {"command": "npx", "args": [], "env": {"API_KEY": "x", "PORT": 8080}}')
++    assert got["s"]["env"] == {"API_KEY": "x", "PORT": "8080"}
++    got = parse_mcp_spec("s API_KEY=x 'MSG=a b' npx -y pkg A=1")
++    assert got == {"s": {"command": "npx", "args": ["-y", "pkg", "A=1"], "transport": "stdio",
++                         "env": {"API_KEY": "x", "MSG": "a b"}}}
++
++
++def test_http():
++    assert parse_mcp_spec("w http://localhost:8000/mcp") == \
++        {"w": {"command": "", "args": [], "transport": "http", "env": {}, "url": "http://localhost:8000/mcp"}}
++    got = parse_mcp_spec('{"mcpServers": {"w": {"type": "streamable-http", "url": "https://h/mcp", "headers": {"A": "b"}}}}')
++    assert got["w"]["transport"] == "http" and got["w"]["headers"] == {"A": "b"}
++
++
++def test_several_servers():
++    got = parse_mcp_spec('{"mcpServers": {"a": {"command": "x"}, "b": {"url": "http://h/mcp"}}}')
++    assert list(got) == ["a", "b"] and got["b"]["transport"] == "http"
++
++
++@pytest.mark.parametrize("spec,msg", [
++    ("", "Keine Angabe"), ("nurname", "Beispiel"), ("s A=1", "Befehl fehlt"),
++    ('{"s": {"args": []}}', '"command" fehlt'), ('{"s": {"command": "x", "args": 5}}', '"args"'),
++    ('{"s": {"command": "x", "env": ["A"]}}', '"env"'), ('{"s": {"type": "sse", "url": "http://h"}}', "sse"),
++    ('{"s": {"type": "ws", "command": "x"}}', "unbekannter Transport"), ('{"a b": {"command": "x"}}', "Servername"),
++    ('{"s": {"url": "ftp://h"}}', '"url"'), ('{"s": ', "JSON nicht lesbar"), ('{"mcpServers": {}}', "Keine MCP-Server"),
++    ('[{"command": "x"}]', '"name"'), ('{"s": 1}', "Keine MCP-Server"),
++])
++def test_errors_explain(spec, msg):
++    with pytest.raises(ValueError) as e:
++        parse_mcp_spec(spec)
++    assert msg in str(e.value)
