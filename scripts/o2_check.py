@@ -444,7 +444,7 @@ def main() -> int:
             print("abgebrochen, nichts geschrieben")
             return 2
     else:
-        password, user = "Tb1" + secrets.token_hex(12), ROOT_EMAIL
+        password, user = "Tb1-" + secrets.token_hex(12), ROOT_EMAIL   # O2 v1.2.0: lower, upper, digit, special (F50)
     SECRETS_SEEN.add(password)
     base = Path(tempfile.mkdtemp(prefix=f"o2check_{run_id}_", dir=a.workdir or None)).resolve()
     homes = {k: base / k for k in ("local", "second", "tls", "wrongca")}

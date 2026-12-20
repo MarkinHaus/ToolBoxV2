@@ -29,6 +29,8 @@ TOKEN_PREFIX = "tb-logger"
 USER_ENV = "OPENOBSERVE_INGEST_USER"
 TOKEN_ENV = "OPENOBSERVE_INGEST_TOKEN"
 HEALTH_TIMEOUT = 90.0
+STATE_EVERY = 5.0          # look at the container state while waiting for /healthz
+RESTARTS_GIVE_UP = 3
 DOCKER_TIMEOUT = 600
 
 
@@ -247,6 +249,19 @@ def server_status() -> dict:
     return {"running": running, "healthy": ok}
 
 
+def password_problem(password: str) -> str:
+    """O2 v1.2.0 rule for ZO_ROOT_USER_PASSWORD (config/src/utils/password.rs); "" if fine."""
+    pw = str(password or "")
+    if not 8 <= len(pw) <= 128:
+        return "it must have 8-128 characters"
+    need = [("a lowercase letter", any(c.isascii() and c.islower() for c in pw)),
+            ("an uppercase letter", any(c.isascii() and c.isupper() for c in pw)),
+            ("a digit", any(c.isascii() and c.isdigit() for c in pw)),
+            ("a special character", any(not (c.isascii() and c.isalnum()) for c in pw))]
+    missing = [what for what, ok in need if not ok]
+    return "it needs " + ", ".join(missing) if missing else ""
+
+
 def _container_state() -> str:
     """'running', 'exited (code 1)', 'missing' ... for error messages (no logs: they may hold secrets)."""
     proc = _docker("inspect", CONTAINER, check=False)
@@ -278,6 +293,10 @@ def server_up() -> dict:
         raise ServerSetupError(f"observability.server.image must be pinned to a version: {srv.image}")
     local = _local_endpoint(srv)
     if not server_status()["running"]:
+        weak = password_problem(password)
+        if weak:                       # O2 v1.2.0 would panic at start and restart forever (F50)
+            raise ServerSetupError(f"OPENOBSERVE_ROOT_PASSWORD in {tm.env_file()} is too weak for "
+                                   f"OpenObserve: {weak}. Set a stronger one, then run again")
         _docker("rm", "-f", CONTAINER, check=False)
         data_dir = tm.resolve(srv.data_dir).resolve()
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -294,7 +313,15 @@ def server_up() -> dict:
         finally:
             os.unlink(env_path)
     end = time.monotonic() + HEALTH_TIMEOUT
+    next_look = time.monotonic() + STATE_EVERY
     while not healthy(local):
+        if time.monotonic() > next_look:      # a crash loop will not answer: say so early (F50)
+            next_look = time.monotonic() + STATE_EVERY
+            state = _container_state()
+            m_rs = re.search(r"restarts (\d+)", state)
+            if m_rs and int(m_rs.group(1)) >= RESTARTS_GIVE_UP:
+                raise ServerSetupError(f"OpenObserve keeps crashing on start: container {state}; "
+                                       f"the reason is in `docker logs {CONTAINER}`")
         if time.monotonic() > end:
             raise ServerSetupError(f"OpenObserve did not answer on {local.display}/healthz within "
                                    f"{HEALTH_TIMEOUT:.0f}s; container {_container_state()}; "
