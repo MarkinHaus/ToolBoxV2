@@ -20,7 +20,7 @@ Prüfe danach: `toolboxv2/tb_data/specs.md` hat §18 mit E45. Merke dir den Comm
 
 Startpunkt messen, bevor du etwas änderst:
 - `tb --test data` → 150 grün.
-- `tb --test` (alle Bereiche, Default) → FAILED/ERROR-Liste als Datei sichern. Das ist deine Baseline für V5. Bekannt flackernd: `test_job_session_isolation::test_b7_job_create_default_is_not_chat_session`.
+- `tb --test` (alle Bereiche, Default) → FAILED/ERROR-Liste als Datei sichern. Das ist deine Baseline für V2. Bekannt flackernd: `test_job_session_isolation::test_b7_job_create_default_is_not_chat_session`.
 
 ## 1. Vor der ersten Zeile lesen (Pflicht, in dieser Reihenfolge)
 
