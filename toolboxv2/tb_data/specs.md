@@ -1,6 +1,6 @@
-# tb_data — Specs (Phase 4, Entwurf zur Freigabe)
+# tb_data — Specs (Phase 4, freigegeben 2026-12-21)
 
-Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist nach der Freigabe die **Source of Truth**. Phase 6 schreibt genau gegen diese Punkte Tests. Offene Punkte vor der Freigabe: §15.
+Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist die **Source of Truth**. Die Test-Phase schreibt genau gegen diese Punkte Tests. §15 vom Owner am 2026-12-21 entschieden (E41–E44).
 
 ## 1. Auftrag in einem Satz
 
@@ -175,7 +175,7 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
 
 ## 13. CLI `tb data`
 
-`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
+`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio] [--manifest]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
 
 ## 14. Umstellung (Phase 9, E7, E34, E35)
 
@@ -188,16 +188,16 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
 | Mod `DB`, `mobile_db.py`, `scoped_storage.py` (nach CloudM), `minio_manager.py`, `minio_helper.py` (utils), MinIO-Teil `db_cli_manager`, Compose-Profil `minio`, Installer-/Tauri-MinIO, CI | löschen |
 | `auth/minio_policy.py`, LiveSync, Abhängigkeit `minio` | bleiben (E30) |
 
-## 15. Offen vor der Freigabe
+## 15. Entschieden vor der Freigabe (Owner, 2026-12-21: Vorschläge angenommen)
 
-| # | Frage | Vorschlag |
-|---|---|---|
-| Q1 | Challenge/Token-Fassade (E8): Was genau prüft ein Token, wenn der Account-Key zu CloudM gehört (E19)? | tb_data liefert **nur** die Handle-API; Token/Challenge baut CloudM über `wrap_extra`. E8 wird so präzisiert |
-| Q2 | Altes Manifest mit `database.mode` scheitert im strict-Modus beim Start. Wie wird es behoben? | Meldung nennt `tb data migrate --manifest`: entfernt die alten Keys, legt vorher `tb-manifest.yaml.bak` an. Läuft ohne gültiges Manifest |
-| Q3 | Zuordnung §14 (intern ↔ Nutzerdaten) richtig? | bitte bestätigen oder korrigieren, vor allem `Kurse`, `Minu`, `CloudM/extras` |
-| Q4 | Device-Key je `TB_HOME` (alle App-IDs teilen ihn) oder je App-ID? | je `TB_HOME` (ein Gerät = ein Key) |
+| # | Entscheidung |
+|---|---|
+| E41 (Q1) | tb_data liefert **nur** die Handle-API (§3). Challenge/Token baut CloudM über `wrap_extra`/`unwrap_extra`. Präzisiert E8 |
+| E42 (Q2) | Altes Manifest mit `database.mode` u. a.: die Meldung (strict: Fehler, open: Warnung) nennt `tb data migrate --manifest`. Der Befehl entfernt die alten Keys aus `database:` und `observability.sync`, legt vorher `tb-manifest.yaml.bak` an und läuft **ohne** gültiges Manifest (liest rohes YAML) |
+| E43 (Q3) | Zuordnung §14 bestätigt |
+| E44 (Q4) | Ein Device-Key je `TB_HOME` (`info_dir()/tb_data.key`), alle App-IDs teilen ihn |
 
-## 16. Tests (Phase 6, `tb_data/tests/`, unittest, über `tb --test data`)
+## 16. Tests (Test-Phase, `tb_data/tests/`, unittest, über `tb --test data`)
 
 | Datei | prüft |
 |---|---|
@@ -208,8 +208,8 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
 | `test_keys.py` | §6 alle Zeilen, Rechte 0600, `rekey`, Fehlermeldung nennt Befehl |
 | `test_notify.py` | lokal sofort, anderer Prozess über Poller, Import-Origin |
 | `test_package.py` | Rundreise voll/Auswahl/since, falscher Key, `SinceTooOld`, Regeln §9.3 inkl. Vorspulen und Konfliktkopie |
-| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in Phase 6 mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt |
-| `test_settings.py` | Block §11, alte Keys strict/open |
+| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in der Test-Phase mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt; `--manifest` mit `.bak` (E42) |
+| `test_settings.py` | Block §11, alte Keys strict/open, Meldung nennt `tb data migrate --manifest` (E42) |
 | `test_isolation.py` | lädt nur `tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography`; kein `tb_*` importiert Legacy (§2) |
 
 Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren.
