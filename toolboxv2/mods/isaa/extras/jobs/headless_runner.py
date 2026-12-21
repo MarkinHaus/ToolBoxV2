@@ -145,7 +145,7 @@ async def _run_due_jobs(jobs_file: Path, due_jobs: list[dict]):
                 )
             else:
                 result = await asyncio.wait_for(
-                    agent.a_run(job.query, session_id=job.session_id),
+                    agent.a_run(job.query, session_id=job.run_session()),
                     timeout=job.timeout_seconds,
                 )
             _log.info("Job %s completed: %s", job.job_id, str(result)[:200])

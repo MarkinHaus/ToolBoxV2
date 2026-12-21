@@ -61,11 +61,13 @@ pl = tmp / "icli" / "plugins" / "demo"; (pl / ".claude-plugin").mkdir(parents=Tr
 async def main():
     b = B()
     title, rows = await b._rows_mcp()
+    assert rows[0]["value"] == "+" and rows[0]["label"].startswith("+ "), rows   # neuer Server: Vorlage
+    rows = rows[1:]
     assert len(rows) == 1 and set(rows[0]) == {"value", "label", "hint"}
     assert rows[0]["value"] == "fs" and rows[0]["label"] == "· fs" and len(rows[0]["hint"]) <= 60 and "Tools" not in rows[0]["hint"], rows
     r = await b._do_mcp("fs"); assert r["text"] == "MCP fs verbunden (2 Tools)", r
     assert "fs_a" in b.a.tool_manager._registry
-    rows = (await b._rows_mcp())[1]
+    rows = (await b._rows_mcp())[1][1:]
     assert rows[0]["label"] == "✓ fs" and rows[0]["hint"].endswith("2 Tools"), rows
     r = await b._do_mcp("fs"); assert r["text"] == "MCP fs getrennt", r
     assert list(b.a.tool_manager._registry) == ["other_x"]
@@ -81,6 +83,36 @@ async def main():
     for bad in ("", "nurname", "'offen"):
         try: await b._do_mcp_add(bad); assert 0, bad
         except ValueError as e: assert "Beispiel" in str(e)
+    # JSON wie aus .mcp.json kopiert: ganze Datei, nur der Server-Abschnitt, mit ueberzaehligen Klammern, mit env
+    def saved(): return {s["name"]: s for s in json.loads((adir / "agent.json").read_text())["mcp"]["servers"]}
+    sculta = {"command": "npx", "args": ["-y", "-p", "sculta-3d", "sculta-mcp"], "transport": "stdio", "env": {}}
+    r = await b._do_mcp_add('{\n  "mcpServers": {\n    "sculta": {\n      "command": "npx",\n'
+                            '      "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]\n    }\n  }\n}')
+    assert r["text"] == "MCP sculta verbunden (2 Tools), in agent.json gespeichert" and "level" not in r, r
+    assert saved()["sculta"] == {"name": "sculta", **sculta}, saved()["sculta"]
+    assert b.a.tool_manager._registry.get("sculta_a"), b.a.tool_manager._registry
+    r = await b._do_mcp_add('"sculta2": {\n      "command": "npx",\n      "args": ["-y", "-p", "sculta-3d", "sculta-mcp"],\n'
+                            '      "env": {"API_KEY": "geheim", "N": 3}\n    }\n  }\n}')
+    assert r["text"] == "MCP sculta2 verbunden (2 Tools, env: API_KEY, N), in agent.json gespeichert", r
+    assert "geheim" not in r["text"]
+    assert saved()["sculta2"]["env"] == {"API_KEY": "geheim", "N": "3"}, saved()["sculta2"]
+    r = await b._do_mcp_add('{"a1": {"command": "node", "args": "srv.js --port 1"}, "w1": {"type": "http", "url": "https://x.y/mcp",'
+                            ' "headers": {"Authorization": "Bearer t"}}}')
+    assert r["text"].splitlines() == ["MCP a1 verbunden (2 Tools)", "MCP w1 verbunden (2 Tools)", "alle in agent.json gespeichert"], r
+    assert saved()["a1"]["args"] == ["srv.js", "--port", "1"]
+    assert saved()["w1"] == {"name": "w1", "command": "", "args": [], "transport": "http", "env": {},
+                             "url": "https://x.y/mcp", "headers": {"Authorization": "Bearer t"}}, saved()["w1"]
+    r = await b._do_mcp_add('{"name": "alt", "command": "uvx", "args": ["mcp-server-git"]}')   # Form der alten icli
+    assert r["text"].startswith("MCP alt verbunden") and saved()["alt"]["command"] == "uvx", r
+    r = await b._do_mcp_add("gh GITHUB_TOKEN=abc X=1 npx -y @modelcontextprotocol/server-github")   # Einzeiler mit env
+    assert saved()["gh"] == {"name": "gh", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"],
+                             "transport": "stdio", "env": {"GITHUB_TOKEN": "abc", "X": "1"}}, saved()["gh"]
+    for bad, msg in (('{"x": {"args": ["a"]}}', '"command" fehlt'), ('"x": {"command": "npx", "env": "A=1"}', '"env"'),
+                     ('{"x": {"type": "sse", "url": "http://h/sse"}}', "sse"), ('{"x y": {"command": "a"}}', "Servername"),
+                     ('{"x": {"type": "http"}}', '"url"'), ('{kaputt', "JSON nicht lesbar"), ("[1]", '"name"'),
+                     ('{"mcpServers": {}}', "Keine MCP-Server"), ("nur A=1", "Befehl fehlt")):
+        try: await b._do_mcp_add(bad); assert 0, bad
+        except ValueError as e: assert msg in str(e), (bad, e)
     state["fail"] = True
     try: await b._do_mcp_add("x cmd"); assert 0
     except RuntimeError as e: assert "fehlgeschlagen" in str(e)

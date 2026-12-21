@@ -746,7 +746,7 @@ class Tools(MainTool):
             return await agent.a_dream(dream_cfg)
 
         agent = await self.get_agent(job.agent_name)
-        return await agent.a_run(job.query, session_id=job.session_id)
+        return await agent.a_run(job.query, session_id=job.run_session())
 
     # =========================================================================
     # CHAIN SUPPORT - Helper Methods

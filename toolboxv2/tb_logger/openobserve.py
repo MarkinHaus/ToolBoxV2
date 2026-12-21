@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from toolboxv2 import tb_manifest as tm
+from toolboxv2.tb_manifest.schema import OPENOBSERVE_IMAGE
 
 from .sender import Client, Endpoint, EndpointRefused, HttpError, basic_auth, message_of
 from .settings import read_env_file
@@ -28,6 +29,8 @@ TOKEN_PREFIX = "tb-logger"
 USER_ENV = "OPENOBSERVE_INGEST_USER"
 TOKEN_ENV = "OPENOBSERVE_INGEST_TOKEN"
 HEALTH_TIMEOUT = 90.0
+STATE_EVERY = 5.0          # look at the container state while waiting for /healthz
+RESTARTS_GIVE_UP = 3
 DOCKER_TIMEOUT = 600
 
 
@@ -128,6 +131,24 @@ def token_name(m) -> str:
     return f"{TOKEN_PREFIX}-{inst}-{tag}" if inst else f"{TOKEN_PREFIX}-{tag}"
 
 
+# the pinned image (tb_manifest) is the tested one
+TESTED_VERSION = OPENOBSERVE_IMAGE.rsplit(":", 1)[-1]
+
+
+def _vtuple(v: str) -> tuple:
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(v or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def server_version(endpoint: Endpoint) -> str:
+    """GET /config -> "v1.2.0"; "" if unknown."""
+    try:
+        code, resp = _http(endpoint, "GET", endpoint.path("config"))
+        return str(json.loads(resp).get("version", "")) if code == 200 else ""
+    except (ServerSetupError, ValueError, AttributeError, TypeError):
+        return ""
+
+
 def organizations(endpoint: Endpoint, auth: str) -> List[Tuple[str, str]]:
     """GET /api/organizations -> [(identifier, name)] the account can see; [] if unknown."""
     try:
@@ -144,6 +165,14 @@ def organizations(endpoint: Endpoint, auth: str) -> List[Tuple[str, str]]:
 def _org_hint(endpoint: Endpoint, auth: str, org: str) -> str:
     """O2 creates an org only on a root ingest, never for a token: name the ones that exist (F48)."""
     orgs = organizations(endpoint, auth)
+    if org in [i for i, _ in orgs]:
+        ver = server_version(endpoint)
+        if _vtuple(ver) and _vtuple(ver) < _vtuple(TESTED_VERSION):
+            return (f"; OpenObserve {ver} lists `{org}` but refuses it here: this version has no "
+                    f"ingestion-token API. tb_logger is tested with {TESTED_VERSION}: update the "
+                    f"container (`tb logs server up` installs {TESTED_VERSION})")
+        return (f"; OpenObserve {ver or '(unknown version)'} lists `{org}` but refuses it here: "
+                f"`{org}` has never received data (O2 creates an org on its first ingest by root)")
     if not orgs:
         return (f"; organization `{org}` does not exist and this account sees none: create one "
                 f"in the OpenObserve web UI, then pass its identifier with --org")
@@ -220,6 +249,19 @@ def server_status() -> dict:
     return {"running": running, "healthy": ok}
 
 
+def password_problem(password: str) -> str:
+    """O2 v1.2.0 rule for ZO_ROOT_USER_PASSWORD (config/src/utils/password.rs); "" if fine."""
+    pw = str(password or "")
+    if not 8 <= len(pw) <= 128:
+        return "it must have 8-128 characters"
+    need = [("a lowercase letter", any(c.isascii() and c.islower() for c in pw)),
+            ("an uppercase letter", any(c.isascii() and c.isupper() for c in pw)),
+            ("a digit", any(c.isascii() and c.isdigit() for c in pw)),
+            ("a special character", any(not (c.isascii() and c.isalnum()) for c in pw))]
+    missing = [what for what, ok in need if not ok]
+    return "it needs " + ", ".join(missing) if missing else ""
+
+
 def _container_state() -> str:
     """'running', 'exited (code 1)', 'missing' ... for error messages (no logs: they may hold secrets)."""
     proc = _docker("inspect", CONTAINER, check=False)
@@ -251,6 +293,10 @@ def server_up() -> dict:
         raise ServerSetupError(f"observability.server.image must be pinned to a version: {srv.image}")
     local = _local_endpoint(srv)
     if not server_status()["running"]:
+        weak = password_problem(password)
+        if weak:                       # O2 v1.2.0 would panic at start and restart forever (F50)
+            raise ServerSetupError(f"OPENOBSERVE_ROOT_PASSWORD in {tm.env_file()} is too weak for "
+                                   f"OpenObserve: {weak}. Set a stronger one, then run again")
         _docker("rm", "-f", CONTAINER, check=False)
         data_dir = tm.resolve(srv.data_dir).resolve()
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -267,7 +313,15 @@ def server_up() -> dict:
         finally:
             os.unlink(env_path)
     end = time.monotonic() + HEALTH_TIMEOUT
+    next_look = time.monotonic() + STATE_EVERY
     while not healthy(local):
+        if time.monotonic() > next_look:      # a crash loop will not answer: say so early (F50)
+            next_look = time.monotonic() + STATE_EVERY
+            state = _container_state()
+            m_rs = re.search(r"restarts (\d+)", state)
+            if m_rs and int(m_rs.group(1)) >= RESTARTS_GIVE_UP:
+                raise ServerSetupError(f"OpenObserve keeps crashing on start: container {state}; "
+                                       f"the reason is in `docker logs {CONTAINER}`")
         if time.monotonic() > end:
             raise ServerSetupError(f"OpenObserve did not answer on {local.display}/healthz within "
                                    f"{HEALTH_TIMEOUT:.0f}s; container {_container_state()}; "

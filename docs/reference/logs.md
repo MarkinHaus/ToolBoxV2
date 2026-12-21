@@ -105,7 +105,8 @@ Zugangsdaten stehen nur in `.env` (im Manifest als `${VAR}`). `--debug` setzt Da
 | Fall | Schritte |
 |---|---|
 | neu, lokal | `OPENOBSERVE_ROOT_PASSWORD=…` in `.env` → `tb logs server up` → Endpoint und Token werden gesetzt → `tb logs send on system` |
-| vorhandenes O2 weiterverwenden (z. B. alter Container `toolbox-openobserve` auf `http://localhost:5080`) | `tb logs connect http://localhost:5080` (Admin-Login des O2) → `tb logs send on …`. Kein zweiter Container nötig |
+| vorhandenes O2 ab v1.2.0 weiterverwenden | `tb logs connect <url>` (Admin-Login des O2) → `tb logs send on …`. Kein zweiter Container nötig |
+| alter Container `toolbox-openobserve` (früher `:latest`, z. B. v0.60.0) | zu alt (keine Ingestion-Tokens): `docker stop toolbox-openobserve` (Daten bleiben im Volume), dann `tb logs server up` (installiert v1.2.0) |
 | remote | `tb logs connect https://o2.example.org`; eigene CA in `ingest.ca_file` |
 | Ziel nicht erreichbar | App läuft weiter, **eine** Meldung auf stderr, Einträge bleiben in der Datei und gehen später raus |
 

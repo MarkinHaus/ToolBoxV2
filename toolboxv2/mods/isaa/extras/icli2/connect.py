@@ -3,6 +3,7 @@
 Genutzt: MCPSessionManager.get_session_with_timeout/_cleanup_session, _register_mcp_session,
 agent.tool_manager.unregister, skills_manager.import_skill. Speicherorte wie die alte icli:
   MCP:     <data_dir>/Agents/<agent>/agent.json -> mcp.servers[{name, command, args, env, transport[, url]}]
+  Neue Server: parse_mcp_spec() liest Einzeiler (name [KEY=wert …] befehl …, name URL) und .mcp.json-JSON.
   Plugins: <appdata>/icli/plugins/<plugin>/.claude-plugin/plugin.json (+ skills/, .mcp.json)
 Neu: <appdata>/icli/plugins_disabled.json (deaktivierte Plugins; die alte icli laedt immer alle).
 Plugin-Hooks werden hier nicht ausgefuehrt (kein Host-Lebenszyklus im Backend).
@@ -11,11 +12,129 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shlex
 from datetime import datetime
 from pathlib import Path
 
-MCP_BEISPIEL = "Beispiel:  fs npx @modelcontextprotocol/server-filesystem /pfad   oder  web http://localhost:8000/mcp"
+MCP_BEISPIEL = ('Beispiel:  /mcp fs npx -y @modelcontextprotocol/server-filesystem /pfad  ·  '
+                '/mcp gh GITHUB_TOKEN=xyz npx -y @modelcontextprotocol/server-github  ·  '
+                '/mcp web http://localhost:8000/mcp  ·  '
+                '/mcp "name": {"command": "npx", "args": ["-y", "paket"], "env": {"KEY": "wert"}}')
+
+_NAME_OK = re.compile(r"[A-Za-z0-9_.-]+")
+_ENV_PAIR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+# ------------------------------------------------- MCP-Angabe lesen (Einzeiler oder JSON)
+def _json_candidates(text: str):
+    """Fassungen eines (kopierten) JSON-Stuecks: wie getippt, in {} gefasst, ohne ueberzaehlige
+    schliessende Klammern am Ende ('"x": {...} }' aus einer groesseren Datei herauskopiert)."""
+    s = text.strip().rstrip(",").strip()
+    for _ in range(4):
+        yield s
+        yield "{" + s + "}"
+        if not s.endswith("}"):
+            return
+        s = s[:-1].rstrip().rstrip(",").rstrip()
+
+
+def _load_json(text: str):
+    first: ValueError | None = None
+    for cand in _json_candidates(text):
+        try:
+            return json.loads(cand)
+        except ValueError as ex:
+            first = first or ex
+    raise ValueError(f"JSON nicht lesbar ({first}). {MCP_BEISPIEL}")
+
+
+def _server_map(data) -> dict:
+    """Server-Abschnitt in {name: cfg}: {"mcpServers": {...}}, {name: cfg, ...}, {"name": .., "command": ..},
+    [{"name": .., ...}] oder agent.json-Form {"mcp": {"servers": [...]}}."""
+    if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict):
+        data = data["mcpServers"]
+        if data:
+            return data
+    if isinstance(data, dict) and isinstance((data.get("mcp") or {}).get("servers") if isinstance(data.get("mcp"), dict) else None, list):
+        data = data["mcp"]["servers"]
+    if isinstance(data, dict) and isinstance(data.get("name"), str) and ("command" in data or "url" in data):
+        data = [data]
+    if isinstance(data, list):
+        out = {}
+        for e in data:
+            if not isinstance(e, dict) or not isinstance(e.get("name"), str):
+                raise ValueError("Jeder Eintrag der Liste braucht einen \"name\"")
+            out[e["name"]] = {k: v for k, v in e.items() if k != "name"}
+        return out
+    if isinstance(data, dict) and data and all(isinstance(v, dict) for v in data.values()):
+        return data
+    raise ValueError(f"Keine MCP-Server gefunden. Erwartet: {{\"mcpServers\": {{name: {{...}}}}}} oder \"name\": {{...}}. "
+                     f"{MCP_BEISPIEL}")
+
+
+def _normalize(name: str, raw: dict) -> dict:
+    """Eine Server-Angabe (Claude-Code-/agent.json-Form) in die Form, die der MCPSessionManager erwartet."""
+    if not _NAME_OK.fullmatch(name or ""):
+        raise ValueError(f"Ungueltiger Servername '{name}' - erlaubt sind Buchstaben, Ziffern, _ . -")
+    if not isinstance(raw, dict):
+        raise ValueError(f"MCP {name}: Angabe muss ein Objekt sein")
+    transport = str(raw.get("transport") or raw.get("type") or "").lower()
+    url = raw.get("url")
+    env = raw.get("env") or {}
+    if not isinstance(env, dict):
+        raise ValueError(f"MCP {name}: \"env\" muss ein Objekt sein, z. B. {{\"KEY\": \"wert\"}}")
+    env = {str(k): str(v) for k, v in env.items()}
+    if url or transport in ("http", "streamable-http", "sse"):
+        if transport == "sse":
+            raise ValueError(f"MCP {name}: Transport 'sse' wird vom MCPSessionManager nicht unterstuetzt "
+                             f"- nur stdio und http (streamable-http)")
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            raise ValueError(f"MCP {name}: \"url\" (http:// oder https://) fehlt")
+        cfg = {"command": "", "args": [], "transport": "http", "env": env, "url": url}
+        if isinstance(raw.get("headers"), dict):
+            cfg["headers"] = {str(k): str(v) for k, v in raw["headers"].items()}
+        return cfg
+    if transport not in ("", "stdio"):
+        raise ValueError(f"MCP {name}: unbekannter Transport '{transport}' - stdio oder http")
+    command, args = raw.get("command"), raw.get("args") or []
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError(f"MCP {name}: \"command\" fehlt, z. B. \"command\": \"npx\"")
+    if isinstance(args, str):
+        args = shlex.split(args)
+    if not isinstance(args, list):
+        raise ValueError(f"MCP {name}: \"args\" muss eine Liste sein")
+    return {"command": command.strip(), "args": [str(a) for a in args], "transport": "stdio", "env": env}
+
+
+def parse_mcp_spec(spec: str) -> dict[str, dict]:
+    """Angabe hinter /mcp -> {name: cfg}. Formen:
+      name befehl [args …]               stdio-Server
+      name KEY=wert … befehl [args …]    mit Umgebungsvariablen
+      name http(s)://host/mcp            HTTP-Server (streamable-http)
+      JSON wie in .mcp.json: {"mcpServers": {...}}, {name: {...}} oder nur "name": {...} (auch mehrzeilig)"""
+    text = (spec or "").strip()
+    if not text:
+        raise ValueError(f"Keine Angabe. {MCP_BEISPIEL}")
+    if text[0] in "{[\"":
+        servers = _server_map(_load_json(text))
+        return {n: _normalize(n, c) for n, c in servers.items()}
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        parts = []
+    if len(parts) < 2:
+        raise ValueError(f"Ungueltige Angabe. {MCP_BEISPIEL}")
+    name, rest = parts[0], parts[1:]
+    if len(rest) == 1 and rest[0].startswith(("http://", "https://")):
+        return {name: _normalize(name, {"url": rest[0]})}
+    env = {}
+    while rest and _ENV_PAIR.match(rest[0]):
+        k, _, v = rest.pop(0).partition("=")
+        env[k] = v
+    if not rest:
+        raise ValueError(f"MCP {name}: Befehl fehlt nach den Umgebungsvariablen. {MCP_BEISPIEL}")
+    return {name: _normalize(name, {"command": rest[0], "args": rest[1:], "env": env})}
 
 
 # ------------------------------------------------- Plugin-Parser (1:1 aus icli.py)
@@ -157,7 +276,8 @@ class ConnectMixin:
         live = set(getattr(mgr, "sessions", None) or {})
         cfgs = {s["name"]: s for s in await asyncio.to_thread(self._mcp_servers_cfg)}
         cfgs.update({n: {"name": n} for n in live - set(cfgs)})  # verbunden, aber nicht in agent.json
-        rows = []
+        rows = [{"value": "+", "label": "+ neuen MCP-Server anlegen",
+                 "hint": "Vorlage in die Eingabe (JSON wie .mcp.json)"}]
         for n, c in sorted(cfgs.items()):
             hint = _short(c.get("url") or " ".join([str(c.get("command", "")), *map(str, c.get("args") or [])]).strip())
             if n in live:
@@ -177,21 +297,30 @@ class ConnectMixin:
         return {"text": f"MCP {name} verbunden ({n} Tools)"}
 
     async def _do_mcp_add(self, spec: str) -> dict:
-        try:
-            parts = shlex.split(spec or "")
-        except ValueError:
-            parts = []
-        if len(parts) < 2:
-            raise ValueError(f"Ungueltige Angabe. {MCP_BEISPIEL}")
-        name, rest = parts[0], parts[1:]
-        if len(rest) == 1 and rest[0].startswith(("http://", "https://")):
-            cfg = {"command": "", "args": [], "transport": "sse" if "sse" in rest[0] else "http", "env": {}, "url": rest[0]}
+        servers = parse_mcp_spec(spec)                   # ValueError mit Beispiel, bevor etwas verbunden wird
+        agent, done, failed = await self._agent(), [], []
+        for name, cfg in servers.items():
+            try:
+                n = await self._mcp_connect(agent, name, cfg)
+            except Exception as ex:
+                failed.append(f"{name}: {ex}")
+                continue
+            saved = await asyncio.to_thread(self._mcp_persist, name, cfg)
+            env = f", env: {', '.join(cfg['env'])}" if cfg.get("env") else ""
+            done.append((f"MCP {name} verbunden ({n} Tools{env})", saved))
+        if not done:
+            raise RuntimeError("; ".join(failed))
+        lines = [t for t, _ in done]
+        if all(s for _, s in done):
+            lines[-1] += ", in agent.json gespeichert" if len(done) == 1 else ""
+            lines += ["alle in agent.json gespeichert"] if len(done) > 1 else []
         else:
-            cfg = {"command": rest[0], "args": rest[1:], "transport": "stdio", "env": {}}
-        n = await self._mcp_connect(await self._agent(), name, cfg)
-        if await asyncio.to_thread(self._mcp_persist, name, cfg):
-            return {"text": f"MCP {name} verbunden ({n} Tools), in agent.json gespeichert"}
-        return {"text": f"MCP {name} verbunden ({n} Tools), agent.json fehlt - nicht gespeichert", "level": "warn"}
+            lines[-1] += ", agent.json fehlt - nicht gespeichert"
+        lines += [f"✕ {f}" for f in failed]
+        out = {"text": "\n".join(lines)}
+        if failed or not all(s for _, s in done):
+            out["level"] = "warn"
+        return out
 
     def _mcp_persist(self, name: str, cfg: dict) -> bool:
         p = self._agent_json()

@@ -429,7 +429,6 @@ class FlowAgent:
         self.stream_callback = stream_callback
         self._rule_config_path = rule_config_path
 
-        self.is_running = False
         self.active_session: str | None = None
         self.active_execution_id: str | None = None
 
@@ -1595,7 +1594,7 @@ class FlowAgent:
             tool_name = tc.function.name
             tool_args = json.loads(tc.function.arguments or "{}")
             try:
-                result = await self.arun_function(tool_name, **tool_args)
+                result = await self.arun_function(tool_name, _session_id=session_id, **tool_args)
             except Exception as e:
                 result = f"Error: {str(e)}"
             tool_response = {
@@ -1612,17 +1611,22 @@ class FlowAgent:
     # CORE: arun_function
     # =========================================================================
 
-    async def arun_function(self, function_name: str, **kwargs) -> Any:
-        if self.active_session:
-            session = self.session_manager.get(self.active_session)
+    async def arun_function(self, function_name: str, _session_id: str | None = None, **kwargs) -> Any:
+        """Tool ausfuehren - in der Session des aufrufenden Laufs.
+
+        _session_id: Session des Laufs (die Engine gibt ctx.session_id mit). Nur ohne
+        Angabe gilt agent.active_session; das ist agent-global und zeigt bei parallelen
+        Laeufen (Job + Chat) auf den zuletzt gestarteten Lauf, nicht auf den Aufrufer."""
+        session_id = _session_id or self.active_session
+        if session_id:
+            session = self.session_manager.get(session_id)
             if session and not session.is_tool_allowed(function_name):
                 raise PermissionError(
-                    f"Tool '{function_name}' restricted in session '{self.active_session}'"
+                    f"Tool '{function_name}' restricted in session '{session_id}'"
                 )
 
-        start_time = time.perf_counter()
         result = await self.tool_manager.execute(
-            function_name, _session_id=self.active_session, **kwargs
+            function_name, _session_id=session_id, **kwargs
         )
 
         return result
@@ -1802,6 +1806,24 @@ class FlowAgent:
     # MAIN ENTRY POINT (your existing a_run should work with this)
     # =========================================================================
 
+    def _live_run_ctx(self, engine, session_id: str):
+        """ctx des laufenden Laufs der Session - nur wenn ein lebender Task ihn ausfuehrt (F2).
+
+        Ein ctx mit status 'running' ohne lebenden _owner_task ist ein Ghost (Abbruch,
+        Crash, nie iterierter Generator): er wird geheilt und die Nachricht laeuft ueber
+        den normalen Auto-Resume-/Neustart-Pfad statt in den Sidecar."""
+        rid = engine._session_last_run.get(session_id)
+        ctx = engine._active_executions.get(rid) if rid else None
+        if ctx is None or ctx.status != "running":
+            return None
+        task = getattr(ctx, "_owner_task", None)
+        if task is not None and not task.done():
+            return ctx
+        pending = rid in getattr(engine, "_pending_finalize_tasks", {})
+        logger.warning(f"[Sidecar] ghost run {rid} in session {session_id} healed")
+        ctx.status = "learning" if pending else "paused"
+        return None
+
     async def _sidecar_ping(self, _run_ctx, query: str, session_id: str, session=None):
         """Ping running session: answer from live ctx. Model has exactly ONE tool: steering.
         steering injects an instruction as a user message into the running working_history.
@@ -1886,7 +1908,6 @@ class FlowAgent:
             session_id = getattr(self, "active_session", None) or "default"
 
         self.active_session = session_id
-        self.is_running = True
 
         is_new_ctx = False
         if query.strip().endswith("#new-ctx"):
@@ -1900,9 +1921,8 @@ class FlowAgent:
 
         # Sidecar: session actively running -> answer from live ctx, do NOT disturb the run
         if not execution_id and not is_new_ctx:
-            _rid = engine._session_last_run.get(session_id)
-            _run_ctx = engine._active_executions.get(_rid) if _rid else None
-            if _run_ctx is not None and _run_ctx.status == "running":
+            _run_ctx = self._live_run_ctx(engine, session_id)
+            if _run_ctx is not None:
                 _reply, _ = await self._sidecar_ping(_run_ctx, query, session_id, session=session)
                 return (_reply, _run_ctx) if get_ctx else _reply
 
@@ -1951,7 +1971,6 @@ class FlowAgent:
             traceback.print_exc()
             return f"Error: {str(e)}"
         finally:
-            self.is_running = False
             await self.save()
 
     # =========================================================================
@@ -2165,7 +2184,6 @@ class FlowAgent:
             session_id = self.active_session or "default"
 
         self.active_session = session_id
-        self.is_running = True
 
         is_new_ctx = False
         if query.strip().endswith("#new-ctx"):
@@ -2187,9 +2205,8 @@ class FlowAgent:
 
         # Sidecar: session actively running -> stream answer from live ctx, run untouched
         if not execution_id and not is_new_ctx:
-            _rid = engine._session_last_run.get(session_id)
-            _run_ctx = engine._active_executions.get(_rid) if _rid else None
-            if _run_ctx is not None and _run_ctx.status == "running":
+            _run_ctx = self._live_run_ctx(engine, session_id)
+            if _run_ctx is not None:
                 yield {"type": "status", "status_msg": "Sidecar: answering while main run continues"}
                 _reply, _steered = await self._sidecar_ping(_run_ctx, query, session_id, session=session)
                 if _steered:
@@ -2245,7 +2262,6 @@ class FlowAgent:
             traceback.print_exc()
             yield {"type": "error", "error": str(e)}
         finally:
-            self.is_running = False
             await self.save()
 
     async def a_stream_verbose(
@@ -4616,7 +4632,6 @@ class FlowAgent:
 
     async def close(self, no_save=False):
         """Clean shutdown."""
-        self.is_running = False
         engine = self._get_execution_engine()
         if engine:
             await engine.wait_all_pending_finalizes()

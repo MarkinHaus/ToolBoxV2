@@ -44,7 +44,7 @@ END_MARK = {"done": "", "failed": f"{SYM['fail']} fehlgeschlagen", "stopped": "�
 # Befehl -> (Argument-Hinweis, Beschreibung). Reihenfolge = Reihenfolge in der Palette.
 # Spiegel von autocomplete.SUBCOMMANDS (AST-pruefbar; Quelle: autocomplete.py)
 from toolboxv2.mods.isaa.extras.icli2.autocomplete import SUBCOMMANDS as _AC_SUBS
-from toolboxv2.mods.isaa.extras.icli2.autocomplete import dynamic_kind, is_exact, suggest
+from toolboxv2.mods.isaa.extras.icli2.autocomplete import MCP_JSON_TEMPLATE, dynamic_kind, is_exact, is_template, suggest
 from toolboxv2.mods.isaa.extras.icli2.widget_app import map_widget_event  # Widgets (W5)
 from toolboxv2.mods.isaa.extras.icli2.widgets import InlineCard, WidgetModal
 
@@ -62,7 +62,8 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "/network": ("[datei]", "Agent-Network laden, ohne Argument: aktuelles speichern"),
     "/feature": ("[name]", "Features des Agenten an/aus"),
     "/skill": ("[name]", "Skill für die nächsten Nachrichten an/aus"),
-    "/mcp": ("[name befehl …]", "MCP-Server verbinden/trennen, mit Befehl: neu anlegen"),
+    "/mcp": ("[name | name befehl … | name URL | JSON]",
+             "MCP-Server an/aus; neu per Befehl (KEY=wert davor = env), URL oder .mcp.json-JSON"),
     "/plugin": ("[name | install <quelle> | remove <name> | market [quelle]]",
                 "Plugins an/aus, installieren, entfernen, Marketplace"),
     "/discord": ("[befehl …]", "Discord-Anbindung (wie in der alten icli)"),
@@ -127,6 +128,11 @@ def omni_line(state: dict, spin: str) -> str:
 
 
 ALIASES = {"/quit": "/q", "/exit": "/q"}
+MULTILINE_COMMANDS = {"/mcp"}   # duerfen mehrzeilig sein (eingefuegtes JSON); sonst ist Mehrzeiliges Chat
+
+
+def _multiline_command(text: str) -> bool:
+    return text.split(None, 1)[0].lower() in MULTILINE_COMMANDS
 STALL_SECONDS = 5.0       # ab hier meldet der Wachhund (nur im Debug-Modus), wo die Engine haengt
 QUEUE_MAX = 5             # so viele /-Befehle duerfen gleichzeitig auf die Engine warten
 QUEUE_SHOW = 0.25         # erst ab dieser Wartezeit erscheint ein Befehl in der Warteschlange
@@ -861,7 +867,7 @@ class ICli2(App):
             self.history.append(text)
             self.engine.send(P.DO, action="remember", text=text)
         self._hist_pos = len(self.history)
-        if text.startswith("/") and "\n" not in text:
+        if text.startswith("/") and ("\n" not in text or _multiline_command(text)):
             await self._command(text)
             return
         self._tag += 1
@@ -872,13 +878,14 @@ class ICli2(App):
         self.engine.send(P.CHAT, query=text, agent=self.agent, session=self.session, tag=tag)
 
     async def _command(self, text: str) -> None:
-        name, _, arg = text.partition(" ")
+        name, arg = (text.split(None, 1) + [""])[:2]     # auch "/mcp\n{…}" (eingefuegtes JSON)
         name, arg = ALIASES.get(name.lower(), name.lower()), arg.strip()
         if name not in LOCAL_COMMANDS and len(self.queue) >= QUEUE_MAX:
             await self._note(f"{text}: {QUEUE_MAX} Befehle warten schon auf die Engine – "
                              f"bitte kurz warten", "warn")
             return
-        label = text if len(text) <= 60 else text[:59] + "…"
+        label = " ".join(text.split())
+        label = label if len(label) <= 60 else label[:59] + "…"
         do = lambda action, **kw: self._send_q(label, P.DO, action=action, **kw)   # noqa: E731
         ask = lambda what: self._send_q(label, P.LIST, what=what)                  # noqa: E731
         if name == "/":
@@ -942,7 +949,8 @@ class ICli2(App):
         elif name == "/skill":
             do("skill", name=arg) if arg else ask("skills")
         elif name == "/mcp":
-            (do("mcp_add", spec=arg) if " " in arg else do("mcp", name=arg)) if arg else ask("mcp")
+            (do("mcp_add", spec=arg) if any(c.isspace() for c in arg) or arg[0] in '{["'
+             else do("mcp", name=arg)) if arg else ask("mcp")
         elif name == "/plugin":
             sub, _, rest = arg.partition(" ")
             rest = rest.strip()
@@ -1002,7 +1010,13 @@ class ICli2(App):
             elif what in ("features", "skills", "plugins"):
                 send(P.DO, action=what[:-1], name=value)
             elif what == "mcp":
-                send(P.DO, action="mcp", name=value)
+                if value == "+":                         # neuer Server: Vorlage zum Ausfuellen
+                    self.prompt.set_text(MCP_JSON_TEMPLATE)
+                    self.prompt.focus()
+                    self.run_worker(self._note("Vorlage anpassen (Shift+Enter = neue Zeile), Enter verbindet – "
+                                               'ein kopiertes {"mcpServers": …} geht genauso', "info"))
+                else:
+                    send(P.DO, action="mcp", name=value)
             elif what in ("discord", "telegram"):
                 send(P.DO, action=what, args=value)
             elif what == "market":                       # Plugin aus dem Marketplace installieren
@@ -1145,6 +1159,8 @@ class ICli2(App):
             return False
         text = self.prompt.text.strip()
         insert = self.completions[self._complete_pos][0].strip()
+        if is_template(insert, text):                    # Vorlage nur per Tab, Hinweis aendert nichts
+            return False
         if text.startswith("/vfs"):                      # Ordner (endet auf /) wird wie getippt gezeigt
             return not text.endswith("/") and text != "/vfs" and insert.startswith(text) and insert != text
         if " " in text:                                  # Argument: fertiger Wert -> ausfuehren

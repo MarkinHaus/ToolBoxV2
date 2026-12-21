@@ -220,7 +220,7 @@ class MCPSessionManager:
             env = server_config.get('env', {})
             transport_type = server_config.get('transport', 'stdio')
 
-            if not command:
+            if not command and transport_type == 'stdio':  # http braucht nur die url
                 eprint(f"No command specified for MCP server {server_name}")
                 return None
 

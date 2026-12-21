@@ -233,6 +233,19 @@ def last_json(p: subprocess.CompletedProcess) -> dict:
 
 # --------------------------------------------------------------------------- O2 HTTP
 
+def _vtuple(v: str) -> tuple:
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(v or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def tested_version() -> str:
+    try:
+        from toolboxv2.tb_manifest.schema import OPENOBSERVE_IMAGE
+        return OPENOBSERVE_IMAGE.rsplit(":", 1)[-1]
+    except Exception:
+        return "v1.2.0"
+
+
 class O2:
     def __init__(self, base: str, user: str, password: str, org: str = "default"):
         self.base = base.rstrip("/")
@@ -431,7 +444,7 @@ def main() -> int:
             print("abgebrochen, nichts geschrieben")
             return 2
     else:
-        password, user = "Tb1" + secrets.token_hex(12), ROOT_EMAIL
+        password, user = "Tb1-" + secrets.token_hex(12), ROOT_EMAIL   # O2 v1.2.0: lower, upper, digit, special (F50)
     SECRETS_SEEN.add(password)
     base = Path(tempfile.mkdtemp(prefix=f"o2check_{run_id}_", dir=a.workdir or None)).resolve()
     homes = {k: base / k for k in ("local", "second", "tls", "wrongca")}
@@ -483,7 +496,15 @@ def main() -> int:
             record("1.1", f"O2 erreichbar ({ex}/healthz)", o2.healthy(), "")
             if not o2.healthy():
                 raise Abort("O2 antwortet nicht auf /healthz")
-            head.append(f"- O2-Version: {o2.version()}")
+            ver = o2.version()
+            head.append(f"- O2-Version: {ver}")
+            # F49: tb_logger needs the ingestion-token API of the pinned version
+            tested = tested_version()
+            if _vtuple(ver) and _vtuple(ver) < _vtuple(tested):
+                record("1.1a", f"O2-Version {ver}", False,
+                       f"älter als getestet ({tested}): keine Ingestion-Tokens. Container aktualisieren "
+                       f"oder neu mit `tb logs server up` (installiert {tested})")
+                raise Abort(f"O2 {ver} zu alt")
             # F48: login and org first, before anything is written to the O2
             code, orgs = o2.organizations()
             if code == 401:

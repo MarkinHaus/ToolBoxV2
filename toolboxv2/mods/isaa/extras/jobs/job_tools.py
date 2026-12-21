@@ -134,7 +134,7 @@ async def job_create(
     webhook_path: str | None = None,
     agent_idle_seconds: int | None = None,
     extra: dict | None = None,
-    session_id: str = "default",
+    session_id: str = "",
     timeout_seconds: int = 300,
 ) -> str:
     """Create a persistent scheduled job that fires an agent query on a

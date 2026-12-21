@@ -31,4 +31,4 @@ CLI: `tb logs status | tail [cat] [-n] | show [cat] [--since] | send on|off <cat
 - [x] OODA 3 Tests — `tests/` (eingefroren, Änderungen nur mit OK)
   `python -m unittest discover -s toolboxv2/tb_logger/tests -t .`
 - [x] OODA 4 Implementierung + Migration — [OODA4_bericht.md](OODA4_bericht.md) (D1–D9 freigegeben)
-- [ ] OODA 5 Betrieb — [OODA5_bericht.md](OODA5_bericht.md) (O2 echt blockiert, D10–D12 offen) · Doku: `docs/devdocs/tb_way/tb_logger/`
+- [ ] OODA 5 Betrieb — [OODA5_bericht.md](OODA5_bericht.md) (D10–D16 erledigt; offen: echter O2-Lauf auf dem Owner-Rechner mit `scripts/o2_check.py`, D12 d) · Doku: `docs/devdocs/tb_way/tb_logger/`

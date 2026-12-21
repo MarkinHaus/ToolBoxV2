@@ -76,7 +76,7 @@ class Fake:
                 "sessions":{"title":"Session wechseln","rows":[R("+"),R("default","aktiv"),R("work")]},
                 "features":{"title":"Features","rows":[R("coder","aus"),R("execute","aus")]},
                 "skills":{"title":"Skills","rows":[R("sk1","trigger")]},
-                "mcp":{"title":"MCP-Server","rows":[R("fs","npx …")]},
+                "mcp":{"title":"MCP-Server","rows":[R("+","neu"),R("fs","npx …")]},
                 "plugins":{"title":"Plugins","rows":[R("demo","2 Skills")]},
                 "market":{"title":"Marketplace","rows":[R("owner/tool","offiziell · Werkzeug"),R("","nicht erreichbar")]},
                 "markets":{"title":"Marketplaces","rows":[R("owner/market")]},
@@ -356,8 +356,42 @@ async def main():
         assert ("feature",{"name":"coder"}) in fake.log and app.features==["coder"] and "coder" in str(app.query_one("#head").render())
         await cmd("/feature execute"); assert ("feature",{"name":"execute"}) in fake.log
         await cmd("/skill",""); assert ("skill",{"name":"sk1"}) in fake.log
-        await cmd("/mcp",""); assert ("mcp",{"name":"fs"}) in fake.log
+        await cmd("/mcp","fs"); assert ("mcp",{"name":"fs"}) in fake.log
         await cmd("/mcp git uvx mcp-server-git"); assert ("mcp_add",{"spec":"git uvx mcp-server-git"}) in fake.log
+        # neuer Server: "+" im Picker legt die JSON-Vorlage in die Eingabe, nichts wird gesendet
+        from toolboxv2.mods.isaa.extras.icli2.autocomplete import MCP_JSON_TEMPLATE
+        n_log = len(fake.log)
+        await pilot.press(*"/mcp"); await pilot.press("enter"); await pilot.pause(0.3); assert isinstance(app.screen,P_)
+        await pilot.press("enter"); await pilot.pause(0.3)
+        assert not isinstance(app.screen,P_) and app.prompt.text == MCP_JSON_TEMPLATE, app.prompt.text
+        assert not [e for e in fake.log[n_log:] if e[0] in ("mcp", "mcp_add")], fake.log[n_log:]
+        app.prompt.set_text("")
+        # eingefuegtes, mehrzeiliges JSON (wie aus .mcp.json kopiert) geht als Befehl an mcp_add, nicht in den Chat
+        for pasted in ('/mcp "sculta": {\n  "command": "npx",\n  "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]\n}',
+                       '/mcp\n{\n  "mcpServers": {\n    "sculta": {"command": "npx", "args": ["-y"]}\n  }\n}'):
+            app.prompt.set_text(pasted); await pilot.pause(0.1)
+            assert not app.completions, app.completions
+            await pilot.press("enter"); await pilot.pause(0.3)
+            spec = pasted.split(None, 1)[1]
+            assert ("mcp_add", {"spec": spec}) in fake.log, (pasted, fake.log[-3:])
+        # Autocomplete: Vorlagen an 1. Stelle (Tab fuegt ein), Enter fuehrt sie nie aus
+        await pilot.press(*"/mcp"); await pilot.press("space"); await pilot.pause(0.4)
+        labels = [c[1] for c in app.completions]
+        assert "+ JSON-Vorlage" in labels and "+ name befehl …" in labels and "+ name URL" in labels, labels
+        while app.completions[app._complete_pos][1] != "+ JSON-Vorlage": await pilot.press("down")
+        await pilot.press("tab"); await pilot.pause(0.2)
+        assert app.prompt.text == MCP_JSON_TEMPLATE and not app.completions, app.prompt.text
+        app.prompt.set_text("")
+        n_log = len(fake.log)
+        await pilot.press(*"/mcp"); await pilot.press("space"); await pilot.press(*"{"); await pilot.pause(0.3)
+        assert app.completions and app.completions[0][1] == "+ JSON-Vorlage", app.completions
+        await pilot.press("enter"); await pilot.pause(0.3)
+        assert ("mcp_add", {"spec": "{"}) in fake.log[n_log:], fake.log[n_log:]   # getippte Zeile, nicht die Vorlage
+        # Hinweis an 2. Stelle nach neuem Namen
+        await pilot.press(*"/mcp"); await pilot.press("space"); await pilot.press(*"neu"); await pilot.press("space"); await pilot.pause(0.3)
+        assert app.completions and app.completions[0][1] == "befehl [args …]", app.completions
+        await pilot.press(*"npx"); await pilot.press("space"); await pilot.press(*"x"); await pilot.press("enter"); await pilot.pause(0.3)
+        assert ("mcp_add", {"spec": "neu npx x"}) in fake.log, fake.log[-3:]
         await cmd("/plugin",""); assert ("plugin",{"name":"demo"}) in fake.log
         await cmd("/discord","conn"); assert ("discord",{"args":"connect"}) in fake.log
         await cmd("/discord send #a hallo"); assert ("discord",{"args":"send #a hallo"}) in fake.log

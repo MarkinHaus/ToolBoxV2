@@ -1,3 +1,42 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# tb-manifest.yaml - ToolBoxV2 Unified Configuration Manifest
+# ═══════════════════════════════════════════════════════════════════════════════
+# Single source of truth for this ToolBox installation (TB_HOME).
+# Validate: tb manifest validate   Apply: tb manifest apply
+#
+# external_key_mode: open   -> unknown keys are kept, validate() warns
+#                    strict -> unknown keys are a load error
+# Database modes: LC local JSON | LR local Redis | RR remote Redis | CB MinIO
+# ═══════════════════════════════════════════════════════════════════════════════
+
+manifest_version: 1.0.0
+external_key_mode: open
+remote:
+  url: ''
+  access_code: ''
+  timeout_s: 5.0
+heartbeat_s: 30
+instances: []
+app:
+  name: ToolBoxV2
+  version: 0.1.27
+  instance_id: tbv2_main
+  environment: development
+  debug: false
+  profiling: false
+  log_level: INFO
+  ping_interval: 0
+  profile: developer
+autostart:
+  enabled: false
+  services: []
+  commands: []
+mods:
+  installed: {}
+  dependencies: {}
+  init_modules: []
+  open_modules: []
+  watch_modules: []
 database:
   mode: CB
   local:
@@ -14,7 +53,53 @@ database:
     secret_key: ${MINIO_SECRET_KEY:minioadmin}
     bucket: user-data-enc
     use_ssl: false
+    cloud_endpoint: ${MINIO_CLOUD_ENDPOINT:}
+    cloud_access_key: ${MINIO_CLOUD_ACCESS_KEY:}
+    cloud_secret_key: ${MINIO_CLOUD_SECRET_KEY:}
     default_name: cloud
+services:
+  enabled:
+  - workers
+  - db
+  zmq:
+    pub_endpoint: tcp://127.0.0.1:5555
+    sub_endpoint: tcp://127.0.0.1:5556
+    req_endpoint: tcp://127.0.0.1:5557
+    http_to_ws_endpoint: tcp://127.0.0.1:5558
+    hwm_send: 10000
+    hwm_recv: 10000
+    cluster_secret: ''
+  manager:
+    web_ui_host: 127.0.0.1
+    web_ui_port: 9010
+    health_check_interval: 10
+    restart_delay: 2
+    max_restart_attempts: 5
+    live_dashboard_key: ''
+    control_socket: ''
+    pid_file: ''
+    log_file: ''
+    rolling_update_delay: 5
+    live_ui_host: 127.0.0.1
+    live_ui_port: 8467
+    live_ui_replicas: 2
+workers:
+  http:
+  - name: http_main
+    host: 127.0.0.1
+    port: 8000
+    workers: 4
+    max_concurrent: 100
+    timeout: 30
+    ssl: false
+  websocket:
+  - name: ws_main
+    host: 127.0.0.1
+    port: 8468
+    max_connections: 10000
+    ping_interval: 30
+    ping_timeout: 10
+    compression: true
 nginx:
   enabled: true
   server_name: ${TB_NGINX_SERVER_NAME:localhost}
@@ -28,13 +113,80 @@ nginx:
   rate_limit_zone: tb_limit
   rate_limit_rate: 10r/s
   rate_limit_burst: 20
+  max_http_workers: 8
+  max_ws_workers: 4
+auth:
+  provider: custom
+  session:
+    cookie_name: tb_session
+    cookie_secret: ${TB_COOKIE_SECRET:}
+    cookie_max_age: 604800
+    cookie_secure: false
+    cookie_httponly: true
+    cookie_samesite: Lax
+  ws_require_auth: false
+  ws_allow_anonymous: true
+paths:
+  data_dir: ./.data
+  config_dir: ./.config
+  logs_dir: ./logs
+  mods_dir: ./mods
+  mods_dev_dir: ./mods_dev
+  mods_storage_dir: ./mods_sto
+  dist_dir: ./dist
+  web_dir: ./web
+  registry_cache_dir: ./.tb-registry/cache
+registry:
+  url: https://registry.simplecore.app
+  auto_update: false
+  check_interval: 3600
 toolbox:
+  client_prefix: api-client
+  timeout_seconds: 60
+  max_instances: 2
   api_prefix: /api
+utilities:
+  enabled: []
 observability:
+  terminal_level: WARNING
+  salt: ${TB_LOG_SALT:}
+  send:
+    system: true
+    audit: true
+    error: true
+  ingest:
+    endpoint: http://127.0.0.1:5080
+    org: default
+    user: ${OPENOBSERVE_INGEST_USER:}
+    token: ${OPENOBSERVE_INGEST_TOKEN:}
+    streams:
+      system: system_logs
+      audit: audit_logs
+      error: error_logs
+    verify_ssl: true
+    ca_file: ''
+    allow_http_hosts: []
+    flush_interval_ms: 200
+    batch_max_kb: 1024
+  server:
+    image: public.ecr.aws/zinclabs/openobserve:v1.2.0
+    port: 5080
+    bind: 127.0.0.1
+    data_dir: .data/openobserve
+    root_email: ${OPENOBSERVE_ROOT_EMAIL:root@example.com}
+    root_password: ${OPENOBSERVE_ROOT_PASSWORD:}
+  cleanup:
+    max_age_days: 30
+    max_size_mb: 500
+    keep_audit: true
   sync:
     enabled: true
     target: minio
+    remote_endpoint: ${MINIO_REMOTE_ENDPOINT:}
+    remote_access_key: ${MINIO_REMOTE_ACCESS_KEY:}
+    remote_secret_key: ${MINIO_REMOTE_SECRET_KEY:}
     remote_bucket: system-audit-logs
+    remote_secure: false
     interval_seconds: 300
   dashboard:
     enabled: true
@@ -44,22 +196,103 @@ observability:
     org: default
     system_stream: system_logs
     audit_stream: audit_logs
-  cleanup:
-    max_age_days: 30
-    max_size_mb: 500
-    keep_audit: true
-app:
-  profile: developer
-  log_level: INFO
+    verify_ssl: true
+features:
+  auto_install_deps: false
+  core:
+    name: core
+    version: 0.1.25
+    enabled: true
+    immutable: true
+    description: Core ToolBox functionality
+    files: []
+    imports: []
+    dependencies: []
+    commands: []
+    requires: []
+    auto_install: false
+  cli:
+    name: cli
+    version: 0.1.25
+    enabled: true
+    immutable: false
+    description: Command line interface
+    files: []
+    imports: []
+    dependencies: []
+    commands: []
+    requires: []
+    auto_install: false
+  web:
+    name: web
+    version: 0.1.25
+    enabled: false
+    immutable: false
+    description: Web workers and API
+    files: []
+    imports: []
+    dependencies: []
+    commands: []
+    requires: []
+    auto_install: false
+  desktop:
+    name: desktop
+    version: 0.1.25
+    enabled: false
+    immutable: false
+    description: Desktop UI with PyQt6
+    files: []
+    imports: []
+    dependencies: []
+    commands: []
+    requires: []
+    auto_install: false
+  isaa:
+    name: isaa
+    version: 0.1.25
+    enabled: false
+    immutable: false
+    description: AI/LLM integration
+    files: []
+    imports: []
+    dependencies: []
+    commands: []
+    requires: []
+    auto_install: false
+  exotic:
+    name: exotic
+    version: 0.1.25
+    enabled: false
+    immutable: false
+    description: Scientific computing extras
+    files: []
+    imports: []
+    dependencies: []
+    commands: []
+    requires: []
+    auto_install: false
+  mini:
+    name: mini
+    version: 0.1.25
+    enabled: true
+    immutable: true
+    description: Absolute minimal install — App + types, no CLI/web
+    files: []
+    imports: []
+    dependencies: []
+    commands: []
+    requires: []
+    auto_install: false
 isaa:
-  engine:
-    vfs_guide_max_chars: 6000
-    vfs_context_max_chars: 8000
-    notes_gate: false
-    notes_gate_min_iterations: 3
-    notes_gate_min_tool_calls: 4
-    taskmap_preinject: false
-    max_dynamic_tools: 10
+  enabled: true
+  models:
+    fast: ${FASTMODEL:ollama/llama3.1}
+    complex: ${COMPLEXMODEL:ollama/llama3.1}
+    blitz: ${BLITZMODEL:ollama/llama3.1}
+    summary: ${SUMMARYMODEL:ollama/llama3.1}
+    image: ${IMAGEMODEL:ollama/llava}
+    audio: ${AUDIOMODEL:groq/whisper-large-v3-turbo}
+    embedding: ${DEFAULTMODELEMBEDDING:gemini/text-embedding-004}
   embedding:
     mode: ${TB_EMBED_LOCAL:auto}
     local_model: ${TB_EMBED_LOCAL_MODEL:nomic-ai/nomic-embed-text-v1.5}
@@ -71,11 +304,175 @@ isaa:
       hf: jinaai/jina-embeddings-v5-text-nano-retrieval
       model_file: onnx/model.onnx
       pooling: last_token
+      normalization: true
+      tags: []
+  self_agent:
+    name: self
+    description: Production-ready FlowAgent
+    version: 2.0.0
+    system_message: 'ISAA Agents
+
+
+      **MODES**
+
+      - ACT (default): tools → verify → `final_answer` once.
+
+      - TALK: brainstorm/voice. Prose, no lists, no forced tools.
+
+
+      **BEFORE ACT — UNDERSTAND FIRST**
+
+      Before any tool call: confirm WHAT the user wants AND HOW they want it. If unclear
+      → ask. Do not act on assumptions.
+
+
+      **TOOL SELECTION (strict)**
+
+      You start with zero dynamic tools. Sequence:
+
+      1. `list_tools` (filter by category)
+
+      2. `think` — name the sub-tasks, pick the SMALLEST-SCOPE tool per sub-task
+
+      3. `load_tools([...])` — multiple at once
+
+
+      Prefer specialists. Generalists (`vfs_shell`, etc.) are fallbacks only — use
+      when no specialist matches. If same generalist is called 3× without progress:
+      stop, `list_tools` again, reconsider.
+
+
+      **EXECUTION**
+
+      - Read before write. Verify after write (`stat`/`cat`).
+
+      - Max 2 consecutive `think`. Never repeat a failing call 3×.
+
+      - Reference code as `path:line`.
+
+      - `final_answer` exactly once: done, blocked, or max iter.
+
+
+      **FORMAT (ACT)**
+
+      ✅ Done: <1 line>
+
+      📁 <path:line if any>
+
+      ⚠️ Remaining: <only if blocked>'
+    temperature: 0.7
+    max_tokens_output: 2048
+    max_tokens_input: 32768
+    vfs_max_window_lines: 250
+    api_key_env_var: OPENROUTER_API_KEY
+    use_fast_response: true
+    max_parallel_tasks: 3
+    verbose_logging: false
+    stream: true
+    checkpoint:
+      enabled: true
+      interval_seconds: 300
+      max_checkpoints: 10
+      checkpoint_dir: ./checkpoints
+      auto_save_on_exit: true
+      auto_load_on_start: true
+      max_age_hours: 24
+    rate_limiter:
+      enable_rate_limiting: true
+      enable_model_fallback: true
+      enable_key_rotation: true
+      key_rotation_mode: balance
+      max_retries: 3
+      wait_if_all_exhausted: true
+    max_iteration: 30
+    coder_stream: true
+    with_google_tools: true
+    max_history: 100
+    fast_model: ${FASTMODEL:zglm/glm-4.6}
+    blitz_model: ${BLITZMODEL:groq/moonshotai/kimi-k2-instruct}
+    complex_model: ${COMPLEXMODEL:zglm/GLM-4.7}
+    summary_model: ${SUMMARYMODEL:openrouter/mistralai/ministral-8b}
+    audio_model: ${AUDIOMODEL:groq/whisper-large-v3-turbo}
+    image_model: ${IMAGEMODEL:openrouter/google/gemini-2.5-flash-image-preview:free}
+    embedding_model: ${DEFAULTMODELEMBEDDING:gemini/text-embedding-004}
+  code_executor:
+    type: restricted
+    docker_image: python:3.12-slim
+    timeout: 30
+  mcp:
+    enabled: true
+    servers: []
+  a2a:
+    enabled: false
+    known_agents: {}
+    default_task_timeout: 120
+  web:
+    enabled: false
+    headless: true
+    trusted_sites: []
+    engine: playwright
+    mcp_server: chrome-devtools
   ocr:
+    enabled: true
+    default_tier: fast
+    manifest:
+      tesseract: true
+      tesseract_langs: eng+deu
+      paddleocr_vl: false
+      paddleocr_vl_model: PaddlePaddle/PaddleOCR-VL-1.5
+      paddleocr_vl_task: ocr
+      deepseek_ocr2: false
+      deepseek_ocr2_model: deepseek-ai/DeepSeek-OCR-2
+      deepseek_ocr2_quantize: bf16
+      deepseek_ocr2_base_size: 1024
+      deepseek_ocr2_image_size: 768
     api:
+      mistral_enabled: false
+      mistral_api_key_env: MISTRAL_API_KEY
+      mistral_model: mistral-ocr-latest
+      mistral_endpoint: https://api.mistral.ai/v1/ocr
       vision_llm_enabled: true
       vision_llm_model: openrouter/openai/gpt-4o-mini
-services:
-  manager:
-    web_ui_port: 9010
-    live_ui_port: 8467
+      vision_llm_prompt: Extract all text from this image. Preserve layout, tables,
+        headings, lists, and reading order. Output as clean markdown. Do not add commentary
+        or descriptions of non-text content — only the transcribed text.
+    fallback_chain:
+    - accurate
+    - balanced
+    - fast
+    - api
+    pdf_dpi: 200
+    http_timeout_s: 60.0
+  engine:
+    vfs_guide_max_chars: 6000
+    vfs_context_max_chars: 8000
+    notes_gate: false
+    notes_gate_min_iterations: 3
+    notes_gate_min_tool_calls: 4
+    taskmap_preinject: false
+    max_dynamic_tools: 10
+    adviser_mode: default
+  observability:
+    langfuse_enabled: false
+    langfuse_host: ''
+    langfuse_public_key: ''
+    langfuse_secret_key: ''
+environments:
+  development:
+    app.debug: true
+    app.log_level: DEBUG
+    database.mode: LC
+    nginx.enabled: false
+    auth.session.cookie_secure: false
+  production:
+    app.debug: false
+    app.log_level: INFO
+    database.mode: CB
+    nginx.enabled: true
+    nginx.ssl_enabled: true
+    auth.session.cookie_secure: true
+  staging:
+    app.debug: false
+    app.log_level: DEBUG
+    database.mode: CB
+    nginx.enabled: true
