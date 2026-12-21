@@ -24,7 +24,7 @@ ROOT_CONFTEST = REPO / "conftest.py"
 
 ALL_AREAS = {
     "core", "mini", "web", "isaa", "clis", "exotic", "manifest", "tb_logger",
-    "container", "isaa_ui", "videoflow", "desktop", "repo", "kurse", "registry", "llm_gateway",
+    "container", "isaa_ui", "videoflow", "desktop", "repo", "kurse", "data", "registry", "llm_gateway",
 }
 SKIP_DIRS = {".git", "node_modules", "__pycache__", "target", "dist", "build"}
 

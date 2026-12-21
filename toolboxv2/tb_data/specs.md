@@ -212,4 +212,44 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
 | `test_settings.py` | Block §11, alte Keys strict/open, Meldung nennt `tb data migrate --manifest` (E42) |
 | `test_isolation.py` | lädt nur `tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography`; kein `tb_*` importiert Legacy (§2) |
 
-Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren.
+Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren (§17, 2026-12-21).
+
+## 17. Nachtrag Phase 5 (Test-Review mit Owner, freigegeben 2026-12-21)
+
+Die Tests in `tb_data/tests/` sind eingefroren. Sie legen fest, was §3–§13 offen ließen. Quelle: `P5_bericht.md` §6, Review-Entscheidungen T1–T4.
+
+### 17.1 Präzisierungen
+
+| # | Präzisierung |
+|---|---|
+| P1 | MiniDictDB / CB: Key unverändert, Wert = UTF-8-JSON des alten Werts. Namensraum nach Präfix (erste passende Zeile, groß/klein beachtet), sonst `legacy.db`: |
+| | `AUTH_`, `USER::`, `CLERK_USER::`, `invitation::` → `cloudm.auth` |
+| | `User::Instance::`, `CLI::Session::`, `user_instances::` → `cloudm.userinstances` |
+| | `Session::`, `email_waiting_list` → `cloudm.dashboard` |
+| | `CONTAINER` → `containermanager` · `LIVE_UI::` → `tray_api` · `verification_` → `codeverification` |
+| P2 | FileHandler: `.config/<Mod>/_main.json` → `fh.<mod klein>.config`, `.data/<Mod>/…` → `fh.<mod klein>.data`; Key aus `_main.json`, Wert JSON |
+| P3 | BlobStorage: `blob.<blob_id klein>`, Key = Pfad im Blob (`|` → `/`), Wert = Datei-Bytes |
+| P4 | Jeder CLI-Befehl nimmt `--app-id`; Default = `<data_root()/last-app-prefix.txt>-<platform.node()>` (wie die App) |
+| P5 | Exit-Codes: 0 ok · 1 `DataError` (stderr) · 2 Bedienfehler; `migrate` 1, wenn eine Quelle scheiterte |
+| P6 | `export -`: tar → stdout, Paket-Key → stderr; `export <datei>`: Key → stdout |
+| P7 | Marker `migrated_minidictdb`, `_filehandler`, `_blobstorage`, `_cb_offline`, `_minio`; `--dry-run` legt keine DB an und nennt die Quelldateien |
+| P8 | Poller meldet je Key die **letzte** Version seit `last` (Set + Delete im anderen Prozess → ein `delete`) |
+| P9 | `close()` beendet den Poll-Thread; `open_store` nach `close()` = neues Objekt; ein Store bleibt an die Pfade beim Öffnen gebunden |
+| P10 | Namensraum verletzt die Regel → `ValueError`; Key > 1024 B → `ValueError`; Wert nicht `bytes` → `TypeError` |
+| P11 | `open_writer`: Wert erst nach `close()` sichtbar (eine Transaktion) |
+| P12 | Verpacken mit `TB_DATA_KEY`: `AESGCM(scrypt(TB_DATA_KEY, salt, n, r, p, 32)).encrypt(nonce, device_key, None)`; `TB_DATA_KEY` aus `os.environ`, sonst `TB_HOME/.env` |
+| P13 | Stückformat big-endian; `len` = GCM-Chiffrat inklusive Tag |
+| P14 | `settings.load() -> DataSettings` (wie tb_logger) |
+| P15 | `status()`-Keys: `path, size, seq, namespaces, device_id, key_wrapped, tombstones, conflicts`; `conflicts()` = Liste von Dicts `ns, key, copy_key, ts, dev`; die Konfliktkopie trägt `ts` des Verlierers |
+| P16 | `StoreBusy`-Meldung nennt `busy_timeout_s`; `DeviceKeyError` nennt `tb_data.key` bzw. `TB_DATA_KEY` und `tb data rekey --old-key-env` |
+| P17 | Audit-Aktionen `rekey`, `export`, `import`, `conflict`, nie mit Key-Material oder Werten |
+
+### 17.2 Festlegungen aus dem Review
+
+| # | Festlegung |
+|---|---|
+| T1 | Migration nach der vollen Präfix-Tabelle P1 (statt nur auth/container). Fixtures mit dem echten Altcode neu erzeugt |
+| T2 | `.gitignore`-Ausnahme für `tb_data/tests/fixtures/**`, `pyproject.toml` schließt `toolboxv2.tb_data.tests*` aus dem Wheel aus (P5 F2, F4) |
+| T3 | Ohne Test, bleibt Vertrag: `os.register_at_fork`, `close()` per `atexit`, „`fn` darf nicht schreiben“ (§3), Tombstone-Aufräumen **täglich** (getestet: beim Start), Windows-ACL, `fsync` |
+| T4 | pytest-9-`subTest`-Fund (P5 F1) betrifft den Testeingang, nicht tb_data → eigener Punkt außerhalb dieser Reihe |
+| T5 | Zusätzlich zu §16: `test_cli.py` (§13), `_helpers.py`, `fixtures/`. Phase 6 baut mit: tb_manifest-Nachtrag N1–N5 (6 Tests in `test_settings.py` hängen daran) und den frühen Eingang `tb data` in `toolboxv2/__main__.py` (wie `tb logs`, ohne App-Start) |
