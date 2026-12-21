@@ -1,3 +1,114 @@
+diff --git a/docs/devdocs/tb_way/README.md b/docs/devdocs/tb_way/README.md
+index 0a410b3..52fdd6f 100644
+--- a/docs/devdocs/tb_way/README.md
++++ b/docs/devdocs/tb_way/README.md
+@@ -53,7 +53,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
+ 
+ **Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
+ 
+-**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md). Sie werden in eine neue Session kopiert.
++**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md) · [tb_data Phase 5 (Tests)](prompts/tb_data_phase5_tests.md). Sie werden in eine neue Session kopiert.
+ 
+ ## 6. Siehe auch
+ 
+diff --git a/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md b/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md
+new file mode 100644
+index 0000000..fb9da36
+--- /dev/null
++++ b/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md
+@@ -0,0 +1,92 @@
++# Start-Prompt: tb_data Phase 5 — Tests schreiben (= TB-Weg OODA 3)
++
++> In eine neue Session kopieren. Ab „---“ ist das der Prompt.
++
++---
++
++Du übernimmst **Phase 5 von `tb_data`: die Tests**. Du bist für diese Phase **voll verantwortlich**: Umsetzung, Abschluss und eigene Verifizierung. Am Ende übergibst du mir ein fertiges, geprüftes Ergebnis (Patch + Bericht), keinen Zwischenstand. Du baust **keinen Produktcode**: Die Implementierung ist die nächste Phase (Phase 6, eigene Session). Nach deiner Übergabe prüfen wir die Tests gemeinsam. Erst nach meiner Freigabe sind sie eingefroren.
++
++Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs (✔ freigegeben) · **5 Tests (diese Session)** · Test-Review mit mir · 6 Implementierung · 7 Validierung · 8 Umstellung des Bestands · 9 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
++
++## 0. Stand holen
++
++Die Grundlagen liegen auf dem Branch `claude/confident-gauss-j883pg` (noch nicht in `main`). Arbeite auf dem Branch, den deine Session vorgibt. Ist dort `toolboxv2/tb_data/specs.md` nicht vorhanden, hole den Stand:
++
++```bash
++git fetch origin claude/confident-gauss-j883pg && git merge --no-edit FETCH_HEAD
++```
++
++Prüfe danach, dass `toolboxv2/tb_data/specs.md` mit „freigegeben 2026-12-21“ beginnt. Merke dir den Commit **vor** deiner ersten Änderung als `<base>`. Gegen ihn erzeugst du am Ende den Patch.
++
++## 1. Vor der ersten Zeile lesen (Pflicht, in dieser Reihenfolge)
++
++1. `docs/devdocs/tb_way/AGENTS.md` und `README.md`: Ablauf, Gates, Regeln 1–13
++2. `docs/devdocs/testing_guide.md`: Testregeln 1–13, Prüfliste §3
++3. `docs/devdocs/tb_way/testen/konvention.md`: `tb --test`, Bereiche in der Wurzel-`conftest.py` (`AREAS`, `SLOW`, `ONLINE`, `OWN_PROCESS`), fast/slow/online
++4. **`toolboxv2/tb_data/specs.md`**: **Source of Truth**. Jeder Test prüft einen Punkt daraus, und jeder Punkt aus §3–§13 hat mindestens einen Test
++5. `toolboxv2/tb_data/P3_entscheidungen.md` (E1–E40) und die Belege R2/R2b: Zähler 3 × 300 (getrennt get/set → ~300, Transaktion → 900), `PRAGMA data_version`
++6. `toolboxv2/tb_data/P1_bestand.md`, `P2_analyse.md`: der Altbestand, aus dem die Migrations-Fixtures kommen
++7. Vorbild: `toolboxv2/tb_logger/tests/` und `toolboxv2/tb_manifest/tests/` (Aufbau, `_helpers.py`, `test_isolation.py`, eigener Prozess)
++
++Ist etwas unklar oder widersprechen sich Specs und Wirklichkeit: **frag mich** mit Optionen und Empfehlung. Rate nicht und ändere die Specs nicht still.
++
++## 2. Auftrag
++
++Schreibe die Tests aus `specs.md` §16 in `toolboxv2/tb_data/tests/`:
++
++| Datei | prüft (Specs) |
++|---|---|
++| `_helpers.py` | eigenes `TB_HOME` je Test (Tempordner), Prozess-Starter für echte Subprozesse, keine Doubles außer der Uhr |
++| `test_store.py` | §3 API, §4 Schema/Seq, E21 Pfad `data_root()/<app_id>/` wird angelegt, Tombstones, Präfixe, Threads |
++| `test_concurrency.py` | §7: 3 **echte Prozesse** × 300 `update_json` = 900. Gegenprobe im selben Test: `get_json` + `set_json` → < 900. `StoreBusy` bei überschrittenem `busy_timeout_s` |
++| `test_crypto.py` | §5.1: kein Klartext auf Platte (DB- und WAL-Datei nach einem bekannten Marker durchsuchen), Wert auf anderen Key kopiert → `IntegrityError`, Byte gekippt → `IntegrityError`, zlib nur wenn kleiner |
++| `test_blobs.py` | §5.2: > `inline_max` → Datei in `blobs/` mit zufälligem Namen, Stücke `chunk_kb`, Stück vertauscht/weggelassen/abgeschnitten → `IntegrityError`, Streaming (`open_reader`/`open_writer`) ohne alles im RAM (Wert ≫ Stückgröße, RAM-Spitze messen), alte Datei nach Überschreiben weg |
++| `test_keys.py` | §6 jede Zeile: Erzeugen nur ohne DB, fehlender Key bei vorhandener DB → `DeviceKeyError`, Rechte 0600, `TB_DATA_KEY` verpackt (scrypt), falscher/fehlender `TB_DATA_KEY` → `DeviceKeyError`, **Meldung nennt den Fix-Befehl** (E20), `rekey`, nie still neu erzeugt, `.info/device.enc` bleibt unberührt (E18), ein Key je `TB_HOME` (E44), `wrap_extra`/`unwrap_extra` (E41) |
++| `test_notify.py` | §8: eigener Prozess sofort, anderer Prozess über den Poller innerhalb `notify_poll_ms` + Toleranz, Präfix-Filter (Gruppe/Untergruppe), Import → `origin="import"`, Fehler im Callback bricht das Schreiben nicht |
++| `test_package.py` | §9: Rundreise voll / `namespaces` / `key_prefix` / `since`, Paket-Key steht nicht im tar, falscher Key → `PackageError` **bevor** etwas geschrieben wird, `SinceTooOld`, §9.3 jede Tabellenzeile inklusive Vorspulen über `prev` und Konfliktkopie `<key>.conflict.<dev>.<ts>`, `conflicts`/`drop_conflicts`, Tombstones werden übertragen und nach `tombstone_days` aufgeräumt, tar-Strom über eine Pipe (nicht seekbar) |
++| `test_migrate.py` | §12 jede Quelle, E42 `--manifest` (alte Keys weg, `.bak` vorhanden, läuft ohne gültiges Manifest), `--dry-run` ändert nichts, Marker verhindert eine Wiederholung, Start-Hinweis genau einmal (E38), bösartiges pickle (`__reduce__` → `os.system`) wird abgelehnt, nicht lesbare Quelle → laute Meldung, die anderen laufen weiter |
++| `test_settings.py` | §11 Block `database:` mit Defaults, alte Keys strict → Fehler, open → Warnung, Meldung nennt `tb data migrate --manifest`. Envs `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*`, `DEVICE_KEY_DIR` ohne Wirkung |
++| `test_cli.py` | §13 jeder Befehl über den echten Eingang (`tb data …` als Subprozess), Exit-Codes, Ausgabe nennt den Paket-Key bei `export` |
++| `test_isolation.py` | Import lädt nur `toolboxv2.tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography` (lazy wie bei tb_manifest P5). **Legacy-Regel E34**: kein Modul unter `toolboxv2/tb_*` importiert `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB`, `mods.DB` (statischer Scan) |
++
++### Migrations-Fixtures (wichtig)
++
++Der Altcode wird in Phase 8 gelöscht. Erzeuge die Fixtures für `test_migrate.py` **jetzt mit dem echten Altcode** und checke sie ein unter `tb_data/tests/fixtures/legacy/`: `MiniDictDB.json` (Mod `DB` LC, alter Device-Key mit bekanntem Test-`TB_R_KEY`), FileHandler `.config`/`.data`, `blobs.db` (BlobStorage/BlobFile, offline), CB-Offline-SQLite. Das Erzeugerskript kommt mit dazu (`fixtures/make_legacy_fixtures.py`, mit Kommentar, auf welchem Commit es lief). Für `--from-minio`: online-Test gegen einen echten lokalen MinIO. Docker Hub hat kein `minio/minio` mehr. MinIO lässt sich aus dem Quellcode bauen (`go install github.com/minio/minio@latest`, Go-Proxy ist erlaubt, ca. 2 Min.). Ist das nicht möglich: Test als online anlegen und im Bericht „blockiert“ mit Grund vermerken.
++
++### Einbindung
++
++- Bereich `data` in der Wurzel-`conftest.py`: `AREAS["data"] = ("toolboxv2/tb_data/tests",)` und `OWN_PROCESS` (Regel 11). Langsame Tests in `SLOW`, MinIO-Test in `ONLINE`. Prüfe, ob `tb --test` einen neuen Bereich ohne weitere Änderung annimmt. Wenn nicht, ist die Erweiterung Teil deines Auftrags (nur Testeingang, kein Produktcode).
++- Ausführen nur über `tb --test data` (pytest-Optionen nach `--`).
++- Reines unittest, keine pytest-Marker im Testcode. Doubles nur an Prozessgrenzen: Uhr ja. SQLite, Dateisystem, Prozesse und `cryptography` immer echt.
++
++## 3. Verifizierung — deine Pflicht, bevor du übergibst
++
++Tests ohne Implementierung sind rot. Das allein beweist nichts. Du belegst die Qualität so:
++
++| # | Prüfung | Beleg im Bericht |
++|---|---|---|
++| V1 | **Rot aus dem richtigen Grund**: `tb --test data` sammelt alle Tests ohne Sammelfehler. Jeder Test scheitert am fehlenden `toolboxv2.tb_data`-Code (ImportError/AttributeError), nicht an Fehlern im Testcode | Ausgabe-Auszug, Anzahl Tests |
++| V2 | **Machbarkeit**: Baue im Scratchpad (**nicht committen, nicht ins Repo**) eine Wegwerf-Mini-Implementierung, gerade genug, dass die Tests grün werden können. Lass die Tests dagegen laufen (z. B. per `PYTHONPATH`-Overlay) | Anzahl grün; welche Tests sie nicht erreicht und warum |
++| V3 | **Gegenprobe je Prüfung (Regel 7)**: Baue in die Wegwerf-Implementierung gezielt Fehler ein (Klartext speichern, AAD weglassen, `update` ohne Transaktion, Key still neu erzeugen, Paket-Key ins tar, Tombstones vergessen, Callback-Fehler durchreichen, Legacy-Import in `tb_*`, …). Der zuständige Test muss jeweils **rot** werden | Tabelle Fehler → roter Test. Kein Fehler darf ohne roten Test bleiben |
++| V4 | **Laufzeit**: fast < 2 s je Test, sonst in `SLOW`. Der Wächter meldet nichts | Liste der slow-Tests |
++| V5 | **Baseline**: `tb --test` (Default) vor und nach deiner Änderung, „neu rot: 0“ außerhalb von `data` | beide Ergebnisse |
++| V6 | **Abdeckung der Specs**: Tabelle Specs-Abschnitt/Zeile → Test. Lücken nennst du ehrlich | Tabelle |
++
++Wirf die Wegwerf-Implementierung danach weg. Die Implementierung in Phase 6 entsteht neu, gegen die eingefrorenen Tests.
++
++## 4. Übergabe (Ende der Session)
++
++1. `toolboxv2/tb_data/P5_bericht.md` (2–6 Minuten lesbar, Tabellen): was gebaut wurde, V1–V6 mit Belegen, Abweichungen von §16, **Präzisierungen**, die die Tests festlegen (wie tb_logger §14: P1, P2 …, als Vorschlag für einen Nachtrag in `specs.md`), Funde, „blockiert“ mit Grund, offene Fragen an mich.
++2. Commit(s) auf deinem Branch, push.
++3. `patches/P5_tb_data_tests.patch` = `git diff --binary <base> HEAD`. Im sauberen Worktree prüfen: `git apply --check`, der Baum nach dem Anwenden ist identisch mit HEAD, `tb --test data` läuft dort genauso.
++4. In deiner letzten Nachricht: Branch, Commit, Patch-Pfad, Ergebnis V1–V6 in je einer Zeile, offene Fragen.
++
++## 5. Regeln (kurz)
++
++- Texte in 2–6 Minuten lesbar, Tabellen statt Prosa, Deutsch.
++- Kein `except Exception: pass`, auch nicht in Tests oder Helfern.
++- Pfade nur über `tb_manifest` (`TB_HOME`).
++- Funde außerhalb des Auftrags melden, nicht beheben.
++- Kein Produktcode in `toolboxv2/tb_data/` außer `tests/`, außer ich erlaube es ausdrücklich. Brauchen die Tests z. B. ein `__init__.py` des Pakets, dann frag mich.
++- Ändern sich Specs-Inhalte, schlägst du sie im Bericht vor. Du änderst `specs.md` nicht selbst.
++- Während eines Testlaufs nicht committen.
 diff --git a/patches/P1-3_tb_data_analyse.patch b/patches/P1-3_tb_data_analyse.patch
 new file mode 100644
 index 0000000..18c2b73
@@ -553,13 +664,13 @@ index 0e95f6e..a917bae 100644
 +O1 → E38 · O2 → E39 · O3 → E40. **Keine offenen Punkte. Phase 3 abgeschlossen (E1–E40).**
 diff --git a/toolboxv2/tb_data/specs.md b/toolboxv2/tb_data/specs.md
 new file mode 100644
-index 0000000..2fb577a
+index 0000000..5326afb
 --- /dev/null
 +++ b/toolboxv2/tb_data/specs.md
 @@ -0,0 +1,215 @@
-+# tb_data — Specs (Phase 4, Entwurf zur Freigabe)
++# tb_data — Specs (Phase 4, freigegeben 2026-12-21)
 +
-+Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist nach der Freigabe die **Source of Truth**. Phase 6 schreibt genau gegen diese Punkte Tests. Offene Punkte vor der Freigabe: §15.
++Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist die **Source of Truth**. Die Test-Phase schreibt genau gegen diese Punkte Tests. §15 vom Owner am 2026-12-21 entschieden (E41–E44).
 +
 +## 1. Auftrag in einem Satz
 +
@@ -734,7 +845,7 @@ index 0000000..2fb577a
 +
 +## 13. CLI `tb data`
 +
-+`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
++`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio] [--manifest]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
 +
 +## 14. Umstellung (Phase 9, E7, E34, E35)
 +
@@ -747,16 +858,16 @@ index 0000000..2fb577a
 +| Mod `DB`, `mobile_db.py`, `scoped_storage.py` (nach CloudM), `minio_manager.py`, `minio_helper.py` (utils), MinIO-Teil `db_cli_manager`, Compose-Profil `minio`, Installer-/Tauri-MinIO, CI | löschen |
 +| `auth/minio_policy.py`, LiveSync, Abhängigkeit `minio` | bleiben (E30) |
 +
-+## 15. Offen vor der Freigabe
++## 15. Entschieden vor der Freigabe (Owner, 2026-12-21: Vorschläge angenommen)
 +
-+| # | Frage | Vorschlag |
-+|---|---|---|
-+| Q1 | Challenge/Token-Fassade (E8): Was genau prüft ein Token, wenn der Account-Key zu CloudM gehört (E19)? | tb_data liefert **nur** die Handle-API; Token/Challenge baut CloudM über `wrap_extra`. E8 wird so präzisiert |
-+| Q2 | Altes Manifest mit `database.mode` scheitert im strict-Modus beim Start. Wie wird es behoben? | Meldung nennt `tb data migrate --manifest`: entfernt die alten Keys, legt vorher `tb-manifest.yaml.bak` an. Läuft ohne gültiges Manifest |
-+| Q3 | Zuordnung §14 (intern ↔ Nutzerdaten) richtig? | bitte bestätigen oder korrigieren, vor allem `Kurse`, `Minu`, `CloudM/extras` |
-+| Q4 | Device-Key je `TB_HOME` (alle App-IDs teilen ihn) oder je App-ID? | je `TB_HOME` (ein Gerät = ein Key) |
++| # | Entscheidung |
++|---|---|
++| E41 (Q1) | tb_data liefert **nur** die Handle-API (§3). Challenge/Token baut CloudM über `wrap_extra`/`unwrap_extra`. Präzisiert E8 |
++| E42 (Q2) | Altes Manifest mit `database.mode` u. a.: die Meldung (strict: Fehler, open: Warnung) nennt `tb data migrate --manifest`. Der Befehl entfernt die alten Keys aus `database:` und `observability.sync`, legt vorher `tb-manifest.yaml.bak` an und läuft **ohne** gültiges Manifest (liest rohes YAML) |
++| E43 (Q3) | Zuordnung §14 bestätigt |
++| E44 (Q4) | Ein Device-Key je `TB_HOME` (`info_dir()/tb_data.key`), alle App-IDs teilen ihn |
 +
-+## 16. Tests (Phase 6, `tb_data/tests/`, unittest, über `tb --test data`)
++## 16. Tests (Test-Phase, `tb_data/tests/`, unittest, über `tb --test data`)
 +
 +| Datei | prüft |
 +|---|---|
@@ -767,13 +878,13 @@ index 0000000..2fb577a
 +| `test_keys.py` | §6 alle Zeilen, Rechte 0600, `rekey`, Fehlermeldung nennt Befehl |
 +| `test_notify.py` | lokal sofort, anderer Prozess über Poller, Import-Origin |
 +| `test_package.py` | Rundreise voll/Auswahl/since, falscher Key, `SinceTooOld`, Regeln §9.3 inkl. Vorspulen und Konfliktkopie |
-+| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in Phase 6 mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt |
-+| `test_settings.py` | Block §11, alte Keys strict/open |
++| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in der Test-Phase mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt; `--manifest` mit `.bak` (E42) |
++| `test_settings.py` | Block §11, alte Keys strict/open, Meldung nennt `tb data migrate --manifest` (E42) |
 +| `test_isolation.py` | lädt nur `tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography`; kein `tb_*` importiert Legacy (§2) |
 +
 +Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren.
 diff --git a/toolboxv2/tb_manifest/specs.md b/toolboxv2/tb_manifest/specs.md
-index 6e04339..2bb3c99 100644
+index 6e04339..22e8227 100644
 --- a/toolboxv2/tb_manifest/specs.md
 +++ b/toolboxv2/tb_manifest/specs.md
 @@ -153,3 +153,15 @@ Ausführen: `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
@@ -781,7 +892,7 @@ index 6e04339..2bb3c99 100644
  | P9 | `save_manifest` schreibt keine aufgelösten Secrets: Ist ein Wert gleich dem, was seine `${VAR}`-Vorlage (aus `template_from` oder dem Schema-Default) ergibt, wird die Vorlage geschrieben. Ein vom Aufrufer selbst gesetzter Wert wird direkt geschrieben. Ist die Vorlage unlesbar: Meldung auf stderr, Vorlagen nur aus Schema-Defaults (Owner, 2026-12-15). |
  | P10 | `.env`-Werte: einfach (`[A-Za-z0-9_./:@+,=%-]`) bleiben roh, sonst in `'…'` (dotenv: wörtlich, kein `${}`). `'` oder Zeilenumbruch im Wert → `ManifestError`. |
 +
-+## 12. Nachtrag tb_data (Entwurf zur Freigabe, 2026-12-21 · tb_data E32, E39, E40)
++## 12. Nachtrag tb_data (freigegeben 2026-12-21 · tb_data E32, E39, E40, E42)
 +
 +Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 7/9.
 +
@@ -790,5 +901,5 @@ index 6e04339..2bb3c99 100644
 +| N1 | `DatabaseConfig` neu: `inline_max_kb` (1024), `chunk_kb` (4096), `tombstone_days` (30), `notify_poll_ms` (250), `busy_timeout_s` (30). Eigentümer: tb_data |
 +| N2 | Entfallen: `DatabaseMode` (LC/LR/RR/CB), `LocalDBConfig`, `RedisConfig`, `MinioConfig`, `validate_database_config`, `database.mode` in den Profil-Presets |
 +| N3 | Entfällt: `observability.sync` (`ObservabilitySyncConfig`) |
-+| N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt die Behebung (tb_data specs §15 Q2) |
++| N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt `tb data migrate --manifest` (tb_data E42) |
 +| N5 | Converter schreibt kein `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` mehr in `.env`; `config.yaml` ohne `database.mode` |
