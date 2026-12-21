@@ -26,6 +26,10 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | E18 | Neu anfangen: tb_data erzeugt beim ersten Start einen **eigenen** Device-Key. Der alte `.info/device.enc` bleibt unangetastet; die Migration (Block U) liest Altdaten nur, wenn sie ihn mit dem aktuellen `TB_R_KEY` öffnen kann | C4 | 2026-12-21 |
 | E19 | Account-Key gehört zu **CloudM** (Erzeugen, Speichern, Wiederherstellen). tb_data liefert nur die Hülle: eine zweite Verpackung des DEK mit einem von außen übergebenen Schlüssel. Ziel in CloudM: auf dem Gerät erzeugt, Server speichert ihn nur verpackt. `user_pass_sync` bleibt bis dahin unverändert | C5, Owner | 2026-12-21 |
 | E20 | `TB_DATA_KEY` gesetzt, geändert oder entfernt → tb_data verpackt den Device-Key **nur per Befehl** neu (`tb data rekey`), nie automatisch. Passt der Schlüssel beim Start nicht → lauter Fehler | Owner | 2026-12-21 |
+| E21 | **Eine** SQLite-Datei je Instanz mit allen Namensräumen und einer gemeinsamen Änderungstabelle (E10); große Dateien (E14) daneben in `blobs/`. Ort aus `tb_manifest.data_root()`; genauer Pfad (je App-ID wie `app.data_dir`?) in den Specs | B1 | 2026-12-21 |
+| E22 | Der Kern speichert nur `bytes`; Helfer `get_json`/`set_json`/`update_json` (E9). Kein pickle, kein eval. Andere Formate wandelt der Aufrufer selbst um | B5 | 2026-12-21 |
+| E23 | Werte bis **1 MiB** liegen in SQLite, größere als verschlüsselte Datei in `blobs/` + Index. Grenze im Manifest einstellbar | B7 | 2026-12-21 |
+| E24 | Große Dateien in Stücken zu **4 MiB**, jedes Stück eigene AES-GCM-Nonce (E15) | B8 | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -108,18 +112,18 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 
 Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_alternatives/), [alexandre-vazquez.com](https://alexandre-vazquez.com/minio-maintenance-mode-s3-open-source-alternatives/), [vonng.com](https://vonng.com/en/db/silo-is-coming/), [stormdevelopments.ca](https://stormdevelopments.ca/blog/minio-s-community-edition-is-archived-what-still-runs-in-2026/), [iamkunal9.in Benchmark](https://iamkunal9.in/blog/minio-alternatives-rustfs-vs-seaweedfs-benchmark), [Benchmark-Gist](https://gist.github.com/komsit37/7029089c05b741931dd21ac49687dd4b), [rilavek.com](https://rilavek.com/resources/self-hosted-s3-compatible-object-storage-2026), [Garage #804](https://git.deuxfleurs.fr/Deuxfleurs/garage/issues/804), [NATS KV](https://docs.nats.io/nats-concepts/jetstream/key-value-store), [cr-sqlite](https://github.com/vlcn-io/cr-sqlite).
 
-## Block B — Speicher (nach E12 angepasst)
+## Block B — Speicher (entschieden → E21–E24)
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
-| B1 | Lokales Backend | heute JSON-Datei (F8, nur bei Exit), MobileDB, SQLiteCache | a) SQLite (stdlib), eine Datei je Instanz unter `tb_manifest`-Pfad · b) Dateien je Key | **a** — atomar, mehrere Leser, WAL; Schema-Ideen aus MobileDB/LiveSync-Index |
-| B2 | Mehrere Schreiber (Worker, Tray, CLI) | Rohfassung: „ein Master-Writer über Queue“; F8 Lost-Update | entschieden durch E9 | – | – |
+| B1 | Lokales Backend | → E12 (SQLite), Aufteilung → E21 | – | – |
+| B2 | Mehrere Schreiber | → E9 | – | – |
 | B3 | ~~MinIO-Bucket~~ | entfällt (E12) | – | – |
 | B4 | ~~lokal und MinIO gleichzeitig~~ | entfällt (E12) | – | – |
 | B6 | ~~If-Match an MinIO~~ | entfällt (E12); Messung bleibt als Beleg in R2b | – | – |
-| B7 | Grenze klein/groß (E14) | SQLite-Blobs sind bis ~1 MB schnell, darüber wird die DB groß und die Sicherung langsam | a) Werte ≤ 1 MiB in SQLite, darüber Datei · b) alles ≤ 100 MiB in SQLite · c) alles als Datei | **a** — Grenze im Manifest einstellbar |
-| B8 | Stückgröße für große Dateien | Streamen, Fortsetzen, Teil-Export (E1, E14); jedes Stück eigene AES-GCM-Nonce | a) 4 MiB · b) 1 MiB · c) 16 MiB | **a** — wenig Overhead, wenig RAM je Stück |
-| B5 | Wertformat | heute `str(dict)`+`eval`, pickle, JSON, Bytes | a) API nimmt `bytes`; Helfer `get_json/set_json` · b) beliebige Python-Objekte | **a** — kein pickle/eval (F5/F6) |
+| B7 | Grenze klein/groß (E14) | → E23 | – | – |
+| B8 | Stückgröße für große Dateien | → E24 | – | – |
+| B5 | Wertformat | → E22 | – | – |
 
 ## Block C — Verschlüsselung und Schlüssel (entschieden → E15–E20)
 
@@ -154,4 +158,4 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 
 ## Reihenfolge
 
-A ✔ → B0 ✔ → C ✔ → B → D → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
+A ✔ → B0 ✔ → C ✔ → B ✔ → D → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
