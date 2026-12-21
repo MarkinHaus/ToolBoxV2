@@ -6,7 +6,7 @@
 
 Du übernimmst **Phase 6 von `tb_data`: die Implementierung**. Du bist für diese Phase **voll verantwortlich**: Umsetzung, Abschluss und eigene Verifizierung. Am Ende übergibst du mir ein fertiges, geprüftes Ergebnis (Patch + Bericht), keinen Zwischenstand. Ziel: alle eingefrorenen Tests in `toolboxv2/tb_data/tests/` werden grün, mit **minimaler Komplexität**.
 
-Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs ✔ · 5 Tests ✔ (eingefroren, specs §17) · **6 Implementierung (diese Session)** · 7 Validierung · 8 Umstellung des Bestands · 9 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
+Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs ✔ · 5 Tests ✔ (eingefroren, specs §17) · **6 Implementierung (diese Session)** · 7 Validierung gemeinsam · 8 eigene Validierung · 9 Umstellung des Bestands · 10 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
 
 ## 0. Stand holen
 
@@ -45,11 +45,11 @@ Ist etwas unklar, oder widersprechen sich Specs, Tests und Wirklichkeit: **frag 
 
 - **Tests sind eingefroren.** Du änderst nichts unter `toolboxv2/tb_data/tests/`. Hältst du einen Test für falsch: stoppen, mir mit Beleg (Specs-Stelle, Testzeile, Ausgabe) vorlegen, auf meine Entscheidung warten.
 - **Minimale Komplexität.** Die Wegwerf-Implementierung aus Phase 5 hatte etwa 1 350 Zeilen für alles. Nimm das als Richtwert. Keine Abstraktion ohne zweiten Nutzer, keine Optionen, die Specs und Tests nicht verlangen.
-- **Legacy-Regel E34:** kein Import von `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB`, `mods.DB` in `tb_*`. Das gilt auch für `migrate.py`: Der Altcode wird in Phase 8 gelöscht. `migrate.py` liest die alten Formate darum mit **eigenen, kleinen Nur-Lese-Decodern** (altes Device-Key-Format `device.enc` + `TB_R_KEY`, `cryp.Code`-Chiffrat, MiniDictDB-Text per `ast.literal_eval`, `blobs.db` mit einem Unpickler, der **jede** Klasse ablehnt). Vorlage ist der Altcode, den du liest, aber nicht importierst. Die Fixtures beweisen, dass dein Decoder dasselbe liest wie der Altcode.
+- **Legacy-Regel E34:** kein Import von `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB`, `mods.DB` in `tb_*`. Das gilt auch für `migrate.py`: Der Altcode wird in Phase 9 gelöscht. `migrate.py` liest die alten Formate darum mit **eigenen, kleinen Nur-Lese-Decodern** (altes Device-Key-Format `device.enc` + `TB_R_KEY`, `cryp.Code`-Chiffrat, MiniDictDB-Text per `ast.literal_eval`, `blobs.db` mit einem Unpickler, der **jede** Klasse ablehnt). Vorlage ist der Altcode, den du liest, aber nicht importierst. Die Fixtures beweisen, dass dein Decoder dasselbe liest wie der Altcode.
 - **Isolation:** `import toolboxv2.tb_data` lädt nichts außer `tb_data*`, `tb_manifest*`, `tb_logger*`. `cryptography`, `yaml` und `pydantic` erst bei Nutzung, `minio` nur bei `--from-minio` (`test_isolation.py`).
 - **Pfade** nur über `tb_manifest` (`TB_HOME`, `data_root()`, `info_dir()`). **Logs und Audit** nur über `tb_logger`, nie Werte oder Key-Material (P17).
 - **Fehler laut:** kein `except Exception: pass`. Jeder Fehlertyp aus §10 nennt Ursache und Behebung (P16).
-- **Nicht in dieser Phase:** keine Umstellung von Mods oder Aufrufern, kein Löschen von Altcode (Phase 8), keine CloudM-Arbeit, kein Ändern von `specs.md`. Vorschläge kommen in den Bericht.
+- **Nicht in dieser Phase:** keine Umstellung von Mods oder Aufrufern, kein Löschen von Altcode (Phase 9), keine CloudM-Arbeit, kein Ändern von `specs.md`. Vorschläge kommen in den Bericht.
 
 ### Reihenfolge (Empfehlung)
 
@@ -70,7 +70,7 @@ Ist etwas unklar, oder widersprechen sich Specs, Tests und Wirklichkeit: **frag 
 
 ## 4. Übergabe (Ende der Session)
 
-1. `toolboxv2/tb_data/P6_bericht.md` (2–6 Minuten lesbar, Tabellen): was gebaut wurde, V1–V8 mit Belegen, Entscheidungen, die du im Rahmen der Specs getroffen hast, Funde außerhalb des Auftrags, „blockiert“ mit Grund, Vorschläge für einen Specs-Nachtrag, **Vorbereitung Phase 8**: Liste der ersten Aufrufer, die umgestellt werden können, mit Aufwand je Zeile (aus `specs.md` §14).
+1. `toolboxv2/tb_data/P6_bericht.md` (2–6 Minuten lesbar, Tabellen): was gebaut wurde, V1–V8 mit Belegen, Entscheidungen, die du im Rahmen der Specs getroffen hast, Funde außerhalb des Auftrags, „blockiert“ mit Grund, Vorschläge für einen Specs-Nachtrag, **Vorbereitung Phase 9**: Liste der ersten Aufrufer, die umgestellt werden können, mit Aufwand je Zeile (aus `specs.md` §14).
 2. Commit(s) auf deinem Branch, push. Nicht während eines Testlaufs committen.
 3. `patches/P6_tb_data_impl.patch` = `git diff --binary <base> HEAD`. Im sauberen Worktree prüfen: `git apply --check`, der Baum nach dem Anwenden ist identisch mit HEAD, `tb --test data` ist dort grün.
 4. In deiner letzten Nachricht: Branch, Commit, Patch-Pfad, Ergebnis V1–V8 in je einer Zeile, offene Fragen.

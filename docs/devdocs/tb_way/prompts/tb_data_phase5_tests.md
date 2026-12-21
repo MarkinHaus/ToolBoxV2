@@ -6,7 +6,7 @@
 
 Du übernimmst **Phase 5 von `tb_data`: die Tests**. Du bist für diese Phase **voll verantwortlich**: Umsetzung, Abschluss und eigene Verifizierung. Am Ende übergibst du mir ein fertiges, geprüftes Ergebnis (Patch + Bericht), keinen Zwischenstand. Du baust **keinen Produktcode**: Die Implementierung ist die nächste Phase (Phase 6, eigene Session). Nach deiner Übergabe prüfen wir die Tests gemeinsam. Erst nach meiner Freigabe sind sie eingefroren.
 
-Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs (✔ freigegeben) · **5 Tests (diese Session)** · Test-Review mit mir · 6 Implementierung · 7 Validierung · 8 Umstellung des Bestands · 9 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
+Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs (✔ freigegeben) · **5 Tests (diese Session)** · 6 Implementierung · 7 Validierung gemeinsam · 8 eigene Validierung · 9 Umstellung des Bestands · 10 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
 
 ## 0. Stand holen
 
@@ -51,7 +51,7 @@ Schreibe die Tests aus `specs.md` §16 in `toolboxv2/tb_data/tests/`:
 
 ### Migrations-Fixtures (wichtig)
 
-Der Altcode wird in Phase 8 gelöscht. Erzeuge die Fixtures für `test_migrate.py` **jetzt mit dem echten Altcode** und checke sie ein unter `tb_data/tests/fixtures/legacy/`: `MiniDictDB.json` (Mod `DB` LC, alter Device-Key mit bekanntem Test-`TB_R_KEY`), FileHandler `.config`/`.data`, `blobs.db` (BlobStorage/BlobFile, offline), CB-Offline-SQLite. Das Erzeugerskript kommt mit dazu (`fixtures/make_legacy_fixtures.py`, mit Kommentar, auf welchem Commit es lief). Für `--from-minio`: online-Test gegen einen echten lokalen MinIO. Docker Hub hat kein `minio/minio` mehr. MinIO lässt sich aus dem Quellcode bauen (`go install github.com/minio/minio@latest`, Go-Proxy ist erlaubt, ca. 2 Min.). Ist das nicht möglich: Test als online anlegen und im Bericht „blockiert“ mit Grund vermerken.
+Der Altcode wird in Phase 9 gelöscht. Erzeuge die Fixtures für `test_migrate.py` **jetzt mit dem echten Altcode** und checke sie ein unter `tb_data/tests/fixtures/legacy/`: `MiniDictDB.json` (Mod `DB` LC, alter Device-Key mit bekanntem Test-`TB_R_KEY`), FileHandler `.config`/`.data`, `blobs.db` (BlobStorage/BlobFile, offline), CB-Offline-SQLite. Das Erzeugerskript kommt mit dazu (`fixtures/make_legacy_fixtures.py`, mit Kommentar, auf welchem Commit es lief). Für `--from-minio`: online-Test gegen einen echten lokalen MinIO. Docker Hub hat kein `minio/minio` mehr. MinIO lässt sich aus dem Quellcode bauen (`go install github.com/minio/minio@latest`, Go-Proxy ist erlaubt, ca. 2 Min.). Ist das nicht möglich: Test als online anlegen und im Bericht „blockiert“ mit Grund vermerken.
 
 ### Einbindung
 

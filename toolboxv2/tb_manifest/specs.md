@@ -156,7 +156,7 @@ Ausführen: `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
 
 ## 12. Nachtrag tb_data (freigegeben 2026-12-21 · tb_data E32, E39, E40, E42)
 
-Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 7/9.
+Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 6 (Übergang N2/N5 bis Ende Phase 9, tb_data §18), N6 in Phase 8.
 
 | # | Änderung im Schema/Converter |
 |---|---|
@@ -165,3 +165,4 @@ Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; g
 | N3 | Entfällt: `observability.sync` (`ObservabilitySyncConfig`) |
 | N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt `tb data migrate --manifest` (tb_data E42) |
 | N5 | Converter schreibt kein `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` mehr in `.env`; `config.yaml` ohne `database.mode` |
+| N6 | `set_values({dotted: value}, path=None) -> {dotted: alter Wert}`: einziger Weg, einzelne Keys zu ändern. Rohdatei unter dem Manifest-Lock (`${VAR}` und unbekannte Keys bleiben wie geschrieben), Ergebnis wird vorher wie beim Laden geprüft (strict, alte Keys); ungültig → `ManifestValidationError`, nichts geschrieben. Fehlt das Manifest → `ManifestError` mit `tb manifest init`. Aufrufer: `first_run.apply_profile`, `manifest_cli set`, `toolbox_admin.manifest_set`, `feature_manager`. Tests: `tests/test_set_values.py` |

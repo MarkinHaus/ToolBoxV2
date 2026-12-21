@@ -253,3 +253,31 @@ Die Tests in `tb_data/tests/` sind eingefroren. Sie legen fest, was §3–§13 o
 | T3 | Ohne Test, bleibt Vertrag: `os.register_at_fork`, `close()` per `atexit`, „`fn` darf nicht schreiben“ (§3), Tombstone-Aufräumen **täglich** (getestet: beim Start), Windows-ACL, `fsync` |
 | T4 | pytest-9-`subTest`-Fund (P5 F1) betrifft den Testeingang, nicht tb_data → eigener Punkt außerhalb dieser Reihe |
 | T5 | Zusätzlich zu §16: `test_cli.py` (§13), `_helpers.py`, `fixtures/`. Phase 6 baut mit: tb_manifest-Nachtrag N1–N5 (6 Tests in `test_settings.py` hängen daran) und den frühen Eingang `tb data` in `toolboxv2/__main__.py` (wie `tb logs`, ohne App-Start) |
+
+## 18. Nachtrag Phase 7/8 (Validierung mit Owner, freigegeben 2026-12-21)
+
+Phasen ab hier: 6 Implementierung ✔ · 7 Validierung gemeinsam ✔ · 8 eigene Validierung ✔ · **9 Umstellung** · 10 Validierung im Betrieb. Wo `P5_bericht.md`/`P6_bericht.md` „Phase 8“ für Umstellung oder Löschen schreiben, ist Phase 9 gemeint.
+
+### 18.1 Entscheidungen Phase 7 (P6-Vorschläge)
+
+| # | Festlegung |
+|---|---|
+| V1 | §9.3: Verliert ein **Tombstone**, entsteht keine Kopie; Konfliktzeile und Audit bleiben. Ein Wert, der gegen einen neueren Tombstone verliert, wird als Kopie gesichert |
+| V2 | P15: `status(fix=True)` liefert zusätzlich `removed: [Dateien]` |
+| V3 | §9/§10: Manifest-Feld `check` (mit dem Paket-Key verpackt): falscher Key → `PackageError` vor jeder Schreibung |
+| V4 | P4: Fehlt `last-app-prefix.txt` oder ist leer, ist der Präfix `main` (wie die App) |
+| V5 | E38: Altdaten-Hinweis auf stderr einmal je Prozess und Store-Pfad, an tb_logger Stufe `info` |
+| V6 | tb_manifest N2/N5 als Übergang: alte Felder bleiben ohne Wirkung im Schema, werden nie gespeichert; vollständiges Entfernen ist der letzte Schritt von Phase 9, wenn kein Leser von `database.mode` mehr übrig ist |
+| V7 | E42 bleibt bewusst: Ein bestehendes **strict**-Manifest mit `database.mode` (alter Default) lädt nicht; die App läuft mit Schema-Defaults und meldet `tb data migrate --manifest`. Phase 9 nimmt das in den Release-Hinweis auf |
+
+### 18.2 Phase 8: Paket-Siegel und Security-Fixes
+
+| # | Festlegung |
+|---|---|
+| S1 | Siegel mit dem Paket-Key `raw`: `mk = HMAC-SHA256(raw, "tbd1-mac")`. Manifest: `mac = HMAC(mk, "tbd1-man\0" + kanon(manifest ohne mac))`, `count` = Zahl der Zeilen. Zeile `r/<seq>.json`: `mac = HMAC(mk, "tbd1-row\0" + Name + "\0" + sha256(kanon(manifest ohne mac)) + "\0" + kanon(zeile ohne mac))`, bei Blob zusätzlich `blob_sha256`. `kanon` = JSON mit sortierten Keys, ohne Leerzeichen. Abweichung → `PackageError`, bevor die Zeile geschrieben wird; fehlende Zeilen → `PackageError` am Ende (vorherige Zeilen bleiben importiert) |
+| S2 | Eingehende DEK unter bekannter `(ns, key_id)` mit anderem Inhalt → `PackageError` vor jeder Schreibung |
+| S3 | Zeile ohne ihren `b/<seq>` direkt danach, oder `b/` ohne Zeile → `PackageError` |
+| S4 | `tb_data.key` mit fehlenden Feldern → `DeviceKeyError` mit Behebung |
+| T6 | Tests: `tests/test_p8_review.py` (ergänzt die eingefrorenen Tests, ebenfalls eingefroren). tb_manifest N6 `set_values`: `tb_manifest/tests/test_set_values.py` |
+
+Die Werte und Key-Namen in `r/<seq>.json` bleiben lesbar wie bisher (Werte sind verschlüsselt). Vertraulichkeit der Key-Namen auf dem Transport ist Sache von tb_com.
