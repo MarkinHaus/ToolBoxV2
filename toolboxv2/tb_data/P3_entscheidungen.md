@@ -16,6 +16,7 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | E7 | Mod `DB` wird entfernt. `CloudM/UserDataAPI.py` (die „CloudM-Data-API“) wird **der** Wrapper auf tb_data; die 24 Dateien mit `TBEF.DB.*` werden auf UserDataAPI umgestellt (Phase 9). Kein `TBEF.DB`-Adapter | A4, R1 | 2026-12-21 |
 | E8 | API: intern Handle je Namensraum (`open(namespace)` → get/set/delete/list), Challenge/Token als dünne Fassade darüber (Details Block C) | A5 | 2026-12-21 |
 | E9 | Gleichzeitiges Schreiben (Fall: Prozesse auf **einem** Rechner, z. B. Tray + Worker + CLI): **kein Update geht verloren**. Mittel: SQLite reiht Schreiber ein (WAL, `busy_timeout`); für Lesen-Ändern-Schreiben gibt es **eine** atomare Operation `update(key, fn)` in einer Schreib-Transaktion (`BEGIN IMMEDIATE`). Kein eigener Lock-/Queue-Code. Abnahmetest: 3 Prozesse × 300 Inkremente = 900 | A5, R2 | 2026-12-21 |
+| E11 | Gleichzeitiges Schreiben gilt **auch für MinIO**: mehrere Prozesse oder getrennte App-Instanzen auf einem MinIO, kein Update geht verloren. Mittel: bedingter PUT (`If-Match: <ETag>` beim Ändern, `If-None-Match: *` beim Anlegen), bei `412 PreconditionFailed` neu lesen und wiederholen. Gleicher Abnahmetest 3 × 300 = 900 gegen echten MinIO | Owner, Korrektur zu R2b | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -24,7 +25,7 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 |---|---|
 | R1 | → E7: UserDataAPI ist der Wrapper, Aufrufer werden umgestellt |
 | R2 | → E9. Beleg (Py 3.13, stdlib `sqlite3`, WAL, 3 Prozesse × 300): getrenntes `get` + `set` → **300 / 306** (Updates verloren, **kein** Fehler); `BEGIN IMMEDIATE` + get + set + `COMMIT` → **900**, 0,25 s. Heute (Mod `DB` LC) hätte jeder Prozess eine eigene Kopie im Speicher: am Ende gilt die des zuletzt beendeten Prozesses |
-| R2b | Offen für Specs: Mehrere Instanzen im LAN auf einem MinIO sind **nicht** gefordert. MinIO wird dann nur von einer Instanz beschrieben |
+| R2b | ~~Nur eine Instanz schreibt auf MinIO~~ → vom Owner korrigiert, s. E11. Beleg: MinIO aus Quellcode (`github.com/minio/minio` `v0.0.0-20260212201848-7aac2a2c5b7c`), `minio-py` 7.2.20, 3 Prozesse × 300: getrennt `get` + `put` → **310 / 349**; bedingter PUT + Wiederholen → **900** (2×), 20–33 Wiederholungen je Prozess, 3,4 s |
 | R3 | → E10 |
 
 ## Folgen für spätere Blöcke
@@ -33,7 +34,10 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 |---|---|
 | UserDataAPI heute nur HTTP mit Request-User (`request_as_kwarg`) | Auth/Admin/ContainerManager schreiben ohne Request → UserDataAPI braucht einen internen Zugang (System-/Server-Namensraum). Klären in Block U |
 | UserDataAPI nutzt heute `ScopedBlobStorage` | wird durch tb_data ersetzt; Rechte/Scopes bleiben in UserDataAPI (E2) |
-| E9 auf MinIO | Wenn nur eine Instanz schreibt (R2b), reicht ein Writer; sonst Block B neu öffnen |
+| **MinIO reiht nicht ein**, es lehnt ab (412) | Anders als bei SQLite ist eine kleine Wiederhol-Schleife nötig (~10 Zeilen), unvermeidbar für Lesen-Ändern-Schreiben |
+| **`minio-py` `put_object` sendet `If-Match` nicht als Header**, sondern als Metadatum `x-amz-meta-if-match` → kein Schutz, kein Fehler (gemessen: 286 / 401 statt 900) | Wie der Header gesendet wird, entscheiden wir in B6 |
+| ETag = MD5 des Inhalts → gleicher Inhalt = gleicher ETag (ABA) | Harmlos, weil jeder Wert mit zufälliger Nonce verschlüsselt wird (gemessen: ETags verschieden). Setzt „immer verschlüsseln“ voraus (Block C) |
+| `docker pull minio/minio` → „repository does not exist“; Binary hier nur selbst gebaut | Fund F23 für „MinIO lokal aufsetzen“ (`MinIOManager` lädt von `dl.min.io`, hier nicht prüfbar: Proxy) |
 
 ## Block A — Umfang und Schnitt (entschieden → E1–E10)
 
@@ -53,6 +57,7 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | B2 | Mehrere Schreiber (Worker, Tray, CLI) | Rohfassung: „ein Master-Writer über Queue“; F8 Lost-Update | entschieden durch E9 | – | – |
 | B3 | MinIO-Backend | 5 Clients, 8 Buckets (F16) | a) **ein** Bucket aus Manifest, Namensraum = Prefix, nur lokaler/LAN-Endpunkt (E3) · b) Bucket je Scope wie heute | **a** — Rechte sind nicht tb_data (E2) |
 | B4 | Lokal **und** MinIO gleichzeitig? | BlobStorage: lokal als Offline-Cache + MinIO | a) genau ein Backend je Instanz; Abgleich nur über Paket/Strom (E1) · b) lokal = Cache, MinIO = Wahrheit, automatisch | **a** — eine Regel, ein Ort; kein Remote-MinIO mehr (E3) |
+| B6 | Wie gehen `If-Match`/`If-None-Match` an MinIO? (E11) | `minio-py` 7.2.20 kann sie über `put_object` nicht senden | a) `Minio._execute` (private API, Version pinnen; der 900-Test bemerkt jeden Bruch) · b) `boto3` (`put_object(IfMatch=…)`, große Abhängigkeit) · c) eigener minimaler S3-Client mit SigV4 | **a** — kleinste Änderung, Bestand nutzt schon `minio`; Gegenprobe: ohne Header → ≠ 900 |
 | B5 | Wertformat | heute `str(dict)`+`eval`, pickle, JSON, Bytes | a) API nimmt `bytes`; Helfer `get_json/set_json` · b) beliebige Python-Objekte | **a** — kein pickle/eval (F5/F6) |
 
 ## Block C — Verschlüsselung und Schlüssel
