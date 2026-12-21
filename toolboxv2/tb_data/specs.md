@@ -281,3 +281,9 @@ Phasen ab hier: 6 Implementierung ✔ · 7 Validierung gemeinsam ✔ · 8 eigene
 | T6 | Tests: `tests/test_p8_review.py` (ergänzt die eingefrorenen Tests, ebenfalls eingefroren). tb_manifest N6 `set_values`: `tb_manifest/tests/test_set_values.py` |
 
 Die Werte und Key-Namen in `r/<seq>.json` bleiben lesbar wie bisher (Werte sind verschlüsselt). Vertraulichkeit der Key-Namen auf dem Transport ist Sache von tb_com.
+
+### 18.3 Entscheidung vor Phase 9 (Owner, 2026-12-21)
+
+| # | Festlegung |
+|---|---|
+| E45 | Mod `DB` wird in Phase 9 **nicht gelöscht**, sondern ein dünner Adapter: gleiche API (`TBEF.DB.*`, `get_mod("DB")`), Speicher nur noch tb_data, Namensraum `legacy.db` (dort liegen die migrierten Nutzerdaten, §17 P1). `MiniDictDB`, Redis-, MinIO-/CB-Code, `mobile_db.py` werden gelöscht. Mod `DB` verschwindet erst mit dem CloudM-Umbau (UserDataAPI auf tb_data). Präzisiert §14 Zeile „Mod `DB` … löschen“ |
