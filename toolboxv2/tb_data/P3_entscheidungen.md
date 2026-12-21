@@ -68,7 +68,7 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | Daten nur lokal/LAN (E3) | ja, SQLite auf der Instanz |
 | mehrere Schreiber auf **einem** Rechner (E9) | ja, SQLite (Beleg 900) |
 | mehrere Instanzen auf **mehreren** Rechnern (E11) | ja, wenn eine Instanz die Daten hält und die anderen über UserDataAPI (HTTP, gibt es schon, E7) bzw. später tb_com schreiben; deren SQLite reiht ein. Nein, wenn mehrere Rechner **ohne** Server-Instanz direkt auf einen gemeinsamen Speicher schreiben sollen |
-| Benachrichtigung (E10) | ja, Callback + `PRAGMA data_version` |
+| Benachrichtigung (E10) | ja, Callback + `PRAGMA data_version` (✔: Fremdprozess 2→3, eigenes Schreiben bleibt 3). Sagt nur *dass*, nicht *was* → kleine Änderungstabelle (Folge-Nr., Namensraum, Key) nötig |
 | Teilen/Sync (E1) | ja, Paket/Strom von tb_data, Transport extern |
 | große Dateien (LiveSync, FileWidget) | ja, verschlüsselte Dateien auf Platte + Index in SQLite, oder Blobs in Stücken in SQLite; LiveSync verliert presigned URLs → Übertragung über HTTP/tb_com |
 
@@ -76,7 +76,7 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 
 | Option | RAM extra (Leerlauf) | Wartung/Reife | CAS (E11) / Notify (E10) | Aufwand TB |
 |---|---|---|---|---|
-| **O1 nur SQLite** (stdlib) + Dateien | 0, kein Prozess | Python-stdlib | SQLite-Transaktion / `data_version` (✔ geprüft) | tb_data kleiner (kein MinIO-Backend, keine Wiederhol-Schleife, kein B6, Tests ohne Server). Rückbau: LiveSync-Speicherteil (`minio_helper` 423 Z., presign im Server), `auth/minio_policy.py` (521), `MinIOManager` (1043), `db_cli_manager`-MinIO-Teil, Manifest `database.minio`, Compose-Profil, Installer (je 7 Treffer), Tauri `installer.rs`, CI `build.yml` |
+| **O1 nur SQLite** (stdlib) + Dateien | 0, kein Prozess | Python-stdlib | SQLite-Transaktion (✔ 900) / `data_version` (✔) | tb_data kleiner (kein MinIO-Backend, keine Wiederhol-Schleife, kein B6, Tests ohne Server). Rückbau: LiveSync-Speicherteil (`minio_helper` 423 Z., presign im Server), `auth/minio_policy.py` (521), `MinIOManager` (1043), `db_cli_manager`-MinIO-Teil, Manifest `database.minio`, Compose-Profil, Installer (je 7 Treffer), Tauri `installer.rs`, CI `build.yml` |
 | O2 MinIO weiter (selbst gebaut) | 127 MiB (✔ hier gemessen) | archiviert, nur Quellcode | ✔ geprüft (mit Header-Trick B6) | wie bisher geplant + Binary-Bau für Installer/Docker selbst pflegen |
 | O3 Garage (Rust, AGPL, 1 Binary) | 13–53 MB (Fremd-Benchmark) | aktiv | **unbekannt**: Issue #804 (If-Match bei GET fehlte, 2024); müsste hier gemessen werden | wie O2, anderer Server |
 | O4 RustFS (Rust, Apache-2, MinIO-ähnlich) | 82–117 MiB (Fremd-Benchmark) | jung (1.0.x) | unbekannt, müsste gemessen werden | wie O2 |
