@@ -30,6 +30,10 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | E22 | Der Kern speichert nur `bytes`; Helfer `get_json`/`set_json`/`update_json` (E9). Kein pickle, kein eval. Andere Formate wandelt der Aufrufer selbst um | B5 | 2026-12-21 |
 | E23 | Werte bis **1 MiB** liegen in SQLite, größere als verschlüsselte Datei in `blobs/` + Index. Grenze im Manifest einstellbar | B7 | 2026-12-21 |
 | E24 | Große Dateien in Stücken zu **4 MiB**, jedes Stück eigene AES-GCM-Nonce (E15) | B8 | 2026-12-21 |
+| E25 | Paket = **tar-Strom** (stdlib `tarfile`, `w|`/`r|`): zuerst `manifest.json`, dann Einträge. Jeder Wert/jedes Stück ist vor dem Verschlüsseln mit zlib komprimiert (wie LiveSync); das tar selbst bleibt unkomprimiert. Gleiche Bytes als Strom (tb_com) oder `.tar`-Datei | D1 | 2026-12-21 |
+| E26 | Konflikt beim Import (beide Seiten seit letztem Abgleich geändert): neuere Version gewinnt, Verlierer bleibt als `<key>.conflict.<gerät>.<zeit>`, dazu Benachrichtigung (E10) + Audit. Nichts wird gemischt. Aufräumen per Befehl (`tb data conflicts` auflisten / löschen) | D3, Owner | 2026-12-21 |
+| E27 | Löschungen als Tombstones (Zeit, Gerät), werden mit exportiert; Aufräumen nach N Tagen (Manifest, Default 30). Wer länger offline war, bekommt einen vollen Export | D4 | 2026-12-21 |
+| E28 | Paket-Schlüssel: je Export ein zufälliger Paket-Key, der die DEKs verpackt; er geht **getrennt** an den Empfänger (wie ein LiveSync-Share-Token, z. B. QR/Code-Wort). Später zusätzlich Account-Key-Hülle (E19), dann brauchen eigene Geräte keinen extra Key | D5 | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -139,11 +143,11 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
-| D1 | Paketformat | „Stream oder komprimiertes Zip erzeugen und entgegennehmen“ | a) ein Format: Header (JSON, Manifest der Einträge) + Einträge (verschlüsselt, zlib), als Stream lesbar; Zip nur als Hülle für Datei · b) echtes Zip | **a** — streambar über tb_com, gleiche Bytes in Datei |
+| D1 | Paketformat | → E25 | – | – |
 | D2 | Voll / teilweise | ganze Instanz oder einzelne Namensräume/Keys | a) `export(selector)` mit Namensraum + Key-Prefix + `since=` (inkrementell) · b) nur voll | **a** |
-| D3 | Konflikte beim Import | LiveSync-Regel: nie mergen, Kopie behalten | a) neuester gewinnt, Verlierer als `<key>.conflict.<device>.<ts>` · b) Import gewinnt immer | **a** — erprobte Regel aus `conflict.py` |
-| D4 | Löschungen | ohne Tombstones kommen gelöschte Keys zurück | a) Tombstones mit Zeitstempel, Aufräumen nach N Tagen (Manifest) · b) keine | **a** |
-| D5 | Ist das Paket für Fremde lesbar? | Teilen an anderes Gerät/Konto | a) Paket bleibt verschlüsselt; DEKs für Empfänger-Schlüssel gehüllt · b) Klartext, Transport sichert | **a** — Transport ist nicht tb_data, also darf tb_data ihm nicht vertrauen |
+| D3 | Konflikte beim Import | → E26 | – | – |
+| D4 | Löschungen | → E27 | – | – |
+| D5 | Ist das Paket für Fremde lesbar? | → E28 | – | – |
 | D6 | LiveSync (Rechte nur dort, E2) | eigener Ordner-Sync mit eigenem Format | a) bleibt Transport für Ordner; nutzt später tb_data-Krypto · b) wird in tb_data aufgelöst | **a** — 136 grüne Tests, anderer Zweck (Dateien statt Keys) |
 
 ## Block U — Manifest, Logs, Umstellung
