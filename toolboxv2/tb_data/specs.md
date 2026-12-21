@@ -1,6 +1,6 @@
-# tb_data — Specs (Phase 4, Entwurf zur Freigabe)
+# tb_data — Specs (Phase 4, freigegeben 2026-12-21)
 
-Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist nach der Freigabe die **Source of Truth**. Phase 6 schreibt genau gegen diese Punkte Tests. Offene Punkte vor der Freigabe: §15.
+Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist die **Source of Truth**. Die Test-Phase schreibt genau gegen diese Punkte Tests. §15 vom Owner am 2026-12-21 entschieden (E41–E44).
 
 ## 1. Auftrag in einem Satz
 
@@ -175,7 +175,7 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
 
 ## 13. CLI `tb data`
 
-`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
+`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio] [--manifest]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
 
 ## 14. Umstellung (Phase 9, E7, E34, E35)
 
@@ -188,16 +188,16 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
 | Mod `DB`, `mobile_db.py`, `scoped_storage.py` (nach CloudM), `minio_manager.py`, `minio_helper.py` (utils), MinIO-Teil `db_cli_manager`, Compose-Profil `minio`, Installer-/Tauri-MinIO, CI | löschen |
 | `auth/minio_policy.py`, LiveSync, Abhängigkeit `minio` | bleiben (E30) |
 
-## 15. Offen vor der Freigabe
+## 15. Entschieden vor der Freigabe (Owner, 2026-12-21: Vorschläge angenommen)
 
-| # | Frage | Vorschlag |
-|---|---|---|
-| Q1 | Challenge/Token-Fassade (E8): Was genau prüft ein Token, wenn der Account-Key zu CloudM gehört (E19)? | tb_data liefert **nur** die Handle-API; Token/Challenge baut CloudM über `wrap_extra`. E8 wird so präzisiert |
-| Q2 | Altes Manifest mit `database.mode` scheitert im strict-Modus beim Start. Wie wird es behoben? | Meldung nennt `tb data migrate --manifest`: entfernt die alten Keys, legt vorher `tb-manifest.yaml.bak` an. Läuft ohne gültiges Manifest |
-| Q3 | Zuordnung §14 (intern ↔ Nutzerdaten) richtig? | bitte bestätigen oder korrigieren, vor allem `Kurse`, `Minu`, `CloudM/extras` |
-| Q4 | Device-Key je `TB_HOME` (alle App-IDs teilen ihn) oder je App-ID? | je `TB_HOME` (ein Gerät = ein Key) |
+| # | Entscheidung |
+|---|---|
+| E41 (Q1) | tb_data liefert **nur** die Handle-API (§3). Challenge/Token baut CloudM über `wrap_extra`/`unwrap_extra`. Präzisiert E8 |
+| E42 (Q2) | Altes Manifest mit `database.mode` u. a.: die Meldung (strict: Fehler, open: Warnung) nennt `tb data migrate --manifest`. Der Befehl entfernt die alten Keys aus `database:` und `observability.sync`, legt vorher `tb-manifest.yaml.bak` an und läuft **ohne** gültiges Manifest (liest rohes YAML) |
+| E43 (Q3) | Zuordnung §14 bestätigt |
+| E44 (Q4) | Ein Device-Key je `TB_HOME` (`info_dir()/tb_data.key`), alle App-IDs teilen ihn |
 
-## 16. Tests (Phase 6, `tb_data/tests/`, unittest, über `tb --test data`)
+## 16. Tests (Test-Phase, `tb_data/tests/`, unittest, über `tb --test data`)
 
 | Datei | prüft |
 |---|---|
@@ -208,8 +208,48 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
 | `test_keys.py` | §6 alle Zeilen, Rechte 0600, `rekey`, Fehlermeldung nennt Befehl |
 | `test_notify.py` | lokal sofort, anderer Prozess über Poller, Import-Origin |
 | `test_package.py` | Rundreise voll/Auswahl/since, falscher Key, `SinceTooOld`, Regeln §9.3 inkl. Vorspulen und Konfliktkopie |
-| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in Phase 6 mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt |
-| `test_settings.py` | Block §11, alte Keys strict/open |
+| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in der Test-Phase mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt; `--manifest` mit `.bak` (E42) |
+| `test_settings.py` | Block §11, alte Keys strict/open, Meldung nennt `tb data migrate --manifest` (E42) |
 | `test_isolation.py` | lädt nur `tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography`; kein `tb_*` importiert Legacy (§2) |
 
-Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren.
+Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren (§17, 2026-12-21).
+
+## 17. Nachtrag Phase 5 (Test-Review mit Owner, freigegeben 2026-12-21)
+
+Die Tests in `tb_data/tests/` sind eingefroren. Sie legen fest, was §3–§13 offen ließen. Quelle: `P5_bericht.md` §6, Review-Entscheidungen T1–T4.
+
+### 17.1 Präzisierungen
+
+| # | Präzisierung |
+|---|---|
+| P1 | MiniDictDB / CB: Key unverändert, Wert = UTF-8-JSON des alten Werts. Namensraum nach Präfix (erste passende Zeile, groß/klein beachtet), sonst `legacy.db`: |
+| | `AUTH_`, `USER::`, `CLERK_USER::`, `invitation::` → `cloudm.auth` |
+| | `User::Instance::`, `CLI::Session::`, `user_instances::` → `cloudm.userinstances` |
+| | `Session::`, `email_waiting_list` → `cloudm.dashboard` |
+| | `CONTAINER` → `containermanager` · `LIVE_UI::` → `tray_api` · `verification_` → `codeverification` |
+| P2 | FileHandler: `.config/<Mod>/_main.json` → `fh.<mod klein>.config`, `.data/<Mod>/…` → `fh.<mod klein>.data`; Key aus `_main.json`, Wert JSON |
+| P3 | BlobStorage: `blob.<blob_id klein>`, Key = Pfad im Blob (`|` → `/`), Wert = Datei-Bytes |
+| P4 | Jeder CLI-Befehl nimmt `--app-id`; Default = `<data_root()/last-app-prefix.txt>-<platform.node()>` (wie die App) |
+| P5 | Exit-Codes: 0 ok · 1 `DataError` (stderr) · 2 Bedienfehler; `migrate` 1, wenn eine Quelle scheiterte |
+| P6 | `export -`: tar → stdout, Paket-Key → stderr; `export <datei>`: Key → stdout |
+| P7 | Marker `migrated_minidictdb`, `_filehandler`, `_blobstorage`, `_cb_offline`, `_minio`; `--dry-run` legt keine DB an und nennt die Quelldateien |
+| P8 | Poller meldet je Key die **letzte** Version seit `last` (Set + Delete im anderen Prozess → ein `delete`) |
+| P9 | `close()` beendet den Poll-Thread; `open_store` nach `close()` = neues Objekt; ein Store bleibt an die Pfade beim Öffnen gebunden |
+| P10 | Namensraum verletzt die Regel → `ValueError`; Key > 1024 B → `ValueError`; Wert nicht `bytes` → `TypeError` |
+| P11 | `open_writer`: Wert erst nach `close()` sichtbar (eine Transaktion) |
+| P12 | Verpacken mit `TB_DATA_KEY`: `AESGCM(scrypt(TB_DATA_KEY, salt, n, r, p, 32)).encrypt(nonce, device_key, None)`; `TB_DATA_KEY` aus `os.environ`, sonst `TB_HOME/.env` |
+| P13 | Stückformat big-endian; `len` = GCM-Chiffrat inklusive Tag |
+| P14 | `settings.load() -> DataSettings` (wie tb_logger) |
+| P15 | `status()`-Keys: `path, size, seq, namespaces, device_id, key_wrapped, tombstones, conflicts`; `conflicts()` = Liste von Dicts `ns, key, copy_key, ts, dev`; die Konfliktkopie trägt `ts` des Verlierers |
+| P16 | `StoreBusy`-Meldung nennt `busy_timeout_s`; `DeviceKeyError` nennt `tb_data.key` bzw. `TB_DATA_KEY` und `tb data rekey --old-key-env` |
+| P17 | Audit-Aktionen `rekey`, `export`, `import`, `conflict`, nie mit Key-Material oder Werten |
+
+### 17.2 Festlegungen aus dem Review
+
+| # | Festlegung |
+|---|---|
+| T1 | Migration nach der vollen Präfix-Tabelle P1 (statt nur auth/container). Fixtures mit dem echten Altcode neu erzeugt |
+| T2 | `.gitignore`-Ausnahme für `tb_data/tests/fixtures/**`, `pyproject.toml` schließt `toolboxv2.tb_data.tests*` aus dem Wheel aus (P5 F2, F4) |
+| T3 | Ohne Test, bleibt Vertrag: `os.register_at_fork`, `close()` per `atexit`, „`fn` darf nicht schreiben“ (§3), Tombstone-Aufräumen **täglich** (getestet: beim Start), Windows-ACL, `fsync` |
+| T4 | pytest-9-`subTest`-Fund (P5 F1) betrifft den Testeingang, nicht tb_data → eigener Punkt außerhalb dieser Reihe |
+| T5 | Zusätzlich zu §16: `test_cli.py` (§13), `_helpers.py`, `fixtures/`. Phase 6 baut mit: tb_manifest-Nachtrag N1–N5 (6 Tests in `test_settings.py` hängen daran) und den frühen Eingang `tb data` in `toolboxv2/__main__.py` (wie `tb logs`, ohne App-Start) |

@@ -59,6 +59,8 @@ AREAS = {
                   "toolboxv2/tests/test_core/test_tb_logger_test_isolation.py",
                   "toolboxv2/tests/test_core/test_tb_logger_token_name.py",
                   "toolboxv2/tests/test_core/test_tb_logger_unwritable_home.py"),
+    # tb_data (specs §16): eigener Prozess (Regel 11), App startet tb_data mit
+    "data": ("toolboxv2/tb_data/tests",),
     "container": ("toolboxv2/mods/ContainerManager/tests",),
     "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
     "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
@@ -83,8 +85,9 @@ OWN_RUN = {
 }
 
 # Bereiche im eigenen pytest-Prozess, gleiche venv (E21, README-Regel 11): tb_logger (D1);
-# kurse ersetzt beim Import sys.modules["toolboxv2"] durch einen Stub (test_store.py).
-OWN_PROCESS = ("tb_logger", "kurse")
+# kurse ersetzt beim Import sys.modules["toolboxv2"] durch einen Stub (test_store.py);
+# data: tb_data (Store-Cache, Poll-Thread, Uhr-Double) wie tb_logger.
+OWN_PROCESS = ("tb_logger", "kurse", "data")
 
 # Nicht gesammelt (E15, F8/F9). Pfad -> Grund.
 EXCLUDED = {
@@ -135,9 +138,15 @@ ONLINE = frozenset({
     'toolboxv2/tests/test_mini/test_cloudm/test_cloudm_types.py::TestUserCreator',
     'toolboxv2/tests/test_mini/test_extras/test_blobs.py::TestBlobFileE2ECustomKey',
     'toolboxv2/tests/test_mini/test_extras/test_blobs.py::TestBlobStorageE2EMinIO',
+    # tb_data Phase 5: echter lokaler MinIO (aus Quellcode gebaut), --from-minio
+    'toolboxv2/tb_data/tests/test_migrate.py::MinioTest',
 })
 
 SLOW = frozenset({
+    # tb_data P5 (V4): seriell gemessen >= 1,5 s (Unterprozesse `tb data …`, Busy-Timeout, 3 Prozesse)
+    'toolboxv2/tb_data/tests/test_cli.py',
+    'toolboxv2/tb_data/tests/test_concurrency.py',
+    'toolboxv2/tb_data/tests/test_keys.py::RekeyTest::test_rekey_is_audited_without_key_material',
     # OODA 5: Waechter B1/B2 (echte Unterprozesse)
     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestAbbruchOhneWaisen',
     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestEigeneVenvSammeltEigenenBaum',
