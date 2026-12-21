@@ -11,6 +11,7 @@ from .paths import (cache_file, config_dir, data_root, env_file, home, info_dir,
 _LAZY = {
     "get_manifest": "loader",
     "save_manifest": "loader",
+    "set_values": "loader",
     "validate": "loader",
     "register_instance": "instances",
     "heartbeat": "instances",

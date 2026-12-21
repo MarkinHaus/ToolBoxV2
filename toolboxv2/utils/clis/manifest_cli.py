@@ -907,8 +907,6 @@ def cmd_set(args) -> int:
     result is validated before it is written; an invalid value writes nothing.
     """
     from toolboxv2 import tb_manifest as tm
-    from toolboxv2.tb_manifest._fileio import file_lock
-    from toolboxv2.tb_manifest.loader import build_manifest, read_raw, write_raw
 
     path = tm.manifest_file()
     if not path.exists():
@@ -916,22 +914,10 @@ def cmd_set(args) -> int:
         return 1
 
     try:
-        with file_lock(path):
-            data = read_raw(path)
-
-            keys = args.key.split(".")
-            node = data
-            for k in keys[:-1]:
-                if k not in node or not isinstance(node[k], dict):
-                    node[k] = {}
-                node = node[k]
-
-            old_val = node.get(keys[-1], "<unset>")
-            new_val = _coerce(args.value)
-            node[keys[-1]] = new_val
-
-            build_manifest(data, str(path))   # raises on invalid result
-            write_raw(path, data)
+        new_val = _coerce(args.value)
+        old_val = tm.set_values({args.key: new_val})[args.key]   # validated; invalid writes nothing
+        if old_val is None:
+            old_val = "<unset>"
 
         print_status(f"{args.key}: {old_val!r} → {new_val!r}", "success")
 
