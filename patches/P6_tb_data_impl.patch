@@ -1,0 +1,2440 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 0afa3d2..aaa393a 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -234,12 +234,14 @@ production = [
+ isaa = { workspace = true }
+ tb-manifest = { workspace = true }
+ tb-logger = { workspace = true }
++tb-data = { workspace = true }
+ 
+ [tool.uv.workspace]
+ members = [
+     "llm-gateway",
+     "toolboxv2/tb_manifest",
+     "toolboxv2/tb_logger",
++    "toolboxv2/tb_data",
+ ]
+ 
+ 
+diff --git a/toolboxv2/__main__.py b/toolboxv2/__main__.py
+index e6e53f2..f6ac0d2 100644
+--- a/toolboxv2/__main__.py
++++ b/toolboxv2/__main__.py
+@@ -494,9 +494,12 @@ def split_args_by_runner(
+     return args, None, []
+ 
+ 
++EARLY_RUNNERS = ["obs", "data"]   # handled before the App starts, without RUNNER_KEYS entry
++
++
+ def _early_runner(args: List[str]):
+-    """Runner that is handled before the App starts ('logs', old 'obs'), else None."""
+-    _, name, _ = split_args_by_runner(args, list(RUNNER_KEYS) + ["obs"])
++    """Runner that is handled before the App starts ('logs', 'data', old 'obs'), else None."""
++    _, name, _ = split_args_by_runner(args, list(RUNNER_KEYS) + EARLY_RUNNERS)
+     return name
+ 
+ 
+@@ -857,6 +860,7 @@ def show_interactive_guide():
+     │    mkdocs        ToolboxV2 Docs system for internal and external usage     │
+     │    mods          Module manager                                            │
+     │    logs          Logs + OpenObserve (tb logs -h)                           │
++    │    data          Data store: status, export/import, migrate (tb data -h)   │
+     │    p2p           P2P mesh client                                           │
+     │    registry      Package registry management                               │
+     │    run           Execute .tbx files (TBX Lang)                             │
+@@ -2716,15 +2720,18 @@ def main_runner():
+             rc = run_service_manager_startup()
+             os._exit(rc if isinstance(rc, int) else 0)
+ 
+-    elif _early_runner(sys.argv[1:]) in ("logs", "obs"):
++    elif _early_runner(sys.argv[1:]) in ("logs", "obs", "data"):
+         # tb_logger: `tb logs` needs no App (F29) and keeps its exit code (F28);
+-        # `tb obs` was replaced by `tb logs` (F30).
+-        _, name, rest = split_args_by_runner(sys.argv[1:], list(RUNNER_KEYS) + ["obs"])
++        # `tb obs` was replaced by `tb logs` (F30). tb_data: `tb data` likewise (specs §13).
++        _, name, rest = split_args_by_runner(sys.argv[1:], list(RUNNER_KEYS) + EARLY_RUNNERS)
+         if name == "obs":
+             print("tb obs was replaced by tb logs (see: tb logs -h)", file=sys.stderr)
+             os._exit(2)
+-        from toolboxv2.tb_logger import cli as _logs_cli
+-        rc = _logs_cli.main(rest)
++        if name == "data":
++            from toolboxv2.tb_data import cli as _early_cli
++        else:
++            from toolboxv2.tb_logger import cli as _early_cli
++        rc = _early_cli.main(rest)
+         sys.stdout.flush()
+         sys.stderr.flush()
+         os._exit(rc if isinstance(rc, int) else 0)
+diff --git a/toolboxv2/flows/mini/toolbox_admin.py b/toolboxv2/flows/mini/toolbox_admin.py
+index 40c3d65..6339750 100644
+--- a/toolboxv2/flows/mini/toolbox_admin.py
++++ b/toolboxv2/flows/mini/toolbox_admin.py
+@@ -397,13 +397,9 @@ def _build_manifest_tools(app):
+     async def manifest_set(key: str, value: str) -> str:
+         """Set a manifest value (auto-syncs to .env if mapping exists)."""
+         try:
+-            import yaml
+             if not tm.manifest_file().exists():
+                 return "No tb-manifest.yaml found."
+ 
+-            with open(tm.manifest_file(), encoding="utf-8") as f:
+-                data = yaml.safe_load(f)
+-
+             # Coerce value
+             def _coerce(v):
+                 if v.lower() in ("true", "false"):
+@@ -418,19 +414,10 @@ def _build_manifest_tools(app):
+                     pass
+                 return v
+ 
+-            keys = key.split(".")
+-            node = data
+-            for k in keys[:-1]:
+-                if k not in node or not isinstance(node[k], dict):
+-                    node[k] = {}
+-                node = node[k]
+-
+-            old_val = node.get(keys[-1], "<unset>")
+             new_val = _coerce(value)
+-            node[keys[-1]] = new_val
+-
+-            with open(tm.manifest_file(), "w", encoding="utf-8") as f:
+-                yaml.dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
++            old_val = tm.set_values({key: new_val})[key]   # locked, validated, keeps ${VAR}
++            if old_val is None:
++                old_val = "<unset>"
+ 
+             result = f"{key}: {old_val!r} -> {new_val!r}"
+ 
+diff --git a/toolboxv2/tb_data/P6_bericht.md b/toolboxv2/tb_data/P6_bericht.md
+new file mode 100644
+index 0000000..6ac658a
+--- /dev/null
++++ b/toolboxv2/tb_data/P6_bericht.md
+@@ -0,0 +1,136 @@
++# P6 – tb_data Implementierung: Bericht
++
++Branch `claude/bold-sagan-kjkkli`, Basis `e366b01` (Merge der freigegebenen Specs), Patch `patches/P6_tb_data_impl.patch`.
++
++## 1. Ergebnis
++
++| Punkt | Stand |
++|---|---|
++| Eingefrorene Tests `tb_data/tests/` | 138/138 grün (fast+slow), online 1/1 gegen echten MinIO; keine Testdatei geändert |
++| Paket | `toolboxv2/tb_data/` 11 Module, 1 659 Zeilen (ohne Tests), `pyproject.toml` (tb-data 0.1.29, uv-Workspace-Member), `README.MD` |
++| tb_manifest N1–N5 | umgesetzt; N2/N5 als **Übergang bis Phase 8** (Owner-Entscheidung, s. §3) |
++| Eingang `tb data` | früher Zweig in `__main__.py` wie `tb logs`: kein App-Start, kein `.config`, Exit 0/1/2 |
++
++## 2. Prüfungen V1–V8
++
++| # | Prüfung | Ergebnis |
++|---|---|---|
++| V1 | `tb --test data` | 138 passed; `--online` mit `TB_TEST_MINIO_BIN` (MinIO aus Quelle gebaut): 1 passed |
++| V2 | 5 Läufe + seriell | 5 × 138 passed (27,6–32,7 s); `-- -n 0`: 138 passed, 42,4 s |
++| V3 | eingebaute Fehler | 22/22 machen ≥ 1 Test rot (Tabelle §2.1); Quellen danach md5-gleich |
++| V4 | Laufzeitwächter | keine Meldung; langsamster fast-Test 1,23 s (`test_export_audited`); alles > 2 s ist SLOW |
++| V5 | Baseline vorher/nachher | Hauptlauf 163 → 171 failed (13 errors gleich); tb_logger 106/1 skip, kurse 13, data 138 grün; Schreibschutz: `git status` vor/nach gleich. **Neu rot außerhalb data: 8, alle N2/N5-Folgen (§2.4)**; keine sonstigen |
++| V6 | Handprüfung `tb data …` | alle Schritte wie erwartet (§2.3) |
++| V7 | Klartextsuche | `strings -n 6` + `grep -a` über `.data/<app>/` (db, -wal, -shm, blobs) von 3 Stores: 0 Treffer für die Marker; Exportpaket: 0 Treffer, Paket-Key nicht im tar |
++| V8 | `wc -l` | §2.2 |
++
++### 2.1 V3 – eingebaute Fehler (Anzahl roter Tests)
++
++| Fehler | rot | Fehler | rot |
++|---|---|---|---|
++| Klartext statt GCM | 5 | `pickle.loads` im Migrator | 1 |
++| AAD ohne ns/key | 3 | `eval` statt `literal_eval` | 1 |
++| ohne `BEGIN IMMEDIATE` | 3 | migrate ohne Marker | 2 |
++| Key still neu erzeugen | 2 | Poller liefert eigene Seqs | 2 |
++| Paket-Key ins tar | 1 | Callback-Fehler bricht Schreiben | 1 |
++| Tombstones nicht exportiert | 3 | Stück-AAD ohne Index | 2 |
++| `since` ignoriert | 2 | letztes Stück ungeprüft | 1 |
++| keine Konfliktkopie | 6 | alte Blob-Datei bleibt | 1 |
++| Key-Material im Audit | 1 | Manifest ignoriert | 16 |
++| `LIKE` statt wörtlichem Präfix | 1 | Bedienfehler Exit 1 statt 2 | 1 |
++| N4 strict ohne Fehler | 1 | Namensraum ungeprüft | 1 |
++
++### 2.3 V6 – Handprüfung (eigene Temp-`TB_HOME`, echter Eingang `tb data`)
++
++| Schritt | Ergebnis |
++|---|---|
++| `status` auf leerem Home | Exit 0, kein Altdaten-Hinweis, nur `.data/<app>`, `.info/tb_data.key`, Manifest |
++| zwei App-IDs schreiben (API, inkl. 2,6-MB-Blob) | getrennte DBs; `status --app-id app2` seq 3 |
++| `export - \| import - --key` A→B | 3 übernommen; zweiter Import 3 unverändert; falscher Key → Exit 1 „wrong package key“; B liest Wert + Blob |
++| `rekey` mit `TB_DATA_KEY` | „wrapped“; ohne Variable → Exit 1 mit Hinweis; mit → `key_wrapped: True` |
++| `migrate --dry-run` / echt / nochmal (Legacy-Fixtures) | Hinweis genau einmal je Aufruf; 15+5+3+4 Werte; seq 27, 12 Namensräume; Wiederholung „already migrated“, ohne Hinweis |
++| `migrate --manifest` (`--dry-run`, echt, nochmal) | entfernt `database.mode/redis`, `.bak` angelegt; danach „no old keys“ |
++| Bedienfehler | unbekannter Befehl, fehlendes `--key` → Exit 2 |
++| App-Start mit Altdaten (`tb -v`) | kein Hinweis – erwartet, kein App-Pfad öffnet heute einen Store (F5) |
++
++### 2.4 V5 – neu rot außerhalb `data` (alle erklärt)
++
++| Test | Ursache |
++|---|---|
++| `test_tray_daemon_integration::TestProfileDefaults::{local,server,developer}…` (3) | prüfen `PROFILE_DEFAULTS["database.mode"]`; N2 + Owner-Entscheidung „Preset streichen“ |
++| `test_config_wizard::test_save_load_preserves_database_mode` | `database.mode` wird nicht mehr gespeichert (N2) |
++| `test_manifest_converter::{test_services_json_content, test_suggest_env_vars_for_redis, test_suggest_env_vars_for_minio}` | Converter schreibt keinen DB-Modus und schlägt keine `DB_CONNECTION_URI`/`MINIO_*` mehr vor (N5) |
++| `test_manifest_converter::test_append_missing_env_vars_creates_file` | erwartet `MINIO_*`-Vorschläge bei Modus CB (N5); im Einzelbereich grün, im Gesamtlauf rot, wenn andere Tests die übrigen Variablen schon gesetzt haben |
++
++Zwischenstand: Der erste V5-Lauf zeigte zusätzlich 2 rote Tests in `test_first_run_onboarding`. Das war eine echte Regression (Onboarding: „manifest unreadable“). Behoben nach Owner-Entscheidung (§3); jetzt grün.
++
++### 2.2 V8 – Zeilen
++
++| Datei | Zeilen | Datei | Zeilen |
++|---|---|---|---|
++| store.py | 476 | blobs.py | 114 |
++| migrate.py | 314 | notify.py | 107 |
++| package.py | 220 | crypto.py | 78 |
++| keys.py | 143 | `__init__`/settings/errors | 34/28/25 |
++| cli.py | 120 | **Summe** | **1 659** (Richtwert 1 350) |
++
++Begründung > 250:
++- **store.py (476):** öffentliche API (§3: `Store`, `Namespace` mit 16 Methoden), Schema, eine Transaktionsklammer für alle Schreibwege (Busy, Rollback räumt Blobs, Notify nach COMMIT, Tombstone-Pflege), Streaming-Writer, `status/fix`, fork/atexit. Ein Aufteilen hätte private Querzugriffe nur verschoben.
++- **migrate.py (314):** fünf eigene Nur-Lese-Decoder (E34 verbietet Altcode-Import): `device.enc`, Fernet/MiniDictDB, FileHandler, BlobStorage-pickle (Unpickler ohne Klassen), CB `offline.db`, dazu optional MinIO und `--manifest`. Je Quelle ~40 Zeilen.
++- Mehrumfang ggü. Richtwert (~300 Z.) fast vollständig aus diesen beiden; keine toten Pfade (ruff F/B sauber bis auf 2 × `zip()` ohne `strict` – Absicht, gleiche Längen).
++
++## 3. Eigene Entscheidungen
++
++| Thema | Entscheidung | Grund |
++|---|---|---|
++| N2/N5 (Owner) | alte Felder `database.mode/local/redis/minio`, `observability.sync` bleiben im Schema mit Beschreibung „hat keine Wirkung; `tb data migrate --manifest`“; nicht mehr gespeichert, nicht mehr in Defaults/Converter; strict → Fehler, `validate` → Hinweis | vollständiges Entfernen bricht `toolbox.py:246`, `file_handler.py:715`, `init_onboarding.py:406`, Service-Manager, Dashboard und den eingefrorenen `tb_manifest/tests/test_schema.py:151` |
++| Konflikt mit Tombstone-Verlierer | keine Kopie (nichts zu retten), Konfliktzeile + Audit trotzdem | §9.3 schweigt |
++| `status(fix=True)` | zusätzlicher Key `removed` | P15 nennt nur Lesefelder |
++| Paket | Feld `check` (mit Paket-Key versiegelt) | falscher Key → `PackageError` vor jeder Schreibung |
++| App-ID-Fallback | Präfix `main`, wenn `last-app-prefix.txt` fehlt | sonst leerer Präfix `-<node>` |
++| Hinweis auf Altdaten | stderr einmal je Store-Pfad und Prozess; an tb_logger nur `info` | sonst doppelte Terminalzeile |
++| Notify-Eigenfilter | Seqs vor COMMIT merken, Poller überspringt sie | kein Doppelaufruf im selben Prozess |
++| N2-Presets (Owner, V5) | `database.mode` aus `PROFILE_DEFAULTS` gestrichen; neue API `tb_manifest.set_values({dotted: value})` (Lock, Roh-Datei mit `${VAR}`, Validierung, sonst nichts geschrieben); `first_run.apply_profile`, `manifest_cli set`, `toolbox_admin.manifest_set` (schrieb ohne Lock), `feature_manager` nutzen sie; kein Aufrufer schreibt das Manifest mehr selbst | Preset schrieb `database.mode` roh ins strikte Standard-Manifest → Onboarding „manifest unreadable“ |
++| MinIO-Fehler beim Migrieren | `except Exception` → laut gemeldet, Quelle rot, rc=1 | minio wirft eigene, nicht gemeinsame Typen |
++
++## 4. Funde (gemeldet, nicht behoben)
++
++| # | Fund |
++|---|---|
++| F1 | specs §14 heißt „Umstellung (Phase 9…)“, Auftrag nennt Phase 8 – Nummerierung angleichen |
++| F2 | 8 Tests prüfen das entfallene Verhalten (§2.4); Anpassung/Löschung gehört zu Phase 8 (Tests waren nicht Teil dieses Auftrags) |
++| F6 | `test_job_session_isolation::test_b7_job_create_default_is_not_chat_session` flackert (einmal grün, einmal rot, unabhängig von tb_data) |
++| F7 | `toolbox_admin.manifest_get`, `manifest_cli get` lesen das Manifest weiter roh (nur lesend, unverändert) |
++| F3 | Container-HOME enthält `~/.tb_server_cache` → `tb data status` meldet hier korrekt „old data found (cb_offline)“ |
++| F4 | MinIO-Server ruft beim Start `dl.min.io` (Update-Check); im Testnetz blockiert, harmlos. Test-Harness könnte `MINIO_UPDATE=off` setzen (eingefroren, daher nur Vorschlag) |
++| F5 | Hinweis „beim Start“ (E38) greift heute nur in `tb data …`, weil noch kein App-Pfad einen Store öffnet; wirkt in der App erst ab Umstellung |
++
++## 5. Blockiert
++
++Nichts.
++
++## 6. Vorschläge Specs-Nachtrag
++
++1. §9.3: „Ist der Verlierer ein Tombstone, entsteht keine Kopie; Konfliktzeile und Audit bleiben.“
++2. P15: `status(fix=True)` liefert zusätzlich `removed: [Dateien]`.
++3. §10: Paket-Manifest enthält `check` (Key-Probe), falscher Key → `PackageError` ohne Schreibung.
++4. P4: App-ID-Fallback-Präfix `main`.
++5. E38: Hinweis stderr einmal je Prozess und Store; tb_logger-Stufe `info`.
++6. N2/N5: Übergangsregel (Felder bleiben wirkungslos im Schema bis Phase 8) festhalten.
++7. §14-Phasennummer (F1).
++
++## 7. Vorbereitung Phase 8 (erste umstellbare Aufrufer, aus §14)
++
++| Reihenfolge | Aufrufer | Ziel | Fundstellen | Aufwand |
++|---|---|---|---|---|
++| 1 | `utils/clis/user_manager.py`, `utils/clis/db_cli_manager.py` (ohne MinIO-Teil) | tb_data direkt | 3 / 2 | S (½ Tag) |
++| 2 | `mods/CodeVerification.py` | ns `codeverification` | 4 | S |
++| 3 | `utils/workers/fast/tray_api.py` (`LIVE_UI::`) | ns `tray` | wenige | S |
++| 4 | `mods/ContainerManager` (`CONTAINER*`, `web_ui`) | ns `containermanager` | 35 | M (1–2 Tage) |
++| 5 | `mods/CloudM/AdminDashboard.py`, `DashboardAPI.py` | ns `cloudm.*` | 22 + x | M |
++| 6 | `mods/CloudM/auth/*` (`db_helpers`, `state`, `api_session`, `AuthHelpers`) | ns `cloudm.auth` | 31 | L (Auth-Pfad, Tests nötig) |
++| 7 | `BlobFile`/`FileHandler` → dünne Adapter | tb_data | `file_handler.py`, `blobs.py` + ~25 Nutzer | M |
++| 8 | `database.mode`-Leser entfernen, dann N2/N5 vollständig | – | `toolbox.py:246`, `file_handler.py:715`, `init_onboarding.py:406`, `manifest_service_manager.py:256/287`, `user_dashboard.py:1220`, `toolbox_admin.py`, `manifest_cli.py:863`, ContainerManager `web_ui`; Tests `test_config_wizard`, `test_mini/test_manifest`, `test_tray_daemon_integration` | M |
++| später | Nutzerdaten (`WidgetsProvider`, `Kurse`, `Minu`, …) | UserDataAPI | – | mit CloudM-Umbau |
++
++Empfehlung: 1–3 als Pilot (klein, intern, ohne Nutzerdaten), dann 4–6; Punkt 8 erst, wenn kein Leser von `database.mode` mehr übrig ist.
+diff --git a/toolboxv2/tb_data/README.MD b/toolboxv2/tb_data/README.MD
+index 7259968..431ff1c 100644
+--- a/toolboxv2/tb_data/README.MD
++++ b/toolboxv2/tb_data/README.MD
+@@ -1,20 +1,43 @@
+-# Row
++# tb_data
+ 
+-tb_data aufgaben.
++Verschlüsselter Datenspeicher der Instanz: eine SQLite-Datei je App-ID, große Werte als verschlüsselte Dateien, Änderungen melden, Export/Import als tar-Strom. Source of Truth: [`specs.md`](specs.md).
+ 
+-mein daten da wo ich bin. 100% private.
+-daten verschlüsselt spicher in minio oder sqllite.
+-mehere reder und wirter bewust. über que und einen master writer.
+-nuttzt com und manifest. so wie auto sync under der über das manifest.
++## Nutzung
+ 
+-api public :
++```python
++from toolboxv2 import tb_data
+ 
+-create_challenge() # from device infos on divice idepotant
++store = tb_data.open_store(app.id)            # TB_HOME/.data/<app.id>/tb_data.db
++ns = store.namespace("cloudm.auth")           # eigener Daten-Key je Namensraum
+ 
+-get_token(challenge)
++ns.set("USER::u1::name", b"alice")            # nur bytes
++ns.get("USER::u1::name")                      # b"alice" | None
++ns.set_json("USER::u1", {"level": 1})         # JSON, kein pickle/eval
++ns.update_json("counter", lambda v: (v or 0) + 1)   # atomar über Prozesse (BEGIN IMMEDIATE)
++ns.list("USER::u1::")                         # Präfix = Gruppe, sortiert
++ns.delete("USER::u1::name")                   # Tombstone
+ 
+-get(key, token)
+-set(key, value, token)
+-delete(key, token)
++with ns.open_writer("video") as w:            # große Werte in Stücken
++    w.write(chunk)
++w = ns.watch("USER::", lambda change: ...)    # change.ns/key/op/seq/origin; w.close()
++```
+ 
+-refresh_token(token, challenge)
++## Befehle
++
++| Befehl | Wirkung |
++|---|---|
++| `tb data status [--fix]` | Pfad, Größe, Seq, Namensräume, Key; `--fix` löscht verwaiste Blob-Dateien |
++| `tb data rekey [--old-key-env VAR]` | `tb_data.key` mit dem aktuellen `TB_DATA_KEY` neu verpacken (Daten bleiben) |
++| `tb data export <datei\|-> [--ns …] [--prefix] [--since]` | tar-Paket; der Paket-Key steht nie im Paket |
++| `tb data import <datei\|-> --key tbd1-…` | Paket einspielen, Konflikte als `<key>.conflict.<dev>.<ts>` |
++| `tb data conflicts [list\|drop] [--ns]` | Konfliktkopien zeigen/löschen |
++| `tb data migrate [--dry-run] [--from-minio]` | Altdaten (MiniDictDB, FileHandler, BlobStorage, CB) übernehmen |
++| `tb data migrate --manifest` | alte Keys (`database.mode` …) aus `tb-manifest.yaml` entfernen, `.bak` bleibt |
++
++Alle Befehle nehmen `--app-id` (Default wie die App). Exit: 0 ok, 1 Fehler, 2 Bedienfehler.
++
++## Wichtig
++
++- **`TB_HOME/.info/tb_data.key` sichern.** Ohne ihn sind die Daten nicht lesbar; er wird nie neu erzeugt, solange Daten da sind.
++- Manifest-Block `database:` (`inline_max_kb`, `chunk_kb`, `tombstone_days`, `notify_poll_ms`, `busy_timeout_s`). Envs werden nicht gelesen, außer `TB_DATA_KEY`.
++- Tests: `tb --test data` (eigener Prozess).
+diff --git a/toolboxv2/tb_data/__init__.py b/toolboxv2/tb_data/__init__.py
+index e69de29..73dd24d 100644
+--- a/toolboxv2/tb_data/__init__.py
++++ b/toolboxv2/tb_data/__init__.py
+@@ -0,0 +1,34 @@
++"""tb_data - encrypted local data store for ToolBoxV2 (specs.md).
++
++Public API (§3): open_store -> Store -> Store.namespace(name) -> Namespace.
++Errors load eagerly (stdlib only); store, crypto (cryptography) and cli load on use.
++"""
++from .errors import (
++    DataError,
++    DeviceKeyError,
++    IntegrityError,
++    PackageError,
++    SinceTooOld,
++    StoreBusy,
++)
++
++_LAZY = {"open_store": "store", "Store": "store", "Namespace": "store", "Change": "notify",
++         "Watch": "notify", "ExportInfo": "package", "ImportReport": "package",
++         "cli": None, "migrate": None, "settings": None}
++
++__all__ = ["DataError", "DeviceKeyError", "IntegrityError", "PackageError", "SinceTooOld",
++           "StoreBusy", *_LAZY]
++
++
++def __getattr__(name):
++    if name not in _LAZY:
++        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
++    from importlib import import_module
++    mod = import_module(f"{__name__}.{_LAZY[name] or name}")
++    value = mod if _LAZY[name] is None else getattr(mod, name)
++    globals()[name] = value
++    return value
++
++
++def __dir__():
++    return sorted(__all__)
+diff --git a/toolboxv2/tb_data/blobs.py b/toolboxv2/tb_data/blobs.py
+new file mode 100644
+index 0000000..e05d2d1
+--- /dev/null
++++ b/toolboxv2/tb_data/blobs.py
+@@ -0,0 +1,114 @@
++"""Large values as encrypted files blobs/<uuid4> in chunks (specs.md §5.2, E14, E23, E24)."""
++from __future__ import annotations
++
++import io
++import os
++import struct
++import uuid
++from pathlib import Path
++from typing import Callable
++
++from cryptography.hazmat.primitives.ciphers.aead import AESGCM
++
++from . import crypto
++
++
++class BlobWriter:
++    """Encrypts into blobs/<uuid4>.tmp; finish() -> fsync, rename, file name."""
++
++    def __init__(self, folder: Path, dek: bytes, key_id: bytes, ns: str, key: str, chunk_size: int):
++        self.name = str(uuid.uuid4())
++        self.folder = Path(folder)
++        self.tmp = self.folder / f"{self.name}.tmp"
++        self.aes, self.size, self.index, self.chunk = AESGCM(dek), 0, 0, chunk_size
++        self.aad = crypto.aad(ns, key, key_id, 0)
++        self.buf = bytearray()
++        self.f = open(self.tmp, "wb")
++        self.f.write(crypto.blob_head(key_id, chunk_size))
++
++    def write(self, data) -> int:
++        mv = memoryview(data).cast("B")
++        self.size += len(mv)
++        while len(mv):                              # a full chunk waits for more data (`last` bit)
++            if len(self.buf) == self.chunk:
++                self._emit(bytes(self.buf), False)
++                self.buf = bytearray()
++            take = min(self.chunk - len(self.buf), len(mv))
++            self.buf += mv[:take]
++            mv = mv[take:]
++        return len(data)
++
++    def _emit(self, data: bytes, last: bool):
++        self.f.write(crypto.seal_chunk(self.aes, self.aad, self.index, last, data))
++        self.index += 1
++
++    def finish(self) -> str:
++        self._emit(bytes(self.buf), True)
++        self.buf = bytearray()
++        self.f.flush()
++        os.fsync(self.f.fileno())
++        self.f.close()
++        os.replace(self.tmp, self.folder / self.name)
++        return self.name
++
++    def abort(self):
++        self.f.close()
++        self.tmp.unlink(missing_ok=True)
++
++
++class BlobReader(io.RawIOBase):
++    """File-like reader; every chunk is checked (order, completeness, last bit)."""
++
++    def __init__(self, path: Path, dek_for: Callable[[bytes], bytes], ns: str, key: str):
++        self.ns, self.key, self.f = ns, key, open(path, "rb")
++        flags, key_id, _ = crypto.parse_blob_head(self.f.read(crypto.BLOB_HEAD), ns, key)
++        self.aes, self.aad = AESGCM(dek_for(key_id)), crypto.aad(ns, key, key_id, flags)
++        self.index, self.buf = 0, b""
++        self.cur = self._raw()
++        if self.cur is None:
++            raise crypto._broken(ns, key, "blob has no chunks")
++
++    def _raw(self):
++        head = self.f.read(16)
++        if not head:
++            return None
++        n = struct.unpack(">I", head[:4])[0] if len(head) == 16 else -1
++        ct = self.f.read(n) if n >= 0 else b""
++        if n < 16 or len(ct) != n:
++            raise crypto._broken(self.ns, self.key, "blob file is cut off")
++        return head[4:], ct
++
++    def _next(self) -> bytes:
++        if self.cur is None:
++            return b""
++        nxt = self._raw()
++        plain = crypto.open_chunk(self.aes, self.aad, self.index, nxt is None, *self.cur,
++                                  self.ns, self.key)
++        self.index, self.cur = self.index + 1, nxt
++        return plain
++
++    def readable(self):
++        return True
++
++    def read(self, n: int = -1) -> bytes:
++        while (n is None or n < 0 or len(self.buf) < n) and self.cur is not None:
++            self.buf += self._next()
++        if n is None or n < 0:
++            out, self.buf = self.buf, b""
++        else:
++            out, self.buf = self.buf[:n], self.buf[n:]
++        return out
++
++    def close(self):
++        self.f.close()
++        super().close()
++
++
++def remove(folder: Path, name: str) -> None:
++    (Path(folder) / name).unlink(missing_ok=True)
++
++
++def orphans(folder: Path, referenced: set) -> list:
++    """Files in blobs/ that no row references (incl. left-over .tmp), for `status --fix`."""
++    return sorted(p for p in Path(folder).iterdir() if p.is_file() and p.name not in referenced)
++
+diff --git a/toolboxv2/tb_data/cli.py b/toolboxv2/tb_data/cli.py
+new file mode 100644
+index 0000000..c425c0b
+--- /dev/null
++++ b/toolboxv2/tb_data/cli.py
+@@ -0,0 +1,120 @@
++"""`tb data …` (specs.md §13, P4-P6). Exit: 0 ok, 1 DataError (stderr), 2 usage error."""
++from __future__ import annotations
++
++import argparse
++import os
++import platform
++import sys
++from typing import List, Optional
++
++from .errors import DataError
++
++
++def default_app_id() -> str:
++    """Same id as the App: <data_root()/last-app-prefix.txt>-<node> (P4)."""
++    from toolboxv2.tb_manifest import data_root
++    f = data_root() / "last-app-prefix.txt"
++    prefix = (f.read_text(encoding="utf-8").strip() if f.is_file() else "") or "main"
++    node = platform.node()
++    if "localhost" in node and (host := os.getenv("HOSTNAME", "localhost")) != "localhost":
++        node = node.replace("localhost", host)
++    return f"{prefix}-{node}"
++
++
++class _Parser(argparse.ArgumentParser):
++    def error(self, message):
++        self.print_usage(sys.stderr)
++        raise _Usage(f"tb data: {message}")
++
++
++class _Usage(Exception):
++    pass
++
++
++def _parser() -> argparse.ArgumentParser:
++    p = _Parser(prog="tb data", description="tb_data: encrypted local data store")
++    sub = p.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
++
++    def cmd(name, help_):
++        c = sub.add_parser(name, help=help_)
++        c.add_argument("--app-id", default=None, help="default: same id as the App")
++        return c
++    cmd("status", "path, size, seq, namespaces, key").add_argument(
++        "--fix", action="store_true", help="remove orphaned blob files")
++    cmd("rekey", "re-wrap tb_data.key with the current TB_DATA_KEY").add_argument(
++        "--old-key-env", help="env var holding the old TB_DATA_KEY")
++    m = cmd("migrate", "import old data (MiniDictDB, FileHandler, BlobStorage, CB)")
++    m.add_argument("--dry-run", action="store_true")
++    m.add_argument("--from-minio", action="store_true", help="also read the old MinIO bucket")
++    m.add_argument("--manifest", action="store_true", help="remove old keys from tb-manifest.yaml")
++    c = cmd("conflicts", "list or drop conflict copies")
++    c.add_argument("action", nargs="?", choices=("list", "drop"), default="list")
++    c.add_argument("--ns")
++    e = cmd("export", "write a tar package (file or - for stdout)")
++    e.add_argument("target")
++    e.add_argument("--ns", action="append")
++    e.add_argument("--prefix", default="")
++    e.add_argument("--since", type=int)
++    i = cmd("import", "read a tar package (file or - for stdin)")
++    i.add_argument("source")
++    i.add_argument("--key", required=True)
++    return p
++
++
++def main(argv: Optional[List[str]] = None) -> int:
++    try:
++        a = _parser().parse_args(argv)
++    except _Usage as e:
++        print(e, file=sys.stderr)
++        return 2
++    except SystemExit as e:                         # -h
++        return e.code if isinstance(e.code, int) else 0
++    app_id = a.app_id or default_app_id()
++    try:
++        return _run(a, app_id)
++    except DataError as e:
++        print(f"tb data {a.cmd}: {e}", file=sys.stderr)
++        return 1
++
++
++def _run(a, app_id: str) -> int:
++    if a.cmd == "rekey":
++        from . import keys
++        wrapped = keys.rekey(a.old_key_env)
++        print(f"tb_data.key {'wrapped with TB_DATA_KEY' if wrapped else 'stored unwrapped'}")
++        return 0
++    if a.cmd == "migrate":
++        from . import migrate
++        if a.manifest:
++            return migrate.manifest(a.dry_run)
++        return migrate.run(app_id, dry_run=a.dry_run, from_minio=a.from_minio)
++    from .store import open_store
++    store = open_store(app_id)
++    if a.cmd == "status":
++        for k, v in store.status(fix=a.fix).items():
++            print(f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else v}")
++    elif a.cmd == "conflicts":
++        if a.action == "drop":
++            print(f"dropped {store.drop_conflicts(ns=a.ns)} conflict copies")
++        for c in store.conflicts():
++            if a.ns in (None, c["ns"]):
++                print(f"{c['ns']}  {c['key']}  ->  {c['copy_key']}")
++    elif a.cmd == "export":
++        kw = dict(namespaces=a.ns, key_prefix=a.prefix, since=a.since)
++        if a.target == "-":
++            info = store.export(sys.stdout.buffer, **kw)
++            sys.stdout.buffer.flush()
++            print(f"package key: {info.package_key}", file=sys.stderr)
++        else:
++            with open(a.target, "wb") as f:
++                info = store.export(f, **kw)
++            print(f"package key: {info.package_key}")
++        print(f"exported {info.count} rows up to seq {info.until_seq}", file=sys.stderr)
++    elif a.cmd == "import":
++        if a.source == "-":
++            rep = store.import_(sys.stdin.buffer, a.key)
++        else:
++            with open(a.source, "rb") as f:
++                rep = store.import_(f, a.key)
++        print(f"imported: {rep.taken} taken, {rep.unchanged} unchanged, {rep.conflicts} conflicts")
++    return 0
+diff --git a/toolboxv2/tb_data/crypto.py b/toolboxv2/tb_data/crypto.py
+new file mode 100644
+index 0000000..880606e
+--- /dev/null
++++ b/toolboxv2/tb_data/crypto.py
+@@ -0,0 +1,78 @@
++"""Value and chunk format (specs.md §5, E15, E22-E24, P13). AES-256-GCM, AAD binds ns + key.
++
++inline: 0x01 | flags | key_id (8) | nonce (12) | GCM(data)          flags bit 0 = zlib
++blob:   0x02 | flags | key_id (8) | chunk_size (4), then per chunk len (4) | nonce | GCM
++        chunk AAD = aad + index (8) + last (1); big-endian
++"""
++from __future__ import annotations
++
++import os
++import struct
++import zlib
++
++from cryptography.exceptions import InvalidTag
++from cryptography.hazmat.primitives.ciphers.aead import AESGCM
++
++from .errors import IntegrityError
++
++INLINE, BLOB, ZLIB = 0x01, 0x02, 0x01
++BLOB_HEAD = 14
++
++
++def aad(ns: str, key: str, key_id: bytes, flags: int) -> bytes:
++    return b"tbd1\0" + ns.encode() + b"\0" + key.encode() + b"\0" + key_id + bytes([flags])
++
++
++def _broken(ns: str, key: str, why: str) -> IntegrityError:
++    return IntegrityError(f"value {ns}/{key} failed the integrity check ({why}): tampered, "
++                          f"moved to another key or written with another device key")
++
++
++def key_id_of(data: bytes) -> bytes:
++    return bytes(data[2:10])
++
++
++def seal(dek: bytes, key_id: bytes, ns: str, key: str, data: bytes) -> bytes:
++    flags = 0
++    packed = zlib.compress(data)
++    if len(packed) < len(data):
++        data, flags = packed, ZLIB
++    nonce = os.urandom(12)
++    head = bytes([INLINE, flags]) + key_id + nonce
++    return head + AESGCM(dek).encrypt(nonce, data, aad(ns, key, key_id, flags))
++
++
++def open_value(dek: bytes, ns: str, key: str, blob: bytes) -> bytes:
++    if len(blob) < 22 + 16 or blob[0] != INLINE:
++        raise _broken(ns, key, "bad header")
++    flags = blob[1]
++    try:
++        data = AESGCM(dek).decrypt(blob[10:22], blob[22:], aad(ns, key, blob[2:10], flags))
++    except InvalidTag:
++        raise _broken(ns, key, "authentication failed") from None
++    return zlib.decompress(data) if flags & ZLIB else data
++
++
++def blob_head(key_id: bytes, chunk_size: int) -> bytes:
++    return bytes([BLOB, 0]) + key_id + struct.pack(">I", chunk_size)
++
++
++def parse_blob_head(head: bytes, ns: str, key: str):
++    """-> (flags, key_id, chunk_size)"""
++    if len(head) != BLOB_HEAD or head[0] != BLOB:
++        raise _broken(ns, key, "bad blob header")
++    return head[1], head[2:10], struct.unpack(">I", head[10:14])[0]
++
++
++def seal_chunk(aes: AESGCM, base_aad: bytes, index: int, last: bool, data: bytes) -> bytes:
++    nonce = os.urandom(12)
++    ct = aes.encrypt(nonce, data, base_aad + struct.pack(">QB", index, last))
++    return struct.pack(">I", len(ct)) + nonce + ct
++
++
++def open_chunk(aes: AESGCM, base_aad: bytes, index: int, last: bool, nonce: bytes, ct: bytes,
++               ns: str, key: str) -> bytes:
++    try:
++        return aes.decrypt(nonce, ct, base_aad + struct.pack(">QB", index, last))
++    except InvalidTag:
++        raise _broken(ns, key, f"chunk {index} failed authentication") from None
+diff --git a/toolboxv2/tb_data/errors.py b/toolboxv2/tb_data/errors.py
+new file mode 100644
+index 0000000..f79471f
+--- /dev/null
++++ b/toolboxv2/tb_data/errors.py
+@@ -0,0 +1,25 @@
++"""tb_data error types (specs.md §10). Every message names cause and fix. Stdlib only."""
++
++
++class DataError(Exception):
++    """Base class for every tb_data error."""
++
++
++class DeviceKeyError(DataError):
++    """Device key file missing, broken or not unlockable (§6)."""
++
++
++class IntegrityError(DataError):
++    """Stored value or package entry failed authentication (§5)."""
++
++
++class PackageError(DataError):
++    """Export package unreadable or wrong package key (§9)."""
++
++
++class SinceTooOld(DataError):
++    """`since` lies before the tombstone horizon: a full export is needed (E27)."""
++
++
++class StoreBusy(DataError):
++    """Write lock not acquired within database.busy_timeout_s (§4)."""
+diff --git a/toolboxv2/tb_data/keys.py b/toolboxv2/tb_data/keys.py
+new file mode 100644
+index 0000000..90ba9fb
+--- /dev/null
++++ b/toolboxv2/tb_data/keys.py
+@@ -0,0 +1,143 @@
++"""Device key file info_dir()/tb_data.key, DEK wrapping, rekey (specs.md §6, E16-E20, P12)."""
++from __future__ import annotations
++
++import base64
++import json
++import os
++from pathlib import Path
++from typing import Optional, Tuple
++
++from cryptography.exceptions import InvalidTag
++from cryptography.hazmat.primitives.ciphers.aead import AESGCM
++from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
++
++from toolboxv2 import tb_manifest as tm
++
++from .errors import DeviceKeyError, IntegrityError
++
++ENV = "TB_DATA_KEY"
++FIX = "tb data rekey --old-key-env OLD_TB_DATA_KEY"
++SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1}
++
++b64 = lambda b: base64.b64encode(b).decode()
++unb64 = base64.b64decode
++
++
++def key_path() -> Path:
++    return tm.info_dir() / "tb_data.key"
++
++
++def env_secret(name: str = ENV) -> str:
++    """os.environ, else TB_HOME/.env (P12)."""
++    if os.environ.get(name):
++        return os.environ[name]
++    from toolboxv2.tb_logger.settings import read_env_file
++    return read_env_file(tm.env_file()).get(name, "")
++
++
++def _kek(secret: str, salt: bytes, n: int, r: int, p: int) -> AESGCM:
++    return AESGCM(Scrypt(salt=salt, length=32, n=n, r=r, p=p).derive(secret.encode()))
++
++
++def _doc(device_key: bytes, secret: str) -> dict:
++    if not secret:
++        return {"v": 1, "wrapped": False, "key": b64(device_key)}
++    salt, nonce = os.urandom(16), os.urandom(12)
++    ct = _kek(secret, salt, **SCRYPT).encrypt(nonce, device_key, None)
++    return {"v": 1, "wrapped": True, "kdf": "scrypt", **SCRYPT, "salt": b64(salt),
++            "nonce": b64(nonce), "ct": b64(ct)}
++
++
++def _write(path: Path, doc: dict, replace: bool) -> None:
++    """Owner-only file via tmp + fsync. Without replace an existing file wins (racing creator)."""
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
++    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
++    with os.fdopen(fd, "w", encoding="utf-8") as f:
++        json.dump(doc, f)
++        f.flush()
++        os.fsync(f.fileno())
++    if replace:
++        os.replace(tmp, path)
++        return
++    try:
++        os.link(tmp, path)
++    except FileExistsError:
++        pass
++    finally:
++        tmp.unlink()
++
++
++def _read(path: Path) -> dict:
++    try:
++        doc = json.loads(path.read_text(encoding="utf-8"))
++        if doc.get("v") != 1 or not isinstance(doc.get("wrapped"), bool):
++            raise ValueError("unknown format")
++        return doc
++    except (ValueError, AttributeError) as e:
++        raise DeviceKeyError(f"device key file {path} (tb_data.key) is broken ({e}); "
++                             f"restore tb_data.key from a backup. It is never recreated "
++                             f"while data exists.") from e
++
++
++def _unlock(doc: dict, secret: str, env_name: str, path: Path) -> bytes:
++    if not doc["wrapped"]:
++        key = unb64(doc["key"])
++    elif not secret:
++        raise DeviceKeyError(f"{path} (tb_data.key) is wrapped with {ENV}, but {env_name} is not "
++                             f"set (env or TB_HOME/.env). Set it, or if it was changed: {FIX}")
++    else:
++        try:
++            key = _kek(secret, unb64(doc["salt"]), doc["n"], doc["r"], doc["p"]).decrypt(
++                unb64(doc["nonce"]), unb64(doc["ct"]), None)
++        except InvalidTag:
++            raise DeviceKeyError(f"{env_name} does not unlock {path} (tb_data.key). If "
++                                 f"{ENV} was changed, unlock with the old one: {FIX}") from None
++    if len(key) != 32:
++        raise DeviceKeyError(f"device key in {path} (tb_data.key) has the wrong length; "
++                             f"restore tb_data.key from a backup")
++    return key
++
++
++def load_device_key(db_exists: bool) -> Tuple[bytes, bool]:
++    """(device key, wrapped). Created only when no data exists yet (§6)."""
++    path = key_path()
++    if not path.exists():
++        if db_exists:
++            raise DeviceKeyError(f"device key {path} (tb_data.key) is missing, but data exists. "
++                                 f"Restore tb_data.key from a backup; it is never recreated.")
++        _write(path, _doc(os.urandom(32), env_secret()), replace=False)
++    doc = _read(path)
++    return _unlock(doc, env_secret() if doc["wrapped"] else "", ENV, path), doc["wrapped"]
++
++
++def rekey(old_key_env: Optional[str] = None) -> bool:
++    """Re-wrap only the key file: unlock with old_key_env (or TB_DATA_KEY), wrap with the
++    current TB_DATA_KEY (none = unwrapped). Data stays untouched (E20). -> wrapped now."""
++    path = key_path()
++    if not path.exists():
++        raise DeviceKeyError(f"device key {path} (tb_data.key) does not exist; nothing to rekey")
++    doc = _read(path)
++    name = old_key_env or ENV
++    secret = (os.environ.get(old_key_env, "") if old_key_env else env_secret()) if doc["wrapped"] else ""
++    key = _unlock(doc, secret, name, path)
++    new = _doc(key, env_secret())
++    _write(path, new, replace=True)
++    from toolboxv2.tb_logger import AuditLogger
++    AuditLogger().log_action("local", "rekey", "tb_data.key", details={"wrapped": new["wrapped"]})
++    return new["wrapped"]
++
++
++# --- DEK wrapping (key ids are part of the AAD) -------------------------------------
++
++def wrap(kek: bytes, dek: bytes, aad: bytes) -> bytes:
++    nonce = os.urandom(12)
++    return nonce + AESGCM(kek).encrypt(nonce, dek, aad)
++
++
++def unwrap(kek: bytes, blob: bytes, aad: bytes, what: str) -> bytes:
++    try:
++        return AESGCM(kek).decrypt(blob[:12], blob[12:], aad)
++    except (InvalidTag, ValueError):
++        raise IntegrityError(f"{what} cannot be opened with this key (wrong key or tampered); "
++                             f"if tb_data.key was replaced, restore the original") from None
+diff --git a/toolboxv2/tb_data/migrate.py b/toolboxv2/tb_data/migrate.py
+new file mode 100644
+index 0000000..5ac3a0f
+--- /dev/null
++++ b/toolboxv2/tb_data/migrate.py
+@@ -0,0 +1,314 @@
++"""`tb data migrate` (specs.md §12, E36, E38, E42, §17 P1-P3, P7). Only on command.
++
++Own read-only decoders for the old formats; the old code is never imported (E34):
++  device.enc  = nonce | AES-GCM(sha256(TB_R_KEY), fernet key)      (utils/security/cryp.py)
++  cryp.Code   = Fernet(device key)
++  MiniDictDB  = {"data": Code(str(dict))}, read with ast.literal_eval, never eval
++  blobs.db    = Code(pickle(dict)); pickle only with an Unpickler that rejects every class
++  offline.db  = plain JSON per key, keys from the `manifest` table / <srv>/_manifest.json
++Old files stay untouched. A source that fails is reported; the others still run.
++"""
++from __future__ import annotations
++
++import ast
++import hashlib
++import io
++import json
++import os
++import pickle
++import sqlite3
++import sys
++from pathlib import Path
++
++from toolboxv2 import tb_manifest as tm
++
++from .errors import DataError
++from .store import NS_RE as _NS
++
++PREFIX_NS = (                                     # §17 P1: first match wins, else legacy.db
++    (("AUTH_", "USER::", "CLERK_USER::", "invitation::"), "cloudm.auth"),
++    (("User::Instance::", "CLI::Session::", "user_instances::"), "cloudm.userinstances"),
++    (("Session::", "email_waiting_list"), "cloudm.dashboard"),
++    (("CONTAINER",), "containermanager"),
++    (("LIVE_UI::",), "tray_api"),
++    (("verification_",), "codeverification"),
++)
++SOURCES = ("minidictdb", "filehandler", "blobstorage", "cb_offline")
++BUCKET = "tb-servers"
++_noticed: set = set()
++
++
++def target_ns(key: str) -> str:
++    for prefixes, ns in PREFIX_NS:
++        if key.startswith(prefixes):
++            return ns
++    return "legacy.db"
++
++
++def _json(value) -> bytes:
++    return json.dumps(value, ensure_ascii=False).encode("utf-8")
++
++
++def _cb_path(key: str) -> str:
++    return key.replace("::", "/").replace("\\", "/").strip("/")
++
++
++class _NoClasses(pickle.Unpickler):
++    def find_class(self, module, name):
++        raise pickle.UnpicklingError(f"refused class {module}.{name} (only plain data is read)")
++
++
++class _OldKey:
++    """Fernet of the old device key, opened once with TB_R_KEY (env, else TB_HOME/.env)."""
++
++    def __init__(self):
++        self.fernet = None
++
++    def decrypt(self, token: bytes) -> bytes:
++        from cryptography.fernet import Fernet, InvalidToken
++        if self.fernet is None:
++            from cryptography.exceptions import InvalidTag
++            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
++
++            from .keys import env_secret
++            path = tm.info_dir() / "device.enc"
++            if not path.is_file():
++                raise DataError(f"old device key {path} is missing; copy device.enc of the old "
++                                f"installation to {path.parent}")
++            data = path.read_bytes()
++            aes = AESGCM(hashlib.sha256((env_secret("TB_R_KEY") or "randomstring").encode()).digest())
++            try:
++                self.fernet = Fernet(aes.decrypt(data[:12], data[12:], None))
++            except InvalidTag:
++                raise DataError(f"old device key {path} does not open with TB_R_KEY: set the "
++                                f"TB_R_KEY of the old installation (env or TB_HOME/.env)") from None
++        try:
++            return self.fernet.decrypt(token)
++        except InvalidToken:
++            raise DataError("cannot decrypt with the old device key (written with another "
++                            "TB_R_KEY / device.enc, or the file is broken)") from None
++
++
++_ERRORS = (OSError, ValueError, KeyError, TypeError, SyntaxError, EOFError, sqlite3.Error,
++           pickle.UnpicklingError, DataError)
++
++
++# --- sources: paths(app_id) -> [Path]; load(paths, old_key) -> (items, errors) ---------
++
++def _paths_minidictdb(app_id):
++    p = tm.data_root() / app_id / "MiniDictDB.json"
++    return [p] if p.is_file() else []
++
++
++def _load_minidictdb(paths, old):
++    items, errors = [], []
++    for p in paths:
++        try:
++            data = ast.literal_eval(old.decrypt(json.loads(p.read_text("utf-8"))["data"].encode())
++                                    .decode("utf-8"))
++            if not isinstance(data, dict):
++                raise ValueError("content is not a dict")
++            items += [(target_ns(k), k, _json(v)) for k, v in data.items()]
++        except _ERRORS as e:
++            errors.append(f"{p}: {e}")
++    return items, errors
++
++
++def _paths_filehandler(app_id):
++    return sorted(tm.config_dir().glob("*/_main.json")) + sorted(tm.data_root().glob("*/_main.json"))
++
++
++def _load_filehandler(paths, old):
++    items, errors = [], []
++    for p in paths:
++        kind = "config" if p.parent.parent == tm.config_dir() else "data"
++        ns = f"fh.{p.parent.name.lower()}.{kind}"
++        try:
++            text = p.read_text("utf-8")
++            try:
++                data = json.loads(text)
++            except ValueError:                                  # encrypted (.config, private)
++                data = json.loads(old.decrypt(text.strip().encode()))
++            if not isinstance(data, dict) or not _NS.match(ns):
++                raise ValueError(f"content is not a dict or bad namespace {ns}")
++            items += [(ns, k, _json(v)) for k, v in data.items()]
++        except _ERRORS as e:
++            errors.append(f"{p}: {e}")
++    return items, errors
++
++
++def _paths_blobstorage(app_id):
++    p = tm.data_root() / "blob_cache" / "blobs.db"
++    return [p] if p.is_file() else []
++
++
++def _load_blobstorage(paths, old):
++    items, errors = [], []
++    for p in paths:
++        try:
++            con = sqlite3.connect(str(p))
++            try:
++                rows = con.execute("SELECT path, data FROM blobs").fetchall()
++            finally:
++                con.close()
++        except sqlite3.Error as e:
++            errors.append(f"{p}: {e}")
++            continue
++        for blob_id, data in rows:
++            ns = f"blob.{blob_id.lower()}"
++            try:
++                data = old.decrypt(bytes(data)) if bytes(data[:6]) == b"gAAAAA" else bytes(data)
++                content = _NoClasses(io.BytesIO(data)).load()
++                if not isinstance(content, dict) or not _NS.match(ns):
++                    raise ValueError(f"not a blob dict or bad namespace {ns}")
++                for name, v in content.items():
++                    for f, value in (v.items() if isinstance(v, dict) else [(None, v)]):
++                        if not isinstance(value, bytes):
++                            raise ValueError(f"{name}/{f} is not bytes")
++                        items.append((ns, name.replace("|", "/") + (f"/{f}" if f else ""), value))
++            except _ERRORS as e:
++                errors.append(f"{p} blob {blob_id}: {e}")
++    return items, errors
++
++
++def _paths_cb_offline(app_id):
++    return sorted((Path.home() / ".tb_server_cache").glob("*/offline.db"))
++
++
++def _cb_get(con, path: str):
++    row = con.execute("SELECT data FROM blobs WHERE path=?", (path,)).fetchone()
++    return row[0] if row else None
++
++
++def _load_cb_offline(paths, old):
++    items, errors = [], []
++    for p in paths:
++        srv = p.parent.name
++        try:
++            con = sqlite3.connect(str(p))
++            try:
++                keys = {r[0] for r in con.execute("SELECT key FROM manifest")}
++                keys |= set(json.loads(_cb_get(con, f"{srv}/_manifest.json") or "[]"))
++                for k in sorted(keys):
++                    data = _cb_get(con, f"{srv}/{_cb_path(k)}.json")
++                    if data is None:
++                        errors.append(f"{p}: key {k} listed but has no data")
++                        continue
++                    items.append((target_ns(k), k, _json(json.loads(data))))
++            finally:
++                con.close()
++        except _ERRORS as e:
++            errors.append(f"{p}: {e}")
++    return items, errors
++
++
++def _load_minio(_paths, old):
++    """--from-minio: the old CB bucket with the old MINIO_* envs (lazy import of minio)."""
++    endpoint = os.environ.get("MINIO_ENDPOINT", "")
++    if not endpoint:
++        return [], ["MINIO_ENDPOINT is not set: set MINIO_ENDPOINT, MINIO_ACCESS_KEY, "
++                    "MINIO_SECRET_KEY (and MINIO_SECURE) of the old installation"]
++    items, errors = [], []
++    try:
++        from minio import Minio
++        client = Minio(endpoint, access_key=os.environ.get("MINIO_ACCESS_KEY", ""),
++                       secret_key=os.environ.get("MINIO_SECRET_KEY", ""),
++                       secure=os.environ.get("MINIO_SECURE", "").lower() in ("1", "true", "yes"))
++
++        def get(name):
++            r = client.get_object(BUCKET, name)
++            try:
++                return r.read()
++            finally:
++                r.close()
++                r.release_conn()
++        for obj in client.list_objects(BUCKET, recursive=True):
++            if obj.object_name.endswith("/_manifest.json"):
++                srv = obj.object_name[:-len("/_manifest.json")]
++                for k in sorted(json.loads(get(obj.object_name))):
++                    items.append((target_ns(k), k, _json(json.loads(get(f"{srv}/{_cb_path(k)}.json")))))
++    except Exception as e:                # minio/urllib3 raise many types: reported, not hidden
++        errors.append(f"minio {endpoint}/{BUCKET}: {type(e).__name__}: {e}")
++    return items, errors
++
++
++_SRC = {"minidictdb": (_paths_minidictdb, _load_minidictdb),
++        "filehandler": (_paths_filehandler, _load_filehandler),
++        "blobstorage": (_paths_blobstorage, _load_blobstorage),
++        "cb_offline": (_paths_cb_offline, _load_cb_offline),
++        "minio": (lambda app_id: [f"minio:{os.environ.get('MINIO_ENDPOINT', '?')}/{BUCKET}"],
++                  _load_minio)}
++
++
++def run(app_id: str, dry_run: bool = False, from_minio: bool = False) -> int:
++    """-> exit code: 1 if a source failed (P5). --dry-run creates nothing (P7)."""
++    from .store import now_ms, open_store
++    has_db = (tm.data_root() / app_id / "tb_data.db").exists()
++    store = open_store(app_id) if (has_db or not dry_run) else None
++    old, rc = _OldKey(), 0
++    for name in SOURCES + (("minio",) if from_minio else ()):
++        if store is not None and store.meta(f"migrated_{name}") is not None:
++            print(f"{name}: already migrated")
++            continue
++        paths = _SRC[name][0](app_id)
++        if not paths:
++            print(f"{name}: nothing found")
++            continue
++        items, errors = _SRC[name][1](paths, old)
++        print(f"{name}: {', '.join(map(str, paths))} -> {len(items)} values"
++              + (" (dry run)" if dry_run else ""))
++        for e in errors:
++            print(f"tb data migrate {name}: {e}", file=sys.stderr)
++        rc = 1 if errors else rc
++        if dry_run:
++            continue
++        with store._tx() as tx:
++            for ns, key, value in items:
++                store.set_value(tx, ns, key, value)
++            if not errors:
++                tx.con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
++                               (f"migrated_{name}", now_ms()))
++    if rc:
++        print("tb data migrate: fix the sources above and run it again; migrated sources "
++              "are not repeated", file=sys.stderr)
++    return rc
++
++
++def notice(store) -> None:
++    """E38: old data without marker -> say once per start which command imports it."""
++    if store.path in _noticed:
++        return
++    found = [n for n in SOURCES if store.meta(f"migrated_{n}") is None and _SRC[n][0](store.app_id)]
++    if found:
++        _noticed.add(store.path)
++        msg = (f"tb_data: old data found ({', '.join(found)}); import it with: "
++               f"tb data migrate --app-id {store.app_id}   (preview: --dry-run)")
++        print(msg, file=sys.stderr)
++        from toolboxv2.tb_logger import get_logger
++        get_logger().info(msg)
++
++
++def manifest(dry_run: bool = False) -> int:
++    """E42: remove old keys from tb-manifest.yaml (raw YAML; works without a valid manifest)."""
++    from toolboxv2.tb_manifest._fileio import file_lock
++    from toolboxv2.tb_manifest.loader import old_keys, read_raw, write_raw
++    path = tm.manifest_file()
++    raw = read_raw(path) if path.is_file() else {}
++    found = old_keys(raw)
++    if not found:
++        print(f"{path}: no old keys")
++        return 0
++    print(f"{path}: remove {', '.join(found)}" + (" (dry run)" if dry_run else ""))
++    if dry_run:
++        return 0
++    with file_lock(path):
++        bak = path.with_name(path.name + ".bak")
++        bak.write_bytes(path.read_bytes())
++        for k in found:
++            top, key = k.split(".")
++            del raw[top][key]
++            if not raw[top]:
++                del raw[top]
++        write_raw(path, raw)
++    print(f"written {path}, backup {bak}")
++    return 0
+diff --git a/toolboxv2/tb_data/notify.py b/toolboxv2/tb_data/notify.py
+new file mode 100644
+index 0000000..88969fa
+--- /dev/null
++++ b/toolboxv2/tb_data/notify.py
+@@ -0,0 +1,107 @@
++"""watch(): own process right after COMMIT, other processes via a poll thread (specs.md §8, E10).
++
++The poller reads `PRAGMA data_version` on its own connection; on change it reads
++`kv WHERE seq > last` (= latest version per key, P8) and skips this store's own seqs.
++"""
++from __future__ import annotations
++
++import sqlite3
++import threading
++from typing import Callable, List, NamedTuple
++
++
++class Change(NamedTuple):
++    ns: str
++    key: str
++    op: str          # "set" | "delete"
++    seq: int
++    origin: str      # "local" | "process" | "import"
++
++
++class Watch:
++    def __init__(self, notifier: "Notifier", entry):
++        self._n, self._entry = notifier, entry
++
++    def close(self):
++        with self._n.lock:
++            if self._entry in self._n.watchers:
++                self._n.watchers.remove(self._entry)
++
++
++class Notifier:
++    def __init__(self, db_path: str, poll_s: float):
++        self.db_path, self.poll_s = db_path, poll_s
++        self.lock = threading.Lock()
++        self.watchers: List[tuple] = []          # (ns, prefix, cb)
++        self.own = set()                         # own seqs the poller must skip
++        self.thread = None
++        self.stop_ev = threading.Event()
++
++    def add(self, ns: str, prefix: str, cb: Callable[[Change], None]) -> Watch:
++        entry = (ns, prefix, cb)
++        with self.lock:
++            self.watchers.append(entry)
++            if self.thread is None:
++                con = self._connect()
++                last = con.execute("SELECT v FROM meta WHERE k='seq'").fetchone()[0]
++                self.thread = threading.Thread(target=self._poll, args=(con, int(last)),
++                                               name="tb-data-notify", daemon=True)
++                self.thread.start()
++        return Watch(self, entry)
++
++    def _connect(self):
++        return sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None)
++
++    def mark_own(self, seqs, own: bool = True):
++        """Called inside the write transaction (before COMMIT) so the poller never races.
++        Without a poller only the running transaction matters (older seqs are <= its start)."""
++        with self.lock:
++            if not own:
++                self.own.difference_update(seqs)
++            elif self.thread is None:
++                self.own = set(seqs)
++            else:
++                self.own.update(seqs)
++
++    def emit(self, changes: List[Change]):
++        with self.lock:
++            watchers = list(self.watchers)
++        for c in changes:
++            for ns, prefix, cb in watchers:
++                if ns == c.ns and c.key.startswith(prefix):
++                    try:
++                        cb(c)
++                    except Exception as e:   # a callback never breaks the write (§8)
++                        from toolboxv2.tb_logger import get_logger
++                        get_logger().error("tb_data: watch callback for %s failed: %s: %s",
++                                           c.ns, type(e).__name__, e, exc_info=True)
++
++    def _poll(self, con, last: int):
++        version = con.execute("PRAGMA data_version").fetchone()[0]
++        try:
++            while not self.stop_ev.wait(self.poll_s):
++                v = con.execute("PRAGMA data_version").fetchone()[0]
++                if v == version:
++                    continue
++                version = v
++                rows = con.execute("SELECT ns, key, deleted, seq FROM kv WHERE seq > ? "
++                                   "ORDER BY seq", (last,)).fetchall()
++                if not rows:
++                    continue
++                last = rows[-1][3]
++                with self.lock:
++                    own, self.own = self.own, {s for s in self.own if s > last}
++                self.emit([Change(ns, key, "delete" if d else "set", seq, "process")
++                           for ns, key, d, seq in rows if seq not in own])
++        except sqlite3.Error as e:
++            from toolboxv2.tb_logger import get_logger
++            get_logger().error("tb_data: notify poller stopped (%s): %s", self.db_path, e)
++        finally:
++            con.close()
++
++    def close(self):
++        self.stop_ev.set()
++        t = self.thread
++        if t is not None and t is not threading.current_thread():
++            t.join(10)
++        self.thread = None
+diff --git a/toolboxv2/tb_data/package.py b/toolboxv2/tb_data/package.py
+new file mode 100644
+index 0000000..822b605
+--- /dev/null
++++ b/toolboxv2/tb_data/package.py
+@@ -0,0 +1,220 @@
++"""Export/import as tar stream (specs.md §9, E25-E29, E31): manifest.json, r/<seq>.json, b/<seq>.
++
++Rows travel as stored ciphertext; only the namespace DEKs are re-wrapped with a random
++package key `tbd1-<base64url>` that is never part of the package (E28).
++"""
++from __future__ import annotations
++
++import base64
++import io
++import json
++import os
++import re
++import shutil
++import tarfile
++import uuid
++from dataclasses import dataclass
++
++from . import crypto, keys
++from .errors import IntegrityError, PackageError, SinceTooOld
++from .store import Store, _check_key, now_ms
++
++COLS = ("ns", "key", "val", "blob", "size", "ts", "dev", "prev_ts", "prev_dev", "deleted", "seq")
++KEY_RE = re.compile(r"tbd1-([A-Za-z0-9_-]{43})=?\Z")
++CHECK = b"tbd1-package"
++
++
++@dataclass
++class ExportInfo:
++    package_key: str
++    until_seq: int
++    count: int
++
++
++@dataclass
++class ImportReport:
++    device_id: str
++    until_seq: int
++    taken: int = 0
++    unchanged: int = 0
++    conflicts: int = 0
++
++
++def _pkg_aad(ns: str, key_id: bytes) -> bytes:
++    return b"tbd1-pkg\0" + ns.encode() + b"\0" + key_id
++
++
++def _audit(action: str, details: dict) -> None:
++    from toolboxv2.tb_logger import AuditLogger
++    AuditLogger().log_action("local", action, "tb_data", details=details)
++
++
++def _add(tar, name: str, data: bytes) -> None:
++    info = tarfile.TarInfo(name)
++    info.size = len(data)
++    tar.addfile(info, io.BytesIO(data))
++
++
++def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=None) -> ExportInfo:
++    con = store._con()
++    con.execute("BEGIN")                                  # one read snapshot for the whole export
++    try:
++        horizon = int(store.meta("tombstone_horizon_seq", con))
++        if since is not None and since < horizon:
++            raise SinceTooOld(f"since={since} is older than the tombstone horizon {horizon} "
++                              f"(deleted keys were cleaned up): make a full export without since")
++        until = int(store.meta("seq", con))
++        where, args = "seq > ? AND seq <= ?", [since or 0, until]
++        if namespaces:
++            where += f" AND ns IN ({','.join('?' * len(namespaces))})"
++            args += list(namespaces)
++        if key_prefix:
++            where += " AND substr(key, 1, ?) = ?"
++            args += [len(key_prefix), key_prefix]
++        raw = os.urandom(32)
++        deks = [{"ns": ns, "key_id": keys.b64(kid),
++                 "dek": keys.b64(keys.wrap(raw, store.dek(con, ns, kid), _pkg_aad(ns, kid)))}
++                for ns, kid in con.execute(
++                    f"SELECT ns, key_id FROM deks WHERE ns IN (SELECT DISTINCT ns FROM kv "
++                    f"WHERE {where})", args).fetchall()]
++        man = {"v": 1, "device_id": store.device_id, "created": now_ms(), "since": since,
++               "until_seq": until, "selection": {"namespaces": namespaces, "key_prefix": key_prefix},
++               "check": keys.b64(keys.wrap(raw, CHECK, CHECK)), "deks": deks}
++        count = 0
++        with tarfile.open(fileobj=out, mode="w|") as tar:
++            _add(tar, "manifest.json", json.dumps(man).encode())
++            for r in con.execute(f"SELECT {', '.join(COLS)} FROM kv WHERE {where} ORDER BY seq", args):
++                row = dict(zip(COLS, r))
++                blob = row.pop("blob")
++                row["val"] = keys.b64(row["val"]) if row["val"] is not None else None
++                _add(tar, f"r/{row['seq']}.json", json.dumps(row).encode())
++                if blob:
++                    path = store.blob_dir / blob
++                    info = tarfile.TarInfo(f"b/{row['seq']}")
++                    info.size = path.stat().st_size
++                    with open(path, "rb") as f:
++                        tar.addfile(info, f)
++                count += 1
++    finally:
++        if con.in_transaction:
++            con.execute("COMMIT")
++    _audit("export", {"rows": count, "since": since, "until_seq": until})
++    return ExportInfo("tbd1-" + base64.urlsafe_b64encode(raw).decode().rstrip("="), until, count)
++
++
++def _package_key(text: str) -> bytes:
++    m = KEY_RE.match(text or "")
++    if not m:
++        raise PackageError("package key must look like tbd1-<43 base64url chars> "
++                           "(printed by `tb data export`)")
++    return base64.urlsafe_b64decode(m.group(1) + "=")
++
++
++def import_(store: Store, inp, package_key: str) -> ImportReport:
++    raw = _package_key(package_key)
++    try:
++        tar = tarfile.open(fileobj=inp, mode="r|")
++        members = iter(tar)
++        first = next(members, None)
++        if first is None or first.name != "manifest.json":
++            raise PackageError("not a tb_data package: manifest.json must come first")
++        man = json.loads(tar.extractfile(first).read())
++        keys.unwrap(raw, keys.unb64(man["check"]), CHECK, "package")
++        deks = [(d["ns"], keys.unb64(d["key_id"]),
++                 keys.unwrap(raw, keys.unb64(d["dek"]), _pkg_aad(d["ns"], keys.unb64(d["key_id"])),
++                             "package data key")) for d in man["deks"]]
++        for ns, _, _ in deks:
++            store.namespace(ns)
++    except IntegrityError:
++        raise PackageError("wrong package key: use the key `tb data export` printed for "
++                           "exactly this package") from None
++    except (tarfile.TarError, OSError, ValueError, KeyError, TypeError) as e:
++        raise PackageError(f"package is unreadable ({type(e).__name__}: {e}); "
++                           f"export it again") from None
++    with store._tx() as tx:
++        for ns, kid, dek in deks:
++            store.add_dek(tx, ns, kid, dek)
++    rep = ImportReport(man["device_id"], int(man["until_seq"]))
++    try:
++        pending = None
++        for m in members:
++            if m.name.startswith("r/"):
++                row = json.loads(tar.extractfile(m).read())
++                store.namespace(row["ns"])
++                _check_key(row["key"])
++                if row["val"] is None and not row["deleted"]:
++                    pending = row                               # its b/<seq> follows
++                else:
++                    _apply(store, row, None, rep)
++            elif m.name.startswith("b/") and pending is not None:
++                _apply(store, pending, _receive_blob(store, tar.extractfile(m)), rep)
++                pending = None
++        if pending is not None:
++            raise PackageError(f"blob b/{pending['seq']} is missing in the package")
++    except (tarfile.TarError, ValueError, KeyError, TypeError) as e:
++        raise PackageError(f"package is cut off or broken ({type(e).__name__}: {e}); rows before "
++                           f"this point were imported, import a complete package again") from None
++    with store._tx() as tx:
++        tx.con.execute("INSERT INTO peers (device_id, last_seq) VALUES (?, ?) ON CONFLICT "
++                       "(device_id) DO UPDATE SET last_seq = max(last_seq, excluded.last_seq)",
++                       (rep.device_id, rep.until_seq))
++    _audit("import", {"taken": rep.taken, "unchanged": rep.unchanged, "conflicts": rep.conflicts,
++                      "until_seq": rep.until_seq})
++    return rep
++
++
++def _receive_blob(store: Store, src) -> str:
++    name = str(uuid.uuid4())
++    tmp = store.blob_dir / f"{name}.tmp"
++    with open(tmp, "wb") as f:
++        shutil.copyfileobj(src, f, 1 << 20)
++        f.flush()
++        os.fsync(f.fileno())
++    os.replace(tmp, store.blob_dir / name)
++    return name
++
++
++def _apply(store: Store, row: dict, blob, rep: ImportReport) -> None:
++    """§9.3 for one row, one transaction."""
++    ns, key = row["ns"], row["key"]
++    val = keys.unb64(row["val"]) if row["val"] is not None else None
++    inc, inc_prev = (row["ts"], row["dev"]), (row["prev_ts"], row["prev_dev"])
++    with store._tx() as tx:
++        if blob:
++            tx.new_files.append(blob)                   # removed on rollback
++        local = tx.con.execute("SELECT val, blob, deleted, ts, dev FROM kv WHERE ns=? AND key=?",
++                               (ns, key)).fetchone()
++
++        def take():
++            store.put(tx, ns, key, val=val, blob=blob, size=row["size"], deleted=row["deleted"],
++                      ts=row["ts"], dev=row["dev"], prev=inc_prev, origin="import")
++            rep.taken += 1
++
++        if local is None or (local[3], local[4]) == inc_prev:
++            return take()                              # new, or fast-forward
++        if (local[3], local[4]) == inc:
++            rep.unchanged += 1
++            if blob:
++                tx.drop.append(blob)
++            return None
++        if inc > (local[3], local[4]):                 # E31: larger (ts, dev) wins
++            loser = None if local[2] else store.read(tx.con, ns, key, local[0], local[1])
++            loser_ts, loser_dev = local[3], local[4]
++            take()
++        else:
++            loser = None if row["deleted"] else (
++                store.read(tx.con, ns, key, None, blob) if blob else
++                crypto.open_value(store.dek(tx.con, ns, crypto.key_id_of(val)), ns, key, val))
++            loser_ts, loser_dev = inc
++            if blob:
++                tx.drop.append(blob)
++        if loser is None:                              # a tombstone lost: nothing to keep
++            return None
++        copy_key = f"{key}.conflict.{loser_dev}.{loser_ts}"
++        store.set_value(tx, ns, copy_key, loser, ts=loser_ts, dev=loser_dev, prev=(None, None),
++                        origin="import")
++        tx.con.execute("INSERT INTO conflicts (ns, key, copy_key, ts, dev) VALUES (?, ?, ?, ?, ?)",
++                       (ns, key, copy_key, loser_ts, loser_dev))
++        rep.conflicts += 1
++    _audit("conflict", {"ns": ns, "winner_dev": max(inc, (local[3], local[4]))[1],
++                        "loser_dev": loser_dev})
+diff --git a/toolboxv2/tb_data/pyproject.toml b/toolboxv2/tb_data/pyproject.toml
+new file mode 100644
+index 0000000..c846345
+--- /dev/null
++++ b/toolboxv2/tb_data/pyproject.toml
+@@ -0,0 +1,27 @@
++[build-system]
++requires = ["setuptools>=61.0"]
++build-backend = "setuptools.build_meta"
++
++[project]
++name = "tb-data"
++version = "0.1.29"   # = toolboxv2 version (specs.md §2)
++description = "ToolBoxV2 data store: encrypted SQLite + blob files, notify, export/import"
++readme = "README.MD"
++requires-python = ">=3.10"
++dependencies = [
++    "cryptography>=45.0.7",
++    "tb-manifest",
++    "tb-logger",
++]
++
++[project.optional-dependencies]
++minio = ["minio>=7.2.20"]   # only `tb data migrate --from-minio` (§12)
++
++# Import name is toolboxv2.tb_data (shipped inside the toolboxv2 wheel).
++[tool.setuptools]
++package-dir = { "toolboxv2.tb_data" = "." }
++packages = ["toolboxv2.tb_data"]
++
++[tool.uv.sources]
++tb-manifest = { workspace = true }
++tb-logger = { workspace = true }
+diff --git a/toolboxv2/tb_data/settings.py b/toolboxv2/tb_data/settings.py
+new file mode 100644
+index 0000000..a394852
+--- /dev/null
++++ b/toolboxv2/tb_data/settings.py
+@@ -0,0 +1,28 @@
++"""Manifest block `database:` (specs.md §11) -> DataSettings. No envs are read."""
++from __future__ import annotations
++
++from dataclasses import dataclass
++
++
++@dataclass
++class DataSettings:
++    inline_max_kb: int = 1024
++    chunk_kb: int = 4096
++    tombstone_days: int = 30
++    notify_poll_ms: int = 250
++    busy_timeout_s: int = 30
++
++    @property
++    def inline_max(self) -> int:
++        return self.inline_max_kb * 1024
++
++    @property
++    def chunk_size(self) -> int:
++        return self.chunk_kb * 1024
++
++
++def load(manifest=None) -> DataSettings:
++    """DataSettings from the (effective) manifest, like tb_logger.settings.load (P14)."""
++    from toolboxv2 import tb_manifest as tm
++    db = (manifest if manifest is not None else tm.get_manifest()).database
++    return DataSettings(**{k: int(getattr(db, k)) for k in DataSettings.__dataclass_fields__})
+diff --git a/toolboxv2/tb_data/store.py b/toolboxv2/tb_data/store.py
+new file mode 100644
+index 0000000..2143e28
+--- /dev/null
++++ b/toolboxv2/tb_data/store.py
+@@ -0,0 +1,476 @@
++"""SQLite store (specs.md §3, §4, E9, E16, E21, E27): Store, Namespace, write transactions.
++
++Every write runs in BEGIN IMMEDIATE ... COMMIT; no own lock, no queue. One connection per
++thread. Each change gets seq = meta.seq + 1 in the same transaction.
++"""
++from __future__ import annotations
++
++import atexit
++import io
++import json
++import os
++import re
++import sqlite3
++import threading
++import time
++import uuid
++from contextlib import contextmanager
++from pathlib import Path
++from typing import Callable, List, Optional
++
++from toolboxv2 import tb_manifest as tm
++
++from . import blobs, crypto, keys
++from . import settings as _settings
++from .errors import IntegrityError, StoreBusy
++from .notify import Change, Notifier
++
++NS_RE = re.compile(r"[a-z0-9_.-]+\Z")
++MAX_KEY = 1024
++DAY_MS = 86_400_000
++SCHEMA = (
++    "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v)",
++    "CREATE TABLE IF NOT EXISTS deks (ns TEXT, key_id BLOB, wrapped_dev BLOB, extra TEXT, "
++    "created INTEGER, PRIMARY KEY (ns, key_id))",
++    "CREATE TABLE IF NOT EXISTS kv (ns TEXT, key TEXT, val BLOB, blob TEXT, size INTEGER, "
++    "ts INTEGER, dev TEXT, prev_ts INTEGER, prev_dev TEXT, deleted INTEGER, seq INTEGER UNIQUE, "
++    "PRIMARY KEY (ns, key))",
++    "CREATE TABLE IF NOT EXISTS peers (device_id TEXT PRIMARY KEY, last_seq INTEGER)",
++    "CREATE TABLE IF NOT EXISTS conflicts (ns TEXT, key TEXT, copy_key TEXT, ts INTEGER, dev TEXT)",
++)
++
++_stores: dict = {}
++_lock = threading.Lock()
++
++
++def now_ms() -> int:
++    return int(time.time() * 1000)
++
++
++def dek_aad(ns: str, key_id: bytes) -> bytes:
++    return b"tbd1-dek\0" + ns.encode() + b"\0" + key_id
++
++
++def open_store(app_id: str) -> "Store":
++    """Idempotent per process and path; data_root()/<app_id>/tb_data.db (E21)."""
++    if not app_id or any(c in app_id for c in "/\\") or app_id in (".", ".."):
++        raise ValueError(f"invalid app_id {app_id!r}")
++    folder = Path(os.path.abspath(tm.data_root() / app_id))
++    with _lock:
++        store = _stores.get(str(folder))
++        if store is None:
++            store = _stores[str(folder)] = Store(folder, app_id)
++        return store
++
++
++def _check_key(key: str) -> None:
++    if not isinstance(key, str):
++        raise TypeError(f"key must be str, not {type(key).__name__}")
++    if len(key.encode("utf-8")) > MAX_KEY:
++        raise ValueError(f"key longer than {MAX_KEY} bytes UTF-8")
++
++
++def _check_value(value) -> bytes:
++    if not isinstance(value, (bytes, bytearray)):
++        raise TypeError(f"value must be bytes, not {type(value).__name__} (use set_json for data)")
++    return bytes(value)
++
++
++class _Tx:
++    def __init__(self, con):
++        self.con, self.changes, self.seqs, self.drop, self.new_files = con, [], [], [], []
++
++
++class Store:
++    def __init__(self, folder: Path, app_id: str):
++        self.folder, self.app_id = folder, app_id
++        self.blob_dir = folder / "blobs"
++        self.path = str(folder / "tb_data.db")
++        self.s = _settings.load()
++        self.blob_dir.mkdir(parents=True, exist_ok=True)
++        self._dev_key, self.key_wrapped = keys.load_device_key(os.path.exists(self.path))
++        self._local, self._cons, self._mu = threading.local(), [], threading.Lock()
++        self._deks: dict = {}
++        self.closed, self._cleaned = False, time.monotonic()
++        self.notify = Notifier(self.path, self.s.notify_poll_ms / 1000)
++        self._con().execute("PRAGMA journal_mode=WAL")
++        with self._tx() as tx:
++            for stmt in SCHEMA:
++                tx.con.execute(stmt)
++            for k, v in (("schema", 1), ("device_id", uuid.uuid4().hex), ("seq", 0),
++                         ("tombstone_horizon_seq", 0)):
++                tx.con.execute("INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)", (k, v))
++        self.device_id = self.meta("device_id")
++        self.cleanup_tombstones()
++        from . import migrate
++        migrate.notice(self)
++
++    # -- connections / transactions ------------------------------------------------
++    def _con(self) -> sqlite3.Connection:
++        con = getattr(self._local, "con", None)
++        if con is None:
++            con = sqlite3.connect(self.path, timeout=self.s.busy_timeout_s, isolation_level=None,
++                                  check_same_thread=False)
++            self._local.con = con
++            with self._mu:
++                self._cons.append(con)
++        return con
++
++    def meta(self, k: str, con=None):
++        row = (con or self._con()).execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
++        return row[0] if row else None
++
++    @contextmanager
++    def _tx(self):
++        con = self._con()
++        try:
++            con.execute("BEGIN IMMEDIATE")
++        except sqlite3.OperationalError as e:
++            if "locked" not in str(e) and "busy" not in str(e):
++                raise
++            raise StoreBusy(f"{self.path} is busy: another writer held the lock longer than "
++                            f"database.busy_timeout_s={self.s.busy_timeout_s}. Retry, or raise "
++                            f"busy_timeout_s in tb-manifest.yaml") from None
++        tx = _Tx(con)
++        try:
++            yield tx
++            self.notify.mark_own(tx.seqs)
++            con.execute("COMMIT")
++        except BaseException:
++            if con.in_transaction:
++                con.execute("ROLLBACK")
++            self.notify.mark_own(tx.seqs, own=False)
++            for name in tx.new_files:
++                blobs.remove(self.blob_dir, name)
++            raise
++        for name in tx.drop:
++            blobs.remove(self.blob_dir, name)
++        self.notify.emit(tx.changes)
++        if time.monotonic() - self._cleaned > 86400:          # daily (T3)
++            self.cleanup_tombstones()
++
++    def _seq(self, tx: _Tx) -> int:
++        tx.con.execute("UPDATE meta SET v = v + 1 WHERE k='seq'")
++        seq = int(self.meta("seq", tx.con))
++        tx.seqs.append(seq)
++        return seq
++
++    # -- keys ----------------------------------------------------------------------
++    def dek(self, con, ns: str, key_id: bytes) -> bytes:
++        d = self._deks.get((ns, key_id))
++        if d is None:
++            row = con.execute("SELECT wrapped_dev FROM deks WHERE ns=? AND key_id=?",
++                              (ns, key_id)).fetchone()
++            if row is None:
++                raise IntegrityError(f"namespace {ns} has no data key {key_id.hex()} "
++                                     f"(tampered value or incomplete import)")
++            d = keys.unwrap(self._dev_key, row[0], dek_aad(ns, key_id), f"data key of {ns}")
++            self._deks[(ns, key_id)] = d
++        return d
++
++    def write_dek(self, tx: _Tx, ns: str):
++        """(key_id, dek) used for new values of ns; created on first write (E16)."""
++        row = tx.con.execute("SELECT key_id FROM deks WHERE ns=? ORDER BY rowid LIMIT 1",
++                             (ns,)).fetchone()
++        if row:
++            return row[0], self.dek(tx.con, ns, row[0])
++        key_id, dek = os.urandom(8), os.urandom(32)
++        self.add_dek(tx, ns, key_id, dek)
++        return key_id, dek
++
++    def add_dek(self, tx: _Tx, ns: str, key_id: bytes, dek: bytes) -> None:
++        tx.con.execute("INSERT OR IGNORE INTO deks (ns, key_id, wrapped_dev, extra, created) "
++                       "VALUES (?, ?, ?, '{}', ?)",
++                       (ns, key_id, keys.wrap(self._dev_key, dek, dek_aad(ns, key_id)), now_ms()))
++
++    # -- rows ----------------------------------------------------------------------
++    def put(self, tx: _Tx, ns: str, key: str, *, val=None, blob=None, size=0, deleted=0,
++            ts=None, dev=None, prev=None, origin="local") -> None:
++        old = tx.con.execute("SELECT ts, dev, blob FROM kv WHERE ns=? AND key=?",
++                             (ns, key)).fetchone()
++        if prev is None:
++            prev = (old[0], old[1]) if old else (None, None)
++        if old and old[2] and old[2] != blob:
++            tx.drop.append(old[2])
++        seq = self._seq(tx)
++        tx.con.execute(
++            "INSERT OR REPLACE INTO kv (ns, key, val, blob, size, ts, dev, prev_ts, prev_dev, "
++            "deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++            (ns, key, val, blob, size, now_ms() if ts is None else ts, dev or self.device_id,
++             prev[0], prev[1], deleted, seq))
++        tx.changes.append(Change(ns, key, "delete" if deleted else "set", seq, origin))
++
++    def set_value(self, tx: _Tx, ns: str, key: str, value: bytes, **row) -> None:
++        key_id, dek = self.write_dek(tx, ns)
++        if len(value) <= self.s.inline_max:
++            self.put(tx, ns, key, val=crypto.seal(dek, key_id, ns, key, value), size=len(value), **row)
++            return
++        w = blobs.BlobWriter(self.blob_dir, dek, key_id, ns, key, self.s.chunk_size)
++        try:
++            w.write(value)
++            tx.new_files.append(w.finish())
++        except BaseException:
++            w.abort()
++            raise
++        self.put(tx, ns, key, blob=w.name, size=len(value), **row)
++
++    def read(self, con, ns: str, key: str, val, blob) -> bytes:
++        if blob:
++            with self.reader(con, ns, key, blob) as r:
++                return r.read()
++        return crypto.open_value(self.dek(con, ns, crypto.key_id_of(val)), ns, key, val)
++
++    def reader(self, con, ns: str, key: str, blob: str):
++        path = self.blob_dir / blob
++        if not path.is_file():
++            raise IntegrityError(f"value {ns}/{key}: blob file {path} is missing")
++        return blobs.BlobReader(path, lambda kid: self.dek(con, ns, kid), ns, key)
++
++    # -- public --------------------------------------------------------------------
++    def namespace(self, name: str) -> "Namespace":
++        if not isinstance(name, str) or not NS_RE.match(name):
++            raise ValueError(f"namespace {name!r} must match [a-z0-9_.-]+")
++        return Namespace(self, name)
++
++    def status(self, fix: bool = False) -> dict:
++        con = self._con()
++        one = lambda q: con.execute(q).fetchone()[0]
++        out = {"path": self.path,
++               "size": sum(os.path.getsize(p) for p in (self.path, self.path + "-wal",
++                                                        self.path + "-shm") if os.path.exists(p)),
++               "seq": int(self.meta("seq")),
++               "namespaces": [r[0] for r in con.execute(
++                   "SELECT DISTINCT ns FROM kv WHERE deleted=0 ORDER BY ns")],
++               "device_id": self.device_id, "key_wrapped": self.key_wrapped,
++               "tombstones": one("SELECT count(*) FROM kv WHERE deleted=1"),
++               "conflicts": one("SELECT count(*) FROM conflicts")}
++        if fix:                                   # §5.2: orphaned blob files
++            used = {r[0] for r in con.execute("SELECT blob FROM kv WHERE blob IS NOT NULL")}
++            out["removed"] = [p.name for p in blobs.orphans(self.blob_dir, used)]
++            for name in out["removed"]:
++                blobs.remove(self.blob_dir, name)
++        return out
++
++    def cleanup_tombstones(self) -> None:
++        """E27: drop tombstones older than tombstone_days, raise tombstone_horizon_seq."""
++        self._cleaned = time.monotonic()
++        cutoff = now_ms() - self.s.tombstone_days * DAY_MS
++        q = "FROM kv WHERE deleted=1 AND ts < ?"
++        if self._con().execute(f"SELECT 1 {q} LIMIT 1", (cutoff,)).fetchone() is None:
++            return
++        with self._tx() as tx:
++            top = tx.con.execute(f"SELECT max(seq) {q}", (cutoff,)).fetchone()[0]
++            if top is not None:
++                tx.con.execute(f"DELETE {q}", (cutoff,))
++                tx.con.execute("UPDATE meta SET v = max(v, ?) WHERE k='tombstone_horizon_seq'", (top,))
++
++    def peer_since(self, device_id: str) -> int:
++        row = self._con().execute("SELECT last_seq FROM peers WHERE device_id=?",
++                                  (device_id,)).fetchone()
++        return row[0] if row else 0
++
++    def conflicts(self) -> List[dict]:
++        return [dict(zip(("ns", "key", "copy_key", "ts", "dev"), r)) for r in self._con().execute(
++            "SELECT ns, key, copy_key, ts, dev FROM conflicts ORDER BY rowid")]
++
++    def drop_conflicts(self, ns: Optional[str] = None) -> int:
++        """E26: delete the conflict copies (tombstones) and their entries."""
++        found = [c for c in self.conflicts() if ns is None or c["ns"] == ns]
++        for c in found:
++            self.namespace(c["ns"]).delete(c["copy_key"])
++        with self._tx() as tx:
++            for c in found:
++                tx.con.execute("DELETE FROM conflicts WHERE ns=? AND copy_key=?",
++                               (c["ns"], c["copy_key"]))
++        return len(found)
++
++    def export(self, out, *, namespaces=None, key_prefix: str = "", since=None):
++        from . import package
++        return package.export(self, out, namespaces=namespaces, key_prefix=key_prefix, since=since)
++
++    def import_(self, inp, package_key: str):
++        from . import package
++        return package.import_(self, inp, package_key)
++
++    def close(self) -> None:
++        with _lock:
++            if _stores.get(str(self.folder)) is self:
++                del _stores[str(self.folder)]
++        if self.closed:
++            return
++        self.closed = True
++        self.notify.close()
++        with self._mu:
++            cons, self._cons = self._cons, []
++        for con in cons:
++            con.close()
++
++
++class Namespace:
++    def __init__(self, store: Store, name: str):
++        self.store, self.name = store, name
++
++    def _row(self, key: str, con=None):
++        _check_key(key)
++        row = (con or self.store._con()).execute(
++            "SELECT val, blob, deleted FROM kv WHERE ns=? AND key=?", (self.name, key)).fetchone()
++        return None if row is None or row[2] else row
++
++    def get(self, key: str) -> Optional[bytes]:
++        con = self.store._con()
++        row = self._row(key, con)
++        return None if row is None else self.store.read(con, self.name, key, row[0], row[1])
++
++    def set(self, key: str, value: bytes) -> None:
++        _check_key(key)
++        value = _check_value(value)
++        with self.store._tx() as tx:
++            self.store.set_value(tx, self.name, key, value)
++
++    def update(self, key: str, fn: Callable[[Optional[bytes]], Optional[bytes]]) -> Optional[bytes]:
++        """fn(old) runs inside BEGIN IMMEDIATE (E9); None deletes. fn must not write."""
++        st = self.store
++        with st._tx() as tx:
++            row = self._row(key, tx.con)
++            new = fn(None if row is None else st.read(tx.con, self.name, key, row[0], row[1]))
++            if new is None:
++                if row is not None:
++                    st.put(tx, self.name, key, deleted=1)
++                return None
++            new = _check_value(new)
++            st.set_value(tx, self.name, key, new)
++            return new
++
++    def delete(self, key: str) -> bool:
++        with self.store._tx() as tx:
++            if self._row(key, tx.con) is None:
++                return False
++            self.store.put(tx, self.name, key, deleted=1)
++            return True
++
++    def exists(self, key: str) -> bool:
++        return self._row(key) is not None
++
++    def list(self, prefix: str = "") -> List[str]:
++        return [r[0] for r in self.store._con().execute(
++            "SELECT key FROM kv WHERE ns=? AND deleted=0 AND substr(key, 1, ?)=? ORDER BY key",
++            (self.name, len(prefix), prefix))]
++
++    def get_json(self, key: str):
++        raw = self.get(key)
++        return None if raw is None else json.loads(raw.decode("utf-8"))
++
++    def set_json(self, key: str, value) -> None:
++        self.set(key, json.dumps(value, ensure_ascii=False).encode("utf-8"))
++
++    def update_json(self, key: str, fn):
++        def wrap(old):
++            new = fn(None if old is None else json.loads(old.decode("utf-8")))
++            return None if new is None else json.dumps(new, ensure_ascii=False).encode("utf-8")
++        new = self.update(key, wrap)
++        return None if new is None else json.loads(new.decode("utf-8"))
++
++    def open_reader(self, key: str):
++        con = self.store._con()
++        row = self._row(key, con)
++        if row is None:
++            raise KeyError(key)
++        if row[1]:
++            return self.store.reader(con, self.name, key, row[1])
++        return io.BytesIO(self.store.read(con, self.name, key, row[0], None))
++
++    def open_writer(self, key: str, size: Optional[int] = None) -> "_Writer":
++        _check_key(key)
++        return _Writer(self, key)
++
++    def watch(self, prefix: str, cb):
++        return self.store.notify.add(self.name, prefix, cb)
++
++    def wrap_extra(self, name: str, key: bytes) -> None:
++        """E19/E41: also wrap this namespace's DEK with a foreign key; only the hull is stored."""
++        with self.store._tx() as tx:
++            key_id, dek = self.store.write_dek(tx, self.name)
++            extra = json.loads(tx.con.execute("SELECT extra FROM deks WHERE ns=? AND key_id=?",
++                                              (self.name, key_id)).fetchone()[0] or "{}")
++            extra[name] = keys.b64(keys.wrap(key, dek, self._extra_aad(name, key_id)))
++            tx.con.execute("UPDATE deks SET extra=? WHERE ns=? AND key_id=?",
++                           (json.dumps(extra), self.name, key_id))
++
++    def unwrap_extra(self, name: str, key: bytes) -> bytes:
++        row = self.store._con().execute("SELECT key_id, extra FROM deks WHERE ns=? ORDER BY rowid "
++                                        "LIMIT 1", (self.name,)).fetchone()
++        hull = json.loads(row[1] or "{}").get(name) if row else None
++        if hull is None:
++            raise KeyError(f"no extra hull {name!r} in namespace {self.name}")
++        return keys.unwrap(key, keys.unb64(hull), self._extra_aad(name, row[0]), f"hull {name}")
++
++    def _extra_aad(self, name: str, key_id: bytes) -> bytes:
++        return b"tbd1-extra\0" + self.name.encode() + b"\0" + name.encode() + b"\0" + key_id
++
++
++class _Writer:
++    """open_writer: inline until inline_max, then a streamed blob; visible after close (P11)."""
++
++    def __init__(self, ns: Namespace, key: str):
++        self.ns, self.key, self.buf, self.w, self.done = ns, key, bytearray(), None, False
++
++    def write(self, data) -> int:
++        st = self.ns.store
++        if self.w is not None:
++            return self.w.write(data)
++        self.buf += data
++        if len(self.buf) > st.s.inline_max:
++            with st._tx() as tx:
++                key_id, dek = st.write_dek(tx, self.ns.name)
++            self.w = blobs.BlobWriter(st.blob_dir, dek, key_id, self.ns.name, self.key,
++                                      st.s.chunk_size)
++            self.w.write(self.buf)
++            self.buf = bytearray()
++        return len(data)
++
++    def close(self) -> None:
++        if self.done:
++            return
++        self.done = True
++        if self.w is None:
++            self.ns.set(self.key, bytes(self.buf))
++            return
++        st = self.ns.store
++        try:
++            name = self.w.finish()
++        except BaseException:
++            self.w.abort()
++            raise
++        with st._tx() as tx:
++            tx.new_files.append(name)
++            st.put(tx, self.ns.name, self.key, blob=name, size=self.w.size)
++
++    def abort(self) -> None:
++        self.done = True
++        if self.w is not None:
++            self.w.abort()
++
++    def __enter__(self):
++        return self
++
++    def __exit__(self, exc_type, *_):
++        self.close() if exc_type is None else self.abort()
++
++
++def _close_all() -> None:
++    for store in list(_stores.values()):
++        store.close()
++
++
++def _after_fork() -> None:
++    """Child: forget the parent's connections and poll thread (§3)."""
++    global _lock
++    _lock = threading.Lock()
++    for store in _stores.values():
++        store._local, store._cons, store._mu = threading.local(), [], threading.Lock()
++        store.notify = Notifier(store.path, store.notify.poll_s)
++
++
++atexit.register(_close_all)
++if hasattr(os, "register_at_fork"):
++    os.register_at_fork(after_in_child=_after_fork)
+diff --git a/toolboxv2/tb_manifest/__init__.py b/toolboxv2/tb_manifest/__init__.py
+index 1f472f8..2c44604 100644
+--- a/toolboxv2/tb_manifest/__init__.py
++++ b/toolboxv2/tb_manifest/__init__.py
+@@ -11,6 +11,7 @@ from .paths import (cache_file, config_dir, data_root, env_file, home, info_dir,
+ _LAZY = {
+     "get_manifest": "loader",
+     "save_manifest": "loader",
++    "set_values": "loader",
+     "validate": "loader",
+     "register_instance": "instances",
+     "heartbeat": "instances",
+diff --git a/toolboxv2/tb_manifest/converter.py b/toolboxv2/tb_manifest/converter.py
+index 713ec57..83e7c3e 100644
+--- a/toolboxv2/tb_manifest/converter.py
++++ b/toolboxv2/tb_manifest/converter.py
+@@ -25,7 +25,7 @@ import yaml
+ 
+ from . import paths
+ from .errors import ManifestError
+-from .schema import TBManifest, DatabaseMode
++from .schema import TBManifest
+ 
+ 
+ class ConfigConverter:
+@@ -229,9 +229,6 @@ class ConfigConverter:
+                     for w in m.workers.websocket
+                 ],
+             },
+-            "database": {
+-                "mode": m.database.mode.value,
+-            },
+         }
+ 
+         output_path = paths.info_dir() / "services.json"
+@@ -352,16 +349,7 @@ class ConfigConverter:
+         # Check required env vars based on config
+         required_vars = []
+ 
+-        # Database mode requirements
+-        if m.database.mode in (DatabaseMode.LR, DatabaseMode.RR):
+-            required_vars.append(("DB_CONNECTION_URI", "redis://localhost:6379"))
+-
+-        if m.database.mode == DatabaseMode.CB:
+-            required_vars.extend([
+-                ("MINIO_ENDPOINT", "localhost:9000"),
+-                ("MINIO_ACCESS_KEY", "minioadmin"),
+-                ("MINIO_SECRET_KEY", "minioadmin"),
+-            ])
++        # database: tb_data needs no env vars (N5: no DB_MODE_KEY, MINIO_*)
+ 
+         # Auth requirements
+         if m.auth.provider.value in ("custom", "clerk"):
+diff --git a/toolboxv2/tb_manifest/loader.py b/toolboxv2/tb_manifest/loader.py
+index 02b5f3c..84441dd 100644
+--- a/toolboxv2/tb_manifest/loader.py
++++ b/toolboxv2/tb_manifest/loader.py
+@@ -19,7 +19,7 @@ from pydantic import BaseModel, ValidationError
+ from . import paths, remote
+ from ._fileio import atomic_write_text, file_lock
+ from .errors import ManifestError, ManifestValidationError, RemoteUnavailable
+-from .schema import ExternalKeyMode, TBManifest
++from .schema import OLD_KEYS, OLD_KEYS_FIX, ExternalKeyMode, TBManifest
+ 
+ HEADER = """\
+ # ═══════════════════════════════════════════════════════════════════════════════
+@@ -30,7 +30,7 @@ HEADER = """\
+ #
+ # external_key_mode: open   -> unknown keys are kept, validate() warns
+ #                    strict -> unknown keys are a load error
+-# Database modes: LC local JSON | LR local Redis | RR remote Redis | CB MinIO
++# database: tb_data store settings (old database.mode: tb data migrate --manifest)
+ # ═══════════════════════════════════════════════════════════════════════════════
+ 
+ """
+@@ -104,7 +104,6 @@ def default_manifest_data() -> dict:
+             "init_modules": ["CloudM", "DB"],
+             "open_modules": ["CloudM.AuthHelper", "CloudM.Auth"],
+         },
+-        "database": {"mode": "LC"},
+         "services": {"enabled": ["workers", "db"]},
+     }
+ 
+@@ -158,17 +157,29 @@ def _model(data: dict, source: str) -> TBManifest:
+         raise ManifestValidationError(f"Invalid manifest ({source}):\n{e}") from e
+ 
+ 
++def old_keys(raw: dict) -> List[str]:
++    """OLD_KEYS present in a raw manifest (tb_manifest specs §12 N4)."""
++    return [k for k in OLD_KEYS
++            if isinstance(raw.get(k.split(".")[0]), dict) and k.split(".")[1] in raw[k.split(".")[0]]]
++
++
+ def build_manifest(raw: dict, source: str) -> TBManifest:
+     """raw dict -> validated, strict-checked, ${VAR}-resolved TBManifest."""
+     unresolved = _model(raw, source)
++    old = old_keys(raw)
+     if unresolved.external_key_mode == ExternalKeyMode.STRICT:
++        if old:
++            raise ManifestValidationError(
++                f"Old keys in manifest ({source}) have no effect any more: {', '.join(old)}. "
++                f"Remove them with: {OLD_KEYS_FIX} (keeps tb-manifest.yaml.bak)")
+         unknown = unknown_keys(unresolved)
+         if unknown:
+             raise ManifestValidationError(
+                 f"Unknown keys in manifest ({source}) with external_key_mode=strict: "
+                 + ", ".join(unknown))
+-    resolved = resolve_env_vars(unresolved.model_dump(mode="json"))
+-    return _model(resolved, source)
++    resolved = _model(resolve_env_vars(unresolved.model_dump(mode="json")), source)
++    resolved._old_keys = old
++    return resolved
+ 
+ 
+ # =============================================================================
+@@ -263,6 +274,8 @@ def save_manifest(manifest: TBManifest, path: Optional[Path] = None,
+     path = Path(path) if path is not None else paths.manifest_file()
+     template_path = Path(template_from) if template_from is not None else path
+     data = manifest.model_dump(mode="json", exclude_none=True)
++    for key in OLD_KEYS:                       # N2/N3: read until Phase 8, never written
++        (data.get(key.split(".")[0]) or {}).pop(key.split(".")[1], None)
+     with file_lock(path):
+         templates, resolved = _template_data(template_path)
+         write_raw(path, _restore_env_syntax(data, templates, resolved))
+@@ -270,6 +283,34 @@ def save_manifest(manifest: TBManifest, path: Optional[Path] = None,
+     return path
+ 
+ 
++def set_values(updates: Dict[str, Any], path: Optional[Path] = None) -> Dict[str, Any]:
++    """Set dotted keys ("app.profile": "local") in the manifest file; returns the old values.
++
++    The one way for callers to change single keys: raw file under lock, so ${VAR}
++    and unknown keys stay as written; the result is validated first (strict rules
++    and old keys included) and an invalid result raises and writes nothing.
++    """
++    path = Path(path) if path is not None else paths.manifest_file()
++    if not path.exists():
++        raise ManifestError(f"No manifest at {path}. Create it with: tb manifest init")
++    with file_lock(path):
++        data = read_raw(path)
++        old: Dict[str, Any] = {}
++        for dotted, value in updates.items():
++            node = data
++            *parents, leaf = dotted.split(".")
++            for k in parents:
++                if not isinstance(node.get(k), dict):
++                    node[k] = {}
++                node = node[k]
++            old[dotted] = node.get(leaf)
++            node[leaf] = value
++        build_manifest(data, str(path))          # raises on an invalid result
++        write_raw(path, data)
++    _CACHE.pop(path, None)
++    return old
++
++
+ def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
+     """(ok, messages). Messages start with ERROR: or WARN:; ok = no ERROR (§4, P4)."""
+     m = manifest if manifest is not None else get_manifest()
+@@ -279,6 +320,8 @@ def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
+     level = "ERROR" if m.external_key_mode == ExternalKeyMode.STRICT else "WARN"
+     for key in unknown_keys(m):
+         msgs.append(f"{level}: unknown key '{key}'")
++    for key in m._old_keys:
++        msgs.append(f"{level}: old key '{key}' has no effect any more; remove with: {OLD_KEYS_FIX}")
+ 
+     for mod, deps in m.mods.dependencies.items():
+         if mod not in m.mods.installed:
+diff --git a/toolboxv2/tb_manifest/schema.py b/toolboxv2/tb_manifest/schema.py
+index 3a3103b..6a03880 100644
+--- a/toolboxv2/tb_manifest/schema.py
++++ b/toolboxv2/tb_manifest/schema.py
+@@ -19,7 +19,7 @@ from enum import Enum
+ from typing import Any, Dict, List, Literal, Optional
+ 
+ from pydantic import BaseModel as _PydanticBaseModel
+-from pydantic import ConfigDict, Field, field_validator, model_validator
++from pydantic import ConfigDict, Field, PrivateAttr, field_validator, model_validator
+ 
+ 
+ class BaseModel(_PydanticBaseModel):
+@@ -97,11 +97,11 @@ PROFILE_ALIASES = {
+ 
+ # Manifest defaults applied when a profile is chosen (dot-paths for manifest set).
+ PROFILE_DEFAULTS = {
+-    "local": {"database.mode": "LC", "nginx.enabled": False,
++    "local": {"nginx.enabled": False,
+               "autostart.enabled": True, "autostart.services": ["daemon"]},
+-    "server": {"database.mode": "CB", "nginx.enabled": True,
++    "server": {"nginx.enabled": True,
+                "autostart.enabled": True, "autostart.services": ["daemon", "workers", "db"]},
+-    "developer": {"database.mode": "LC", "nginx.enabled": False,
++    "developer": {"nginx.enabled": False,
+                   "app.debug": True, "app.log_level": "DEBUG",
+                   "autostart.enabled": True, "autostart.services": ["daemon", "workers"]},
+ }
+@@ -178,6 +178,13 @@ class ModsConfig(BaseModel):
+     )
+ 
+ 
++# tb_data specs §11 / tb_manifest specs §12 N2-N4: these keys have no effect any more.
++OLD_KEYS = ("database.mode", "database.local", "database.redis", "database.minio",
++            "observability.sync")
++OLD_KEYS_FIX = "tb data migrate --manifest"
++_OLD_KEY = f"old key (N2/N3), not saved; remove with: {OLD_KEYS_FIX}"
++
++
+ class LocalDBConfig(BaseModel):
+     """LOCAL_DICT (LC) configuration."""
+     path: str = Field(default=".data/MiniDictDB.json")
+@@ -208,19 +215,20 @@ class MinioConfig(BaseModel):
+ 
+ 
+ class DatabaseConfig(BaseModel):
+-    """
+-    Database configuration.
++    """Block `database:`, owner tb_data (tb_data specs §11, N1).
+ 
+-    Modes:
+-    - LC (LOCAL_DICT): Local JSON file storage
+-    - LR (LOCAL_REDIS): Local Redis server
+-    - RR (REMOTE_REDIS): Remote Redis server
+-    - CB (CLUSTER_BLOB): MinIO blob storage
++    mode/local/redis/minio: old keys (N2), kept readable for old callers until
++    tb_data Phase 8; never saved, reported by the loader (OLD_KEYS, N4).
+     """
+-    mode: DatabaseMode = Field(default=DatabaseMode.LC)
+-    local: LocalDBConfig = Field(default_factory=LocalDBConfig)
+-    redis: RedisConfig = Field(default_factory=RedisConfig)
+-    minio: MinioConfig = Field(default_factory=MinioConfig)
++    inline_max_kb: int = Field(default=1024, description="Larger values go to blob files")
++    chunk_kb: int = Field(default=4096, description="Chunk size of blob files")
++    tombstone_days: int = Field(default=30, description="Deleted keys are kept this long")
++    notify_poll_ms: int = Field(default=250, description="Poll interval for other processes")
++    busy_timeout_s: int = Field(default=30, description="Wait this long for the write lock")
++    mode: DatabaseMode = Field(default=DatabaseMode.LC, description=_OLD_KEY)
++    local: LocalDBConfig = Field(default_factory=LocalDBConfig, description=_OLD_KEY)
++    redis: RedisConfig = Field(default_factory=RedisConfig, description=_OLD_KEY)
++    minio: MinioConfig = Field(default_factory=MinioConfig, description=_OLD_KEY)
+ 
+ 
+ class ZMQConfig(BaseModel):
+@@ -586,7 +594,8 @@ class ObservabilityConfig(BaseModel):
+     ingest: ObservabilityIngestConfig = Field(default_factory=ObservabilityIngestConfig)
+     server: ObservabilityServerConfig = Field(default_factory=ObservabilityServerConfig)
+     cleanup: LogCleanupConfig = Field(default_factory=LogCleanupConfig)
+-    sync: ObservabilitySyncConfig = Field(default_factory=ObservabilitySyncConfig)
++    sync: ObservabilitySyncConfig = Field(default_factory=ObservabilitySyncConfig,
++                                          description=_OLD_KEY)
+     dashboard: ObservabilityDashboardConfig = Field(default_factory=ObservabilityDashboardConfig)
+     slow_on_init: Optional[bool] = Field(default=None, exclude=True, description=_DEPRECATED)
+ 
+@@ -941,6 +950,7 @@ class TBManifest(BaseModel):
+     """
+     manifest_version: str = Field(default="1.0.0")
+     external_key_mode: ExternalKeyMode = Field(default=ExternalKeyMode.OPEN)
++    _old_keys: List[str] = PrivateAttr(default_factory=list)   # OLD_KEYS found in the file
+ 
+     # Remote master + Leader/Follower instances
+     remote: RemoteConfig = Field(default_factory=RemoteConfig)
+diff --git a/toolboxv2/utils/clis/first_run.py b/toolboxv2/utils/clis/first_run.py
+index 633eb11..76b537c 100644
+--- a/toolboxv2/utils/clis/first_run.py
++++ b/toolboxv2/utils/clis/first_run.py
+@@ -136,8 +136,7 @@ def onboarding_state(app=None) -> dict:
+ 
+ def apply_profile(profile: str) -> dict:
+     """Persist profile + its manifest defaults. No prompts. Idempotent."""
+-    import yaml
+-    from toolboxv2.tb_manifest import manifest_file, save_manifest
++    from toolboxv2.tb_manifest import ManifestError, manifest_file, save_manifest, set_values
+     from toolboxv2.tb_manifest.schema import TBManifest
+ 
+     chosen = normalize_profile(profile)
+@@ -145,22 +144,10 @@ def apply_profile(profile: str) -> dict:
+     if not path.exists():
+         save_manifest(TBManifest())
+ 
+-    # Typed write (not manifest_cli.cmd_set: it stringifies lists).
+-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+-    for dotted, value in {**PROFILE_DEFAULTS.get(chosen, {}), "app.profile": chosen}.items():
+-        node = data
+-        *parents, leaf = dotted.split(".")
+-        for k in parents:
+-            if not isinstance(node.get(k), dict):
+-                node[k] = {}
+-            node = node[k]
+-        node[leaf] = value
+-
+     errors = []
+-    try:
+-        TBManifest.model_validate(data)  # never persist an invalid manifest
+-        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+-    except Exception as e:
++    try:  # typed, validated write through tb_manifest (never persists an invalid manifest)
++        set_values({**PROFILE_DEFAULTS.get(chosen, {}), "app.profile": chosen})
++    except ManifestError as e:
+         errors.append(str(e))
+ 
+     return {"ok": not errors, "profile": chosen, "errors": errors, "manifest": str(path)}
+diff --git a/toolboxv2/utils/clis/manifest_cli.py b/toolboxv2/utils/clis/manifest_cli.py
+index 14e2c7d..67467a7 100644
+--- a/toolboxv2/utils/clis/manifest_cli.py
++++ b/toolboxv2/utils/clis/manifest_cli.py
+@@ -907,8 +907,6 @@ def cmd_set(args) -> int:
+     result is validated before it is written; an invalid value writes nothing.
+     """
+     from toolboxv2 import tb_manifest as tm
+-    from toolboxv2.tb_manifest._fileio import file_lock
+-    from toolboxv2.tb_manifest.loader import build_manifest, read_raw, write_raw
+ 
+     path = tm.manifest_file()
+     if not path.exists():
+@@ -916,22 +914,10 @@ def cmd_set(args) -> int:
+         return 1
+ 
+     try:
+-        with file_lock(path):
+-            data = read_raw(path)
+-
+-            keys = args.key.split(".")
+-            node = data
+-            for k in keys[:-1]:
+-                if k not in node or not isinstance(node[k], dict):
+-                    node[k] = {}
+-                node = node[k]
+-
+-            old_val = node.get(keys[-1], "<unset>")
+-            new_val = _coerce(args.value)
+-            node[keys[-1]] = new_val
+-
+-            build_manifest(data, str(path))   # raises on invalid result
+-            write_raw(path, data)
++        new_val = _coerce(args.value)
++        old_val = tm.set_values({args.key: new_val})[args.key]   # validated; invalid writes nothing
++        if old_val is None:
++            old_val = "<unset>"
+ 
+         print_status(f"{args.key}: {old_val!r} → {new_val!r}", "success")
+ 
+diff --git a/toolboxv2/utils/system/feature_manager.py b/toolboxv2/utils/system/feature_manager.py
+index 10f1c42..01f13ec 100644
+--- a/toolboxv2/utils/system/feature_manager.py
++++ b/toolboxv2/utils/system/feature_manager.py
+@@ -432,21 +432,11 @@ class FeatureManager(metaclass=Singleton):
+         False when there is no manifest file.
+         """
+         from toolboxv2 import tb_manifest as tm
+-        from toolboxv2.tb_manifest._fileio import file_lock
+-        from toolboxv2.tb_manifest.loader import build_manifest, read_raw, write_raw
+ 
+-        manifest_path = tm.manifest_file()
+-        if not manifest_path.exists():
++        if not tm.manifest_file().exists():
+             return False
+-        with file_lock(manifest_path):
+-            data = read_raw(manifest_path)
+-            features = data.setdefault("features", {})
+-            if not isinstance(features.get(feature_name), dict):
+-                features[feature_name] = {}
+-            features[feature_name].setdefault("name", feature_name)   # FeatureSpec.name is required
+-            features[feature_name]["enabled"] = enabled
+-            build_manifest(data, str(manifest_path))
+-            write_raw(manifest_path, data)
++        tm.set_values({f"features.{feature_name}.name": feature_name,   # FeatureSpec.name is required
++                       f"features.{feature_name}.enabled": enabled})
+         return True
+ 
+     def save_to_manifest(self, feature_name: str):
