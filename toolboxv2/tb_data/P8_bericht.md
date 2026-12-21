@@ -1,6 +1,6 @@
 # tb_data — Phase 7 (Validierung gemeinsam) und Phase 8 (eigene Validierung): Bericht
 
-Stand 2026-12-21 · Branch `claude/confident-gauss-j883pg` · P6 übernommen als `bf36644` · Patch dieser Phasen `patches/P7-8_tb_data_validierung.patch` (gegen `bf36644`)
+Stand 2026-12-21 · Branch `claude/confident-gauss-j883pg` · P6 übernommen als `7ac1c18` · Patch dieser Phasen `patches/P7-8_tb_data_validierung.patch` (gegen `7ac1c18`)
 
 **Ergebnis:** P6 ist korrekt und vollständig. Phase 8 fand eine echte Sicherheitslücke im Paketformat (S1) und einen hässlichen Upgrade-Pfad (U1). Beide sind behoben, jeweils mit Tests, die vorher rot waren. Bereit für Phase 9.
 
