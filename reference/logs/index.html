@@ -3258,8 +3258,12 @@ Bei Ausfall des Ziels geht nichts verloren, es wird nachgesendet.</p>
 <td><code>OPENOBSERVE_ROOT_PASSWORD=…</code> in <code>.env</code> → <code>tb logs server up</code> → Endpoint und Token werden gesetzt → <code>tb logs send on system</code></td>
 </tr>
 <tr>
-<td>vorhandenes O2 weiterverwenden (z. B. alter Container <code>toolbox-openobserve</code> auf <code>http://localhost:5080</code>)</td>
-<td><code>tb logs connect http://localhost:5080</code> (Admin-Login des O2) → <code>tb logs send on …</code>. Kein zweiter Container nötig</td>
+<td>vorhandenes O2 ab v1.2.0 weiterverwenden</td>
+<td><code>tb logs connect &lt;url&gt;</code> (Admin-Login des O2) → <code>tb logs send on …</code>. Kein zweiter Container nötig</td>
+</tr>
+<tr>
+<td>alter Container <code>toolbox-openobserve</code> (früher <code>:latest</code>, z. B. v0.60.0)</td>
+<td>zu alt (keine Ingestion-Tokens): <code>docker stop toolbox-openobserve</code> (Daten bleiben im Volume), dann <code>tb logs server up</code> (installiert v1.2.0)</td>
 </tr>
 <tr>
 <td>remote</td>

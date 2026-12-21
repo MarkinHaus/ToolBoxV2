@@ -3053,8 +3053,8 @@
 <td>Senden braucht jetzt ein Ingestion-Token: einmal <code>tb logs connect</code> (Meldung sagt es)</td>
 </tr>
 <tr>
-<td>alter O2-Container <code>toolbox-openobserve</code></td>
-<td>weiterverwenden: <code>tb logs connect http://localhost:5080</code> (kein zweiter Container). Wer stattdessen <code>tb logs server up</code> will: Port 5080 ist belegt → anderen <code>server.port</code> setzen oder den alten stoppen; dessen Daten werden nicht übernommen</td>
+<td>alter O2-Container <code>toolbox-openobserve</code> (vom entfernten <code>openobserve_setup.py</code>, Image <code>:latest</code> zum Zeitpunkt des Pulls, z. B. v0.60.0)</td>
+<td><strong>nicht weiterverwenden</strong>: vor v1.2.0 gibt es keine Ingestion-Tokens, <code>connect</code> bricht mit Versionshinweis ab (F49). Alten stoppen (<code>docker stop toolbox-openobserve</code>, Daten bleiben in seinem Volume), dann <code>tb logs server up</code> (frisches v1.2.0, legt Org <code>default</code> und Token an). Ein O2 ab v1.2.0 lässt sich mit <code>tb logs connect &lt;url&gt;</code> anbinden</td>
 </tr>
 <tr>
 <td><code>TOOLBOX_LOGGING_LEVEL</code></td>
