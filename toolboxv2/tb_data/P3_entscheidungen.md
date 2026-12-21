@@ -1,4 +1,4 @@
-# tb_data — Phase 3: Entscheidungen
+# tb_data — Phase 3: Entscheidungen (abgeschlossen)
 
 Stand: 2026-12-21 · Grundlage: `P1_bestand.md`, `P2_analyse.md`. Wird mit dem Owner Block für Block entschieden. Jede Antwort wird zu einer E-Nummer und geht in Phase 4 nach `specs.md`.
 Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mit Grund. Fragen-IDs: A–D, U (Umstellung); Entscheidungen: E1 …
@@ -43,6 +43,9 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | E35 | **Interne Daten** (Auth-User, Container, Einladungen, Admin …) nutzen tb_data **direkt**. **Echte Nutzerdaten** (Einstellungen, Spielstände …) gehen über UserDataAPI. Präzisiert E7: die 24 `TBEF.DB`-Dateien werden in den Specs je Key-Namensraum einer der beiden Seiten zugeordnet | U3b | 2026-12-21 |
 | E36 | Bestandsdaten **nur per Befehl** `tb data migrate` (mit `--dry-run`); nichts automatisch. Bis dahin sind alte Daten (z. B. Auth-User) nicht sichtbar. Altdateien bleiben liegen | U4 | 2026-12-21 |
 | E37 | Alt-Fehler: F10/F11 entfallen mit Mod `DB` (E7); F14, F15 (E5), F17, F23, F24 werden nur gemeldet | U5 | 2026-12-21 |
+| E38 | Sind Altdaten vorhanden und fehlt der Migrations-Marker, meldet der Start **einmal** laut (stderr + tb_logger), dass Altdaten gefunden wurden, und nennt `tb data migrate`. Kein Import | O1 | 2026-12-21 |
+| E39 | `observability.sync` wird mit E32 aus dem tb_manifest-Schema gestrichen | O2 | 2026-12-21 |
+| E40 | Die tb_manifest-Änderung (E32, E39) läuft in Phase 4 mit: Abschnitt „Manifest“ in den tb_data-Specs + Nachtrag in `tb_manifest/specs.md`, beides im Phase-4-Patch zur Freigabe | O3 | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -176,8 +179,4 @@ A ✔ → B0 ✔ → C ✔ → B ✔ → D ✔ → U ✔. **Phase 3 abgeschlosse
 
 ## Offene Punkte zum Abschluss von Phase 3
 
-| # | Punkt | Vorschlag |
-|---|---|---|
-| O1 | E36: Soll der Start **einmal** laut melden, dass Altdaten gefunden wurden, und `tb data migrate` nennen? (Nur Hinweis, kein Import) | ja — sonst wirken leere Daten wie Datenverlust |
-| O2 | `observability.sync` (MinIO-Logsync, „belongs to tb_data“) hat mit E12 kein Ziel mehr | streichen (mit E32 im tb_manifest-Schema) |
-| O3 | E32 ändert tb_manifest (eigenes Paket, eigene Specs) | in Phase 4 als eigener Abschnitt in den tb_data-Specs + Änderung in tb_manifest `specs.md`, beides mit deiner Freigabe |
+O1 → E38 · O2 → E39 · O3 → E40. **Keine offenen Punkte. Phase 3 abgeschlossen (E1–E40).**
