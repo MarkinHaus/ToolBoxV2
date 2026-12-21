@@ -23,26 +23,12 @@ from pathlib import Path
 from toolboxv2 import tb_manifest as tm
 
 from .errors import DataError
+from .router import PREFIX_NS, target_ns  # noqa: F401  (§17 P1, one table: router.py)
 from .store import NS_RE as _NS
 
-PREFIX_NS = (                                     # §17 P1: first match wins, else legacy.db
-    (("AUTH_", "USER::", "CLERK_USER::", "invitation::"), "cloudm.auth"),
-    (("User::Instance::", "CLI::Session::", "user_instances::"), "cloudm.userinstances"),
-    (("Session::", "email_waiting_list"), "cloudm.dashboard"),
-    (("CONTAINER",), "containermanager"),
-    (("LIVE_UI::",), "tray_api"),
-    (("verification_",), "codeverification"),
-)
 SOURCES = ("minidictdb", "filehandler", "blobstorage", "cb_offline")
 BUCKET = "tb-servers"
 _noticed: set = set()
-
-
-def target_ns(key: str) -> str:
-    for prefixes, ns in PREFIX_NS:
-        if key.startswith(prefixes):
-            return ns
-    return "legacy.db"
 
 
 def _json(value) -> bytes:
