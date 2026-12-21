@@ -70,9 +70,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     except SystemExit as e:                         # -h
         return e.code if isinstance(e.code, int) else 0
     app_id = a.app_id or default_app_id()
+    from toolboxv2.tb_manifest import ManifestError
     try:
         return _run(a, app_id)
-    except DataError as e:
+    except (DataError, ManifestError) as e:           # ManifestError names its own fix (N4)
         print(f"tb data {a.cmd}: {e}", file=sys.stderr)
         return 1
 

@@ -232,3 +232,20 @@ class KeyFileFieldsTest(DataCase):
             with self.assertRaises(self.tbd.DeviceKeyError) as cm:
                 self.open()
             self.assertIn("tb_data.key", str(cm.exception))
+
+
+class OldManifestCliTest(DataCase):
+    """U1 (Upgrade-Test Phase 8): altes strict-Manifest -> klare Meldung mit Fix, kein Traceback."""
+
+    def test_status_with_old_strict_manifest_names_the_fix(self):
+        (self.home / "tb-manifest.yaml").write_text(        # old default, as the old code wrote it
+            "manifest_version: '1.0.0'\nexternal_key_mode: strict\n"
+            "app: {name: T, instance_id: tbv2_test}\ndatabase:\n  mode: LC\n", encoding="utf-8")
+        p = self.tb("status", "--app-id", "app1")
+        err = p.stderr.decode()
+        self.assertEqual(p.returncode, 1, err)
+        self.assertIn("tb data migrate --manifest", err)
+        self.assertNotIn("Traceback", err)
+        p = self.tb("migrate", "--manifest")
+        self.assertEqual(p.returncode, 0, p.stderr.decode())
+        self.assertEqual(self.tb("status", "--app-id", "app1").returncode, 0)
