@@ -56,29 +56,15 @@ index a49b9cc..e0e54ab 100644
  2. Commit(s) auf deinem Branch, push. Nicht während eines Testlaufs committen.
  3. `patches/P6_tb_data_impl.patch` = `git diff --binary <base> HEAD`. Im sauberen Worktree prüfen: `git apply --check`, der Baum nach dem Anwenden ist identisch mit HEAD, `tb --test data` ist dort grün.
  4. In deiner letzten Nachricht: Branch, Commit, Patch-Pfad, Ergebnis V1–V8 in je einer Zeile, offene Fragen.
-diff --git a/test_cache.db.db b/test_cache.db.db
-deleted file mode 100644
-index 12e1221c0f0dbcf1715c83c37825b244eeaeb9a1..0000000000000000000000000000000000000000
-GIT binary patch
-literal 0
-HcmV?d00001
-
-literal 12288
-zcmeI&u?oU45XSK@MMV**i?1L~K9bO(An2+fIJmj!W*@-^a&&RkhY<135NJ0So&JGb
-zj-<W7Z@oxTu<4^1b=31@XtV2yl*OeH_YXUKN$1;j+~39{uaW9ZEcgE|$N8+jAHO6b
-zfB*srAb<b@2q1s}0tg_000IagfB*srAb<b@2q1s}0tg_0z%K;6M_=#rXS(MaJadbU
-z{dD&?{eQ1X|38VbB7gt_2q1s}0tg_000Iag@E3uwYgM18{dU`-y)Krk@-z*La`OhK
-CXc;H~
-
 diff --git a/toolboxv2/tb_data/P8_bericht.md b/toolboxv2/tb_data/P8_bericht.md
 new file mode 100644
-index 0000000..fcab396
+index 0000000..cb323a8
 --- /dev/null
 +++ b/toolboxv2/tb_data/P8_bericht.md
 @@ -0,0 +1,79 @@
 +# tb_data — Phase 7 (Validierung gemeinsam) und Phase 8 (eigene Validierung): Bericht
 +
-+Stand 2026-12-21 · Branch `claude/confident-gauss-j883pg` · P6 übernommen als `bf36644` · Patch dieser Phasen `patches/P7-8_tb_data_validierung.patch` (gegen `bf36644`)
++Stand 2026-12-21 · Branch `claude/confident-gauss-j883pg` · P6 übernommen als `7ac1c18` · Patch dieser Phasen `patches/P7-8_tb_data_validierung.patch` (gegen `7ac1c18`)
 +
 +**Ergebnis:** P6 ist korrekt und vollständig. Phase 8 fand eine echte Sicherheitslücke im Paketformat (S1) und einen hässlichen Upgrade-Pfad (U1). Beide sind behoben, jeweils mit Tests, die vorher rot waren. Bereit für Phase 9.
 +
