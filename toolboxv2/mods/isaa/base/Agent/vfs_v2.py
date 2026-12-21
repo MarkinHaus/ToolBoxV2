@@ -3678,7 +3678,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                 get_mount_poll_registry,
             )
 
-            get_mount_poll_registry().unsubscribe_all(self)
+            # never wait for a lock in __del__ (GC may run it inside a starting poll thread)
+            get_mount_poll_registry().unsubscribe_all(self, blocking=False)
         except Exception as e:
             print(e)
             pass  # Destructor must never raise

@@ -15,8 +15,8 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | Docker: Bind-Mount root-eigen (nicht schreibbar) | vorher **Crash** (F32) → jetzt rc 0, 3 laute Zeilen, kein Absturz ✓ |
 | Docker: Bind-Mount uid 1000 | `flush True`, rc 0 ✓ |
 | Bestandsnutzer (altes Manifest aus `master`, alte `.env`, alte `Logs-*.log` > 30 Tage) | s. §3 ✓ |
-| O2 lokal (`tb logs server up`) + echtes Senden | ✗ **blockiert**: Image nicht ladbar (§4) |
-| O2 remote über TLS | ✗ **blockiert**: kein O2 (§4) |
+| O2 lokal (`tb logs server up`) + echtes Senden | ✓ **Owner-Lauf 2026-12-21** (Windows 11, Docker 29.1.5, echtes `openobserve:v1.2.0`, Stand `f24d676` + F49/F50): `scripts/o2_check.py` **21/21 PASS** — server up 9 s, Token in `.env`, Streams angelegt, je 1 Eintrag, anonymisiert, O2 = Datei, O2 aus: nicht blockiert + 1 laute Zeile + Rückstand genau 50, 2. Installation eigener Token, server down. Hier war das Image gesperrt (§4) |
+| O2 über TLS | ✓ im selben Lauf: `connect` über TLS mit eigener CA (4.3), Senden mit Zertifikatsprüfung (4.4), falsche CA → nichts gesendet, laut (4.5). Ein O2 auf einem anderen Rechner wurde nicht geprüft |
 | Tauri | nicht ausgeführt: tb_logger ändert nichts an Tauri, der Sidecar nutzt dasselbe Wheel |
 | `installer.ps1` | nicht ausgeführt (kein Windows), nicht geändert |
 | eingefrorene tb_logger-Tests | 82/82 ✓ (unverändert seit `0b894f9`) |
@@ -30,6 +30,7 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | Gate auf master `dd19864` vs. `f337e40` (F49) | nachher 2422: 2377 grün · 9 rot · 36 skip · **neu rot: 0**; tb_logger 82/82. Davor: 1. Lauf hing im isaa-Deadlock F42 (gleicher Stack, `mount_poll_registry.py:473`); 2. Lauf: eingefrorener `test_isolation` rot durch meinen `tm.schema`-Zugriff (vor dem Commit nur die neuen Tests laufen lassen) → expliziter Import, behoben |
 | Gate auf master `f24d676` (base 2422: 2377 grün · 9 rot · 36 skip) vs. Merge `ba32a1f` (F49) | nachher 2424: 2379 grün · 9 rot · 36 skip · **neu rot: 0**; tb_logger 82/82. Merge: 5 Konfliktdateien auf master = F48-Stand → Branch-Fassung; Owner-Änderung `test_openobserve.py` (UTF-8 im Fake-Docker, wie D16) übernommen. 1. Lauf hing in F42 (`test_vfs_pooling.py:407`, 4. Mal) |
 | Gate auf master `f24d676` vs. `bec67d1` (F50) | nachher 2427: 2382 grün · 9 rot · 36 skip · **neu rot: 0**; 3 neue Tests grün; tb_logger 82/82 |
+| Gate auf master `f24d676` vs. `9cb41be` (F42) | nachher 2431: 2386 grün · 9 rot · 36 skip · **neu rot: 0**, ohne Hänger; 4 neue Tests grün; tb_logger 82/82 |
 
 ## 2. Gefunden und sofort behoben (je mit Gegenprobe)
 
@@ -51,7 +52,7 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | D13 | Owner frei 2026-12-17. O2 v1.2.0 (Quelle `src/core/src/ingestion_tokens.rs`) lehnt doppelte Token-Namen ab (400) und kann Tokens nicht löschen. `instance_id` allein reicht nicht: Standard `tbv2_main` haben viele Installationen | Name `tb-logger-<instance_id>-<8 hex HMAC(TB_LOG_SALT)>` (E23); bei "already exists" sagt die Meldung, was zu tun ist | `test_tb_logger_token_name` 3/3; mit altem Namen 2 rot. Skript: 2. und 3. Installation verbinden sich (4.1/4.3 jetzt PASS/FAIL statt INFO) |
 | F40 | Owner will den vorhandenen Container `toolbox-openobserve` weiterverwenden | Produkt: `tb logs connect http://localhost:5080` (gab es schon). Skript: `--existing URL`: fasst keinen Container an, Ausfall über lokalen Proxy, kündigt an, was im O2 bleibt, deaktiviert seine Tokens (PATCH; DELETE gibt es nicht). Suche nur ab Laufbeginn (busy O2) | nachgestellt mit Container `toolbox-openobserve` auf :5080: 19/19, Container unverändert (ID, Start, Neustarts), 3/3 Tokens deaktiviert, Passwort nicht im Bericht; Gegenprobe alter Name: 1.3/4.1/4.3 FAIL |
 | F41 | **Owner-Review**: `Bearer`/`Basic` nur in exakter Schreibweise geschwärzt; `bearer x`, `Authorization: Token x`, `X-Api-Key: x` blieben stehen (Sicherheitsvorgabe verletzt) | E24: case-insensitiv mit Credential-Form, Header-Form; Prosa ("basic configuration") bleibt | `test_tb_logger_auth_case` 5/5 (17 Unterfälle); ohne Fix 11 rot; eingefrorene 82/82 |
-| F42 | Gate hing 2× in `test_vfs_autosync` (setUp → `vfs.mount`). Stack per SIGABRT/faulthandler: neuer Poll-Thread löst beim Start GC aus → `VirtualFileSystemV2.__del__` → `unsubscribe_all` will die Registry-Sperre; die hält der Hauptthread in `subscribe` und wartet in `Thread.start` auf genau diesen Thread → Deadlock (`mount_poll_registry.py:94/117/473`, `vfs_v2.py:3681`). Zufällig (GC-Zeitpunkt), alt (`b6cfd10`) | **nicht angefasst** (isaa, außerhalb), an Owner | dritter Lauf ohne Hänger: neu rot 0 |
+| F42 | Gate hing 2× in `test_vfs_autosync` (setUp → `vfs.mount`). Stack per SIGABRT/faulthandler: neuer Poll-Thread löst beim Start GC aus → `VirtualFileSystemV2.__del__` → `unsubscribe_all` will die Registry-Sperre; die hält der Hauptthread in `subscribe` und wartet in `Thread.start` auf genau diesen Thread → Deadlock (`mount_poll_registry.py:94/117/473`, `vfs_v2.py:3681`). Zufällig (GC-Zeitpunkt), alt (`b6cfd10`) | **Owner frei 2026-12-21, behoben**: `__del__` wartet nie auf eine Sperre (`unsubscribe_all(..., blocking=False)`, auch je Watcher); sicher, weil Abonnenten ein `WeakSet` sind und die Poll-Schleife ohne Abonnenten endet. Explizite Aufrufe bleiben blockierend | `test_vfs_poll_del_no_deadlock` 4/4, ohne Fix 2 rot (`__del__` wartet); VFS-Gruppe 694 grün, 3 Fehler wie auf master (`test_vfs_view` Vision); Belastung `test_vfs_pooling`+`test_vfs_autosync` 15/15 |
 | F43 | **Windows-Review**: `PermissionError` in `test_send.py:43`. Sender-Lock sperrte Byte 0 von `.sender.lock`; msvcrt-Sperren sind verbindlich, jedes Lesen der Datei scheitert | E25: Lock auf `LOCK_BYTE = 2**31-2`, auch beim Entsperren | `test_tb_logger_review_win`: Fake-msvcrt prüft Position bei Lock/Unlock; echter Windows-Test (skip außer nt); ohne Fix rot |
 | F44 | Windows-Review (Probe `record`): `exc_info` als Exception-Instanz → `TypeError` in `to_entry` → `handleError`, Eintrag verloren | E25: Instanz → Tupel; Formatfehler → `<unformattable …>` | 2 Tests, ohne Fix rot |
 | F45 | Windows-Review (Probe `read_batch_beyond`): Tagesdatei von Hand gelöscht und neu angelegt → Offset > Größe → nie gesendet, `pending` = 0, Cleanup durfte löschen | E25: `files.unsent()` überall | 2 Tests (Senden, Cleanup), ohne Fix rot |
@@ -60,6 +61,7 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | F48 | **Owner-Lauf** `o2_check --existing` gegen echtes `toolbox-openobserve`: falscher Login → nacktes `HTTP 401`; richtiger Login → `HTTP 404 Organization not found`, ohne Ausweg. O2 v1.2.0 (`auth/validator.rs` `check_and_create_org`): fehlende Org = 404 vor dem Handler, angelegt nur bei Root-Ingest | E26: Meldung nennt vorhandene Orgs + `--org`-Befehl bzw. Login-Hinweis; nichts wird angelegt. Skript: neuer Punkt 1.1b prüft Login und Org vor jedem Schreiben gegen die echte URL | `test_tb_logger_connect_org` 4/4, ohne Fix 3 rot; Skript gegen Fake: 401 / fehlende Org / vorhandene Org wie erwartet, Passwort nicht im Bericht |
 | F49 | **Owner-Lauf**: `toolbox-openobserve` ist **v0.60.0** (altes `openobserve_setup.py`, `:latest` beim Pull). v0.60.0 hat keine Ingestion-Tokens (Router-Quelle). Org `default` gelistet, aber nie angelegt → F48-Hinweis sagte widersprüchlich „gibt es nicht, vorhanden: `default`“. Frisches v1.2.0 legt `default` beim ersten Start an (`jobs/src/job/mod.rs:498–521`), ein aktualisierter Alt-Container nicht. `env-template` beschrieb noch das alte Setup (`:latest`, `toolbox-openobserve`), von mir in OODA 4 übersehen | E27; Owner-Entscheidung: keine v0.60-Unterstützung, lokal neu mit v1.2.0. `env-template`-Block auf tb_logger-Variablen; Doku: Alt-Container stoppen, `tb logs server up` | `test_tb_logger_connect_org` 6/6, ohne Fix rot mit genau der Owner-Meldung; Skript gegen Fake v0.60.0: 1.1a FAIL vor dem Schreiben; v1.2.0: weiter |
 | F50 | **Owner-Lauf** `o2_check` (Normalmodus, echtes v1.2.0): `server up` wartete 90 s, Container 10× neu gestartet; `docker logs`: `ZO_ROOT_USER_PASSWORD is too weak` (O2 `jobs/src/job/mod.rs:513`). Ursache: Skript-Passwort `Tb1`+hex ohne Sonderzeichen (mein Fehler; Fake prüfte die Regel nicht). Produkt prüfte das Passwort aus `.env` gar nicht | E28; Skript `Tb1-`+hex | `test_tb_logger_server_up_password` 3/3, ohne Fix 3 rot (Crash-Loop-Test wartet 90 s wie beim Owner) |
+| F51 | Owner-Lauf: Kopfzeile „O2-Version: ?“ — `/config` von v1.2.0 hat laut Quelle `version` (`status/mod.rs:150`), Antwort lieferte es nicht. Wirkung: unbekannte Version gilt nie als „zu alt“ (E27), keine Fehlwirkung | **offen**, klein: Owner-Ausgabe von `/config` nötig | — |
 | — | Gate: `simple-core/src-tauri/installer.sh` muss identisch zu `installer.sh` sein (`test_tauri_bundle_copy_in_sync`) | Kopie nachgezogen | im Gate grün |
 
 F34 kam im Gate `66e6e16` und `2bfc078` wieder (`test_mini/test_onboarding_auth`: `onboarding_state(app=None)` ruft `get_app()`; fehlt eine App aus Vortests, startet sie im Temp-`TB_HOME`; das Löschen passiert im Test-Rumpf per `with TemporaryDirectory`). Ein erster zentraler Fix über `doCleanups` griff dort nicht. Jetzt: eine Regel an einer Stelle, am Löschen selbst. Hinweis: Python 3.12 `tempfile` bindet `rmtree` beim Import, daher werden beide Stellen gepatcht.
@@ -127,3 +129,22 @@ uv run python scripts/o2_check.py
 | Probelauf hier | gegen ein Fake-O2-Image (nachgebaut nach den O2-v1.2.0-Quellen: Ingest-Status, Token-API, Search, Streams): 20/20. Gegenprobe (Fake speichert doppelt + Anonymisierung abgeschaltet): 2.3, 2.4, 3.4, 4.4 FAIL ✓. Das prüft das Skript, nicht O2 |
 
 **D13 (erledigt, s. §2):** Lehnt das echte O2 einen zweiten Token namens `tb-logger` ab (Fake: 400), kann sich eine **zweite Installation** nicht per `tb logs connect` an dasselbe O2 hängen. Dann Vorschlag: Token-Name je Installation (`tb-logger-<instance_id>`). Punkt 4.1 im Bericht zeigt es.
+
+## Abschluss (Owner-Freigabe 2026-12-21)
+
+| Punkt | Stand |
+|---|---|
+| Freigabe | OODA 5 vom Owner freigegeben nach F42 (2026-12-21) |
+| Pflichtvorgaben (Start-Prompt) | TLS mit Zertifikatsprüfung ✓ (4.3–4.5 echt) · Zugangsdaten nur `.env` ✓ (1.3/1.4) · Anonymisierung vor dem Verlassen ✓ (2.4 echt, F41) · Senden je Kategorie schaltbar ✓ · O2 weg: kein Blockieren, einmal laut, Puffer auf Platte, nichts verworfen ✓ (3.1–3.4 echt) · lokal nachvollziehbar ✓ (2.5 O2 = Datei) |
+| O2 echt | Owner-Rechner, Windows 11, `openobserve:v1.2.0`: `scripts/o2_check.py` 21/21 |
+| Gates | jede Änderung: gleiche Suite, gleicher Befehl, neu rot 0 (Tabelle §1) |
+| Eingefrorene Tests | 82/82; geändert nur mit Owner-OK: D16 (UTF-8) und Owner-Änderung im Fake-Docker |
+| Außerhalb gefunden | F39 `strata.py` (vom Owner nachgereicht) · F42 isaa-Deadlock (Owner frei, behoben) · Profiler-Test `test_call_chain_integrity` 1× in 21 Läufen rot (offen, Owner) |
+
+### Nachträge vom Owner-Rechner (nach Freigabe, Ergebnis wird hier ergänzt)
+
+| Punkt | Stand |
+|---|---|
+| `installer.ps1 -Mode uv` mit lokalem Wheel (`TB_WHEEL`) | offen |
+| Windows: `python -m pytest toolboxv2/tb_logger/tests` | läuft beim Owner |
+| F51 `/config`-Version | offen, klein |
