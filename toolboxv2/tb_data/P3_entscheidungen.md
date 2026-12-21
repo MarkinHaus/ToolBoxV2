@@ -34,6 +34,9 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | E26 | Konflikt beim Import (beide Seiten seit letztem Abgleich geändert): neuere Version gewinnt, Verlierer bleibt als `<key>.conflict.<gerät>.<zeit>`, dazu Benachrichtigung (E10) + Audit. Nichts wird gemischt. Aufräumen per Befehl (`tb data conflicts` auflisten / löschen) | D3, Owner | 2026-12-21 |
 | E27 | Löschungen als Tombstones (Zeit, Gerät), werden mit exportiert; Aufräumen nach N Tagen (Manifest, Default 30). Wer länger offline war, bekommt einen vollen Export | D4 | 2026-12-21 |
 | E28 | Paket-Schlüssel: je Export ein zufälliger Paket-Key, der die DEKs verpackt; er geht **getrennt** an den Empfänger (wie ein LiveSync-Share-Token, z. B. QR/Code-Wort). Später zusätzlich Account-Key-Hülle (E19), dann brauchen eigene Geräte keinen extra Key | D5 | 2026-12-21 |
+| E29 | Export-Auswahl: `export(namespaces, key_prefix, since)`; ohne Angaben = alles, mit `since` = nur Änderungen inkl. Tombstones. Der Empfänger merkt sich je Gerät den zuletzt importierten Stand | D2 | 2026-12-21 |
+| E30 | LiveSync bleibt **vorerst unverändert**, nicht Teil dieses Pakets. tb_data übernimmt crypto, Konfliktregel und Index als Vorlage. Später wird LiveSync Ordner-Adapter auf dem tb_data-Strom + tb_com | D6 | 2026-12-21 |
+| E31 | „Neuer“ = Wanduhr in ms, Gleichstand → Geräte-ID. Kein eigener Uhr-Code; falsche Uhr kostet nichts, weil der Verlierer als Kopie bleibt (E26) | D7 | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -51,10 +54,10 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 |---|---|
 | UserDataAPI heute nur HTTP mit Request-User (`request_as_kwarg`) | Auth/Admin/ContainerManager schreiben ohne Request → UserDataAPI braucht einen internen Zugang (System-/Server-Namensraum). Klären in Block U |
 | UserDataAPI nutzt heute `ScopedBlobStorage` | wird durch tb_data ersetzt; Rechte/Scopes bleiben in UserDataAPI (E2) |
-| E12 kein MinIO | Rückbau in Phase 9: `MinIOManager`, MinIO-Teil `db_cli_manager`, `auth/minio_policy.py`, LiveSync-Speicherteil (`minio_helper`, presign), Manifest `database.minio`, Compose-Profil `minio`, Installer (sh/ps1/Tauri `installer.rs`), CI `build.yml`, Abhängigkeit `minio` in `pyproject.toml` |
+| E12 kein MinIO | Rückbau in Phase 9: `MinIOManager`, MinIO-Teil `db_cli_manager`, `auth/minio_policy.py`, Manifest `database.minio`, Compose-Profil `minio`, Installer (sh/ps1/Tauri `installer.rs`), CI `build.yml`, Abhängigkeit `minio` in `pyproject.toml` **bleibt, solange LiveSync sie braucht** (E30) |
 | E18 alter Key bleibt | Bis zur Umstellung nutzen ihn weiter: LiveSync (`config.py` HMAC der Share-Tokens, `share_store.py`), `session.py`, `minicli`, `mcp_server`, `FileHandler .config`. Erst mit ihrer Umstellung (Phase 9) fällt `cryp.DEVICE_KEY` weg |
 | E17 Details für Specs | Verhalten ohne `TB_DATA_KEY` (Datei unverpackt, nur 0600) vs. mit; Neuverpacken s. E20 |
-| E12 + LiveSync | LiveSync verliert presigned URLs → Dateien gehen als tb_data-Strom über HTTP/tb_com. Neu zu klären, wenn LiveSync drankommt (E2: läuft heute nicht) |
+| E12 + LiveSync (E30) | LiveSync behält bis zu seiner Umstellung seinen eigenen MinIO-Teil (`minio_helper`, presign, Bucket `tb-shared`); tb_data nutzt ihn nicht. Bei der Umstellung: Dateien als tb_data-Strom über HTTP/tb_com |
 | E10 ohne MinIO | `data_version` sagt nur *dass* → Änderungstabelle (Folge-Nr., Namensraum, Key) |
 
 ## Block A — Umfang und Schnitt (entschieden → E1–E10)
@@ -139,16 +142,16 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 | C4 | Alter Device-Key (`.info/device.enc`) | alle Altdaten hängen daran | a) übernehmen (lesen mit `TB_R_KEY`), neu ablegen · b) neu anfangen | **a** — sonst Migration unmöglich |
 | C5 | Account-Key: wer erzeugt ihn? | F4: Server erzeugt und kennt `user_pass_sync` | a) Gerät erzeugt, Server speichert nur gehüllt (Passwort/Passkey) · b) wie heute · c) erst später entscheiden, nur Hülle vorsehen | **c** jetzt, Ziel **a** — Auftrag sagt „später“; Spec reserviert die Hülle |
 
-## Block D — Teilen / Sync
+## Block D — Teilen / Sync (entschieden → E25–E31)
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
 | D1 | Paketformat | → E25 | – | – |
-| D2 | Voll / teilweise | ganze Instanz oder einzelne Namensräume/Keys | a) `export(selector)` mit Namensraum + Key-Prefix + `since=` (inkrementell) · b) nur voll | **a** |
+| D2 | Voll / teilweise | → E29 | – | – |
 | D3 | Konflikte beim Import | → E26 | – | – |
 | D4 | Löschungen | → E27 | – | – |
 | D5 | Ist das Paket für Fremde lesbar? | → E28 | – | – |
-| D6 | LiveSync (Rechte nur dort, E2) | eigener Ordner-Sync mit eigenem Format | a) bleibt Transport für Ordner; nutzt später tb_data-Krypto · b) wird in tb_data aufgelöst | **a** — 136 grüne Tests, anderer Zweck (Dateien statt Keys) |
+| D6 | LiveSync (Rechte nur dort, E2) | → E30 | – | – |
 
 ## Block U — Manifest, Logs, Umstellung
 
@@ -162,4 +165,4 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 
 ## Reihenfolge
 
-A ✔ → B0 ✔ → C ✔ → B ✔ → D → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
+A ✔ → B0 ✔ → C ✔ → B ✔ → D ✔ → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
