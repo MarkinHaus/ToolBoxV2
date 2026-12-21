@@ -239,7 +239,7 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
         else:
             trigger = TriggerConfig(trigger_type="on_cli_start")
         job = JobDefinition(job_id=uuid.uuid4().hex[:8], name=name.strip(), agent_name=self.agent,
-                            query=query.strip(), trigger=trigger, session_id=self.session,
+                            query=query.strip(), trigger=trigger, session_id="",
                             created_at=datetime.now().isoformat())
         self._jobs.add_job(job)
         return {"text": f"Job {job.name} angelegt ({trigger.trigger_type}, Agent {self.agent})"}

@@ -342,7 +342,7 @@ class FlowAgentTools:
                 if fn is not None:
                     out = fn(**args)
                     return await out if inspect.isawaitable(out) else out
-        return await self.agent.arun_function(name, **args)
+        return await self.agent.arun_function(name, _session_id=sid, **args)
 
     def close(self) -> None:
         """P2.12: release the in-memory Fts SQLite handle (no ResourceWarning)."""
