@@ -9,14 +9,17 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 |---|---|---|---|
 | E1 | Umfang: Speicher (lokal/MinIO), Verschlüsselung, Schlüssel, **Packen/Entpacken** von Daten (Auswahl), **Datenstrom ausgeben und annehmen** (Versand später über tb_com), **Benachrichtigung bei Änderung** von Datengruppen und Untergruppen. Nicht: Transport, HTTP, Rechte | A1 | 2026-12-21 |
 | E2 | Rechte/Scopes sind nur für LiveSync wichtig (läuft bisher nicht) → nicht tb_data | A1 | 2026-12-21 |
-| E3 | MinIO (Server und jede TB-Instanz) ist **immer lokal oder im eigenen Netz**, nie öffentlich. tb_data setzt keinen öffentlichen oder Remote-/Cloud-MinIO voraus (`CLOUD_*`, `cloud_endpoint` entfallen) | A1 | 2026-12-21 |
+| E3 | ~~MinIO (Server und jede TB-Instanz) ist **immer lokal oder im eigenen Netz**, nie öffentlich. tb_data setzt keinen öffentlichen oder Remote-/Cloud-MinIO voraus (`CLOUD_*`, `cloud_endpoint` entfallen)~~ → überholt durch E12 | A1 | 2026-12-21 |
 | E4 | Paket wie tb_manifest/tb_logger: `toolboxv2/tb_data/pyproject.toml`, `tb-data`, 0.1.29, uv-Workspace-Member, Import `toolboxv2.tb_data` | A2 (Regel 8, kein Widerspruch) | 2026-12-21 |
 | E5 | `FileCache`/`MemoryCache` bleiben draußen; Bug F15 wird gemeldet | A3 | 2026-12-21 |
 | E6 | Redis (LR/RR) wird gestrichen, **ohne** Warnung | A4 | 2026-12-21 |
 | E7 | Mod `DB` wird entfernt. `CloudM/UserDataAPI.py` (die „CloudM-Data-API“) wird **der** Wrapper auf tb_data; die 24 Dateien mit `TBEF.DB.*` werden auf UserDataAPI umgestellt (Phase 9). Kein `TBEF.DB`-Adapter | A4, R1 | 2026-12-21 |
 | E8 | API: intern Handle je Namensraum (`open(namespace)` → get/set/delete/list), Challenge/Token als dünne Fassade darüber (Details Block C) | A5 | 2026-12-21 |
 | E9 | Gleichzeitiges Schreiben (Fall: Prozesse auf **einem** Rechner, z. B. Tray + Worker + CLI): **kein Update geht verloren**. Mittel: SQLite reiht Schreiber ein (WAL, `busy_timeout`); für Lesen-Ändern-Schreiben gibt es **eine** atomare Operation `update(key, fn)` in einer Schreib-Transaktion (`BEGIN IMMEDIATE`). Kein eigener Lock-/Queue-Code. Abnahmetest: 3 Prozesse × 300 Inkremente = 900 | A5, R2 | 2026-12-21 |
-| E11 | Gleichzeitiges Schreiben gilt **auch für MinIO**: mehrere Prozesse oder getrennte App-Instanzen auf einem MinIO, kein Update geht verloren. Mittel: bedingter PUT (`If-Match: <ETag>` beim Ändern, `If-None-Match: *` beim Anlegen), bei `412 PreconditionFailed` neu lesen und wiederholen. Gleicher Abnahmetest 3 × 300 = 900 gegen echten MinIO | Owner, Korrektur zu R2b | 2026-12-21 |
+| E11 | Gleichzeitiges Schreiben mehrerer **getrennter Instanzen** (auch auf anderen Rechnern): kein Update geht verloren. Sie schreiben über die haltende Instanz (UserDataAPI, später tb_com); deren SQLite reiht ein (E9). Abnahmetest: 3 Instanzen × 300 Inkremente über die haltende Instanz = 900 (Phase 9/10, weil UserDataAPI beteiligt). ~~MinIO-CAS~~ entfällt mit E12 | Owner, B0-1 | 2026-12-21 |
+| E12 | **Kein MinIO.** tb_data nutzt nur SQLite (stdlib) + verschlüsselte Dateien. Das Backend bleibt eine kleine Schnittstelle; ein S3-Backend (Garage/RustFS) nur, wenn später ein Fall „mehrere Rechner ohne haltende Instanz“ auftaucht. Gründe: MinIO archiviert, Compose-Profil kaputt (F24), 127 MiB RAM, mehr Code und Testaufbau | B0-3 | 2026-12-21 |
+| E13 | Es gibt **keinen** Fall „mehrere Rechner schreiben direkt ohne haltende Instanz“ | B0-1 | 2026-12-21 |
+| E14 | Große Inhalte (bis GB: Video, Modelle): als verschlüsselte Datei auf der Platte (in Stücken verschlüsselt, streambar), SQLite führt Index + Metadaten. Kleine Werte liegen direkt in SQLite. Grenze und Stückgröße: Block B/C | B0-2 | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -34,10 +37,9 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 |---|---|
 | UserDataAPI heute nur HTTP mit Request-User (`request_as_kwarg`) | Auth/Admin/ContainerManager schreiben ohne Request → UserDataAPI braucht einen internen Zugang (System-/Server-Namensraum). Klären in Block U |
 | UserDataAPI nutzt heute `ScopedBlobStorage` | wird durch tb_data ersetzt; Rechte/Scopes bleiben in UserDataAPI (E2) |
-| **MinIO reiht nicht ein**, es lehnt ab (412) | Anders als bei SQLite ist eine kleine Wiederhol-Schleife nötig (~10 Zeilen), unvermeidbar für Lesen-Ändern-Schreiben |
-| **`minio-py` `put_object` sendet `If-Match` nicht als Header**, sondern als Metadatum `x-amz-meta-if-match` → kein Schutz, kein Fehler (gemessen: 286 / 401 statt 900) | Wie der Header gesendet wird, entscheiden wir in B6 |
-| ETag = MD5 des Inhalts → gleicher Inhalt = gleicher ETag (ABA) | Harmlos, weil jeder Wert mit zufälliger Nonce verschlüsselt wird (gemessen: ETags verschieden). Setzt „immer verschlüsseln“ voraus (Block C) |
-| `docker pull minio/minio` → „repository does not exist“; Binary hier nur selbst gebaut | Fund F23 für „MinIO lokal aufsetzen“ (`MinIOManager` lädt von `dl.min.io`, hier nicht prüfbar: Proxy) |
+| E12 kein MinIO | Rückbau in Phase 9: `MinIOManager`, MinIO-Teil `db_cli_manager`, `auth/minio_policy.py`, LiveSync-Speicherteil (`minio_helper`, presign), Manifest `database.minio`, Compose-Profil `minio`, Installer (sh/ps1/Tauri `installer.rs`), CI `build.yml`, Abhängigkeit `minio` in `pyproject.toml` |
+| E12 + LiveSync | LiveSync verliert presigned URLs → Dateien gehen als tb_data-Strom über HTTP/tb_com. Neu zu klären, wenn LiveSync drankommt (E2: läuft heute nicht) |
+| E10 ohne MinIO | `data_version` sagt nur *dass* → Änderungstabelle (Folge-Nr., Namensraum, Key) |
 
 ## Block A — Umfang und Schnitt (entschieden → E1–E10)
 
@@ -49,7 +51,7 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | A4 | Redis-Modi LR/RR | Klartext (F1), Nutzung unklar, Manifest kennt sie | a) streichen (Manifest-Werte → Warnung, wie tb_logger E12) · b) als 3. Backend behalten | **a** — Ziel „nur MinIO oder lokal“; vorher bestätigst du, dass niemand Redis produktiv nutzt |
 | A5 | Rohfassung `README.MD` (`create_challenge`, `get_token`, `get/set/delete(key, value, token)`) | Token = wer darf auf welchen Namensraum; deckt sich mit Account-Key-Idee | a) genau so · b) `open(namespace, key=…)` gibt Handle, Token/Challenge ist Schicht darüber · c) beides: Handle-API intern, Token-API als Fassade | **b** — einfacher zu testen und zu adaptieren; Challenge/Token kommt mit dem Account-Key (Block C) |
 
-## Block B0 — Brauchen wir MinIO überhaupt? (Owner-Frage 2026-12-21)
+## Block B0 — Brauchen wir MinIO überhaupt? (entschieden → E12–E14)
 
 ### Status MinIO (Online-Recherche, Sekundärquellen; Daten teils widersprüchlich)
 
@@ -98,15 +100,17 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 
 Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_alternatives/), [alexandre-vazquez.com](https://alexandre-vazquez.com/minio-maintenance-mode-s3-open-source-alternatives/), [vonng.com](https://vonng.com/en/db/silo-is-coming/), [stormdevelopments.ca](https://stormdevelopments.ca/blog/minio-s-community-edition-is-archived-what-still-runs-in-2026/), [iamkunal9.in Benchmark](https://iamkunal9.in/blog/minio-alternatives-rustfs-vs-seaweedfs-benchmark), [Benchmark-Gist](https://gist.github.com/komsit37/7029089c05b741931dd21ac49687dd4b), [rilavek.com](https://rilavek.com/resources/self-hosted-s3-compatible-object-storage-2026), [Garage #804](https://git.deuxfleurs.fr/Deuxfleurs/garage/issues/804), [NATS KV](https://docs.nats.io/nats-concepts/jetstream/key-value-store), [cr-sqlite](https://github.com/vlcn-io/cr-sqlite).
 
-## Block B — Speicher (hängt an B0)
+## Block B — Speicher (nach E12 angepasst)
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
 | B1 | Lokales Backend | heute JSON-Datei (F8, nur bei Exit), MobileDB, SQLiteCache | a) SQLite (stdlib), eine Datei je Instanz unter `tb_manifest`-Pfad · b) Dateien je Key | **a** — atomar, mehrere Leser, WAL; Schema-Ideen aus MobileDB/LiveSync-Index |
 | B2 | Mehrere Schreiber (Worker, Tray, CLI) | Rohfassung: „ein Master-Writer über Queue“; F8 Lost-Update | entschieden durch E9 | – | – |
-| B3 | MinIO-Backend | 5 Clients, 8 Buckets (F16) | a) **ein** Bucket aus Manifest, Namensraum = Prefix, nur lokaler/LAN-Endpunkt (E3) · b) Bucket je Scope wie heute | **a** — Rechte sind nicht tb_data (E2) |
-| B4 | Lokal **und** MinIO gleichzeitig? | BlobStorage: lokal als Offline-Cache + MinIO | a) genau ein Backend je Instanz; Abgleich nur über Paket/Strom (E1) · b) lokal = Cache, MinIO = Wahrheit, automatisch | **a** — eine Regel, ein Ort; kein Remote-MinIO mehr (E3) |
-| B6 | Wie gehen `If-Match`/`If-None-Match` an MinIO? (E11) | `minio-py` 7.2.20 kann sie über `put_object` nicht senden | a) `Minio._execute` (private API, Version pinnen; der 900-Test bemerkt jeden Bruch) · b) `boto3` (`put_object(IfMatch=…)`, große Abhängigkeit) · c) eigener minimaler S3-Client mit SigV4 | **a** — kleinste Änderung, Bestand nutzt schon `minio`; Gegenprobe: ohne Header → ≠ 900 |
+| B3 | ~~MinIO-Bucket~~ | entfällt (E12) | – | – |
+| B4 | ~~lokal und MinIO gleichzeitig~~ | entfällt (E12) | – | – |
+| B6 | ~~If-Match an MinIO~~ | entfällt (E12); Messung bleibt als Beleg in R2b | – | – |
+| B7 | Grenze klein/groß (E14) | SQLite-Blobs sind bis ~1 MB schnell, darüber wird die DB groß und die Sicherung langsam | a) Werte ≤ 1 MiB in SQLite, darüber Datei · b) alles ≤ 100 MiB in SQLite · c) alles als Datei | **a** — Grenze im Manifest einstellbar |
+| B8 | Stückgröße für große Dateien | Streamen, Fortsetzen, Teil-Export (E1, E14); jedes Stück eigene AES-GCM-Nonce | a) 4 MiB · b) 1 MiB · c) 16 MiB | **a** — wenig Overhead, wenig RAM je Stück |
 | B5 | Wertformat | heute `str(dict)`+`eval`, pickle, JSON, Bytes | a) API nimmt `bytes`; Helfer `get_json/set_json` · b) beliebige Python-Objekte | **a** — kein pickle/eval (F5/F6) |
 
 ## Block C — Verschlüsselung und Schlüssel
@@ -142,4 +146,4 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 
 ## Reihenfolge
 
-A ✔ → C → B → D → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
+A ✔ → B0 ✔ → C → B → D → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
