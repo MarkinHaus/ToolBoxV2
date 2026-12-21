@@ -145,6 +145,10 @@ uv run python scripts/o2_check.py
 
 | Punkt | Stand |
 |---|---|
-| `installer.ps1 -Mode uv` mit lokalem Wheel (`TB_WHEEL`) | offen |
+| `installer.ps1 -Mode uv` mit lokalem Wheel (`TB_WHEEL`) | Owner: läuft durch; zu viele Fragen → I1 |
+| I1 Installer-Fragen (Owner 2026-12-21) | beide Installer + Tauri-Kopien: Docker-Image-Liste raus (PS listete wegen `Out-String` alle Images); eine Frage `Use defaults? [Y/n]` vor Phase 0; Defaults: native, Module ohne exotic, `TB_ENV=production` nie gefragt (Config `environment:` gewinnt), Default-Pfad, bestehende Installation wird aktualisiert. `test_installer_defaults` 12/12, ohne Fix 11 rot |
+| F52 | `installer.sh --yes` ohne Config: `tb_features_cfg: unbound variable` (bekannt seit WP3 §8.1, nie behoben). Default-Init oben. In I1 |
+| F53 | `installer.sh` fehlte R9-BUG2 (expliziter `--path` gewinnt bei assume=yes), `installer.ps1` hatte ihn. Mit „Use defaults“ wäre `--path` still auf eine gefundene Installation umgebogen. Nachgezogen. In I1 |
+| F54 | Discovery zählte ein `tb` aus Dev-venv/Source-Baum als Installation; mit Defaults = Update → `Fail: No install.manifest`. Jetzt nur Ordner mit `install.manifest`. In I1 |
 | Windows: `python -m pytest toolboxv2/tb_logger/tests` | läuft beim Owner |
 | F51 `/config`-Version | offen, klein |

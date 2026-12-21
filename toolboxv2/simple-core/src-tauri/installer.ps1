@@ -54,6 +54,7 @@ $GITHUB_RAW           = "https://raw.githubusercontent.com/$GITHUB_REPO/master"
 $MIN_DISK_MB          = 300
 $FEATURES_IMMUTABLE   = "mini core"
 $MODULES_OPTIONAL    = @("cli","web","desktop","isaa","exotic")
+$FEATURES_DEFAULT    = "core cli web desktop isaa"   # all optional modules except exotic
 
 # ── Colors / Logging ─────────────────────────────────────────
 # NOTE: all human + JSON log output goes through Write-Host (information
@@ -91,9 +92,9 @@ $SOURCE_FROM      = "git"
 $SOURCE_BRANCH    = $Branch
 $TB_VERSION_TARGET = $Version
 $INSTALL_PATH     = $Path
-$ENVIRONMENT      = "development"
+$ENVIRONMENT      = "production"   # only a config file changes it (environment:)
 $INSTANCE_ID      = "tbv2_main"
-$FEATURES         = "core cli"
+$FEATURES         = $FEATURES_DEFAULT
 $script:tbFeaturesCfg = ""   # R9-BUG1: StrictMode-Default, wird evtl. von Config ueberschrieben
 $OPT_NGINX        = $false
 $OPT_DOCKER       = $false
@@ -213,15 +214,10 @@ function Phase-Discovery {
     $tbCmd = Get-Command tb -ErrorAction SilentlyContinue
     if ($tbCmd) {
         Info "Existing 'tb' binary found: $($tbCmd.Source)"
-        $foundInstalls += [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($tbCmd.Source))
-    }
-
-    # Check Docker (daemon down must not abort discovery - PS 7.4 NativeCommandError guard)
-    if (Get-Command docker -ErrorAction SilentlyContinue) {
-        try {
-            $imgs = (docker images --format "{{.Repository}}:{{.Tag}}" 2>$null | Out-String) | Select-String "toolboxv2"
-            if ($imgs) { Info "Docker TB image(s): $imgs" }
-        } catch { }
+        # Only an installer-made installation (install.manifest) can be updated;
+        # a tb from a dev venv or source checkout is not one.
+        $tbDir = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($tbCmd.Source))
+        if ((Test-Path "$tbDir\install.manifest") -and ($foundInstalls -notcontains $tbDir)) { $foundInstalls += $tbDir }
     }
 
     if ($foundInstalls.Count -gt 0) {
@@ -277,7 +273,7 @@ function Phase-Config {
         if (-not $TB_VERSION_TARGET) { $script:TB_VERSION_TARGET = Get-YamlField $Config "tb_version" "" }
         $script:SOURCE_FROM   = Get-YamlField $Config "source_from"   "git"
         $script:SOURCE_BRANCH = Get-YamlField $Config "source_branch" "master"
-        $script:ENVIRONMENT   = Get-YamlField $Config "environment"   "development"
+        $script:ENVIRONMENT   = Get-YamlField $Config "environment"   "production"
         $script:INSTANCE_ID   = Get-YamlField $Config "instance_id"   "tbv2_main"
         $script:OPT_NGINX     = (Get-YamlField $Config "optional.nginx"           "false") -eq "true"
         $script:OPT_DOCKER    = (Get-YamlField $Config "optional.docker_runtime"  "false") -eq "true"
@@ -426,7 +422,8 @@ function Phase-Preflight {
 # USER PROMPTS (mode / source / features / path)
 # ============================================================
 function Invoke-InteractiveConfig {
-    # Install mode
+    # Install mode (defaults: native)
+    if (-not $INSTALL_MODE -and $AssumeYes -eq "yes") { $script:INSTALL_MODE = "native" }
     if (-not $INSTALL_MODE) {
         Write-Host ""
         Write-Host "  Select install mode:"
@@ -454,10 +451,8 @@ function Invoke-InteractiveConfig {
     Write-Host "  Included (always): mini core"
     $selFeatures = $FEATURES
     if ($AssumeYes -eq "yes" -and -not $script:tbFeaturesCfg) {
-        # R3: non-interactive ohne tb_features in Config -> bekannte Module aktivieren
-        foreach ($feat in $MODULES_OPTIONAL) {
-            if ($selFeatures -notmatch "\b${feat}\b") { $selFeatures += " $feat" }
-        }
+        # R3: non-interactive ohne tb_features in Config -> Default-Module (ohne exotic)
+        $selFeatures = $FEATURES_DEFAULT
     }
     foreach ($feat in $MODULES_OPTIONAL) {
         if ($AssumeYes -eq "yes") { break }
@@ -471,11 +466,7 @@ function Invoke-InteractiveConfig {
     }
     $script:FEATURES = $selFeatures.Trim()
 
-    if ($AssumeYes -eq "yes") {
-        if (-not $ENVIRONMENT -or $ENVIRONMENT -eq "development") { $script:ENVIRONMENT = "production" }
-    } else {
-        $script:ENVIRONMENT = Prompt-Default "Environment (development|production|staging)" $ENVIRONMENT
-    }
+    # Environment is not asked: production, or the config file's environment:.
 
     if (-not $INSTALL_PATH -and $AssumeYes -ne "yes") {
         # R3: non-interactive (assume: yes) frägt keine Pfade
@@ -882,8 +873,20 @@ Write-Host "  ║     ToolBoxV2 Installer v$INSTALLER_VERSION         ║" -Fore
 Write-Host "  ╚════════════════════════════════════════╝" -ForegroundColor Cyan
 Write-Host ""
 
+# One question instead of many. Defaults: native (or -Mode), all modules
+# except exotic, production, default path, an existing installation is updated.
+# Not asked when -AssumeYes or a config file (-Config, tb-install.yaml) decides.
+function Ask-UseDefaults {
+    if ($AssumeYes -or $Config -or (Test-Path "tb-install.yaml")) { return }
+    $m = if ($INSTALL_MODE) { $INSTALL_MODE } else { "native" }
+    Write-Host "  Defaults: mode $m, modules $FEATURES_DEFAULT, production, default path;"
+    Write-Host "            an existing installation is updated."
+    if (Confirm-User "Use defaults?") { $script:AssumeYes = "yes" }
+}
+
 switch ($ACTION) {
     "install" {
+        Ask-UseDefaults
         JLog "discovery" "start" "running" "Detecting system" 2
         Phase-Discovery
         JLog "config" "start" "running" "Loading configuration" 4

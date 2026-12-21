@@ -35,6 +35,7 @@ GITHUB_RAW="https://raw.githubusercontent.com/${GITHUB_REPO}/refs/heads/master"
 MIN_DISK_MB=300
 FEATURES_IMMUTABLE="mini core"
 MODULES_OPTIONAL="cli web desktop isaa exotic"
+FEATURES_DEFAULT="core cli web desktop isaa"   # all optional modules except exotic
 
 # ── Colors ───────────────────────────────────────────────────
 # R17: NO_COLOR respektieren, FORCE_COLOR erzwingt Farben auch am Pipe-stdout
@@ -88,9 +89,9 @@ INSTALL_MODE="" # native | uv | docker | source
 SOURCE_FROM=""  # git | registry
 SOURCE_BRANCH="master"
 INSTALL_PATH=""
-ENVIRONMENT="development"
+ENVIRONMENT="production"   # only a config file changes it (environment:)
 INSTANCE_ID="tbv2_main"
-FEATURES="core cli"
+FEATURES="$FEATURES_DEFAULT"
 OPT_NGINX=false
 OPT_DOCKER=false
 OPT_OLLAMA=false
@@ -103,6 +104,7 @@ PYTHON_BIN=""
 REGISTRY_REACHABLE=false
 ACTION="install" # install | update | uninstall
 FOUND_INSTALL=""  # first existing installation seen by phase_discovery
+tb_features_cfg=""  # set by phase_config from a config file; set -u needs a default
 
 # ── Args ─────────────────────────────────────────────────────
 CONFIG_FILE=""
@@ -272,14 +274,15 @@ phase_discovery() {
     local tb_path
     tb_path=$(command -v tb)
     info "Existing 'tb' binary found: ${tb_path}"
-    found_installs+=("$(dirname "$(dirname "$tb_path")")")
-  fi
-
-  # Check Docker for TB images
-  if command -v docker &>/dev/null; then
-    local docker_images
-    docker_images=$(docker images --format "{{.Repository}}:{{.Tag}}" 2>/dev/null | grep -i toolboxv2 || true)
-    [ -n "$docker_images" ] && info "Docker TB image(s) found: ${docker_images}"
+    # Only an installer-made installation (install.manifest) can be updated;
+    # a tb from a dev venv or source checkout is not one.
+    local tb_dir
+    tb_dir="$(dirname "$(dirname "$tb_path")")"
+    if [ -f "${tb_dir}/install.manifest" ]; then
+      local seen=false p
+      for p in ${found_installs[@]+"${found_installs[@]}"}; do [ "$p" = "$tb_dir" ] && seen=true; done
+      $seen || found_installs+=("$tb_dir")
+    fi
   fi
 
   if [ ${#found_installs[@]} -gt 0 ]; then
@@ -296,9 +299,15 @@ phase_discovery() {
     echo ""
     if [ "$ACTION" = "install" ]; then
       if [ "$ASSUME_YES" = "yes" ]; then
-        ACTION="update"
-        INSTALL_PATH="${found_installs[0]}"
-        info "assume=yes -> updating existing installation at ${INSTALL_PATH}"
+        # R9-BUG2 (as installer.ps1): an explicit --path wins; only without it
+        # is the existing installation updated
+        if [ -n "$INSTALL_PATH" ]; then
+          info "assume=yes with explicit --path -> fresh install at ${INSTALL_PATH}"
+        else
+          ACTION="update"
+          INSTALL_PATH="${found_installs[0]}"
+          info "assume=yes -> updating existing installation at ${INSTALL_PATH}"
+        fi
       else
         if confirm "Update existing installation?"; then
           ACTION="update"
@@ -332,7 +341,7 @@ phase_config() {
     [ -z "$INSTALL_PATH" ]  && INSTALL_PATH=$(yaml_get "$CONFIG_FILE" "install_path" "")
     SOURCE_FROM=$(yaml_get "$CONFIG_FILE" "source_from" "git")
     SOURCE_BRANCH=$(yaml_get "$CONFIG_FILE" "source_branch" "master")
-    ENVIRONMENT=$(yaml_get "$CONFIG_FILE" "environment" "development")
+    ENVIRONMENT=$(yaml_get "$CONFIG_FILE" "environment" "production")
     INSTANCE_ID=$(yaml_get "$CONFIG_FILE" "instance_id" "tbv2_main")
     OPT_NGINX=$(yaml_get "$CONFIG_FILE" "optional.nginx" "false")
     OPT_DOCKER=$(yaml_get "$CONFIG_FILE" "optional.docker_runtime" "false")
@@ -356,7 +365,8 @@ phase_config() {
   fi
 
   # Interactive fallback for each missing value
-  # Install mode
+  # Install mode (defaults: native)
+  [ -z "$INSTALL_MODE" ] && [ "$ASSUME_YES" = "yes" ] && INSTALL_MODE="native"
   if [ -z "$INSTALL_MODE" ]; then
     echo ""
     echo -e "  Select install mode:"
@@ -392,10 +402,8 @@ phase_config() {
   echo "  Optional modules:"
   local sel_features="$FEATURES"
   if [ -n "$ASSUME_YES" ] && [ -z "$tb_features_cfg" ]; then
-    # R3: non-interactive ohne tb_features in Config -> bekannte Module aktivieren
-    for feat in $MODULES_OPTIONAL; do
-      echo "$sel_features" | grep -qw "$feat" || sel_features="$sel_features $feat"
-    done
+    # R3: non-interactive ohne tb_features in Config -> Default-Module (ohne exotic)
+    sel_features="$FEATURES_DEFAULT"
   fi
   for feat in $MODULES_OPTIONAL; do
     if [ -n "$ASSUME_YES" ]; then break; fi
@@ -411,12 +419,8 @@ phase_config() {
   done
   FEATURES=$(echo "$sel_features" | xargs)  # trim whitespace
 
-  # Environment
-  if [ -n "$ASSUME_YES" ]; then
-    ENVIRONMENT="${ENVIRONMENT:-production}"
-  elif [ -z "$ENVIRONMENT" ] || [ "$ENVIRONMENT" = "development" ]; then
-    ENVIRONMENT=$(prompt_with_default "Environment" "development")
-  fi
+  # Environment is not asked: production, or the config file's environment:.
+  ENVIRONMENT="${ENVIRONMENT:-production}"
 
   # Install path
   local default_path
@@ -561,7 +565,9 @@ _check_optional() {
       ;;
     "")
       if ! $present; then
-        if confirm "${label} not found. Install it?"; then
+        if [ "$ASSUME_YES" = "yes" ]; then
+          warn "${label} not found — skipped (assume=yes)"
+        elif confirm "${label} not found. Install it?"; then
           _install_optional "$name"
         fi
       else
@@ -1097,6 +1103,18 @@ phase_onboarding() {
   esac
 }
 
+# One question instead of many. Defaults: native (or --mode), all modules
+# except exotic, production, default path, an existing installation is updated.
+# Not asked when --yes/--no or a config file (--config, tb-install.yaml) decides.
+ask_use_defaults() {
+  [ -z "$ASSUME_YES" ] || return 0
+  [ -z "$CONFIG_FILE" ] && [ ! -f "tb-install.yaml" ] || return 0
+  echo ""
+  echo -e "  Defaults: mode ${INSTALL_MODE:-native}, modules ${FEATURES_DEFAULT}, production, default path;"
+  echo -e "            an existing installation is updated."
+  if confirm "Use defaults?"; then ASSUME_YES="yes"; fi
+}
+
 # ============================================================
 # MAIN
 # ============================================================
@@ -1111,6 +1129,7 @@ main() {
 
   case "$ACTION" in
     install)
+      ask_use_defaults
       jlog discovery start running "Detecting system" 2
       phase_discovery
       jlog config start running "Loading configuration" 4

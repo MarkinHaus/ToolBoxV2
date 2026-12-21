@@ -25,11 +25,20 @@
 
 ## Installer-Entscheidungen (Triff-Mich-Entscheidungskette)
 
-1. **Install-Modus?** → native (schnell, kein Python) / uv (kompatibel) / docker (isolated) / source (dev)
-2. **Features** → cli (default: yes), web, desktop, isaa, exotic (je y/N)
-3. **Environment** → development (default) / production
-4. **Install-Pfad** → default je OS (siehe Tabelle oben), leer lassen = default
-5. **Profil** (nur Tauri-Wizard) → consumer / developer → steuert `app.profile` in `tb-manifest.yaml`
+Seit 2026-12-21 kommt zuerst **eine** Frage: `Use defaults? [Y/n]`. Mit Ja (Enter) fragt der Installer nichts weiter.
+Die Frage entfällt bei `--yes`/`--no` (`-AssumeYes`) oder einer Config-Datei (`--config`, `-Config`, `tb-install.yaml`).
+
+| Entscheidung | Default | Mit „n“ |
+|---|---|---|
+| Install-Modus | native (oder `--mode`/`-Mode`) | Frage 1–4 |
+| Features | cli, web, desktop, isaa (exotic nicht) | je Modul eine Frage |
+| Environment (`TB_ENV` in `.env`) | production | nie gefragt; nur die Config-Datei (`environment:`) ändert es |
+| Install-Pfad | default je OS | Frage (nur `installer.sh`) |
+| Bestehende Installation (mit `install.manifest`) | wird aktualisiert; ein expliziter `--path`/`-Path` gewinnt | Frage |
+| Fehlende Zusatztools (nginx, ollama, docker) | übersprungen | Frage |
+
+Ein `tb` aus einem Dev-venv oder Source-Baum (ohne `install.manifest`) gilt nicht als Installation.
+Das **Profil** (local / server / developer) fragt danach `tb -init onboard`, nicht der Installer.
 
 ## Ports (kanonisch — nicht ändern!)
 

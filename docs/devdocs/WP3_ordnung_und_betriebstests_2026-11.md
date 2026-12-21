@@ -184,7 +184,7 @@ Quellen: [Tauri v2 Updater](https://v2.tauri.app/plugin/updater/), [CrabNebula: 
 
 ## 8. Kleinere Befunde (Auftrag 14)
 
-1. `installer.sh --yes` ohne `--config` bricht mit `tb_features_cfg: unbound variable` ab.
+1. `installer.sh --yes` ohne `--config` bricht mit `tb_features_cfg: unbound variable` ab. Behoben 2026-12-21 (F52).
 2. `tb --version` startet die ganze App und zeigt die Version nur in der Modulliste (`RESimpleToolBox: 0.1.29`). Für Skripte und den Updater sollte eine Zeile `0.1.29` ohne App-Start kommen.
 3. Die App versucht beim Start `dl.min.io` und `localhost:9000` zu erreichen, auch mit `IS_OFFLINE_DB=true`.
 4. `tb-manifest.yaml` meldet `app.version 0.1.27` bei Paket 0.1.29; der Installer wählt Python 3.10.
