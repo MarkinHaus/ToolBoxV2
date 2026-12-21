@@ -148,4 +148,3 @@ uv run python scripts/o2_check.py
 | `installer.ps1 -Mode uv` mit lokalem Wheel (`TB_WHEEL`) | offen |
 | Windows: `python -m pytest toolboxv2/tb_logger/tests` | läuft beim Owner |
 | F51 `/config`-Version | offen, klein |
-
