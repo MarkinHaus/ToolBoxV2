@@ -1,0 +1,794 @@
+diff --git a/patches/P1-3_tb_data_analyse.patch b/patches/P1-3_tb_data_analyse.patch
+new file mode 100644
+index 0000000..18c2b73
+--- /dev/null
++++ b/patches/P1-3_tb_data_analyse.patch
+@@ -0,0 +1,340 @@
++diff --git a/toolboxv2/tb_data/P1_bestand.md b/toolboxv2/tb_data/P1_bestand.md
++new file mode 100644
++index 0000000..7f0ad97
++--- /dev/null
+++++ b/toolboxv2/tb_data/P1_bestand.md
++@@ -0,0 +1,130 @@
+++# tb_data — Phase 1: Bestand
+++
+++Stand: `da7ab8c` · 2026-12-21 · Nur Beobachtung, kein Produktcode geändert.
+++Phasenplan der Session: 1 Bestand · 2 Analyse · 3 Entscheidungen (mit Owner) · 4 Specs · 6 Tests · 7 Bauen · 8 Validieren · 9 Umstellen · 10 Validieren.
+++Entspricht TB-Weg OODA 1 (= Phase 1–3), OODA 2 (= 4), OODA 3 (= 6), OODA 4 (= 7–9), OODA 5 (= 10).
+++
+++## 1. Was heute „permanente Daten“ speichert — 11 Bausteine, ~11 500 Zeilen
+++
+++| # | Baustein | Datei (Zeilen) | Verantwortung heute | Backend | Verschlüsselung |
+++|---|---|---|---|---|---|
+++| A | `BlobStorage` + `BlobFile` | `utils/extras/blobs.py` (1568) | Blob-Client: create/read/update/delete/list, Watch, Sync, Modus-Erkennung (SERVER/DESKTOP/MOBILE/OFFLINE), dateiähnliche API (`BlobFile` → json/yaml/pickle) | MinIO, Rückfall SQLite (`MobileDB`) | Fernet, Schlüssel = Device-Key oder `key=` |
+++| B | `MobileDB` | `utils/extras/db/mobile_db.py` (1039) | SQLite-Blobspeicher: put/get/list, Dirty-Tracking, Sync-Status, Konflikte, Watch-Poller, Größenlimit, Manifest (`path → checksum,ts`) | SQLite (WAL, thread-local) | keine eigene, nur Flag `encrypted` |
+++| C | `MinIOManager` | `utils/extras/db/minio_manager.py` (1043) | MinIO/mc-Binary installieren, Instanzen starten/stoppen, `mc mirror`/Replikation | Prozess + `mc` | – |
+++| D | `create_minio_client` | `utils/extras/db/minio_helper.py` (35) | Minio-Client aus Dict | – | – |
+++| E | `ScopedBlobStorage` | `utils/extras/db/scoped_storage.py` (1038) | 6 Scopes (PUBLIC_READ/RW, USER_PUBLIC/PRIVATE, SERVER, MOD), Policy, Pfadbau, Cache, Bucket je Scope | MinIO, USER_PRIVATE zusätzlich `MobileDB` | nur USER_PRIVATE, Fernet(sha256(Device-Key + user_id)) |
+++| F | `FileHandlerV2` (`FileHandler`) | `utils/system/file_handler.py` (1091) | Key/Value je Mod: `.config` (lokal, verschlüsselt) und `.data` (Scope aus Dateiname, Backend AUTO→CB=Cloud) | JSON-Dateien in `TB_HOME/.config|.data/<mod>/`, sonst `ScopedBlobStorage` | `.config` + `private.data`: Fernet mit Device-Key |
+++| G | `Code`, `DEVICE_KEY` | `utils/security/cryp.py` (537) | Device-Key erzeugen/laden (`.info/device.enc`, AES-GCM mit sha256(`TB_R_KEY`)), Fernet, AES-GCM, RSA, Hash | Datei | – |
+++| H | `FileCache`, `MemoryCache` | `utils/system/cache.py` (59) | `@app.tb(memory_cache/file_cache)` | shelve / dict | keine |
+++| I | Mod `DB` | `mods/DB/` (2973): `tb_adapter.py`, `local_instance.py` (LC), `reddis_instance.py` (LR/RR), `blob_instance.py` (CB), `ui.py`, `types.py` | Globale Key/Value-DB per `TBEF.DB.GET/SET/DELETE/IF_EXIST/APPEND_ON_SET`, Modus aus `DB_MODE_KEY` | LC: `MiniDictDB.json`; LR/RR: Redis; CB: MinIO Bucket `tb-servers`, Rückfall SQLite `~/.tb_server_cache` | LC: ganze Datei Fernet(Device-Key); LR/RR/CB: **keine** |
+++| J | `CloudM.UserDataAPI` | `mods/CloudM/UserDataAPI.py` (1218) | HTTP-API `get/set/delete/list_data`, `get/set_mod_data`, Mod-Permissions, Access-Log, `ModDataClient` | `ScopedBlobStorage` je User (MinIO oder lokale SQLite `data_dir/user_data/<uid>.db`) | wie E |
+++| K | `CloudM.LiveSync` | `mods/CloudM/LiveSync/` (~5 800) | Ordner-Sync zwischen Geräten: Shares (Token), WS-Protokoll, presigned URLs, Index (aiosqlite), Konflikt-Kopien, `.sync-trash`, Account-Sync über UserDataAPI (`data_api_sync`, `account_bridge`) | MinIO `tb-shared`, UserDataAPI | zlib → AES-256-GCM, Share-Key im Token; Account-Sync mit `user_pass_sync` |
+++
+++Nebenspeicher (nicht „Daten-API“, aber permanent): `mods/CloudM/LiveSync/share_store.py` (Shares, AES-GCM mit Device-Key), `mods/CloudM/auth/device_account.py` (`data_dir/device_owner.json`), `utils/system/session.py` (CLI-Session-Tokens via `BlobFile`), `mods/CloudM/auth/user_store.py` (User-Records via `TBEF.DB`), `utils/system/state_system.py` (`tbState.yaml`, Mod-Zip-Versionen — **kein** Nutzerdatum, nicht tb_data).
+++
+++## 2. File-Map: wer nutzt was
+++
+++### A/B `BlobStorage` / `BlobFile` (21 Produktdateien)
+++
+++| Aufrufer | Wie | Daten |
+++|---|---|---|
+++| `utils/toolbox.py:265-266` | `app.root_blob_storage`, `app.desktop_blob_storage` (je eine Instanz beim Start) | Standard für alle `BlobFile` ohne `storage=` |
+++| `utils/system/session.py` | `BlobStorage(...)`, `BlobFile(key=Device-Key)` | CLI-Session-Token |
+++| `mods/CloudM/LogInSystem.py:55-622` | eigene `BlobStorage`, `cli_sessions/<user>/session.json` | Session |
+++| `flows/mini/minicli.py` | `cli/macros.json`, `cli/context.c` | CLI-Zustand |
+++| `flows/isaa/icli.py:12926-13257` | `isaa/dreamer/*.json` | Agent-Zustand |
+++| `mods/isaa/base/audio_io/omni.py` | `BlobFile(key=…)` | Audio-Profile |
+++| `mods/FileWidget.py` | Upload/Download in Blobs, `BlobStorage(root.servers, …)` | Nutzerdateien |
+++| `mods/WidgetsProvider/StorageUtil.py` | `users/<hash>/<name>/bords` | Widget-Boards |
+++| `mods/WhatsAppTb/client.py` | `BlobStorage()`, `BlobFile` | Dokumente |
+++| `mods/PasswordManager.py:155` | `app.root_blob_storage` | Passwörter |
+++| `mods/DB/ui.py:47,83` | Status/Listing von `root_blob_storage` | Admin-UI |
+++| `utils/workers/event_manager.py:1196` | `system/topology_state.json` | Worker-Topologie |
+++| `utils/workers/fast/wizard_api.py` | Wizard-Session | Onboarding |
+++| `utils/clis/user_dashboard.py:736` | `claim/<user>/jwt.c` | JWT |
+++| `mcp_server/managers.py:83-137` | API-Keys-Datei | MCP-Keys |
+++| `flows/desktop/bgws.py`, `flows/exotic/o2_intel.py`, `exotic/tb_browser/…` | einzelne Dateien | diverses |
+++
+++### I Mod `DB` — 87 Aufrufe in 24 Dateien (`GET` 43 · `SET` 24 · `DELETE` 15 · `IF_EXIST` 4 · `APPEND` 1)
+++
+++| Aufrufer (Anzahl) | Key-Namensräume |
+++|---|---|
+++| `CloudM/AdminDashboard.py` (22), `CloudM/auth/db_helpers.py` (10) + `AuthHelpers.py` (9) + `user_store.py` | `AUTH_USER::`, `AUTH_USER_EMAIL::`, `AUTH_USER_PROVIDER::`, `USER::`, `User::`, `CLERK_USER::`, `invitation::`, `email_waiting_` |
+++| `ContainerManager/__init__.py` (15) | `CONTAINER::`, `CONTAINER_USER::`, `CONTAINER_SSH_PORT_` |
+++| `WidgetsProvider/StorageUtil.py` (7), `Kurse/store.py` (5), `DashboardAPI.py` (5), `CodeVerification.py` (4), `UserInstances.py` (4) | `user_instances::`, `SharedSection::`, … |
+++| `utils/clis/user_manager.py`, `db_cli_manager.py`, `workers/fast/tray_api.py`, `__main__.py`, `Minu`, `TruthSeeker`, `UltimateTTT`, `CounterTracker`, `Canvas`, `isaa/live_harness` | einzelne Keys |
+++
+++### E/J `ScopedBlobStorage` / `UserDataAPI`
+++
+++| Aufrufer | Wie |
+++|---|---|
+++| `mods/CloudM/UserDataAPI.py:155` | `StorageProvider` je User |
+++| `mods/CloudM/UserDashboard.py:3132` | eigene Instanz, lokale DB `~/.tb_user_files/<uid>.db` |
+++| `utils/system/file_handler.py:402` | `UserDataAPIBackend` (Import kaputt, s. P2 F2) |
+++| `utils/clis/user_manager.py` | nur `Scope` |
+++| `LiveSync/data_api_sync.py`, `HabitTracker`, `Minu/user.py`, `clis/first_run.py`, `workers/server_worker.py` | UserDataAPI über HTTP / `run_http` |
+++
+++### F `FileHandler` (Mixin oder Instanz)
+++
+++| Aufrufer | Datei |
+++|---|---|
+++| `App.config_fh` (`<id>.config`: debug, provider, ac_user, Autocomplete) | `utils/toolbox.py:190` |
+++| `class Tools(MainTool, FileHandler)` | `mods/DB/tb_adapter.py`, `mods/CloudM/module.py` (`modules.config`), `mods/CloudM/extras.py`, `mods/SocketManager.py`, `mods/MinimalHtml.py` |
+++| `FileHandler(...)` | `mods/isaa/module.py:634` |
+++
+++### G `cryp` (32 Dateien) — Device-Key-Nutzer
+++
+++`blobs.CryptoLayer`, `scoped_storage.ScopedCryptoLayer`, `file_handler` (`Code()`), `DB/local_instance`, `DB/tb_adapter` (`Code.DK()()`), `session.py`, `LiveSync/config.py` (HMAC-Signatur der Share-Tokens), `LiveSync/share_store.py`, `minicli`, `mcp_server`, `user_dashboard`. Übrige (`AuthHelpers`, `P2PRPC*`, `email_services` …) nutzen nur Hash/RSA/Fernet, nicht ruhende Daten.
+++
+++### C/D MinIO-Verwaltung
+++
+++| Aufrufer | Wie |
+++|---|---|
+++| `utils/clis/db_cli_manager.py` (`tb db …`) | `MinIOManager`, `MinIOCLIManager`, `ClusterConfig` |
+++| `utils/extras/blobs.py:50` | importiert `MinIOManager` u. a., nutzt sie **nicht** |
+++| `LiveSync/minio_helper.py` | eigener Client, presign, eigener Bucket `tb-shared` |
+++
+++## 3. Konfiguration — wo heute was eingestellt wird
+++
+++| Quelle | Schlüssel | Gelesen von |
+++|---|---|---|
+++| Manifest `database.mode` (LC/LR/RR/CB) | → Converter schreibt Env | `tb_manifest/schema.py:52,210`, `converter.py:232,356` |
+++| Manifest `database.minio.*` | endpoint, keys, bucket, cloud_* | Converter → `.env` |
+++| Manifest `observability.sync` | „belongs to tb_data“ (MinIO-Logsync) | heute niemand |
+++| Env `DB_MODE_KEY`, `DB_MODE_KEY_TEST` | Modus Mod `DB` | `tb_adapter.py:91`, `__main__.py:2880` |
+++| Env `IS_OFFLINE_DB` | SQLite statt MinIO | `toolbox.py:265`, `blob_instance.py` |
+++| Env `MINIO_ENDPOINT/ACCESS_KEY/SECRET_KEY/SECURE` | lokaler MinIO | `blobs`, `scoped_storage`, `blob_instance`, `UserDataAPI`, `UserDashboard` (je eigene Defaults) |
+++| Env `CLOUD_ENDPOINT/ACCESS_KEY/SECRET_KEY/SECURE` vs. Manifest `MINIO_CLOUD_*` | Cloud-MinIO | `blobs`, `blob_instance` |
+++| Env `TB_R_KEY` (Default `"randomstring"`), `DEVICE_KEY_DIR` | Device-Key | `cryp.py:37` |
+++| Env `TB_USER_FILES_DB`, `SERVER_ID`, `DB_CACHE_TTL`, `DB_CONNECTION_URI`, `DB_PASSKEY`, `DB_USERNAME` | diverses | `UserDashboard`, `blob_instance`, `tb_adapter` |
+++
+++## 4. Speicherorte auf der Platte
+++
+++| Ort | Wer | Über `tb_manifest`? |
+++|---|---|---|
+++| `TB_HOME/.data/<app-id>/MiniDictDB.json` | DB LC | ja (`app.data_dir`) |
+++| `data_root()/blob_cache/blobs.db` | BlobStorage | ja |
+++| `TB_HOME/.config/<mod>/`, `TB_HOME/.data/<mod>/` | FileHandler | ja |
+++| `.info/device.enc`, `.info/livesync_shares.enc` | cryp, LiveSync | ja (oder `DEVICE_KEY_DIR`) |
+++| `data_dir/user_data/<uid>.db`, `data_dir/account_sync/*` | UserDataAPI, LiveSync | ja |
+++| `~/.tb_server_cache/<server>/offline.db` | DB CB-Rückfall | **nein** |
+++| `~/.tb_user_files/<uid>.db` | UserDashboard | **nein** |
+++| `~/.toolboxv2/mobile_data.db` | `create_mobile_db` Default | **nein** |
+++| MinIO-Buckets `user-data-enc`, `tb-servers` (2×: DB CB **und** SERVER_SCOPE), `tb-public-read`, `tb-public-rw`, `tb-users-public`, `tb-users-private`, `tb-mods`, `tb-shared` | A, I, E, K | – |
+++
+++## 5. Bestehende Tests (Baseline, eigene venv, Py 3.12, `pytest -q`)
+++
+++| Satz | Ergebnis |
+++|---|---|
+++| `tests/test_mini/test_blob_db.py` | 25 passed |
+++| `tests/test_mini/test_extras/test_blobs.py` | 38 passed, 8 deselected |
+++| `tests/test_mini/test_system/test_file_handler.py` | 40 passed |
+++| `tests/test_mini/test_system/test_session.py` | 10 passed, **2 failed** (`TestSessionStorage::test_clear_session_token_deletes_blob_and_clears_attributes` — Speicherbezug!, `TestSessionNetwork::test_download_file_writes_chunks_to_disk`), Alt-Fehler |
+++| `tests/test_mini/test_cli_session.py` | 11 passed |
+++| `tests/test_mini/test_cloudm/test_LiveSync/` (9 Dateien) | 136 passed |
+++
+++Hinweis: Lauf mit `pytest` direkt, nicht `tb --test` (Konvention) — Baseline über `tb --test` folgt in Phase 6.
+++
+++## 6. Bestehende Doku
+++
+++`docs/storage/` (`index.md`, `ref_blobdb.md`, `ref_database.md`, `blob_sharing_api.md`, `blob_watch_api.md`), `toolboxv2/tb_data/README.MD` (Rohfassung Owner: Challenge/Token-API, ein Master-Writer, Queue, Auto-Sync übers Manifest).
++diff --git a/toolboxv2/tb_data/P2_analyse.md b/toolboxv2/tb_data/P2_analyse.md
++new file mode 100644
++index 0000000..2330cb7
++--- /dev/null
+++++ b/toolboxv2/tb_data/P2_analyse.md
++@@ -0,0 +1,133 @@
+++# tb_data — Phase 2: Analyse und Aufbereitung
+++
+++Stand: `da7ab8c` · 2026-12-21 · Grundlage: `P1_bestand.md`. Zweck: Fakten für Phase 3 (Entscheidungen).
+++
+++## 1. Kernproblem in einem Satz
+++
+++Für **eine** Aufgabe — Daten eines Mods/Users dauerhaft, sicher und teilbar ablegen — gibt es **5 APIs**, **3 SQLite-Speicher**, **5 MinIO-Clients**, **4 Verschlüsselungsarten** und **keinen** gemeinsamen Schlüssel- oder Sync-Begriff.
+++
+++| Dimension | Varianten heute |
+++|---|---|
+++| API | `TBEF.DB.*` (Key/Value, `Result`) · `BlobFile`/`BlobStorage` (Datei/Blob) · `FileHandler` (Key/Value je Mod) · `ScopedBlobStorage` (Scope+Pfad) · `UserDataAPI` (HTTP, Scope+Pfad) |
+++| Lokaler Speicher | `MiniDictDB.json` (ganze Datei) · `MobileDB` (SQLite) · `SQLiteCache` in `blob_instance.py` · FileHandler-JSON-Dateien · `shelve` |
+++| Remote | MinIO über `blobs`, `blob_instance`, `scoped_storage`, `LiveSync/minio_helper`, `db/minio_helper` — je eigene Env-Defaults |
+++| Krypto | Fernet(Device-Key) · Fernet(sha256(Device-Key+uid)) · AES-GCM+zlib (LiveSync) · XOR-Rückfall („NOT SECURE“) · **keine** (DB CB/LR/RR) |
+++| Sync | `BlobStorage.sync` · `MobileDBSyncManager` · `BlobDB.sync_to/from_cloud` · `ScopedBlobStorage.sync_private` · `mc mirror` · LiveSync (WS + Index) · `data_api_sync` |
+++
+++## 2. Verantwortungs-Matrix (wer macht was heute)
+++
+++| Aufgabe | A Blob | B MobileDB | C MinIOMgr | E Scoped | F FileH. | G cryp | I DB-Mod | J UserDataAPI | K LiveSync |
+++|---|---|---|---|---|---|---|---|---|---|
+++| Key/Value-API | | | | | ● | | ● | ● | |
+++| Blob/Datei-API | ● | ● | | ● | | | | ● | |
+++| lokaler Speicher | ○ (B) | ● | | ○ (B) | ● | | ● | ○ | ● Index |
+++| MinIO-Speicher | ● | | | ● | ○ (E, kaputt) | | ● | ○ (E) | ● |
+++| MinIO betreiben | | | ● | | | | | | |
+++| Verschlüsselung ruhend | ● | | | ◐ nur private | ◐ | ● Primitive | ◐ nur LC | ○ | ● |
+++| Schlüssel-Verwaltung | ◐ | | | ◐ | | ● Device | | | ● Share/Account |
+++| Scopes/Rechte | | | | ● | ◐ Name→Scope | | | ● Mod-Permissions | ● Share-Token |
+++| Sync/Export | ● | ● | ● mirror | ◐ | | | ◐ | | ● |
+++| Konflikte | | ◐ Flag | | | | | | | ● Kopie + Trash |
+++| Watch/Events | ● | ● | | | | | | | ● |
+++| HTTP-API | | | | | | | ◐ UI | ● | ● WS |
+++
+++● macht es · ◐ teilweise · ○ delegiert
+++
+++**Lesart:** Kein Baustein ist „falsch“, aber jede Zeile mit ≥ 2 ● ist eine Dopplung. tb_data muss die Zeilen *lokaler Speicher, MinIO-Speicher, Verschlüsselung, Schlüssel, Sync/Export, Konflikte* übernehmen. *HTTP-API* und *Transport* bleiben draußen (Auftrag: Transport ist nicht tb_data).
+++
+++## 3. Befunde (✔ = durch Ausführen geprüft, ◆ = im Code gelesen, Zeile angegeben)
+++
+++### Sicherheit
+++
+++| # | Befund | Beleg |
+++|---|---|---|
+++| F1 | **CB-Modus speichert im Klartext.** `BlobDB.set` → `json.dumps` → `put_object`, ohne Krypto; betrifft `AUTH_USER::` inkl. OAuth-Access/Refresh-Tokens. `docs/storage/index.md` nennt CB „Encrypted“. LR/RR ebenfalls Klartext | ◆ `mods/DB/blob_instance.py:829,587`, `CloudM/auth/user_store.py:15` |
+++| F2 | **Device-Key fast ungeschützt:** `device.enc` ist mit sha256(`TB_R_KEY`) verschlüsselt, Default `"randomstring"` | ✔ `utils/security/cryp.py:52` |
+++| F3 | **Device-Key wird bei falschem `TB_R_KEY` still neu erzeugt** (nur Warnung) → alle mit dem alten Key verschlüsselten Daten (LC-DB, `.config`, Sessions) sind danach unlesbar | ◆ `cryp.py:57-63` |
+++| F4 | **Account-Key liegt beim Server:** `user_pass_sync` erzeugt und speichert der Server (`Code.generate_symmetric_key`) im User-Record → „E2E“-Account-Sync ist gegenüber dem Server nicht privat; im CB-Modus liegt er dazu im Klartext (F1) | ◆ `CloudM/auth/api_session.py:185-194`, `LiveSync/data_api_sync.py:330` |
+++| F5 | `BlobFile` speichert intern **pickle** und lädt Daten aus MinIO mit `pickle.loads` → Codeausführung, wenn jemand anderes in den Bucket schreiben kann | ◆ `blobs.py:1308,1345,1375,1430` |
+++| F6 | `MiniDictDB` lädt mit **`eval()`** auf entschlüsselten Inhalt | ◆ `mods/DB/local_instance.py:27` |
+++| F7 | XOR-„Verschlüsselung“ als Rückfall, wenn Import scheitert | ◆ `blobs.py:220`, `scoped_storage.py:57` |
+++
+++### Datenverlust / Korrektheit
+++
+++| # | Befund | Beleg |
+++|---|---|---|
+++| F8 | **LC-DB (Default!) schreibt nur bei `exit()`.** Absturz = alle Änderungen seit Start weg; mehrere Prozesse (Worker) = letzter gewinnt | ◆ `local_instance.py:60,105` |
+++| F9 | **FileHandler `.data` im CB-Modus geht verloren:** `UserDataAPIBackend` importiert `from scoped_storage import …` (falscher Modulname) → Storage `None` → `save` gibt `False`, `save_file_handler` ignoriert das | ✔ `file_handler.py:399`, `:774` |
+++| F10 | `DB.delete` im CB-Modus immer Fehler „Database is not configured“ (Modusliste ohne `CLUSTER_BLOB`) | ◆ `mods/DB/tb_adapter.py:177` |
+++| F11 | `MiniDictDB.set` lehnt falsy Werte ab (`0`, `""`, `{}`); `delete(matching=True)` prüft verkehrt herum und poppt den falschen Key | ◆ `local_instance.py:61,93-96` |
+++| F12 | Private Daten sind an **ein Gerät** gebunden (Key aus Device-Key) → Sync privater Daten auf ein zweites Gerät liefert unlesbare Bytes | ◆ `scoped_storage.py:258`, `blobs.py:189` |
+++| F13 | Default-`user_id` = md5(MAC) → Namensraum wechselt mit der Netzwerkkarte | ◆ `blobs.py:602` |
+++| F14 | `FileWidget` nutzt `root_blob_storage.servers` — Attribut existiert nicht → `AttributeError` | ✔ `mods/FileWidget.py:214` |
+++| F15 | `FileCache` legt Ordner an, öffnet `shelve` aber relativ zum **cwd** (`cache.db`) — alle Mods teilen eine Datei im Startordner | ◆ `utils/system/cache.py:7-16` |
+++| F16 | Bucket `tb-servers` doppelt belegt: DB-CB (`<server>/<key>.json`) **und** Scope `SERVER_SCOPE` | ◆ `blob_instance.py:77`, `scoped_storage.py:215` |
+++| F17 | Alt-Test rot: `test_clear_session_token_deletes_blob_and_clears_attributes` | ✔ P1 §5 |
+++
+++### Struktur / TB-Weg-Regeln
+++
+++| # | Befund | Regel |
+++|---|---|---|
+++| F18 | Pfade außerhalb `tb_manifest`: `~/.tb_server_cache`, `~/.tb_user_files`, `~/.toolboxv2/mobile_data.db`; Envs `DEVICE_KEY_DIR`, `TB_USER_FILES_DB` | 7 |
+++| F19 | Modus kommt aus Env `DB_MODE_KEY`, nicht aus `manifest.database.mode`; MinIO-Defaults widersprechen sich (`minioadmin` vs. `admin`/leer; `CLOUD_*` vs. `MINIO_CLOUD_*`) | 2, 7 |
+++| F20 | Stille Fehler: `except Exception: return None/False/pass` in FileHandler-Backends, `FileCache`, `BlobFile.__init__` (bare `except`), `run_sync_in_background` | 6 |
+++| F21 | `blobs.py` importiert `MinIOManager` u. a. ungenutzt; App-Start baut 2 `BlobStorage` mit MinIO-Probe | 8 |
+++| F22 | Logs über `print()` und eigene Logger (`logging.getLogger("blobs"/"scoped_storage")`) statt tb_logger | Auftrag |
+++
+++## 4. Wiederverwendung — was trägt, was fällt
+++
+++| Bestand | Bewertung | Für tb_data |
+++|---|---|---|
+++| `cryp.encrypt_with_key/decrypt_with_key` (AES-256-GCM, Nonce vorn) | gut, klein, getestet über LiveSync | **Kern-Primitive** |
+++| `LiveSync/crypto.py` (zlib → AES-GCM, Wire-Format dokumentiert, 136 Tests im Paket) | gut | Format-Vorlage für ruhende Daten + Export |
+++| `LiveSync/conflict.py` (Kopie `<name>.conflict.<device>.<ts>`, `.sync-trash`, nie mergen) | gut, typneutral | Konfliktregel für Import |
+++| `LiveSync/index.py` (aiosqlite, Checksum/mtime/Status, Dump als gz) | gut | Vorlage Änderungs-Index / Export-Manifest |
+++| `LiveSync/share_store.py` (Datei, 0600, AES-GCM mit Device-Key) | gut | Muster „Schlüsselring“ |
+++| `MobileDB` (SQLite WAL, thread-local, Dirty/Sync-Status, Größenlimit) | brauchbar, aber 1 000 Zeilen, Watch-Poller, Singleton-Metaklasse | Schema-Ideen für lokalen Store; Code eher nicht 1:1 |
+++| `MinIOManager` (Binary installieren, Instanz starten) | brauchbar | MinIO lokal aufsetzen (wie O2 in tb_logger) |
+++| `ScopePolicyEngine.build_path` / Scope-Begriffe | Begriffe gut, Rechteprüfung gehört zur API-Schicht | Namensräume (`user/mod/server/public`) |
+++| `get_or_create_device_key` | Idee richtig, Ausführung F2/F3 | ersetzen (gleicher Ort `.info/`) |
+++| `BlobStorage`/`BlobFile` (pickle, Modi, 2 Clients) | zu breit, F5/F12/F13 | API als Kompat-Adapter erhalten, Innenleben weg |
+++| `MiniDictDB`, `MiniRedis`, `BlobDB`, `SQLiteCache` | F1/F6/F8/F10/F11 | ersetzen durch tb_data, `TBEF.DB.*` als Adapter |
+++| `FileHandlerV2` | API breit genutzt (App + 6 Mods) | API erhalten, Backend = tb_data |
+++| `UserDataAPI` | HTTP + Rechte, nicht Speicher | bleibt CloudM, Speicher darunter = tb_data |
+++| `FileCache`/`MemoryCache` | Cache, nicht permanent | **nicht** tb_data (Vorschlag), F15 melden |
+++| Redis-Modi LR/RR | Klartext, kaum genutzt? (Nutzung in Phase 3 klären) | Kandidat zum Streichen |
+++
+++## 5. Was der Auftrag verlangt vs. Bestand
+++
+++| Anforderung (Owner) | Bestand | Lücke |
+++|---|---|---|
+++| Am Ende nur noch `tb_data`, Backend MinIO **oder** lokale DB | 5 APIs, 3 lokale Speicher | Kern + Adapter für 4 Alt-APIs |
+++| Immer verschlüsselt mit Default-Device-Key | nur LC, `.config`, private | F1, F7, F2/F3 |
+++| Später Account-Key oben drauf (CloudM-Data-API für Mod- und User-Daten) | `user_pass_sync` vom Server (F4), Share-Keys | Schlüsselhierarchie festlegen (Hülle/Envelope) |
+++| Daten einfach mit anderen Geräten teilen, voll oder teilweise | LiveSync (Ordner), BlobStorage.sync, mc mirror | ein Export/Import-Format: Stream oder komprimiertes Zip |
+++| Transport nicht tb_data | LiveSync mischt WS + MinIO + Index | Schnitt: tb_data liefert/nimmt Paket, tb_com/LiveSync transportiert |
+++| Konfiguration + Verhalten im Manifest | Env `DB_MODE_KEY`, `MINIO_*`, `IS_OFFLINE_DB` | Manifest-Block `data:` (oder `database:` umbauen) |
+++| Logs über tb_logger | `print`, eigene Logger | Audit für Schreib-/Sync-Aktionen |
+++| Rohfassung `README.MD`: Challenge/Token-API, ein Master-Writer + Queue, mehrere Reader | keiner davon | in Phase 3 entscheiden, ob API so bleibt |
+++| Möglichst viel Bestand wiederverwenden | s. §4 | Primitive + LiveSync-Muster tragen, Fassaden bleiben |
+++
+++## 6. Skizze Zielbild (Diskussionsgrundlage, nicht entschieden)
+++
+++```
+++ Alt-APIs (bleiben als dünne Adapter)        TBEF.DB.*   BlobFile   FileHandler(.data)   ScopedBlobStorage
+++                                                   \         |           |                  /
+++ tb_data  API      open(namespace) → get/set/delete/list/exists (+ bytes/json)    export(sel) / import(pkg)
+++          Krypto   jede Zeile: AES-256-GCM(DEK) · DEK gehüllt mit Device-Key  [+ später Account-Key]
+++          Store    local: SQLite (eine Datei je Instanz, ein Writer)  |  minio: Bucket/Prefix
+++          Config   tb_manifest Block `data:` · Logs/Audit tb_logger · Pfade tb_manifest.paths
+++ Transport (nicht tb_data)                   LiveSync · tb_com · UserDataAPI(HTTP) · Datei/USB
+++```
+++
+++Rechte (Scopes, Mod-Permissions) bleiben über tb_data, in CloudM/UserDataAPI. tb_data kennt nur Namensräume und Schlüssel.
+++
+++## 7. Risiken für Umstellung (Phase 9)
+++
+++| Risiko | Wo | Folge, wenn ignoriert |
+++|---|---|---|
+++| Bestandsdaten in 5 Formaten | `MiniDictDB.json`, `blobs.db`, FileHandler-JSON, MinIO-Buckets, `~/.tb_*` | Nutzer sehen leere Daten |
+++| Device-Key-Wechsel (F3) während Migration | `.info/device.enc` | unlesbare Altdaten |
+++| 87 `TBEF.DB`-Aufrufe erwarten `Result` + Eigenheiten (`get` liefert Liste, `"all"`, `"all-k"`, Wildcards `*`) | 24 Dateien | Auth/Admin bricht |
+++| `BlobFile`-Pfadformat `blob_id/ordner/datei` | 21 Dateien | Sessions, CLI-Zustand weg |
+++| Mehrere Prozesse schreiben (Worker, Tray, CLI) | LC, SQLite | Lock-Fehler oder Lost-Update |
++diff --git a/toolboxv2/tb_data/P3_entscheidungen.md b/toolboxv2/tb_data/P3_entscheidungen.md
++new file mode 100644
++index 0000000..0e95f6e
++--- /dev/null
+++++ b/toolboxv2/tb_data/P3_entscheidungen.md
++@@ -0,0 +1,59 @@
+++# tb_data — Phase 3: Entscheidungen (Vorlage, offen)
+++
+++Stand: 2026-12-21 · Grundlage: `P1_bestand.md`, `P2_analyse.md`. Wird mit dem Owner Block für Block entschieden. Jede Antwort wird zu einer E-Nummer und geht in Phase 4 nach `specs.md`.
+++Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mit Grund.
+++
+++## Block A — Umfang und Schnitt
+++
+++| # | Frage | Kontext | Optionen | Empfehlung |
+++|---|---|---|---|---|
+++| A1 | Was gehört zu tb_data? | P2 §2: Speicher, Krypto, Schlüssel, Export/Import, Konflikte sind doppelt; HTTP und Transport nicht gefordert | a) nur Store + Krypto · b) + Export/Import + Konfliktregel · c) + Rechte/Scopes + HTTP | **b** — Auftrag nennt Teilen/Sync ausdrücklich; Rechte bleiben CloudM, Transport bleibt draußen |
+++| A2 | Paketform | wie tb_manifest/tb_logger (Regel 8) | a) `toolboxv2/tb_data/pyproject.toml`, Name `tb-data`, 0.1.29, Workspace-Member, Abhängigkeiten stdlib + `cryptography` + `tb_manifest` + `tb_logger` (+ `minio` optional) · b) Teil von `utils` | **a** |
+++| A3 | `FileCache`/`MemoryCache` (Cache, nicht permanent) | F15 Bug, aber Funktions-Cache | a) draußen lassen, Bug melden · b) in tb_data | **a** |
+++| A4 | Redis-Modi LR/RR | Klartext (F1), Nutzung unklar, Manifest kennt sie | a) streichen (Manifest-Werte → Warnung, wie tb_logger E12) · b) als 3. Backend behalten | **a** — Ziel „nur MinIO oder lokal“; vorher bestätigst du, dass niemand Redis produktiv nutzt |
+++| A5 | Rohfassung `README.MD` (`create_challenge`, `get_token`, `get/set/delete(key, value, token)`) | Token = wer darf auf welchen Namensraum; deckt sich mit Account-Key-Idee | a) genau so · b) `open(namespace, key=…)` gibt Handle, Token/Challenge ist Schicht darüber · c) beides: Handle-API intern, Token-API als Fassade | **b** — einfacher zu testen und zu adaptieren; Challenge/Token kommt mit dem Account-Key (Block C) |
+++
+++## Block B — Speicher
+++
+++| # | Frage | Kontext | Optionen | Empfehlung |
+++|---|---|---|---|---|
+++| B1 | Lokales Backend | heute JSON-Datei (F8, nur bei Exit), MobileDB, SQLiteCache | a) SQLite (stdlib), eine Datei je Instanz unter `tb_manifest`-Pfad · b) Dateien je Key | **a** — atomar, mehrere Leser, WAL; Schema-Ideen aus MobileDB/LiveSync-Index |
+++| B2 | Mehrere Schreiber (Worker, Tray, CLI) | Rohfassung: „ein Master-Writer über Queue“; F8 Lost-Update | a) SQLite-WAL + `BEGIN IMMEDIATE`, jeder Prozess schreibt direkt · b) ein Writer-Thread je Prozess + Queue (wie tb_logger), Prozesse via SQLite-Lock · c) ein Master-Prozess, andere über tb_com | **b** — Aufrufer blockiert nicht, kein Fremdprozess nötig; c erst wenn tb_com steht |
+++| B3 | MinIO-Backend | 5 Clients, 8 Buckets (F16) | a) **ein** Bucket aus Manifest, Namensraum = Prefix · b) Bucket je Scope wie heute | **a** — Rechte sind nicht tb_data (A1); Scope-Buckets bleiben im Adapter, falls nötig |
+++| B4 | Lokal **und** MinIO gleichzeitig? | BlobStorage: lokal als Offline-Cache + MinIO | a) genau ein Backend je Instanz; Abgleich nur über Export/Import · b) lokal = Cache, MinIO = Wahrheit, automatisch | **a** — eine Regel, ein Ort; Offline-Fall wird zum normalen Sync-Fall |
+++| B5 | Wertformat | heute `str(dict)`+`eval`, pickle, JSON, Bytes | a) API nimmt `bytes`; Helfer `get_json/set_json` · b) beliebige Python-Objekte | **a** — kein pickle/eval (F5/F6) |
+++
+++## Block C — Verschlüsselung und Schlüssel
+++
+++| # | Frage | Kontext | Optionen | Empfehlung |
+++|---|---|---|---|---|
+++| C1 | Verfahren | Fernet, AES-GCM, XOR, keins im Bestand | a) AES-256-GCM je Wert, Nonce vorn, Key-ID + Pfad als AAD (verhindert Vertauschen) · b) Fernet | **a** — vorhandene Primitive `cryp.encrypt_with_key`, LiveSync-Format |
+++| C2 | Schlüssel-Hierarchie | F12: Device-Key bindet an Gerät; Auftrag: später Account-Key oben drauf | a) Daten-Key (DEK) je Namensraum, gehüllt mit Device-Key; später zusätzlich mit Account-Key gehüllt · b) direkt mit Device-Key | **a** — Account-Key nachrüsten ohne Daten neu zu verschlüsseln; Teilen = DEK für Empfänger hüllen |
+++| C3 | Device-Key-Schutz | F2 (`TB_R_KEY="randomstring"`), F3 (still neu erzeugt = Datenverlust) | a) OS-Keyring wenn vorhanden, sonst Datei 0600 in `.info/`; nie still neu erzeugen, sondern lauter Fehler · b) wie heute | **a** — Owner klärt: Keyring-Abhängigkeit (`keyring`) ok? |
+++| C4 | Alter Device-Key (`.info/device.enc`) | alle Altdaten hängen daran | a) übernehmen (lesen mit `TB_R_KEY`), neu ablegen · b) neu anfangen | **a** — sonst Migration unmöglich |
+++| C5 | Account-Key: wer erzeugt ihn? | F4: Server erzeugt und kennt `user_pass_sync` | a) Gerät erzeugt, Server speichert nur gehüllt (Passwort/Passkey) · b) wie heute · c) erst später entscheiden, nur Hülle vorsehen | **c** jetzt, Ziel **a** — Auftrag sagt „später“; Spec reserviert die Hülle |
+++
+++## Block D — Teilen / Sync
+++
+++| # | Frage | Kontext | Optionen | Empfehlung |
+++|---|---|---|---|---|
+++| D1 | Paketformat | „Stream oder komprimiertes Zip erzeugen und entgegennehmen“ | a) ein Format: Header (JSON, Manifest der Einträge) + Einträge (verschlüsselt, zlib), als Stream lesbar; Zip nur als Hülle für Datei · b) echtes Zip | **a** — streambar über tb_com, gleiche Bytes in Datei |
+++| D2 | Voll / teilweise | ganze Instanz oder einzelne Namensräume/Keys | a) `export(selector)` mit Namensraum + Key-Prefix + `since=` (inkrementell) · b) nur voll | **a** |
+++| D3 | Konflikte beim Import | LiveSync-Regel: nie mergen, Kopie behalten | a) neuester gewinnt, Verlierer als `<key>.conflict.<device>.<ts>` · b) Import gewinnt immer | **a** — erprobte Regel aus `conflict.py` |
+++| D4 | Löschungen | ohne Tombstones kommen gelöschte Keys zurück | a) Tombstones mit Zeitstempel, Aufräumen nach N Tagen (Manifest) · b) keine | **a** |
+++| D5 | Ist das Paket für Fremde lesbar? | Teilen an anderes Gerät/Konto | a) Paket bleibt verschlüsselt; DEKs für Empfänger-Schlüssel gehüllt · b) Klartext, Transport sichert | **a** — Transport ist nicht tb_data, also darf tb_data ihm nicht vertrauen |
+++| D6 | LiveSync | eigener Ordner-Sync mit eigenem Format | a) bleibt Transport für Ordner; nutzt später tb_data-Krypto · b) wird in tb_data aufgelöst | **a** — 136 grüne Tests, anderer Zweck (Dateien statt Keys) |
+++
+++## Block E — Manifest, Logs, Umstellung
+++
+++| # | Frage | Kontext | Optionen | Empfehlung |
+++|---|---|---|---|---|
+++| E1 | Manifest-Block | heute `database.*` + Env `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` (F19) | a) neuer Block `data:` (backend, minio, writer, sync, tombstones); `database.*` lesen + Warnung · b) `database:` umbauen | **a** — wie tb_logger mit `observability` (deprecated lesen) |
+++| E2 | Logs | F22 | Schreibfehler/Sync → tb_logger; Audit für Export/Import/Teilen/Key-Wechsel; **nie** Werte oder Keys loggen | so übernehmen |
+++| E3 | Alt-APIs | 87 `TBEF.DB`, 21 `BlobFile`, FileHandler in App + 6 Mods | a) Adapter behalten (API gleich, Innen tb_data), Aufrufer später einzeln umstellen · b) alle Aufrufer jetzt umstellen | **a** in Phase 9, b schrittweise danach |
+++| E4 | Bestandsdaten migrieren | 5 Formate (P2 §7) | a) einmaliger Import beim ersten Start, Altdatei bleibt liegen + Marker · b) Werkzeug `tb data migrate` manuell · c) beides | **c** — automatisch, aber wiederholbar |
+++| E5 | Gefundene Alt-Fehler F10, F11, F14, F15, F17 | außerhalb tb_data-Kern | a) nur melden · b) beheben, wenn der Adapter die Stelle ohnehin ersetzt | **b** für F10/F11 (fallen mit Adapter weg), **a** für F14/F15/F17 |
+++
+++## Reihenfolge
+++
+++A → C → B → D → E. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
+diff --git a/toolboxv2/tb_data/P3_entscheidungen.md b/toolboxv2/tb_data/P3_entscheidungen.md
+index 0e95f6e..a917bae 100644
+--- a/toolboxv2/tb_data/P3_entscheidungen.md
++++ b/toolboxv2/tb_data/P3_entscheidungen.md
+@@ -1,9 +1,76 @@
+-# tb_data — Phase 3: Entscheidungen (Vorlage, offen)
++# tb_data — Phase 3: Entscheidungen (abgeschlossen)
+ 
+ Stand: 2026-12-21 · Grundlage: `P1_bestand.md`, `P2_analyse.md`. Wird mit dem Owner Block für Block entschieden. Jede Antwort wird zu einer E-Nummer und geht in Phase 4 nach `specs.md`.
+-Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mit Grund.
++Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mit Grund. Fragen-IDs: A–D, U (Umstellung); Entscheidungen: E1 …
+ 
+-## Block A — Umfang und Schnitt
++## Entschieden
++
++| # | Entscheidung | Frage | Datum |
++|---|---|---|---|
++| E1 | Umfang: Speicher (lokal/MinIO), Verschlüsselung, Schlüssel, **Packen/Entpacken** von Daten (Auswahl), **Datenstrom ausgeben und annehmen** (Versand später über tb_com), **Benachrichtigung bei Änderung** von Datengruppen und Untergruppen. Nicht: Transport, HTTP, Rechte | A1 | 2026-12-21 |
++| E2 | Rechte/Scopes sind nur für LiveSync wichtig (läuft bisher nicht) → nicht tb_data | A1 | 2026-12-21 |
++| E3 | ~~MinIO (Server und jede TB-Instanz) ist **immer lokal oder im eigenen Netz**, nie öffentlich. tb_data setzt keinen öffentlichen oder Remote-/Cloud-MinIO voraus (`CLOUD_*`, `cloud_endpoint` entfallen)~~ → überholt durch E12 | A1 | 2026-12-21 |
++| E4 | Paket wie tb_manifest/tb_logger: `toolboxv2/tb_data/pyproject.toml`, `tb-data`, 0.1.29, uv-Workspace-Member, Import `toolboxv2.tb_data` | A2 (Regel 8, kein Widerspruch) | 2026-12-21 |
++| E5 | `FileCache`/`MemoryCache` bleiben draußen; Bug F15 wird gemeldet | A3 | 2026-12-21 |
++| E6 | Redis (LR/RR) wird gestrichen, **ohne** Warnung | A4 | 2026-12-21 |
++| E7 | Mod `DB` wird entfernt. `CloudM/UserDataAPI.py` (die „CloudM-Data-API“) wird **der** Wrapper auf tb_data; die 24 Dateien mit `TBEF.DB.*` werden auf UserDataAPI umgestellt (Phase 9). Kein `TBEF.DB`-Adapter | A4, R1 | 2026-12-21 |
++| E8 | API: intern Handle je Namensraum (`open(namespace)` → get/set/delete/list), Challenge/Token als dünne Fassade darüber (Details Block C) | A5 | 2026-12-21 |
++| E9 | Gleichzeitiges Schreiben (Fall: Prozesse auf **einem** Rechner, z. B. Tray + Worker + CLI): **kein Update geht verloren**. Mittel: SQLite reiht Schreiber ein (WAL, `busy_timeout`); für Lesen-Ändern-Schreiben gibt es **eine** atomare Operation `update(key, fn)` in einer Schreib-Transaktion (`BEGIN IMMEDIATE`). Kein eigener Lock-/Queue-Code. Abnahmetest: 3 Prozesse × 300 Inkremente = 900 | A5, R2 | 2026-12-21 |
++| E11 | Gleichzeitiges Schreiben mehrerer **getrennter Instanzen** (auch auf anderen Rechnern): kein Update geht verloren. Sie schreiben über die haltende Instanz (UserDataAPI, später tb_com); deren SQLite reiht ein (E9). Abnahmetest: 3 Instanzen × 300 Inkremente über die haltende Instanz = 900 (Phase 9/10, weil UserDataAPI beteiligt). ~~MinIO-CAS~~ entfällt mit E12 | Owner, B0-1 | 2026-12-21 |
++| E12 | **Kein MinIO.** tb_data nutzt nur SQLite (stdlib) + verschlüsselte Dateien. Das Backend bleibt eine kleine Schnittstelle; ein S3-Backend (Garage/RustFS) nur, wenn später ein Fall „mehrere Rechner ohne haltende Instanz“ auftaucht. Gründe: MinIO archiviert, Compose-Profil kaputt (F24), 127 MiB RAM, mehr Code und Testaufbau | B0-3 | 2026-12-21 |
++| E13 | Es gibt **keinen** Fall „mehrere Rechner schreiben direkt ohne haltende Instanz“ | B0-1 | 2026-12-21 |
++| E14 | Große Inhalte (bis GB: Video, Modelle): als verschlüsselte Datei auf der Platte (in Stücken verschlüsselt, streambar), SQLite führt Index + Metadaten. Kleine Werte liegen direkt in SQLite. Grenze und Stückgröße: Block B/C | B0-2 | 2026-12-21 |
++| E15 | Verfahren: AES-256-GCM je Wert bzw. je Stück (E14), 12-Byte-Nonce vorn, AAD = Namensraum + Key + Key-ID (Vertauschen fällt auf). **Immer** verschlüsselt, kein Klartext-Modus, kein XOR-Rückfall. Basis: `cryp.encrypt_with_key/decrypt_with_key` | C1 (Empfehlung, kein Widerspruch) | 2026-12-21 |
++| E16 | Schlüssel-Hierarchie: ein Daten-Key (DEK) je Namensraum; Werte mit DEK, DEK verpackt mit Device-Key, später zusätzlich mit Account-Key (E19). Teilen = DEK für Empfänger verpacken. Schlüsselwechsel = nur DEK neu verpacken | C2 | 2026-12-21 |
++| E17 | Device-Key: eigene Datei in `tb_manifest`-Pfad `.info/` (neuer Name, Rechte 0600), optional verpackt mit eigenem Secret `TB_DATA_KEY` aus `.env` (nicht `TB_R_KEY`, das dient P2P/Remote). Keine neue Abhängigkeit. Lässt er sich nicht öffnen → **lauter Fehler**, nie still neu erzeugen | C3 | 2026-12-21 |
++| E18 | Neu anfangen: tb_data erzeugt beim ersten Start einen **eigenen** Device-Key. Der alte `.info/device.enc` bleibt unangetastet; die Migration (Block U) liest Altdaten nur, wenn sie ihn mit dem aktuellen `TB_R_KEY` öffnen kann | C4 | 2026-12-21 |
++| E19 | Account-Key gehört zu **CloudM** (Erzeugen, Speichern, Wiederherstellen). tb_data liefert nur die Hülle: eine zweite Verpackung des DEK mit einem von außen übergebenen Schlüssel. Ziel in CloudM: auf dem Gerät erzeugt, Server speichert ihn nur verpackt. `user_pass_sync` bleibt bis dahin unverändert | C5, Owner | 2026-12-21 |
++| E20 | `TB_DATA_KEY` gesetzt, geändert oder entfernt → tb_data verpackt den Device-Key **nur per Befehl** neu (`tb data rekey`), nie automatisch. Passt der Schlüssel beim Start nicht → lauter Fehler, **die Meldung nennt den Befehl zur Behebung** (z. B. `tb data rekey --old-key …`) | Owner | 2026-12-21 |
++| E21 | **Eine** SQLite-Datei je Instanz mit allen Namensräumen und einer gemeinsamen Änderungstabelle (E10); große Dateien (E14) daneben in `blobs/`. Ort: `tb_manifest.data_root()/<app-id>/`, der Unterordner wird angelegt, wenn er fehlt | B1, Owner | 2026-12-21 |
++| E22 | Der Kern speichert nur `bytes`; Helfer `get_json`/`set_json`/`update_json` (E9). Kein pickle, kein eval. Andere Formate wandelt der Aufrufer selbst um | B5 | 2026-12-21 |
++| E23 | Werte bis **1 MiB** liegen in SQLite, größere als verschlüsselte Datei in `blobs/` + Index. Grenze im Manifest einstellbar | B7 | 2026-12-21 |
++| E24 | Große Dateien in Stücken zu **4 MiB**, jedes Stück eigene AES-GCM-Nonce (E15) | B8 | 2026-12-21 |
++| E25 | Paket = **tar-Strom** (stdlib `tarfile`, `w|`/`r|`): zuerst `manifest.json`, dann Einträge. Jeder Wert/jedes Stück ist vor dem Verschlüsseln mit zlib komprimiert (wie LiveSync); das tar selbst bleibt unkomprimiert. Gleiche Bytes als Strom (tb_com) oder `.tar`-Datei | D1 | 2026-12-21 |
++| E26 | Konflikt beim Import (beide Seiten seit letztem Abgleich geändert): neuere Version gewinnt, Verlierer bleibt als `<key>.conflict.<gerät>.<zeit>`, dazu Benachrichtigung (E10) + Audit. Nichts wird gemischt. Aufräumen per Befehl (`tb data conflicts` auflisten / löschen) | D3, Owner | 2026-12-21 |
++| E27 | Löschungen als Tombstones (Zeit, Gerät), werden mit exportiert; Aufräumen nach N Tagen (Manifest, Default 30). Wer länger offline war, bekommt einen vollen Export | D4 | 2026-12-21 |
++| E28 | Paket-Schlüssel: je Export ein zufälliger Paket-Key, der die DEKs verpackt; er geht **getrennt** an den Empfänger (wie ein LiveSync-Share-Token, z. B. QR/Code-Wort). Später zusätzlich Account-Key-Hülle (E19), dann brauchen eigene Geräte keinen extra Key | D5 | 2026-12-21 |
++| E29 | Export-Auswahl: `export(namespaces, key_prefix, since)`; ohne Angaben = alles, mit `since` = nur Änderungen inkl. Tombstones. Der Empfänger merkt sich je Gerät den zuletzt importierten Stand | D2 | 2026-12-21 |
++| E30 | LiveSync bleibt **vorerst unverändert**, nicht Teil dieses Pakets. tb_data übernimmt crypto, Konfliktregel und Index als Vorlage. Später wird LiveSync Ordner-Adapter auf dem tb_data-Strom + tb_com | D6 | 2026-12-21 |
++| E31 | „Neuer“ = Wanduhr in ms, Gleichstand → Geräte-ID. Kein eigener Uhr-Code; falsche Uhr kostet nichts, weil der Verlierer als Kopie bleibt (E26) | D7 | 2026-12-21 |
++| E32 | Manifest: der Block **`database:` wird umgebaut** und gehört tb_data (Größen aus E23/E24/E27, Benachrichtigung). Alte Keys (`mode`, `local`, `redis`, `minio`) fallen weg; ein altes Manifest scheitert über den bestehenden `external_key_mode` (strict = Fehler, open = Warnung), kein eigener Code. Die Meldung nennt die Behebung. Converter schreibt keine `DB_MODE_KEY`/`MINIO_*` mehr; die Envs werden nicht mehr gelesen. Änderung liegt im Paket tb_manifest → dort mit Freigabe nachziehen | U1 | 2026-12-21 |
++| E33 | Logs: Schreibfehler und Sync-Ereignisse → tb_logger; Audit für Export, Import, Teilen, Rekey, Konflikte. **Nie** Werte oder Schlüssel loggen | U2 (Empfehlung, kein Widerspruch) | 2026-12-21 |
++| E34 | `BlobFile` und `FileHandler` sind **Legacy**: bleiben nur als dünne Adapter (gleiche API, innen tb_data; pickle, MinIO, Modi fallen weg), damit Bestandsaufrufer laufen. **Neuer Code und alle `tb_*`-Pakete dürfen sie nicht nutzen, sondern immer tb_data direkt.** Bestandsaufrufer wechseln später einzeln | U3a, Owner | 2026-12-21 |
++| E35 | **Interne Daten** (Auth-User, Container, Einladungen, Admin …) nutzen tb_data **direkt**. **Echte Nutzerdaten** (Einstellungen, Spielstände …) gehen über UserDataAPI. Präzisiert E7: die 24 `TBEF.DB`-Dateien werden in den Specs je Key-Namensraum einer der beiden Seiten zugeordnet | U3b | 2026-12-21 |
++| E36 | Bestandsdaten **nur per Befehl** `tb data migrate` (mit `--dry-run`); nichts automatisch. Bis dahin sind alte Daten (z. B. Auth-User) nicht sichtbar. Altdateien bleiben liegen | U4 | 2026-12-21 |
++| E37 | Alt-Fehler: F10/F11 entfallen mit Mod `DB` (E7); F14, F15 (E5), F17, F23, F24 werden nur gemeldet | U5 | 2026-12-21 |
++| E38 | Sind Altdaten vorhanden und fehlt der Migrations-Marker, meldet der Start **einmal** laut (stderr + tb_logger), dass Altdaten gefunden wurden, und nennt `tb data migrate`. Kein Import | O1 | 2026-12-21 |
++| E39 | `observability.sync` wird mit E32 aus dem tb_manifest-Schema gestrichen | O2 | 2026-12-21 |
++| E40 | Die tb_manifest-Änderung (E32, E39) läuft in Phase 4 mit: Abschnitt „Manifest“ in den tb_data-Specs + Nachtrag in `tb_manifest/specs.md`, beides im Phase-4-Patch zur Freigabe | O3 | 2026-12-21 |
++| E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
++
++## Rückfragen zu Block A (beantwortet)
++
++| # | Antwort |
++|---|---|
++| R1 | → E7: UserDataAPI ist der Wrapper, Aufrufer werden umgestellt |
++| R2 | → E9. Beleg (Py 3.13, stdlib `sqlite3`, WAL, 3 Prozesse × 300): getrenntes `get` + `set` → **300 / 306** (Updates verloren, **kein** Fehler); `BEGIN IMMEDIATE` + get + set + `COMMIT` → **900**, 0,25 s. Heute (Mod `DB` LC) hätte jeder Prozess eine eigene Kopie im Speicher: am Ende gilt die des zuletzt beendeten Prozesses |
++| R2b | ~~Nur eine Instanz schreibt auf MinIO~~ → vom Owner korrigiert, s. E11. Beleg: MinIO aus Quellcode (`github.com/minio/minio` `v0.0.0-20260212201848-7aac2a2c5b7c`), `minio-py` 7.2.20, 3 Prozesse × 300: getrennt `get` + `put` → **310 / 349**; bedingter PUT + Wiederholen → **900** (2×), 20–33 Wiederholungen je Prozess, 3,4 s |
++| R3 | → E10 |
++
++## Folgen für spätere Blöcke
++
++| Punkt | Folge |
++|---|---|
++| UserDataAPI heute nur HTTP mit Request-User | gelöst durch E35: interne Daten direkt auf tb_data |
++| UserDataAPI nutzt heute `ScopedBlobStorage` | wird durch tb_data ersetzt; Rechte/Scopes bleiben in UserDataAPI (E2) |
++| E12 kein MinIO | Rückbau in Phase 9: `MinIOManager`, MinIO-Teil `db_cli_manager`, Manifest `database.minio`, Compose-Profil `minio`, Installer (sh/ps1/Tauri `installer.rs`), CI `build.yml`, Abhängigkeit `minio` in `pyproject.toml` **bleibt, solange LiveSync sie braucht** (E30) |
++| E18 alter Key bleibt | Bis zur Umstellung nutzen ihn weiter: LiveSync (`config.py` HMAC der Share-Tokens, `share_store.py`), `session.py`, `minicli`, `mcp_server`, `FileHandler .config`. Erst mit ihrer Umstellung (Phase 9) fällt `cryp.DEVICE_KEY` weg |
++| E17 Details für Specs | Verhalten ohne `TB_DATA_KEY` (Datei unverpackt, nur 0600) vs. mit; Neuverpacken s. E20 |
++| `auth/minio_policy.py` bleibt | `PermissionChecker` = Rechtelogik von UserDataAPI (`UserDataAPI.py:62`, E2), `CredentialBroker` = LiveSync (`minio_helper.py:405`, E30). Nur `PolicyGenerator`-Reste prüfen, wenn LiveSync umgestellt ist |
++| E12 + LiveSync (E30) | LiveSync behält bis zu seiner Umstellung seinen eigenen MinIO-Teil (`minio_helper`, presign, Bucket `tb-shared`); tb_data nutzt ihn nicht. Bei der Umstellung: Dateien als tb_data-Strom über HTTP/tb_com |
++| E10 ohne MinIO | `data_version` sagt nur *dass* → Änderungstabelle (Folge-Nr., Namensraum, Key) |
++
++## Block A — Umfang und Schnitt (entschieden → E1–E10)
+ 
+ | # | Frage | Kontext | Optionen | Empfehlung |
+ |---|---|---|---|---|
+@@ -13,17 +80,69 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
+ | A4 | Redis-Modi LR/RR | Klartext (F1), Nutzung unklar, Manifest kennt sie | a) streichen (Manifest-Werte → Warnung, wie tb_logger E12) · b) als 3. Backend behalten | **a** — Ziel „nur MinIO oder lokal“; vorher bestätigst du, dass niemand Redis produktiv nutzt |
+ | A5 | Rohfassung `README.MD` (`create_challenge`, `get_token`, `get/set/delete(key, value, token)`) | Token = wer darf auf welchen Namensraum; deckt sich mit Account-Key-Idee | a) genau so · b) `open(namespace, key=…)` gibt Handle, Token/Challenge ist Schicht darüber · c) beides: Handle-API intern, Token-API als Fassade | **b** — einfacher zu testen und zu adaptieren; Challenge/Token kommt mit dem Account-Key (Block C) |
+ 
+-## Block B — Speicher
++## Block B0 — Brauchen wir MinIO überhaupt? (entschieden → E12–E14)
++
++### Status MinIO (Online-Recherche, Sekundärquellen; Daten teils widersprüchlich)
++
++| Punkt | Stand |
++|---|---|
++| Fertige Binaries + Images (Community) | eingestellt, laut mehreren Quellen ab Okt. 2025; nur noch Quellcode |
++| Wartung | seit 03.12.2025 Wartungsmodus: nur kritische Sicherheitsfixes „case by case“, keine Features |
++| Repo | als „no longer maintained“/archiviert gemeldet (Feb. bzw. Apr. 2026, Quellen uneins) |
++| Lizenz | AGPLv3, bleibt |
++| hier geprüft | `docker pull minio/minio` → „repository does not exist“ (✔). Selbst gebaut: letzter Stand `v0.0.0-20260212…` (✔). **`compose.yaml` Profil `minio` (`minio/minio:latest`, `minio/mc:latest`) ist damit kaputt** → Fund F24 |
++
++### Was TB vom Objektspeicher wirklich braucht (nach E1–E11)
++
++| Bedarf | Ohne Objektspeicher lösbar? |
++|---|---|
++| Daten nur lokal/LAN (E3) | ja, SQLite auf der Instanz |
++| mehrere Schreiber auf **einem** Rechner (E9) | ja, SQLite (Beleg 900) |
++| mehrere Instanzen auf **mehreren** Rechnern (E11) | ja, wenn eine Instanz die Daten hält und die anderen über UserDataAPI (HTTP, gibt es schon, E7) bzw. später tb_com schreiben; deren SQLite reiht ein. Nein, wenn mehrere Rechner **ohne** Server-Instanz direkt auf einen gemeinsamen Speicher schreiben sollen |
++| Benachrichtigung (E10) | ja, Callback + `PRAGMA data_version` (✔: Fremdprozess 2→3, eigenes Schreiben bleibt 3). Sagt nur *dass*, nicht *was* → kleine Änderungstabelle (Folge-Nr., Namensraum, Key) nötig |
++| Teilen/Sync (E1) | ja, Paket/Strom von tb_data, Transport extern |
++| große Dateien (LiveSync, FileWidget) | ja, verschlüsselte Dateien auf Platte + Index in SQLite, oder Blobs in Stücken in SQLite; LiveSync verliert presigned URLs → Übertragung über HTTP/tb_com |
++
++### Optionen
++
++| Option | RAM extra (Leerlauf) | Wartung/Reife | CAS (E11) / Notify (E10) | Aufwand TB |
++|---|---|---|---|---|
++| **O1 nur SQLite** (stdlib) + Dateien | 0, kein Prozess | Python-stdlib | SQLite-Transaktion (✔ 900) / `data_version` (✔) | tb_data kleiner (kein MinIO-Backend, keine Wiederhol-Schleife, kein B6, Tests ohne Server). Rückbau: LiveSync-Speicherteil (`minio_helper` 423 Z., presign im Server), `auth/minio_policy.py` (521), `MinIOManager` (1043), `db_cli_manager`-MinIO-Teil, Manifest `database.minio`, Compose-Profil, Installer (je 7 Treffer), Tauri `installer.rs`, CI `build.yml` |
++| O2 MinIO weiter (selbst gebaut) | 127 MiB (✔ hier gemessen) | archiviert, nur Quellcode | ✔ geprüft (mit Header-Trick B6) | wie bisher geplant + Binary-Bau für Installer/Docker selbst pflegen |
++| O3 Garage (Rust, AGPL, 1 Binary) | 13–53 MB (Fremd-Benchmark) | aktiv | **unbekannt**: Issue #804 (If-Match bei GET fehlte, 2024); müsste hier gemessen werden | wie O2, anderer Server |
++| O4 RustFS (Rust, Apache-2, MinIO-ähnlich) | 82–117 MiB (Fremd-Benchmark) | jung (1.0.x) | unbekannt, müsste gemessen werden | wie O2 |
++| O5 SeaweedFS | hoch unter Last (~1,4 GiB, Fremd-Benchmark) | aktiv | unbekannt | wie O2 |
++| O6 NATS JetStream KV/Object Store | nicht gefunden | aktiv | CAS + Watch eingebaut (Doku) | Überschneidung mit tb_com, dort zu entscheiden |
++| O7 SQLite-Sync-Erweiterungen (cr-sqlite, sqlite-sync) | klein | cr-sqlite Aktivität unklar | CRDT statt CAS | native Erweiterung, deckt sich mit eigenem Paket/Strom (E1) → doppelt |
++
++### Empfehlung
++
++**O1**: tb_data nutzt nur SQLite (+ verschlüsselte Dateien für große Inhalte). Das Backend bleibt eine kleine Schnittstelle, damit ein S3-Backend (O3/O4) später möglich ist, **wenn** ein echter Fall „mehrere Rechner ohne Server-Instanz“ auftaucht. Grund: kein toter Abhängigkeitspfad (MinIO archiviert, Compose schon kaputt), 0 RAM extra, deutlich weniger Code und Testaufbau, alle Anforderungen E1–E11 bleiben erfüllbar. Folge: E3 und E11 werden umformuliert (E11-Test 3 × 300 dann: 3 Instanzen schreiben über die haltende Instanz).
++
++### Mini-Rückfragen
++
++| # | Frage |
++|---|---|
++| B0-1 | Gibt es den Fall: mehrere Rechner schreiben dieselben Daten **ohne** eine haltende TB-Instanz (Server) dazwischen? |
++| B0-2 | Wie groß werden Dateien typisch (LiveSync-Vaults, FileWidget-Uploads)? KB–MB oder GB? |
++| B0-3 | O1 (nur SQLite) · O2 (MinIO weiter) · O3/O4 (Alternative, vorher hier messen)? |
++
++Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_alternatives/), [alexandre-vazquez.com](https://alexandre-vazquez.com/minio-maintenance-mode-s3-open-source-alternatives/), [vonng.com](https://vonng.com/en/db/silo-is-coming/), [stormdevelopments.ca](https://stormdevelopments.ca/blog/minio-s-community-edition-is-archived-what-still-runs-in-2026/), [iamkunal9.in Benchmark](https://iamkunal9.in/blog/minio-alternatives-rustfs-vs-seaweedfs-benchmark), [Benchmark-Gist](https://gist.github.com/komsit37/7029089c05b741931dd21ac49687dd4b), [rilavek.com](https://rilavek.com/resources/self-hosted-s3-compatible-object-storage-2026), [Garage #804](https://git.deuxfleurs.fr/Deuxfleurs/garage/issues/804), [NATS KV](https://docs.nats.io/nats-concepts/jetstream/key-value-store), [cr-sqlite](https://github.com/vlcn-io/cr-sqlite).
++
++## Block B — Speicher (entschieden → E21–E24)
+ 
+ | # | Frage | Kontext | Optionen | Empfehlung |
+ |---|---|---|---|---|
+-| B1 | Lokales Backend | heute JSON-Datei (F8, nur bei Exit), MobileDB, SQLiteCache | a) SQLite (stdlib), eine Datei je Instanz unter `tb_manifest`-Pfad · b) Dateien je Key | **a** — atomar, mehrere Leser, WAL; Schema-Ideen aus MobileDB/LiveSync-Index |
+-| B2 | Mehrere Schreiber (Worker, Tray, CLI) | Rohfassung: „ein Master-Writer über Queue“; F8 Lost-Update | a) SQLite-WAL + `BEGIN IMMEDIATE`, jeder Prozess schreibt direkt · b) ein Writer-Thread je Prozess + Queue (wie tb_logger), Prozesse via SQLite-Lock · c) ein Master-Prozess, andere über tb_com | **b** — Aufrufer blockiert nicht, kein Fremdprozess nötig; c erst wenn tb_com steht |
+-| B3 | MinIO-Backend | 5 Clients, 8 Buckets (F16) | a) **ein** Bucket aus Manifest, Namensraum = Prefix · b) Bucket je Scope wie heute | **a** — Rechte sind nicht tb_data (A1); Scope-Buckets bleiben im Adapter, falls nötig |
+-| B4 | Lokal **und** MinIO gleichzeitig? | BlobStorage: lokal als Offline-Cache + MinIO | a) genau ein Backend je Instanz; Abgleich nur über Export/Import · b) lokal = Cache, MinIO = Wahrheit, automatisch | **a** — eine Regel, ein Ort; Offline-Fall wird zum normalen Sync-Fall |
+-| B5 | Wertformat | heute `str(dict)`+`eval`, pickle, JSON, Bytes | a) API nimmt `bytes`; Helfer `get_json/set_json` · b) beliebige Python-Objekte | **a** — kein pickle/eval (F5/F6) |
++| B1 | Lokales Backend | → E12 (SQLite), Aufteilung → E21 | – | – |
++| B2 | Mehrere Schreiber | → E9 | – | – |
++| B3 | ~~MinIO-Bucket~~ | entfällt (E12) | – | – |
++| B4 | ~~lokal und MinIO gleichzeitig~~ | entfällt (E12) | – | – |
++| B6 | ~~If-Match an MinIO~~ | entfällt (E12); Messung bleibt als Beleg in R2b | – | – |
++| B7 | Grenze klein/groß (E14) | → E23 | – | – |
++| B8 | Stückgröße für große Dateien | → E24 | – | – |
++| B5 | Wertformat | → E22 | – | – |
+ 
+-## Block C — Verschlüsselung und Schlüssel
++## Block C — Verschlüsselung und Schlüssel (entschieden → E15–E20)
+ 
+ | # | Frage | Kontext | Optionen | Empfehlung |
+ |---|---|---|---|---|
+@@ -33,27 +152,31 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
+ | C4 | Alter Device-Key (`.info/device.enc`) | alle Altdaten hängen daran | a) übernehmen (lesen mit `TB_R_KEY`), neu ablegen · b) neu anfangen | **a** — sonst Migration unmöglich |
+ | C5 | Account-Key: wer erzeugt ihn? | F4: Server erzeugt und kennt `user_pass_sync` | a) Gerät erzeugt, Server speichert nur gehüllt (Passwort/Passkey) · b) wie heute · c) erst später entscheiden, nur Hülle vorsehen | **c** jetzt, Ziel **a** — Auftrag sagt „später“; Spec reserviert die Hülle |
+ 
+-## Block D — Teilen / Sync
++## Block D — Teilen / Sync (entschieden → E25–E31)
+ 
+ | # | Frage | Kontext | Optionen | Empfehlung |
+ |---|---|---|---|---|
+-| D1 | Paketformat | „Stream oder komprimiertes Zip erzeugen und entgegennehmen“ | a) ein Format: Header (JSON, Manifest der Einträge) + Einträge (verschlüsselt, zlib), als Stream lesbar; Zip nur als Hülle für Datei · b) echtes Zip | **a** — streambar über tb_com, gleiche Bytes in Datei |
+-| D2 | Voll / teilweise | ganze Instanz oder einzelne Namensräume/Keys | a) `export(selector)` mit Namensraum + Key-Prefix + `since=` (inkrementell) · b) nur voll | **a** |
+-| D3 | Konflikte beim Import | LiveSync-Regel: nie mergen, Kopie behalten | a) neuester gewinnt, Verlierer als `<key>.conflict.<device>.<ts>` · b) Import gewinnt immer | **a** — erprobte Regel aus `conflict.py` |
+-| D4 | Löschungen | ohne Tombstones kommen gelöschte Keys zurück | a) Tombstones mit Zeitstempel, Aufräumen nach N Tagen (Manifest) · b) keine | **a** |
+-| D5 | Ist das Paket für Fremde lesbar? | Teilen an anderes Gerät/Konto | a) Paket bleibt verschlüsselt; DEKs für Empfänger-Schlüssel gehüllt · b) Klartext, Transport sichert | **a** — Transport ist nicht tb_data, also darf tb_data ihm nicht vertrauen |
+-| D6 | LiveSync | eigener Ordner-Sync mit eigenem Format | a) bleibt Transport für Ordner; nutzt später tb_data-Krypto · b) wird in tb_data aufgelöst | **a** — 136 grüne Tests, anderer Zweck (Dateien statt Keys) |
++| D1 | Paketformat | → E25 | – | – |
++| D2 | Voll / teilweise | → E29 | – | – |
++| D3 | Konflikte beim Import | → E26 | – | – |
++| D4 | Löschungen | → E27 | – | – |
++| D5 | Ist das Paket für Fremde lesbar? | → E28 | – | – |
++| D6 | LiveSync (Rechte nur dort, E2) | → E30 | – | – |
+ 
+-## Block E — Manifest, Logs, Umstellung
++## Block U — Manifest, Logs, Umstellung (entschieden → E32–E37)
+ 
+ | # | Frage | Kontext | Optionen | Empfehlung |
+ |---|---|---|---|---|
+-| E1 | Manifest-Block | heute `database.*` + Env `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` (F19) | a) neuer Block `data:` (backend, minio, writer, sync, tombstones); `database.*` lesen + Warnung · b) `database:` umbauen | **a** — wie tb_logger mit `observability` (deprecated lesen) |
+-| E2 | Logs | F22 | Schreibfehler/Sync → tb_logger; Audit für Export/Import/Teilen/Key-Wechsel; **nie** Werte oder Keys loggen | so übernehmen |
+-| E3 | Alt-APIs | 87 `TBEF.DB`, 21 `BlobFile`, FileHandler in App + 6 Mods | a) Adapter behalten (API gleich, Innen tb_data), Aufrufer später einzeln umstellen · b) alle Aufrufer jetzt umstellen | **a** in Phase 9, b schrittweise danach |
+-| E4 | Bestandsdaten migrieren | 5 Formate (P2 §7) | a) einmaliger Import beim ersten Start, Altdatei bleibt liegen + Marker · b) Werkzeug `tb data migrate` manuell · c) beides | **c** — automatisch, aber wiederholbar |
+-| E5 | Gefundene Alt-Fehler F10, F11, F14, F15, F17 | außerhalb tb_data-Kern | a) nur melden · b) beheben, wenn der Adapter die Stelle ohnehin ersetzt | **b** für F10/F11 (fallen mit Adapter weg), **a** für F14/F15/F17 |
++| U1 | Manifest-Block | → E32 | – | – |
++| U2 | Logs | → E33 | – | – |
++| U3 | Alt-APIs | → E34, E35 | – | – |
++| U4 | Bestandsdaten migrieren | → E36 | – | – |
++| U5 | Gefundene Alt-Fehler F10, F11, F14, F15, F17 | → E37 | – | – |
+ 
+ ## Reihenfolge
+ 
+-A → C → B → D → E. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
++A ✔ → B0 ✔ → C ✔ → B ✔ → D ✔ → U ✔. **Phase 3 abgeschlossen** bis auf die offenen Punkte unten. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
++
++## Offene Punkte zum Abschluss von Phase 3
++
++O1 → E38 · O2 → E39 · O3 → E40. **Keine offenen Punkte. Phase 3 abgeschlossen (E1–E40).**
+diff --git a/toolboxv2/tb_data/specs.md b/toolboxv2/tb_data/specs.md
+new file mode 100644
+index 0000000..2fb577a
+--- /dev/null
++++ b/toolboxv2/tb_data/specs.md
+@@ -0,0 +1,215 @@
++# tb_data — Specs (Phase 4, Entwurf zur Freigabe)
++
++Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist nach der Freigabe die **Source of Truth**. Phase 6 schreibt genau gegen diese Punkte Tests. Offene Punkte vor der Freigabe: §15.
++
++## 1. Auftrag in einem Satz
++
++Daten der Instanz **immer verschlüsselt** in **einer SQLite-Datei** (+ verschlüsselte Dateien für Großes) ablegen, gleichzeitige Schreiber ohne Verlust einreihen, Änderungen melden und Daten als **tar-Strom** packen/entpacken. Kein MinIO, kein Transport, keine Rechte (E1, E2, E12).
++
++| Gehört zu tb_data | Gehört **nicht** zu tb_data |
++|---|---|
++| Speicher, Verschlüsselung, Device-Key, Daten-Keys (DEK), Hülle für einen zweiten Schlüssel | Account-Key erzeugen/speichern (CloudM, E19) |
++| `update` atomar, mehrere Prozesse (E9) | Schreiben über Rechnergrenzen (über UserDataAPI / tb_com, E11) |
++| Benachrichtigung (E10), Export/Import, Konflikte, Tombstones | Transport, HTTP, Rechte/Scopes (UserDataAPI, E2), Caches (E5) |
++| CLI `tb data …`, Migration per Befehl (E36) | LiveSync (bleibt, E30) |
++
++## 2. Paket (E4)
++
++`toolboxv2/tb_data/`, `pyproject.toml` Name `tb-data`, Version 0.1.29, uv-Workspace-Member, im toolboxv2-Wheel, Import `toolboxv2.tb_data`. Abhängigkeiten: stdlib, `cryptography`, `toolboxv2.tb_manifest`, `toolboxv2.tb_logger`. `minio` nur lazy in `migrate.py` für `--from-minio` (§12).
++
++| Datei | Inhalt |
++|---|---|
++| `__init__.py` | Public API §3, lädt lazy |
++| `settings.py` | Manifest-Block §11 → `DataSettings` |
++| `keys.py` | Device-Key-Datei, DEK erzeugen/verpacken, `rekey` (§6) |
++| `crypto.py` | Wert- und Stückformat §5 |
++| `store.py` | SQLite, Schema §4, `Store`, `Namespace`, Transaktionen |
++| `blobs.py` | große Werte als Datei (§5.2) |
++| `notify.py` | `watch`, Poller (§8) |
++| `package.py` | Export/Import tar-Strom (§9), Konflikte, Tombstones |
++| `migrate.py` | `tb data migrate` (§12) |
++| `cli.py` | `tb data …` (§13) |
++| `errors.py` | Fehlertypen §10 |
++| `README.MD`, `specs.md`, `tests/` | |
++
++**Legacy-Regel (E34):** `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB` dürfen in `tb_*`-Paketen und neuem Code **nicht** benutzt werden. Neuer Code nutzt `tb_data` direkt. Phase 6 prüft das per Test (Import-Scan über `toolboxv2/tb_*`).
++
++## 3. Public API
++
++```python
++from toolboxv2 import tb_data
++store = tb_data.open_store(app_id)        # app.id; Datei data_root()/<app_id>/tb_data.db
++ns = store.namespace("cloudm.auth")       # Namensraum = eigener DEK (E16)
++```
++
++| Aufruf | Verhalten |
++|---|---|
++| `open_store(app_id) -> Store` | idempotent je Prozess und Pfad. Legt `data_root()/<app_id>/` und `blobs/` an, wenn sie fehlen (E21). Öffnet den Device-Key (§6) — scheitert laut (`DeviceKeyError`) |
++| `Store.namespace(name) -> Namespace` | `name` = `[a-z0-9_.-]+`. Erster Zugriff erzeugt den DEK |
++| `ns.get(key) -> bytes \| None` | `None` = nicht da oder Tombstone |
++| `ns.set(key, value: bytes)` | > `inline_max` → Datei (§5.2), sonst Zeile. Eine Schreib-Transaktion |
++| `ns.update(key, fn) -> bytes \| None` | `fn(alt: bytes\|None) -> bytes\|None` läuft **in** `BEGIN IMMEDIATE`; `None` = löschen. Einziger Weg für Lesen-Ändern-Schreiben (E9). `fn` darf nicht schreiben |
++| `ns.delete(key) -> bool` | schreibt Tombstone (E27); `False` = war nicht da |
++| `ns.exists(key) -> bool`, `ns.list(prefix="") -> list[str]` | ohne Tombstones, sortiert |
++| `ns.get_json / set_json / update_json` | UTF-8-JSON über die Bytes-Aufrufe (E22). Kein pickle, kein eval |
++| `ns.open_reader(key)` / `ns.open_writer(key, size=None)` | Datei-artig, in Stücken (E24), für GB-Werte ohne alles im RAM |
++| `ns.watch(prefix, cb) -> Watch` | §8. `Watch.close()` |
++| `store.export(out, *, namespaces=None, key_prefix="", since=None) -> ExportInfo` | §9. `ExportInfo.package_key` (Text), `.until_seq`, `.count` |
++| `store.import_(inp, package_key) -> ImportReport` | §9 |
++| `store.peer_since(device_id) -> int` | letzter importierter Stand dieses Geräts (E29) |
++| `store.conflicts() -> list`, `store.drop_conflicts(ns=None)` | E26 |
++| `store.status() -> dict` | Pfad, Größe, Seq, Namensräume, Geräte-ID, Key verpackt ja/nein, Tombstones, Konflikte |
++| `ns.wrap_extra(name, key: bytes)` / `ns.unwrap_extra(name, key)` | Hülle E19: DEK zusätzlich mit fremdem Schlüssel verpacken (für CloudM). tb_data speichert nur die Hülle |
++| `store.close()` | per `atexit`; nach `os.fork` neue Verbindungen (`os.register_at_fork`) |
++
++Keys sind beliebige Text-Keys (≤ 1024 Byte UTF-8). **Gruppen/Untergruppen** = Präfix (`"USER::u1::"`). Thread-sicher: eine SQLite-Verbindung je Thread.
++
++## 4. SQLite (E9, E21)
++
++`PRAGMA journal_mode=WAL`, `busy_timeout = database.busy_timeout_s`. Schreiben nur in `BEGIN IMMEDIATE … COMMIT`. Kein eigener Lock, keine Queue.
++
++| Tabelle | Spalten |
++|---|---|
++| `meta` | `k` PK, `v` — `schema=1`, `device_id` (zufällig, nie MAC, F13), `seq`, `tombstone_horizon_seq` |
++| `deks` | `ns`, `key_id` (8 Byte, PK zusammen), `wrapped_dev` (DEK mit Device-Key), `extra` (JSON: Name → Hülle, E19), `created` |
++| `kv` | `ns`, `key` (PK zusammen), `val` BLOB/NULL, `blob` (Dateiname/NULL), `size`, `ts` (ms, E31), `dev`, `prev_ts`, `prev_dev`, `deleted` 0/1, `seq` (eindeutig, steigt) |
++| `peers` | `device_id` PK, `last_seq` (E29) |
++| `conflicts` | `ns`, `key`, `copy_key`, `ts`, `dev` |
++
++Jede Änderung (auch Tombstone, Import) bekommt `seq = meta.seq + 1` in derselben Transaktion. `prev_*` = `(ts, dev)` der ersetzten Version (für §9.3).
++
++## 5. Format (E15, E16, E22–E24)
++
++### 5.1 Wert in SQLite (≤ `inline_max`, Default 1 MiB)
++
++`0x01 | flags (1 B) | key_id (8 B) | nonce (12 B) | AES-256-GCM(DEK, data)` · `flags` Bit 0 = zlib (nur wenn kleiner). AAD = `b"tbd1\0" + ns + b"\0" + key + b"\0" + key_id + flags`. Umkopieren eines Wertes auf einen anderen Key → `IntegrityError` beim Lesen.
++
++### 5.2 Große Werte (> `inline_max`)
++
++Datei `blobs/<uuid4>` (Name zufällig, verrät keinen Key). Kopf `0x02 | flags | key_id | chunk_size (4 B)`, dann Stücke `len (4 B) | nonce | GCM(DEK, stück)`. AAD je Stück = AAD §5.1 + `index (8 B) + last (1 B)` → Vertauschen, Weglassen, Abschneiden → `IntegrityError`. Stückgröße `chunk_kb`, Default 4 MiB (E24). Schreiben: Datei `.tmp` → `fsync` → `rename`, danach Zeile in der Transaktion; die alte Datei wird nach `COMMIT` gelöscht. Verwaiste Dateien räumt `tb data status --fix` auf.
++
++## 6. Schlüssel (E16–E20)
++
++| Punkt | Festlegung |
++|---|---|
++| Device-Key | 32 Byte zufällig, Datei `info_dir()/tb_data.key`, Rechte 0600 (Windows: nur Besitzer), ein Key je `TB_HOME` |
++| Dateiformat | JSON `{"v":1,"wrapped":false,"key":b64}` oder mit `TB_DATA_KEY`: `{"v":1,"wrapped":true,"kdf":"scrypt","n":2**15,"r":8,"p":1,"salt":b64,"nonce":b64,"ct":b64}` |
++| fehlt die Datei | wird **nur** erzeugt, wenn `tb_data.db` noch nicht existiert. Sonst `DeviceKeyError` („Device-Key fehlt, Daten vorhanden — Sicherung von `tb_data.key` zurückspielen“) |
++| öffnen scheitert | `DeviceKeyError` mit Fix-Befehl, z. B. `tb data rekey --old-key-env OLD_TB_DATA_KEY` (E20). **Nie** neu erzeugen |
++| `TB_DATA_KEY` geändert/neu/entfernt | wirkt erst nach `tb data rekey` (packt nur die Key-Datei neu, nicht die Daten) |
++| DEK | 32 Byte je Namensraum, `key_id` zufällig. Mehrere `key_id` je Namensraum möglich (nach Import fremder Daten) |
++| alter `.info/device.enc` | wird nicht angefasst (E18). Nur `migrate.py` liest ihn (mit `TB_R_KEY`) |
++
++## 7. Gleichzeitiges Schreiben (E9, E11)
++
++Abnahme: 3 Prozesse × 300 × `update_json("n", +1)` auf derselben Datei = **900**. Gegenprobe: dasselbe mit `get_json` + `set_json` → < 900 (zeigt, dass der Test den Fehler sieht). Über Rechnergrenzen gilt E11 (Test in Phase 9/10 über UserDataAPI).
++
++## 8. Benachrichtigung (E10)
++
++`ns.watch(prefix, cb)`; `cb(Change)` mit `ns, key, op ("set"\|"delete"), seq, origin ("local"\|"process"\|"import")`.
++
++| Quelle | Weg |
++|---|---|
++| eigener Prozess | direkt nach `COMMIT`, im schreibenden Thread. Fehler im Callback → tb_logger, Schreiben bleibt gültig |
++| anderer Prozess | Poll-Thread `tb-data-notify` (startet mit dem ersten `watch`): alle `notify_poll_ms` (Default 250) `PRAGMA data_version`; geändert → `SELECT … WHERE seq > last` → Callbacks. Eigene Seqs werden übersprungen |
++| Import | wie eigener Prozess, `origin="import"` |
++
++## 9. Export / Import (E25–E29, E31)
++
++### 9.1 tar-Strom (`tarfile` `w|` / `r|`)
++
++| Eintrag (Reihenfolge) | Inhalt |
++|---|---|
++| `manifest.json` | `v`, `device_id`, `created`, `since`, `until_seq`, Auswahl, je `(ns, key_id)`: DEK verpackt mit Paket-Key (AAD = ns + key_id) |
++| `r/<seq>.json` | eine Zeile `kv` ohne `blob`; `val` = gespeicherter Chiffretext (Base64). Keine Neuverschlüsselung |
++| `b/<seq>` | Datei §5.2 unverändert (Stück-Strom) |
++
++Paket-Key: 32 Byte zufällig je Export, als Text `tbd1-<base64url>` (E28). Er steht **nie** im Paket. Falscher Key → `PackageError` vor dem ersten Schreiben.
++
++### 9.2 Auswahl (E29)
++
++Ohne Angaben = alles. `since=n` = nur `seq > n`, inkl. Tombstones. `since < tombstone_horizon_seq` → `SinceTooOld` (voller Export nötig, E27). Nach Import: `peers[device_id] = until_seq`.
++
++### 9.3 Regeln beim Import (je Zeile, eine Transaktion je Zeile)
++
++| Lokal | Eingehend | Ergebnis |
++|---|---|---|
++| fehlt | beliebig | übernehmen |
++| `(ts, dev)` gleich | – | nichts |
++| = `prev` des Eingehenden | neuer | übernehmen (Vorspulen, kein Konflikt) |
++| sonst verschieden | | Sieger = größeres `(ts, dev)` (E31). Verlierer → `<key>.conflict.<dev>.<ts>` im selben Namensraum, Zeile in `conflicts`, Change, Audit (E26) |
++
++Tombstones zählen als Version. Aufräumen nach `tombstone_days` (Default 30) beim Start und täglich; setzt `tombstone_horizon_seq`.
++
++## 10. Fehlertypen
++
++`DataError` → `DeviceKeyError`, `IntegrityError`, `PackageError`, `SinceTooOld`, `StoreBusy` (busy_timeout überschritten). Jede Meldung nennt Ursache und Behebung. Kein `except Exception: pass` (Regel 6).
++
++## 11. Manifest-Block `database:` (E32, E39, E40)
++
++```yaml
++database:
++  inline_max_kb: 1024     # E23
++  chunk_kb: 4096          # E24
++  tombstone_days: 30      # E27
++  notify_poll_ms: 250     # E10
++  busy_timeout_s: 30      # E9
++```
++
++Entfallen: `database.mode`, `.local`, `.redis`, `.minio`, `observability.sync`, Presets `database.mode`, Converter-Ausgabe `DB_MODE_KEY`/`MINIO_*`. Gelesen werden **keine** Envs (`DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*`, `DEVICE_KEY_DIR`, `TB_USER_FILES_DB`). Alte Keys → `external_key_mode` (strict: Fehler, open: Warnung) mit Behebung (§15 Q2). Nachtrag in `tb_manifest/specs.md` §12.
++
++## 12. Migration `tb data migrate` (E36, E38)
++
++Nur per Befehl, `--dry-run` zeigt nur. Altdateien bleiben liegen. Marker `meta.migrated_<quelle>`. Ohne Marker und mit gefundenen Altdaten meldet der Start **einmal** (stderr + tb_logger) den Befehl.
++
++| Quelle | Lesen | Ziel |
++|---|---|---|
++| `.data/<app>/MiniDictDB.json` (LC) | alter Device-Key + `TB_R_KEY`, `ast.literal_eval` (kein eval) | Namensräume nach §14, Rest `legacy.db` |
++| `.config/<mod>/`, `.data/<mod>/` (FileHandler-JSON) | ggf. alter Device-Key | `fh.<mod>` |
++| `data_root()/blob_cache/blobs.db` (BlobStorage/BlobFile) | alter Key; pickle nur mit Unpickler, der **jede** Klasse ablehnt | `blob.<blob_id>` |
++| `~/.tb_server_cache/*/offline.db` (CB offline, Klartext) | direkt | wie MiniDictDB |
++| MinIO-Bucket `tb-servers` (CB, Klartext) | `--from-minio` mit alten `MINIO_*` | wie MiniDictDB |
++| `~/.tb_user_files/<uid>.db`, `data_dir/user_data/<uid>.db` | alter Key | gehören UserDataAPI → mit CloudM-Umstellung |
++
++Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weiter.
++
++## 13. CLI `tb data`
++
++`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
++
++## 14. Umstellung (Phase 9, E7, E34, E35)
++
++| Bestand | Ziel |
++|---|---|
++| `TBEF.DB`, interne Daten: `CloudM/auth/*` (`AUTH_*`, `CLERK_USER::`, `USER::`, `invitation::`, `AUTH_CHALLENGE/BLACKLIST/MAGIC_LINK/DEVICE_INVITE::`), `AdminDashboard`, `DashboardAPI` (`Session::`, `email_waiting_list`), `email_services`, `UserInstances` (`CLI::Session::`, `User::Instance::`, `user_instances::`), `ContainerManager` (`CONTAINER*`), `tray_api` (`LIVE_UI::`), `CodeVerification`, `clis/user_manager`, `clis/db_cli_manager` | **tb_data direkt**, Namensraum je Mod (`cloudm.auth`, `containermanager`, …) |
++| `TBEF.DB` / `get_mod("DB")`, Nutzerdaten: `WidgetsProvider` (Boards), `Kurse`, `Minu` (`SharedSection::`), `UltimateTTT`, `TruthSeeker`, `CounterTracker`, `Canvas`, `CloudM/extras` | **UserDataAPI** (Umbau mit CloudM) |
++| `BlobFile`, `FileHandler` | dünne Adapter auf tb_data (E34). `read_pickle`/`write_pickle` entfallen (kein Aufrufer außerhalb `blobs.py`) |
++| `BlobStorage` (`root_blob_storage`, `PasswordManager`, `FileWidget`, `LogInSystem`, `session.py`, `WhatsAppTb`, `DB/ui`, `o2_intel`) | tb_data direkt |
++| Mod `DB`, `mobile_db.py`, `scoped_storage.py` (nach CloudM), `minio_manager.py`, `minio_helper.py` (utils), MinIO-Teil `db_cli_manager`, Compose-Profil `minio`, Installer-/Tauri-MinIO, CI | löschen |
++| `auth/minio_policy.py`, LiveSync, Abhängigkeit `minio` | bleiben (E30) |
++
++## 15. Offen vor der Freigabe
++
++| # | Frage | Vorschlag |
++|---|---|---|
++| Q1 | Challenge/Token-Fassade (E8): Was genau prüft ein Token, wenn der Account-Key zu CloudM gehört (E19)? | tb_data liefert **nur** die Handle-API; Token/Challenge baut CloudM über `wrap_extra`. E8 wird so präzisiert |
++| Q2 | Altes Manifest mit `database.mode` scheitert im strict-Modus beim Start. Wie wird es behoben? | Meldung nennt `tb data migrate --manifest`: entfernt die alten Keys, legt vorher `tb-manifest.yaml.bak` an. Läuft ohne gültiges Manifest |
++| Q3 | Zuordnung §14 (intern ↔ Nutzerdaten) richtig? | bitte bestätigen oder korrigieren, vor allem `Kurse`, `Minu`, `CloudM/extras` |
++| Q4 | Device-Key je `TB_HOME` (alle App-IDs teilen ihn) oder je App-ID? | je `TB_HOME` (ein Gerät = ein Key) |
++
++## 16. Tests (Phase 6, `tb_data/tests/`, unittest, über `tb --test data`)
++
++| Datei | prüft |
++|---|---|
++| `test_store.py` | API §3, Pfad E21, Tombstones, Keys/Präfixe, Threads |
++| `test_concurrency.py` | §7 900 mit echten Prozessen + Gegenprobe; `StoreBusy` |
++| `test_crypto.py` | §5: kein Klartext auf Platte (Datei-Scan), Vertauschen/Manipulieren/Abschneiden → `IntegrityError` |
++| `test_blobs.py` | > `inline_max` → Datei, Stücke, Streaming ohne alles im RAM, Aufräumen |
++| `test_keys.py` | §6 alle Zeilen, Rechte 0600, `rekey`, Fehlermeldung nennt Befehl |
++| `test_notify.py` | lokal sofort, anderer Prozess über Poller, Import-Origin |
++| `test_package.py` | Rundreise voll/Auswahl/since, falscher Key, `SinceTooOld`, Regeln §9.3 inkl. Vorspulen und Konfliktkopie |
++| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in Phase 6 mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt |
++| `test_settings.py` | Block §11, alte Keys strict/open |
++| `test_isolation.py` | lädt nur `tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography`; kein `tb_*` importiert Legacy (§2) |
++
++Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren.
+diff --git a/toolboxv2/tb_manifest/specs.md b/toolboxv2/tb_manifest/specs.md
+index 6e04339..2bb3c99 100644
+--- a/toolboxv2/tb_manifest/specs.md
++++ b/toolboxv2/tb_manifest/specs.md
+@@ -153,3 +153,15 @@ Ausführen: `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
+ | P8 | Remote-`heartbeat(id)` sendet denselben vollen Body wie `register`; die Daten stammen aus dem `register` im selben Prozess. |
+ | P9 | `save_manifest` schreibt keine aufgelösten Secrets: Ist ein Wert gleich dem, was seine `${VAR}`-Vorlage (aus `template_from` oder dem Schema-Default) ergibt, wird die Vorlage geschrieben. Ein vom Aufrufer selbst gesetzter Wert wird direkt geschrieben. Ist die Vorlage unlesbar: Meldung auf stderr, Vorlagen nur aus Schema-Defaults (Owner, 2026-12-15). |
+ | P10 | `.env`-Werte: einfach (`[A-Za-z0-9_./:@+,=%-]`) bleiben roh, sonst in `'…'` (dotenv: wörtlich, kein `${}`). `'` oder Zeilenumbruch im Wert → `ManifestError`. |
++
++## 12. Nachtrag tb_data (Entwurf zur Freigabe, 2026-12-21 · tb_data E32, E39, E40)
++
++Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 7/9.
++
++| # | Änderung im Schema/Converter |
++|---|---|
++| N1 | `DatabaseConfig` neu: `inline_max_kb` (1024), `chunk_kb` (4096), `tombstone_days` (30), `notify_poll_ms` (250), `busy_timeout_s` (30). Eigentümer: tb_data |
++| N2 | Entfallen: `DatabaseMode` (LC/LR/RR/CB), `LocalDBConfig`, `RedisConfig`, `MinioConfig`, `validate_database_config`, `database.mode` in den Profil-Presets |
++| N3 | Entfällt: `observability.sync` (`ObservabilitySyncConfig`) |
++| N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt die Behebung (tb_data specs §15 Q2) |
++| N5 | Converter schreibt kein `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` mehr in `.env`; `config.yaml` ohne `database.mode` |
