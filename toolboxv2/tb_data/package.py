@@ -6,11 +6,12 @@ package key `tbd1-<base64url>` that is never part of the package (E28).
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import io
 import json
 import os
 import re
-import shutil
 import tarfile
 import uuid
 from dataclasses import dataclass
@@ -44,6 +45,47 @@ def _pkg_aad(ns: str, key_id: bytes) -> bytes:
     return b"tbd1-pkg\0" + ns.encode() + b"\0" + key_id
 
 
+def _canon(d: dict) -> bytes:
+    return json.dumps(d, sort_keys=True, separators=(",", ":")).encode()
+
+
+class _Seal:
+    """HMAC over manifest and every row with the package key (specs §18 S1)."""
+
+    def __init__(self, raw: bytes):
+        self.k = hmac.new(raw, b"tbd1-mac", hashlib.sha256).digest()
+        self.man = b""
+
+    def _mac(self, data: bytes) -> str:
+        return hmac.new(self.k, data, hashlib.sha256).hexdigest()
+
+    def seal_manifest(self, man: dict) -> bytes:
+        self.man = hashlib.sha256(_canon(man)).digest()
+        return json.dumps({**man, "mac": self._mac(b"tbd1-man\0" + _canon(man))}).encode()
+
+    def seal_row(self, name: str, row: dict) -> bytes:
+        return json.dumps({**row, "mac": self._mac(self._row(name, row))}).encode()
+
+    def _row(self, name: str, row: dict) -> bytes:
+        return b"tbd1-row\0" + name.encode() + b"\0" + self.man + b"\0" + _canon(row)
+
+    def check(self, what: str, mac, data: bytes) -> None:
+        if not isinstance(mac, str) or not hmac.compare_digest(mac, self._mac(data)):
+            raise PackageError(f"{what} was changed after export (seal does not match): "
+                               f"do not import it, export it again")
+
+    def open_manifest(self, man: dict) -> dict:
+        mac = man.pop("mac", None)
+        self.check("package manifest", mac, b"tbd1-man\0" + _canon(man))
+        self.man = hashlib.sha256(_canon(man)).digest()
+        return man
+
+    def open_row(self, name: str, row: dict) -> dict:
+        mac = row.pop("mac", None)
+        self.check(name, mac, self._row(name, row))
+        return row
+
+
 def _audit(action: str, details: dict) -> None:
     from toolboxv2.tb_logger import AuditLogger
     AuditLogger().log_action("local", action, "tb_data", details=details)
@@ -72,6 +114,8 @@ def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=No
             where += " AND substr(key, 1, ?) = ?"
             args += [len(key_prefix), key_prefix]
         raw = os.urandom(32)
+        seal = _Seal(raw)
+        count = con.execute(f"SELECT count(*) FROM kv WHERE {where}", args).fetchone()[0]
         deks = [{"ns": ns, "key_id": keys.b64(kid),
                  "dek": keys.b64(keys.wrap(raw, store.dek(con, ns, kid), _pkg_aad(ns, kid)))}
                 for ns, kid in con.execute(
@@ -79,22 +123,22 @@ def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=No
                     f"WHERE {where})", args).fetchall()]
         man = {"v": 1, "device_id": store.device_id, "created": now_ms(), "since": since,
                "until_seq": until, "selection": {"namespaces": namespaces, "key_prefix": key_prefix},
-               "check": keys.b64(keys.wrap(raw, CHECK, CHECK)), "deks": deks}
-        count = 0
+               "check": keys.b64(keys.wrap(raw, CHECK, CHECK)), "deks": deks, "count": count}
         with tarfile.open(fileobj=out, mode="w|") as tar:
-            _add(tar, "manifest.json", json.dumps(man).encode())
+            _add(tar, "manifest.json", seal.seal_manifest(man))
             for r in con.execute(f"SELECT {', '.join(COLS)} FROM kv WHERE {where} ORDER BY seq", args):
                 row = dict(zip(COLS, r))
                 blob = row.pop("blob")
                 row["val"] = keys.b64(row["val"]) if row["val"] is not None else None
-                _add(tar, f"r/{row['seq']}.json", json.dumps(row).encode())
+                if blob:
+                    row["blob_sha256"] = _sha256_file(store.blob_dir / blob)
+                _add(tar, f"r/{row['seq']}.json", seal.seal_row(f"r/{row['seq']}.json", row))
                 if blob:
                     path = store.blob_dir / blob
                     info = tarfile.TarInfo(f"b/{row['seq']}")
                     info.size = path.stat().st_size
                     with open(path, "rb") as f:
                         tar.addfile(info, f)
-                count += 1
     finally:
         if con.in_transaction:
             con.execute("COMMIT")
@@ -120,11 +164,16 @@ def import_(store: Store, inp, package_key: str) -> ImportReport:
             raise PackageError("not a tb_data package: manifest.json must come first")
         man = json.loads(tar.extractfile(first).read())
         keys.unwrap(raw, keys.unb64(man["check"]), CHECK, "package")
+        seal = _Seal(raw)
+        man = seal.open_manifest(man)
         deks = [(d["ns"], keys.unb64(d["key_id"]),
                  keys.unwrap(raw, keys.unb64(d["dek"]), _pkg_aad(d["ns"], keys.unb64(d["key_id"])),
                              "package data key")) for d in man["deks"]]
-        for ns, _, _ in deks:
+        for ns, kid, dek in deks:
             store.namespace(ns)
+            if store.has_dek(ns, kid) and store.dek(store._con(), ns, kid) != dek:
+                raise PackageError(f"package brings another data key for {ns} under a known key "
+                                   f"id {kid.hex()}: refused, local data stays readable")
     except IntegrityError:
         raise PackageError("wrong package key: use the key `tb data export` printed for "
                            "exactly this package") from None
@@ -135,22 +184,32 @@ def import_(store: Store, inp, package_key: str) -> ImportReport:
         for ns, kid, dek in deks:
             store.add_dek(tx, ns, kid, dek)
     rep = ImportReport(man["device_id"], int(man["until_seq"]))
+    seen = 0
     try:
         pending = None
         for m in members:
+            if pending is not None and m.name != f"b/{pending['seq']}":
+                raise PackageError(f"blob b/{pending['seq']} is missing in the package")
             if m.name.startswith("r/"):
-                row = json.loads(tar.extractfile(m).read())
+                row = seal.open_row(m.name, json.loads(tar.extractfile(m).read()))
+                seen += 1
                 store.namespace(row["ns"])
                 _check_key(row["key"])
                 if row["val"] is None and not row["deleted"]:
                     pending = row                               # its b/<seq> follows
                 else:
                     _apply(store, row, None, rep)
-            elif m.name.startswith("b/") and pending is not None:
-                _apply(store, pending, _receive_blob(store, tar.extractfile(m)), rep)
+            elif m.name.startswith("b/"):
+                if pending is None:
+                    raise PackageError(f"{m.name} has no row in the package")
+                _apply(store, pending, _receive_blob(store, tar.extractfile(m),
+                                                     pending.get("blob_sha256")), rep)
                 pending = None
         if pending is not None:
             raise PackageError(f"blob b/{pending['seq']} is missing in the package")
+        if seen != man["count"]:
+            raise PackageError(f"package holds {seen} of {man['count']} rows (cut off or "
+                               f"changed); rows before were imported, import a complete package")
     except (tarfile.TarError, ValueError, KeyError, TypeError) as e:
         raise PackageError(f"package is cut off or broken ({type(e).__name__}: {e}); rows before "
                            f"this point were imported, import a complete package again") from None
@@ -163,13 +222,31 @@ def import_(store: Store, inp, package_key: str) -> ImportReport:
     return rep
 
 
-def _receive_blob(store: Store, src) -> str:
+def _sha256_file(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _receive_blob(store: Store, src, sha256) -> str:
     name = str(uuid.uuid4())
     tmp = store.blob_dir / f"{name}.tmp"
-    with open(tmp, "wb") as f:
-        shutil.copyfileobj(src, f, 1 << 20)
-        f.flush()
-        os.fsync(f.fileno())
+    h = hashlib.sha256()
+    try:
+        with open(tmp, "wb") as f:
+            for chunk in iter(lambda: src.read(1 << 20), b""):
+                h.update(chunk)
+                f.write(chunk)
+            f.flush()
+            os.fsync(f.fileno())
+        if not isinstance(sha256, str) or not hmac.compare_digest(h.hexdigest(), sha256):
+            raise PackageError("a blob in the package does not match its row (changed after "
+                               "export): export it again")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     os.replace(tmp, store.blob_dir / name)
     return name
 

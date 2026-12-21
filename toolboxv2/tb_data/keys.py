@@ -73,6 +73,10 @@ def _read(path: Path) -> dict:
         doc = json.loads(path.read_text(encoding="utf-8"))
         if doc.get("v") != 1 or not isinstance(doc.get("wrapped"), bool):
             raise ValueError("unknown format")
+        need = ("salt", "nonce", "ct", "n", "r", "p") if doc["wrapped"] else ("key",)
+        missing = [k for k in need if k not in doc]
+        if missing:
+            raise ValueError(f"fields missing: {', '.join(missing)}")
         return doc
     except (ValueError, AttributeError) as e:
         raise DeviceKeyError(f"device key file {path} (tb_data.key) is broken ({e}); "

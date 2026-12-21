@@ -156,6 +156,10 @@ class Store:
         return seq
 
     # -- keys ----------------------------------------------------------------------
+    def has_dek(self, ns: str, key_id: bytes) -> bool:
+        return self._con().execute("SELECT 1 FROM deks WHERE ns=? AND key_id=?",
+                                   (ns, key_id)).fetchone() is not None
+
     def dek(self, con, ns: str, key_id: bytes) -> bytes:
         d = self._deks.get((ns, key_id))
         if d is None:
