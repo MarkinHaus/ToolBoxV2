@@ -49,7 +49,56 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | A4 | Redis-Modi LR/RR | Klartext (F1), Nutzung unklar, Manifest kennt sie | a) streichen (Manifest-Werte → Warnung, wie tb_logger E12) · b) als 3. Backend behalten | **a** — Ziel „nur MinIO oder lokal“; vorher bestätigst du, dass niemand Redis produktiv nutzt |
 | A5 | Rohfassung `README.MD` (`create_challenge`, `get_token`, `get/set/delete(key, value, token)`) | Token = wer darf auf welchen Namensraum; deckt sich mit Account-Key-Idee | a) genau so · b) `open(namespace, key=…)` gibt Handle, Token/Challenge ist Schicht darüber · c) beides: Handle-API intern, Token-API als Fassade | **b** — einfacher zu testen und zu adaptieren; Challenge/Token kommt mit dem Account-Key (Block C) |
 
-## Block B — Speicher
+## Block B0 — Brauchen wir MinIO überhaupt? (Owner-Frage 2026-12-21)
+
+### Status MinIO (Online-Recherche, Sekundärquellen; Daten teils widersprüchlich)
+
+| Punkt | Stand |
+|---|---|
+| Fertige Binaries + Images (Community) | eingestellt, laut mehreren Quellen ab Okt. 2025; nur noch Quellcode |
+| Wartung | seit 03.12.2025 Wartungsmodus: nur kritische Sicherheitsfixes „case by case“, keine Features |
+| Repo | als „no longer maintained“/archiviert gemeldet (Feb. bzw. Apr. 2026, Quellen uneins) |
+| Lizenz | AGPLv3, bleibt |
+| hier geprüft | `docker pull minio/minio` → „repository does not exist“ (✔). Selbst gebaut: letzter Stand `v0.0.0-20260212…` (✔). **`compose.yaml` Profil `minio` (`minio/minio:latest`, `minio/mc:latest`) ist damit kaputt** → Fund F24 |
+
+### Was TB vom Objektspeicher wirklich braucht (nach E1–E11)
+
+| Bedarf | Ohne Objektspeicher lösbar? |
+|---|---|
+| Daten nur lokal/LAN (E3) | ja, SQLite auf der Instanz |
+| mehrere Schreiber auf **einem** Rechner (E9) | ja, SQLite (Beleg 900) |
+| mehrere Instanzen auf **mehreren** Rechnern (E11) | ja, wenn eine Instanz die Daten hält und die anderen über UserDataAPI (HTTP, gibt es schon, E7) bzw. später tb_com schreiben; deren SQLite reiht ein. Nein, wenn mehrere Rechner **ohne** Server-Instanz direkt auf einen gemeinsamen Speicher schreiben sollen |
+| Benachrichtigung (E10) | ja, Callback + `PRAGMA data_version` |
+| Teilen/Sync (E1) | ja, Paket/Strom von tb_data, Transport extern |
+| große Dateien (LiveSync, FileWidget) | ja, verschlüsselte Dateien auf Platte + Index in SQLite, oder Blobs in Stücken in SQLite; LiveSync verliert presigned URLs → Übertragung über HTTP/tb_com |
+
+### Optionen
+
+| Option | RAM extra (Leerlauf) | Wartung/Reife | CAS (E11) / Notify (E10) | Aufwand TB |
+|---|---|---|---|---|
+| **O1 nur SQLite** (stdlib) + Dateien | 0, kein Prozess | Python-stdlib | SQLite-Transaktion / `data_version` (✔ geprüft) | tb_data kleiner (kein MinIO-Backend, keine Wiederhol-Schleife, kein B6, Tests ohne Server). Rückbau: LiveSync-Speicherteil (`minio_helper` 423 Z., presign im Server), `auth/minio_policy.py` (521), `MinIOManager` (1043), `db_cli_manager`-MinIO-Teil, Manifest `database.minio`, Compose-Profil, Installer (je 7 Treffer), Tauri `installer.rs`, CI `build.yml` |
+| O2 MinIO weiter (selbst gebaut) | 127 MiB (✔ hier gemessen) | archiviert, nur Quellcode | ✔ geprüft (mit Header-Trick B6) | wie bisher geplant + Binary-Bau für Installer/Docker selbst pflegen |
+| O3 Garage (Rust, AGPL, 1 Binary) | 13–53 MB (Fremd-Benchmark) | aktiv | **unbekannt**: Issue #804 (If-Match bei GET fehlte, 2024); müsste hier gemessen werden | wie O2, anderer Server |
+| O4 RustFS (Rust, Apache-2, MinIO-ähnlich) | 82–117 MiB (Fremd-Benchmark) | jung (1.0.x) | unbekannt, müsste gemessen werden | wie O2 |
+| O5 SeaweedFS | hoch unter Last (~1,4 GiB, Fremd-Benchmark) | aktiv | unbekannt | wie O2 |
+| O6 NATS JetStream KV/Object Store | nicht gefunden | aktiv | CAS + Watch eingebaut (Doku) | Überschneidung mit tb_com, dort zu entscheiden |
+| O7 SQLite-Sync-Erweiterungen (cr-sqlite, sqlite-sync) | klein | cr-sqlite Aktivität unklar | CRDT statt CAS | native Erweiterung, deckt sich mit eigenem Paket/Strom (E1) → doppelt |
+
+### Empfehlung
+
+**O1**: tb_data nutzt nur SQLite (+ verschlüsselte Dateien für große Inhalte). Das Backend bleibt eine kleine Schnittstelle, damit ein S3-Backend (O3/O4) später möglich ist, **wenn** ein echter Fall „mehrere Rechner ohne Server-Instanz“ auftaucht. Grund: kein toter Abhängigkeitspfad (MinIO archiviert, Compose schon kaputt), 0 RAM extra, deutlich weniger Code und Testaufbau, alle Anforderungen E1–E11 bleiben erfüllbar. Folge: E3 und E11 werden umformuliert (E11-Test 3 × 300 dann: 3 Instanzen schreiben über die haltende Instanz).
+
+### Mini-Rückfragen
+
+| # | Frage |
+|---|---|
+| B0-1 | Gibt es den Fall: mehrere Rechner schreiben dieselben Daten **ohne** eine haltende TB-Instanz (Server) dazwischen? |
+| B0-2 | Wie groß werden Dateien typisch (LiveSync-Vaults, FileWidget-Uploads)? KB–MB oder GB? |
+| B0-3 | O1 (nur SQLite) · O2 (MinIO weiter) · O3/O4 (Alternative, vorher hier messen)? |
+
+Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_alternatives/), [alexandre-vazquez.com](https://alexandre-vazquez.com/minio-maintenance-mode-s3-open-source-alternatives/), [vonng.com](https://vonng.com/en/db/silo-is-coming/), [stormdevelopments.ca](https://stormdevelopments.ca/blog/minio-s-community-edition-is-archived-what-still-runs-in-2026/), [iamkunal9.in Benchmark](https://iamkunal9.in/blog/minio-alternatives-rustfs-vs-seaweedfs-benchmark), [Benchmark-Gist](https://gist.github.com/komsit37/7029089c05b741931dd21ac49687dd4b), [rilavek.com](https://rilavek.com/resources/self-hosted-s3-compatible-object-storage-2026), [Garage #804](https://git.deuxfleurs.fr/Deuxfleurs/garage/issues/804), [NATS KV](https://docs.nats.io/nats-concepts/jetstream/key-value-store), [cr-sqlite](https://github.com/vlcn-io/cr-sqlite).
+
+## Block B — Speicher (hängt an B0)
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
