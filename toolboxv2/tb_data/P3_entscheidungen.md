@@ -37,6 +37,12 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | E29 | Export-Auswahl: `export(namespaces, key_prefix, since)`; ohne Angaben = alles, mit `since` = nur Änderungen inkl. Tombstones. Der Empfänger merkt sich je Gerät den zuletzt importierten Stand | D2 | 2026-12-21 |
 | E30 | LiveSync bleibt **vorerst unverändert**, nicht Teil dieses Pakets. tb_data übernimmt crypto, Konfliktregel und Index als Vorlage. Später wird LiveSync Ordner-Adapter auf dem tb_data-Strom + tb_com | D6 | 2026-12-21 |
 | E31 | „Neuer“ = Wanduhr in ms, Gleichstand → Geräte-ID. Kein eigener Uhr-Code; falsche Uhr kostet nichts, weil der Verlierer als Kopie bleibt (E26) | D7 | 2026-12-21 |
+| E32 | Manifest: der Block **`database:` wird umgebaut** und gehört tb_data (Größen aus E23/E24/E27, Benachrichtigung). Alte Keys (`mode`, `local`, `redis`, `minio`) fallen weg; ein altes Manifest scheitert über den bestehenden `external_key_mode` (strict = Fehler, open = Warnung), kein eigener Code. Die Meldung nennt die Behebung. Converter schreibt keine `DB_MODE_KEY`/`MINIO_*` mehr; die Envs werden nicht mehr gelesen. Änderung liegt im Paket tb_manifest → dort mit Freigabe nachziehen | U1 | 2026-12-21 |
+| E33 | Logs: Schreibfehler und Sync-Ereignisse → tb_logger; Audit für Export, Import, Teilen, Rekey, Konflikte. **Nie** Werte oder Schlüssel loggen | U2 (Empfehlung, kein Widerspruch) | 2026-12-21 |
+| E34 | `BlobFile` und `FileHandler` bleiben als **dünne Adapter** (gleiche API, innen tb_data; pickle, MinIO, Modi fallen weg). Aufrufer wechseln später einzeln auf die tb_data-API | U3a | 2026-12-21 |
+| E35 | **Interne Daten** (Auth-User, Container, Einladungen, Admin …) nutzen tb_data **direkt**. **Echte Nutzerdaten** (Einstellungen, Spielstände …) gehen über UserDataAPI. Präzisiert E7: die 24 `TBEF.DB`-Dateien werden in den Specs je Key-Namensraum einer der beiden Seiten zugeordnet | U3b | 2026-12-21 |
+| E36 | Bestandsdaten **nur per Befehl** `tb data migrate` (mit `--dry-run`); nichts automatisch. Bis dahin sind alte Daten (z. B. Auth-User) nicht sichtbar. Altdateien bleiben liegen | U4 | 2026-12-21 |
+| E37 | Alt-Fehler: F10/F11 entfallen mit Mod `DB` (E7); F14, F15 (E5), F17, F23, F24 werden nur gemeldet | U5 | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -52,7 +58,7 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 
 | Punkt | Folge |
 |---|---|
-| UserDataAPI heute nur HTTP mit Request-User (`request_as_kwarg`) | Auth/Admin/ContainerManager schreiben ohne Request → UserDataAPI braucht einen internen Zugang (System-/Server-Namensraum). Klären in Block U |
+| UserDataAPI heute nur HTTP mit Request-User | gelöst durch E35: interne Daten direkt auf tb_data |
 | UserDataAPI nutzt heute `ScopedBlobStorage` | wird durch tb_data ersetzt; Rechte/Scopes bleiben in UserDataAPI (E2) |
 | E12 kein MinIO | Rückbau in Phase 9: `MinIOManager`, MinIO-Teil `db_cli_manager`, Manifest `database.minio`, Compose-Profil `minio`, Installer (sh/ps1/Tauri `installer.rs`), CI `build.yml`, Abhängigkeit `minio` in `pyproject.toml` **bleibt, solange LiveSync sie braucht** (E30) |
 | E18 alter Key bleibt | Bis zur Umstellung nutzen ihn weiter: LiveSync (`config.py` HMAC der Share-Tokens, `share_store.py`), `session.py`, `minicli`, `mcp_server`, `FileHandler .config`. Erst mit ihrer Umstellung (Phase 9) fällt `cryp.DEVICE_KEY` weg |
@@ -154,16 +160,24 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 | D5 | Ist das Paket für Fremde lesbar? | → E28 | – | – |
 | D6 | LiveSync (Rechte nur dort, E2) | → E30 | – | – |
 
-## Block U — Manifest, Logs, Umstellung
+## Block U — Manifest, Logs, Umstellung (entschieden → E32–E37)
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
-| U1 | Manifest-Block | heute `database.*` + Env `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` (F19) | a) neuer Block `data:` (backend, minio, writer, sync, tombstones); `database.*` lesen + Warnung (Redis-Werte ohne Warnung, E6) · b) `database:` umbauen | **a** — wie tb_logger mit `observability` (deprecated lesen) |
-| U2 | Logs | F22 | Schreibfehler/Sync → tb_logger; Audit für Export/Import/Teilen/Key-Wechsel; **nie** Werte oder Keys loggen | so übernehmen |
-| U3 | Alt-APIs | 87 `TBEF.DB`, 21 `BlobFile`, FileHandler in App + 6 Mods | a) Adapter (API gleich, innen tb_data) für `BlobFile`/`FileHandler`; `TBEF.DB`-Aufrufer → UserDataAPI (E7) · b) alle Aufrufer jetzt direkt auf tb_data | **a** in Phase 9 |
-| U4 | Bestandsdaten migrieren | 5 Formate (P2 §7) | a) einmaliger Import beim ersten Start, Altdatei bleibt liegen + Marker · b) Werkzeug `tb data migrate` manuell · c) beides | **c** — automatisch, aber wiederholbar |
-| U5 | Gefundene Alt-Fehler F10, F11, F14, F15, F17 | außerhalb tb_data-Kern | a) nur melden · b) beheben, wenn der Adapter die Stelle ohnehin ersetzt | F10/F11 entfallen mit Mod `DB` (E7); **a** für F14/F15 (E5)/F17 |
+| U1 | Manifest-Block | → E32 | – | – |
+| U2 | Logs | → E33 | – | – |
+| U3 | Alt-APIs | → E34, E35 | – | – |
+| U4 | Bestandsdaten migrieren | → E36 | – | – |
+| U5 | Gefundene Alt-Fehler F10, F11, F14, F15, F17 | → E37 | – | – |
 
 ## Reihenfolge
 
-A ✔ → B0 ✔ → C ✔ → B ✔ → D ✔ → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
+A ✔ → B0 ✔ → C ✔ → B ✔ → D ✔ → U ✔. **Phase 3 abgeschlossen** bis auf die offenen Punkte unten. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
+
+## Offene Punkte zum Abschluss von Phase 3
+
+| # | Punkt | Vorschlag |
+|---|---|---|
+| O1 | E36: Soll der Start **einmal** laut melden, dass Altdaten gefunden wurden, und `tb data migrate` nennen? (Nur Hinweis, kein Import) | ja — sonst wirken leere Daten wie Datenverlust |
+| O2 | `observability.sync` (MinIO-Logsync, „belongs to tb_data“) hat mit E12 kein Ziel mehr | streichen (mit E32 im tb_manifest-Schema) |
+| O3 | E32 ändert tb_manifest (eigenes Paket, eigene Specs) | in Phase 4 als eigener Abschnitt in den tb_data-Specs + Änderung in tb_manifest `specs.md`, beides mit deiner Freigabe |
