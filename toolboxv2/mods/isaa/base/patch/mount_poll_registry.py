@@ -93,13 +93,19 @@ class MountWatcher:
             if self._thread is None or not self._thread.is_alive():
                 self._start()
 
-    def remove_subscriber(self, vfs: VirtualFileSystemV2) -> bool:
-        with self._lock:
+    def remove_subscriber(self, vfs: VirtualFileSystemV2, blocking: bool = True) -> bool:
+        """blocking=False: give up if another thread holds the lock (for __del__, see
+        MountPollRegistry.unsubscribe_all). Returns True if the watcher stopped."""
+        if not self._lock.acquire(blocking=blocking):
+            return False
+        try:
             self._subscribers.discard(vfs)
             if not self._subscribers:
                 self._stop()
                 return True
             return False
+        finally:
+            self._lock.release()
 
     def has_subscribers(self) -> bool:
         with self._lock:
@@ -469,14 +475,22 @@ class MountPollRegistry:
             if watcher.remove_subscriber(vfs):
                 del self._watchers[abs_path]
 
-    def unsubscribe_all(self, vfs: VirtualFileSystemV2) -> None:
-        with self._lock:
+    def unsubscribe_all(self, vfs: VirtualFileSystemV2, blocking: bool = True) -> None:
+        """blocking=False never waits for a lock. VirtualFileSystemV2.__del__ uses it: GC can run
+        __del__ in a new poll thread while subscribe() holds this lock and waits in Thread.start()
+        for that very thread -> deadlock. Skipping is safe: subscribers are a WeakSet (a collected
+        vfs leaves by itself) and the poll loop ends when none are left."""
+        if not self._lock.acquire(blocking=blocking):
+            return
+        try:
             to_drop = []
-            for path, watcher in self._watchers.items():
-                if watcher.remove_subscriber(vfs):
+            for path, watcher in list(self._watchers.items()):
+                if watcher.remove_subscriber(vfs, blocking=blocking):
                     to_drop.append(path)
             for path in to_drop:
                 del self._watchers[path]
+        finally:
+            self._lock.release()
 
     def stats(self) -> dict:
         with self._lock:
