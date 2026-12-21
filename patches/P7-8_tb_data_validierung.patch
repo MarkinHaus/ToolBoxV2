@@ -1,0 +1,808 @@
+diff --git a/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md b/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md
+index fb9da36..fe10667 100644
+--- a/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md
++++ b/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md
+@@ -6,7 +6,7 @@
+ 
+ Du übernimmst **Phase 5 von `tb_data`: die Tests**. Du bist für diese Phase **voll verantwortlich**: Umsetzung, Abschluss und eigene Verifizierung. Am Ende übergibst du mir ein fertiges, geprüftes Ergebnis (Patch + Bericht), keinen Zwischenstand. Du baust **keinen Produktcode**: Die Implementierung ist die nächste Phase (Phase 6, eigene Session). Nach deiner Übergabe prüfen wir die Tests gemeinsam. Erst nach meiner Freigabe sind sie eingefroren.
+ 
+-Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs (✔ freigegeben) · **5 Tests (diese Session)** · Test-Review mit mir · 6 Implementierung · 7 Validierung · 8 Umstellung des Bestands · 9 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
++Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs (✔ freigegeben) · **5 Tests (diese Session)** · 6 Implementierung · 7 Validierung gemeinsam · 8 eigene Validierung · 9 Umstellung des Bestands · 10 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
+ 
+ ## 0. Stand holen
+ 
+@@ -51,7 +51,7 @@ Schreibe die Tests aus `specs.md` §16 in `toolboxv2/tb_data/tests/`:
+ 
+ ### Migrations-Fixtures (wichtig)
+ 
+-Der Altcode wird in Phase 8 gelöscht. Erzeuge die Fixtures für `test_migrate.py` **jetzt mit dem echten Altcode** und checke sie ein unter `tb_data/tests/fixtures/legacy/`: `MiniDictDB.json` (Mod `DB` LC, alter Device-Key mit bekanntem Test-`TB_R_KEY`), FileHandler `.config`/`.data`, `blobs.db` (BlobStorage/BlobFile, offline), CB-Offline-SQLite. Das Erzeugerskript kommt mit dazu (`fixtures/make_legacy_fixtures.py`, mit Kommentar, auf welchem Commit es lief). Für `--from-minio`: online-Test gegen einen echten lokalen MinIO. Docker Hub hat kein `minio/minio` mehr. MinIO lässt sich aus dem Quellcode bauen (`go install github.com/minio/minio@latest`, Go-Proxy ist erlaubt, ca. 2 Min.). Ist das nicht möglich: Test als online anlegen und im Bericht „blockiert“ mit Grund vermerken.
++Der Altcode wird in Phase 9 gelöscht. Erzeuge die Fixtures für `test_migrate.py` **jetzt mit dem echten Altcode** und checke sie ein unter `tb_data/tests/fixtures/legacy/`: `MiniDictDB.json` (Mod `DB` LC, alter Device-Key mit bekanntem Test-`TB_R_KEY`), FileHandler `.config`/`.data`, `blobs.db` (BlobStorage/BlobFile, offline), CB-Offline-SQLite. Das Erzeugerskript kommt mit dazu (`fixtures/make_legacy_fixtures.py`, mit Kommentar, auf welchem Commit es lief). Für `--from-minio`: online-Test gegen einen echten lokalen MinIO. Docker Hub hat kein `minio/minio` mehr. MinIO lässt sich aus dem Quellcode bauen (`go install github.com/minio/minio@latest`, Go-Proxy ist erlaubt, ca. 2 Min.). Ist das nicht möglich: Test als online anlegen und im Bericht „blockiert“ mit Grund vermerken.
+ 
+ ### Einbindung
+ 
+diff --git a/docs/devdocs/tb_way/prompts/tb_data_phase6_impl.md b/docs/devdocs/tb_way/prompts/tb_data_phase6_impl.md
+index a49b9cc..e0e54ab 100644
+--- a/docs/devdocs/tb_way/prompts/tb_data_phase6_impl.md
++++ b/docs/devdocs/tb_way/prompts/tb_data_phase6_impl.md
+@@ -6,7 +6,7 @@
+ 
+ Du übernimmst **Phase 6 von `tb_data`: die Implementierung**. Du bist für diese Phase **voll verantwortlich**: Umsetzung, Abschluss und eigene Verifizierung. Am Ende übergibst du mir ein fertiges, geprüftes Ergebnis (Patch + Bericht), keinen Zwischenstand. Ziel: alle eingefrorenen Tests in `toolboxv2/tb_data/tests/` werden grün, mit **minimaler Komplexität**.
+ 
+-Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs ✔ · 5 Tests ✔ (eingefroren, specs §17) · **6 Implementierung (diese Session)** · 7 Validierung · 8 Umstellung des Bestands · 9 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
++Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs ✔ · 5 Tests ✔ (eingefroren, specs §17) · **6 Implementierung (diese Session)** · 7 Validierung gemeinsam · 8 eigene Validierung · 9 Umstellung des Bestands · 10 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
+ 
+ ## 0. Stand holen
+ 
+@@ -45,11 +45,11 @@ Ist etwas unklar, oder widersprechen sich Specs, Tests und Wirklichkeit: **frag
+ 
+ - **Tests sind eingefroren.** Du änderst nichts unter `toolboxv2/tb_data/tests/`. Hältst du einen Test für falsch: stoppen, mir mit Beleg (Specs-Stelle, Testzeile, Ausgabe) vorlegen, auf meine Entscheidung warten.
+ - **Minimale Komplexität.** Die Wegwerf-Implementierung aus Phase 5 hatte etwa 1 350 Zeilen für alles. Nimm das als Richtwert. Keine Abstraktion ohne zweiten Nutzer, keine Optionen, die Specs und Tests nicht verlangen.
+-- **Legacy-Regel E34:** kein Import von `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB`, `mods.DB` in `tb_*`. Das gilt auch für `migrate.py`: Der Altcode wird in Phase 8 gelöscht. `migrate.py` liest die alten Formate darum mit **eigenen, kleinen Nur-Lese-Decodern** (altes Device-Key-Format `device.enc` + `TB_R_KEY`, `cryp.Code`-Chiffrat, MiniDictDB-Text per `ast.literal_eval`, `blobs.db` mit einem Unpickler, der **jede** Klasse ablehnt). Vorlage ist der Altcode, den du liest, aber nicht importierst. Die Fixtures beweisen, dass dein Decoder dasselbe liest wie der Altcode.
++- **Legacy-Regel E34:** kein Import von `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB`, `mods.DB` in `tb_*`. Das gilt auch für `migrate.py`: Der Altcode wird in Phase 9 gelöscht. `migrate.py` liest die alten Formate darum mit **eigenen, kleinen Nur-Lese-Decodern** (altes Device-Key-Format `device.enc` + `TB_R_KEY`, `cryp.Code`-Chiffrat, MiniDictDB-Text per `ast.literal_eval`, `blobs.db` mit einem Unpickler, der **jede** Klasse ablehnt). Vorlage ist der Altcode, den du liest, aber nicht importierst. Die Fixtures beweisen, dass dein Decoder dasselbe liest wie der Altcode.
+ - **Isolation:** `import toolboxv2.tb_data` lädt nichts außer `tb_data*`, `tb_manifest*`, `tb_logger*`. `cryptography`, `yaml` und `pydantic` erst bei Nutzung, `minio` nur bei `--from-minio` (`test_isolation.py`).
+ - **Pfade** nur über `tb_manifest` (`TB_HOME`, `data_root()`, `info_dir()`). **Logs und Audit** nur über `tb_logger`, nie Werte oder Key-Material (P17).
+ - **Fehler laut:** kein `except Exception: pass`. Jeder Fehlertyp aus §10 nennt Ursache und Behebung (P16).
+-- **Nicht in dieser Phase:** keine Umstellung von Mods oder Aufrufern, kein Löschen von Altcode (Phase 8), keine CloudM-Arbeit, kein Ändern von `specs.md`. Vorschläge kommen in den Bericht.
++- **Nicht in dieser Phase:** keine Umstellung von Mods oder Aufrufern, kein Löschen von Altcode (Phase 9), keine CloudM-Arbeit, kein Ändern von `specs.md`. Vorschläge kommen in den Bericht.
+ 
+ ### Reihenfolge (Empfehlung)
+ 
+@@ -70,7 +70,7 @@ Ist etwas unklar, oder widersprechen sich Specs, Tests und Wirklichkeit: **frag
+ 
+ ## 4. Übergabe (Ende der Session)
+ 
+-1. `toolboxv2/tb_data/P6_bericht.md` (2–6 Minuten lesbar, Tabellen): was gebaut wurde, V1–V8 mit Belegen, Entscheidungen, die du im Rahmen der Specs getroffen hast, Funde außerhalb des Auftrags, „blockiert“ mit Grund, Vorschläge für einen Specs-Nachtrag, **Vorbereitung Phase 8**: Liste der ersten Aufrufer, die umgestellt werden können, mit Aufwand je Zeile (aus `specs.md` §14).
++1. `toolboxv2/tb_data/P6_bericht.md` (2–6 Minuten lesbar, Tabellen): was gebaut wurde, V1–V8 mit Belegen, Entscheidungen, die du im Rahmen der Specs getroffen hast, Funde außerhalb des Auftrags, „blockiert“ mit Grund, Vorschläge für einen Specs-Nachtrag, **Vorbereitung Phase 9**: Liste der ersten Aufrufer, die umgestellt werden können, mit Aufwand je Zeile (aus `specs.md` §14).
+ 2. Commit(s) auf deinem Branch, push. Nicht während eines Testlaufs committen.
+ 3. `patches/P6_tb_data_impl.patch` = `git diff --binary <base> HEAD`. Im sauberen Worktree prüfen: `git apply --check`, der Baum nach dem Anwenden ist identisch mit HEAD, `tb --test data` ist dort grün.
+ 4. In deiner letzten Nachricht: Branch, Commit, Patch-Pfad, Ergebnis V1–V8 in je einer Zeile, offene Fragen.
+diff --git a/toolboxv2/tb_data/P8_bericht.md b/toolboxv2/tb_data/P8_bericht.md
+new file mode 100644
+index 0000000..cb323a8
+--- /dev/null
++++ b/toolboxv2/tb_data/P8_bericht.md
+@@ -0,0 +1,79 @@
++# tb_data — Phase 7 (Validierung gemeinsam) und Phase 8 (eigene Validierung): Bericht
++
++Stand 2026-12-21 · Branch `claude/confident-gauss-j883pg` · P6 übernommen als `7ac1c18` · Patch dieser Phasen `patches/P7-8_tb_data_validierung.patch` (gegen `7ac1c18`)
++
++**Ergebnis:** P6 ist korrekt und vollständig. Phase 8 fand eine echte Sicherheitslücke im Paketformat (S1) und einen hässlichen Upgrade-Pfad (U1). Beide sind behoben, jeweils mit Tests, die vorher rot waren. Bereit für Phase 9.
++
++## 1. Phase 7: P6 geprüft
++
++| Prüfung | Ergebnis |
++|---|---|
++| Patch im sauberen Worktree | `git apply` ok, keine Testdatei unter `tb_data/tests/` geändert |
++| `tb --test data` | 138/138 grün, zweimal wiederholt; online 1/1 gegen echten MinIO |
++| `manifest`, `tb_logger` | 140 bzw. 106 grün |
++| core+mini+clis vorher/nachher | gleich bis auf 2 Tests, die nur parallel flackern (einzeln grün) |
++| Code gelesen | Transaktionsklammer, Krypto-Format, Key-Datei (0600, Rennen über `os.link`), Unpickler ohne Klassen: in Ordnung |
++
++Entscheidungen des Owners: specs §18.1 V1–V7 (P6-Vorschläge 1–6 übernommen, E42 bleibt bewusst).
++
++## 2. Phase 8: Funde und Behebung
++
++| # | Fund | Schwere | Beleg vorher | Behebung | Test (rot vorher → grün) |
++|---|---|---|---|---|---|
++| S1 | Paket-Zeilen und Manifest ungeschützt: Wer das Paket unterwegs ändert, löscht beim Empfänger Daten, erzwingt Konflikte oder tauscht Blobs, ohne den Paket-Key zu kennen | **wichtig** | Angriffsskript: `x/k` vorher `b'wichtig'`, nachher `None` | HMAC über Manifest und jede Zeile, `blob_sha256`, `count` (specs §18 S1) | `SealTest` ×6, `BlobSealTest` |
++| S2 | Fremde DEK unter bekannter `key_id` wurde still ignoriert, die Werte danach unlesbar | niedrig | Code (`INSERT OR IGNORE`) | Vergleich, sonst `PackageError` | `DekCollisionTest` |
++| S3 | Fehlender Blob vor einer weiteren Blob-Zeile ging still verloren | niedrig | Code; erste Testfassung sah es nicht, nachgeschärft | `PackageError` | `MissingBlobTest` |
++| S4 | `tb_data.key` mit fehlenden Feldern → roher `KeyError` | niedrig | Test | `DeviceKeyError` mit Behebung | `KeyFileFieldsTest` |
++| U1 | Upgrade: `tb data status` mit altem strict-Manifest → Traceback | mittel | Upgrade-Test | `ManifestError` → Meldung mit `tb data migrate --manifest`, Exit 1 | `OldManifestCliTest` |
++| N6 | `tb_manifest.set_values` (aus P6) ohne Test und Spec | – | – | tb_manifest specs §12 N6 | `test_set_values.py` ×7 |
++
++### Gegenprobe am echten Code (je eine Prüfung abgeschaltet)
++
++| abgeschaltet | rot |
++|---|---|
++| HMAC-Prüfung | 4 |
++| DEK-Vergleich | 1 |
++| `count`-Prüfung | 1 |
++| `blob_sha256`-Prüfung | 1 |
++| Pending-Blob-Prüfung | 1 (nach dem Nachschärfen) |
++| `set_values` ohne Lock | 1 |
++| `set_values` ohne Validierung | 3 |
++| `set_values` ohne Cache-Löschen | 0: kein Fehler, `get_manifest` erkennt Änderungen schon über die mtime |
++
++## 3. Realer Upgrade-Test
++
++Altsystem mit dem **alten Code** (Stand `0fe54b2`) über die echte App erzeugt: `DB.set` (LC) für 4 Keys, `BlobFile`, strict-Manifest mit `database.mode: LC`, `device.enc`.
++
++| Schritt (neuer Code) | Ergebnis |
++|---|---|
++| `tb -v` | startet, meldet die alten Keys mit Befehl, läuft mit Schema-Defaults (V7, bewusst) |
++| `tb data status` | vor U1: Traceback; nach U1: Meldung mit Befehl, Exit 1 |
++| `tb data migrate --manifest` | alte Keys entfernt, `.bak` angelegt; danach `tb -v` ohne Meldung |
++| `tb data migrate --dry-run` / echt / nochmal | 4 + 18 + 1 Werte; Wiederholung „already migrated“ |
++| Werte lesen | `cloudm.auth`, `tray_api`, `cloudm.userinstances`, `legacy.db`, `blob.upgrade` korrekt (Tabelle §17 P1) |
++| Export → Import in zweites Home | 23 übernommen, Werte und Blob gleich |
++| Klartext auf Platte | Werte 0 Treffer; Key-Namen sichtbar (gewollt, §4) |
++
++## 4. Baseline `tb --test` (alle Bereiche, je sauberer Worktree, `-n 4`)
++
++| | vorher (`0fe54b2`) | nachher (HEAD) |
++|---|---|---|
++| Hauptlauf | 294 failed / 4765 passed / 38 errors | 295 failed / 4772 passed / 38 errors |
++| tb_logger · kurse | 106 · 13 | 106 · 13 |
++| data | 136 rot (keine Implementierung) | **150 grün** |
++| neu rot außerhalb `data` | – | 1: `test_b7_job_create_default_is_not_chat_session`, einzeln vorher und nachher je 3× grün → flackert je nach Reihenfolge (P6 F6) |
++
++Hinweis: Die absoluten Zahlen liegen über denen im P6-Bericht (andere Umgebung, `-n 4`). Verglichen wird nur vorher gegen nachher unter gleichen Bedingungen.
++
++## 5. Funde außerhalb des Auftrags (gemeldet, nicht behoben)
++
++| # | Fund |
++|---|---|
++| G1 | Ein Testlauf im Repo-Wurzelordner legt `test_cache.db.db` an (P2 F15: `FileCache` shelve im cwd). Fast mitcommittet, entfernt |
++| G2 | `tb data migrate` zeigt den Altdaten-Hinweis auch während der Migration selbst (kosmetisch) |
++| G3 | `.data/cli_sessions/blobs.db` (`session.py`, eigener BlobFile-Key) wird nicht migriert (P5 F6), Phase 9 |
++
++## 6. Für Phase 9
++
++- Release-Hinweis (V7): Bestehende Installationen führen nach dem Update `tb data migrate --manifest` aus, danach `tb data migrate`.
++- Reihenfolge aus `P6_bericht.md` §7 (dort „Phase 8“ = Phase 9): Pilot `user_manager`/`db_cli_manager`, `CodeVerification`, `tray_api`; danach ContainerManager, Dashboard, `auth`; zuletzt die `database.mode`-Leser und das vollständige Entfernen von N2/N5. Namensraum für `tray_api` ist `tray_api` (§17 P1), nicht `tray` wie im P6-Bericht.
+diff --git a/toolboxv2/tb_data/cli.py b/toolboxv2/tb_data/cli.py
+index c425c0b..6c6a9f1 100644
+--- a/toolboxv2/tb_data/cli.py
++++ b/toolboxv2/tb_data/cli.py
+@@ -70,9 +70,10 @@ def main(argv: Optional[List[str]] = None) -> int:
+     except SystemExit as e:                         # -h
+         return e.code if isinstance(e.code, int) else 0
+     app_id = a.app_id or default_app_id()
++    from toolboxv2.tb_manifest import ManifestError
+     try:
+         return _run(a, app_id)
+-    except DataError as e:
++    except (DataError, ManifestError) as e:           # ManifestError names its own fix (N4)
+         print(f"tb data {a.cmd}: {e}", file=sys.stderr)
+         return 1
+ 
+diff --git a/toolboxv2/tb_data/keys.py b/toolboxv2/tb_data/keys.py
+index 90ba9fb..c4663ec 100644
+--- a/toolboxv2/tb_data/keys.py
++++ b/toolboxv2/tb_data/keys.py
+@@ -73,6 +73,10 @@ def _read(path: Path) -> dict:
+         doc = json.loads(path.read_text(encoding="utf-8"))
+         if doc.get("v") != 1 or not isinstance(doc.get("wrapped"), bool):
+             raise ValueError("unknown format")
++        need = ("salt", "nonce", "ct", "n", "r", "p") if doc["wrapped"] else ("key",)
++        missing = [k for k in need if k not in doc]
++        if missing:
++            raise ValueError(f"fields missing: {', '.join(missing)}")
+         return doc
+     except (ValueError, AttributeError) as e:
+         raise DeviceKeyError(f"device key file {path} (tb_data.key) is broken ({e}); "
+diff --git a/toolboxv2/tb_data/package.py b/toolboxv2/tb_data/package.py
+index 822b605..c2dadb8 100644
+--- a/toolboxv2/tb_data/package.py
++++ b/toolboxv2/tb_data/package.py
+@@ -6,11 +6,12 @@ package key `tbd1-<base64url>` that is never part of the package (E28).
+ from __future__ import annotations
+ 
+ import base64
++import hashlib
++import hmac
+ import io
+ import json
+ import os
+ import re
+-import shutil
+ import tarfile
+ import uuid
+ from dataclasses import dataclass
+@@ -44,6 +45,47 @@ def _pkg_aad(ns: str, key_id: bytes) -> bytes:
+     return b"tbd1-pkg\0" + ns.encode() + b"\0" + key_id
+ 
+ 
++def _canon(d: dict) -> bytes:
++    return json.dumps(d, sort_keys=True, separators=(",", ":")).encode()
++
++
++class _Seal:
++    """HMAC over manifest and every row with the package key (specs §18 S1)."""
++
++    def __init__(self, raw: bytes):
++        self.k = hmac.new(raw, b"tbd1-mac", hashlib.sha256).digest()
++        self.man = b""
++
++    def _mac(self, data: bytes) -> str:
++        return hmac.new(self.k, data, hashlib.sha256).hexdigest()
++
++    def seal_manifest(self, man: dict) -> bytes:
++        self.man = hashlib.sha256(_canon(man)).digest()
++        return json.dumps({**man, "mac": self._mac(b"tbd1-man\0" + _canon(man))}).encode()
++
++    def seal_row(self, name: str, row: dict) -> bytes:
++        return json.dumps({**row, "mac": self._mac(self._row(name, row))}).encode()
++
++    def _row(self, name: str, row: dict) -> bytes:
++        return b"tbd1-row\0" + name.encode() + b"\0" + self.man + b"\0" + _canon(row)
++
++    def check(self, what: str, mac, data: bytes) -> None:
++        if not isinstance(mac, str) or not hmac.compare_digest(mac, self._mac(data)):
++            raise PackageError(f"{what} was changed after export (seal does not match): "
++                               f"do not import it, export it again")
++
++    def open_manifest(self, man: dict) -> dict:
++        mac = man.pop("mac", None)
++        self.check("package manifest", mac, b"tbd1-man\0" + _canon(man))
++        self.man = hashlib.sha256(_canon(man)).digest()
++        return man
++
++    def open_row(self, name: str, row: dict) -> dict:
++        mac = row.pop("mac", None)
++        self.check(name, mac, self._row(name, row))
++        return row
++
++
+ def _audit(action: str, details: dict) -> None:
+     from toolboxv2.tb_logger import AuditLogger
+     AuditLogger().log_action("local", action, "tb_data", details=details)
+@@ -72,6 +114,8 @@ def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=No
+             where += " AND substr(key, 1, ?) = ?"
+             args += [len(key_prefix), key_prefix]
+         raw = os.urandom(32)
++        seal = _Seal(raw)
++        count = con.execute(f"SELECT count(*) FROM kv WHERE {where}", args).fetchone()[0]
+         deks = [{"ns": ns, "key_id": keys.b64(kid),
+                  "dek": keys.b64(keys.wrap(raw, store.dek(con, ns, kid), _pkg_aad(ns, kid)))}
+                 for ns, kid in con.execute(
+@@ -79,22 +123,22 @@ def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=No
+                     f"WHERE {where})", args).fetchall()]
+         man = {"v": 1, "device_id": store.device_id, "created": now_ms(), "since": since,
+                "until_seq": until, "selection": {"namespaces": namespaces, "key_prefix": key_prefix},
+-               "check": keys.b64(keys.wrap(raw, CHECK, CHECK)), "deks": deks}
+-        count = 0
++               "check": keys.b64(keys.wrap(raw, CHECK, CHECK)), "deks": deks, "count": count}
+         with tarfile.open(fileobj=out, mode="w|") as tar:
+-            _add(tar, "manifest.json", json.dumps(man).encode())
++            _add(tar, "manifest.json", seal.seal_manifest(man))
+             for r in con.execute(f"SELECT {', '.join(COLS)} FROM kv WHERE {where} ORDER BY seq", args):
+                 row = dict(zip(COLS, r))
+                 blob = row.pop("blob")
+                 row["val"] = keys.b64(row["val"]) if row["val"] is not None else None
+-                _add(tar, f"r/{row['seq']}.json", json.dumps(row).encode())
++                if blob:
++                    row["blob_sha256"] = _sha256_file(store.blob_dir / blob)
++                _add(tar, f"r/{row['seq']}.json", seal.seal_row(f"r/{row['seq']}.json", row))
+                 if blob:
+                     path = store.blob_dir / blob
+                     info = tarfile.TarInfo(f"b/{row['seq']}")
+                     info.size = path.stat().st_size
+                     with open(path, "rb") as f:
+                         tar.addfile(info, f)
+-                count += 1
+     finally:
+         if con.in_transaction:
+             con.execute("COMMIT")
+@@ -120,11 +164,16 @@ def import_(store: Store, inp, package_key: str) -> ImportReport:
+             raise PackageError("not a tb_data package: manifest.json must come first")
+         man = json.loads(tar.extractfile(first).read())
+         keys.unwrap(raw, keys.unb64(man["check"]), CHECK, "package")
++        seal = _Seal(raw)
++        man = seal.open_manifest(man)
+         deks = [(d["ns"], keys.unb64(d["key_id"]),
+                  keys.unwrap(raw, keys.unb64(d["dek"]), _pkg_aad(d["ns"], keys.unb64(d["key_id"])),
+                              "package data key")) for d in man["deks"]]
+-        for ns, _, _ in deks:
++        for ns, kid, dek in deks:
+             store.namespace(ns)
++            if store.has_dek(ns, kid) and store.dek(store._con(), ns, kid) != dek:
++                raise PackageError(f"package brings another data key for {ns} under a known key "
++                                   f"id {kid.hex()}: refused, local data stays readable")
+     except IntegrityError:
+         raise PackageError("wrong package key: use the key `tb data export` printed for "
+                            "exactly this package") from None
+@@ -135,22 +184,32 @@ def import_(store: Store, inp, package_key: str) -> ImportReport:
+         for ns, kid, dek in deks:
+             store.add_dek(tx, ns, kid, dek)
+     rep = ImportReport(man["device_id"], int(man["until_seq"]))
++    seen = 0
+     try:
+         pending = None
+         for m in members:
++            if pending is not None and m.name != f"b/{pending['seq']}":
++                raise PackageError(f"blob b/{pending['seq']} is missing in the package")
+             if m.name.startswith("r/"):
+-                row = json.loads(tar.extractfile(m).read())
++                row = seal.open_row(m.name, json.loads(tar.extractfile(m).read()))
++                seen += 1
+                 store.namespace(row["ns"])
+                 _check_key(row["key"])
+                 if row["val"] is None and not row["deleted"]:
+                     pending = row                               # its b/<seq> follows
+                 else:
+                     _apply(store, row, None, rep)
+-            elif m.name.startswith("b/") and pending is not None:
+-                _apply(store, pending, _receive_blob(store, tar.extractfile(m)), rep)
++            elif m.name.startswith("b/"):
++                if pending is None:
++                    raise PackageError(f"{m.name} has no row in the package")
++                _apply(store, pending, _receive_blob(store, tar.extractfile(m),
++                                                     pending.get("blob_sha256")), rep)
+                 pending = None
+         if pending is not None:
+             raise PackageError(f"blob b/{pending['seq']} is missing in the package")
++        if seen != man["count"]:
++            raise PackageError(f"package holds {seen} of {man['count']} rows (cut off or "
++                               f"changed); rows before were imported, import a complete package")
+     except (tarfile.TarError, ValueError, KeyError, TypeError) as e:
+         raise PackageError(f"package is cut off or broken ({type(e).__name__}: {e}); rows before "
+                            f"this point were imported, import a complete package again") from None
+@@ -163,13 +222,31 @@ def import_(store: Store, inp, package_key: str) -> ImportReport:
+     return rep
+ 
+ 
+-def _receive_blob(store: Store, src) -> str:
++def _sha256_file(path) -> str:
++    h = hashlib.sha256()
++    with open(path, "rb") as f:
++        for chunk in iter(lambda: f.read(1 << 20), b""):
++            h.update(chunk)
++    return h.hexdigest()
++
++
++def _receive_blob(store: Store, src, sha256) -> str:
+     name = str(uuid.uuid4())
+     tmp = store.blob_dir / f"{name}.tmp"
+-    with open(tmp, "wb") as f:
+-        shutil.copyfileobj(src, f, 1 << 20)
+-        f.flush()
+-        os.fsync(f.fileno())
++    h = hashlib.sha256()
++    try:
++        with open(tmp, "wb") as f:
++            for chunk in iter(lambda: src.read(1 << 20), b""):
++                h.update(chunk)
++                f.write(chunk)
++            f.flush()
++            os.fsync(f.fileno())
++        if not isinstance(sha256, str) or not hmac.compare_digest(h.hexdigest(), sha256):
++            raise PackageError("a blob in the package does not match its row (changed after "
++                               "export): export it again")
++    except BaseException:
++        tmp.unlink(missing_ok=True)
++        raise
+     os.replace(tmp, store.blob_dir / name)
+     return name
+ 
+diff --git a/toolboxv2/tb_data/specs.md b/toolboxv2/tb_data/specs.md
+index 0f30f5e..0e8d844 100644
+--- a/toolboxv2/tb_data/specs.md
++++ b/toolboxv2/tb_data/specs.md
+@@ -253,3 +253,31 @@ Die Tests in `tb_data/tests/` sind eingefroren. Sie legen fest, was §3–§13 o
+ | T3 | Ohne Test, bleibt Vertrag: `os.register_at_fork`, `close()` per `atexit`, „`fn` darf nicht schreiben“ (§3), Tombstone-Aufräumen **täglich** (getestet: beim Start), Windows-ACL, `fsync` |
+ | T4 | pytest-9-`subTest`-Fund (P5 F1) betrifft den Testeingang, nicht tb_data → eigener Punkt außerhalb dieser Reihe |
+ | T5 | Zusätzlich zu §16: `test_cli.py` (§13), `_helpers.py`, `fixtures/`. Phase 6 baut mit: tb_manifest-Nachtrag N1–N5 (6 Tests in `test_settings.py` hängen daran) und den frühen Eingang `tb data` in `toolboxv2/__main__.py` (wie `tb logs`, ohne App-Start) |
++
++## 18. Nachtrag Phase 7/8 (Validierung mit Owner, freigegeben 2026-12-21)
++
++Phasen ab hier: 6 Implementierung ✔ · 7 Validierung gemeinsam ✔ · 8 eigene Validierung ✔ · **9 Umstellung** · 10 Validierung im Betrieb. Wo `P5_bericht.md`/`P6_bericht.md` „Phase 8“ für Umstellung oder Löschen schreiben, ist Phase 9 gemeint.
++
++### 18.1 Entscheidungen Phase 7 (P6-Vorschläge)
++
++| # | Festlegung |
++|---|---|
++| V1 | §9.3: Verliert ein **Tombstone**, entsteht keine Kopie; Konfliktzeile und Audit bleiben. Ein Wert, der gegen einen neueren Tombstone verliert, wird als Kopie gesichert |
++| V2 | P15: `status(fix=True)` liefert zusätzlich `removed: [Dateien]` |
++| V3 | §9/§10: Manifest-Feld `check` (mit dem Paket-Key verpackt): falscher Key → `PackageError` vor jeder Schreibung |
++| V4 | P4: Fehlt `last-app-prefix.txt` oder ist leer, ist der Präfix `main` (wie die App) |
++| V5 | E38: Altdaten-Hinweis auf stderr einmal je Prozess und Store-Pfad, an tb_logger Stufe `info` |
++| V6 | tb_manifest N2/N5 als Übergang: alte Felder bleiben ohne Wirkung im Schema, werden nie gespeichert; vollständiges Entfernen ist der letzte Schritt von Phase 9, wenn kein Leser von `database.mode` mehr übrig ist |
++| V7 | E42 bleibt bewusst: Ein bestehendes **strict**-Manifest mit `database.mode` (alter Default) lädt nicht; die App läuft mit Schema-Defaults und meldet `tb data migrate --manifest`. Phase 9 nimmt das in den Release-Hinweis auf |
++
++### 18.2 Phase 8: Paket-Siegel und Security-Fixes
++
++| # | Festlegung |
++|---|---|
++| S1 | Siegel mit dem Paket-Key `raw`: `mk = HMAC-SHA256(raw, "tbd1-mac")`. Manifest: `mac = HMAC(mk, "tbd1-man\0" + kanon(manifest ohne mac))`, `count` = Zahl der Zeilen. Zeile `r/<seq>.json`: `mac = HMAC(mk, "tbd1-row\0" + Name + "\0" + sha256(kanon(manifest ohne mac)) + "\0" + kanon(zeile ohne mac))`, bei Blob zusätzlich `blob_sha256`. `kanon` = JSON mit sortierten Keys, ohne Leerzeichen. Abweichung → `PackageError`, bevor die Zeile geschrieben wird; fehlende Zeilen → `PackageError` am Ende (vorherige Zeilen bleiben importiert) |
++| S2 | Eingehende DEK unter bekannter `(ns, key_id)` mit anderem Inhalt → `PackageError` vor jeder Schreibung |
++| S3 | Zeile ohne ihren `b/<seq>` direkt danach, oder `b/` ohne Zeile → `PackageError` |
++| S4 | `tb_data.key` mit fehlenden Feldern → `DeviceKeyError` mit Behebung |
++| T6 | Tests: `tests/test_p8_review.py` (ergänzt die eingefrorenen Tests, ebenfalls eingefroren). tb_manifest N6 `set_values`: `tb_manifest/tests/test_set_values.py` |
++
++Die Werte und Key-Namen in `r/<seq>.json` bleiben lesbar wie bisher (Werte sind verschlüsselt). Vertraulichkeit der Key-Namen auf dem Transport ist Sache von tb_com.
+diff --git a/toolboxv2/tb_data/store.py b/toolboxv2/tb_data/store.py
+index 2143e28..72d2c95 100644
+--- a/toolboxv2/tb_data/store.py
++++ b/toolboxv2/tb_data/store.py
+@@ -156,6 +156,10 @@ class Store:
+         return seq
+ 
+     # -- keys ----------------------------------------------------------------------
++    def has_dek(self, ns: str, key_id: bytes) -> bool:
++        return self._con().execute("SELECT 1 FROM deks WHERE ns=? AND key_id=?",
++                                   (ns, key_id)).fetchone() is not None
++
+     def dek(self, con, ns: str, key_id: bytes) -> bytes:
+         d = self._deks.get((ns, key_id))
+         if d is None:
+diff --git a/toolboxv2/tb_data/tests/test_p8_review.py b/toolboxv2/tb_data/tests/test_p8_review.py
+new file mode 100644
+index 0000000..4ff179f
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_p8_review.py
+@@ -0,0 +1,251 @@
++"""Phase 8 (eigene Validierung, Owner 2026-12-21): Security-Funde S1-S4, specs.md §18.
++
++S1  Paket: Manifest und jede Zeile r/<seq>.json tragen einen HMAC (`mac`) mit dem Paket-Key,
++    Blobs ihr sha256 in der Zeile, das Manifest die Zeilenzahl. Wer das Paket unterwegs
++    ändert, ohne den Key zu kennen, bekommt PackageError und schreibt nichts Falsches.
++S2  Eingehende DEK mit vorhandener key_id, aber anderem Inhalt -> PackageError.
++S3  Zeile ohne ihren Blob (oder Blob ohne Zeile) -> PackageError statt stillem Verlust.
++S4  tb_data.key mit fehlenden Feldern -> DeviceKeyError mit Behebung, kein roher KeyError.
++
++Die eingefrorenen Tests (§17) bleiben unverändert; diese Datei ergänzt sie.
++"""
++import base64
++import hashlib
++import hmac
++import io
++import json
++import os
++import tarfile
++
++from ._helpers import DataCase
++from .test_package import TwoDevices
++
++
++def canon(d: dict) -> bytes:
++    return json.dumps(d, sort_keys=True, separators=(",", ":")).encode()
++
++
++def read_members(data: bytes):
++    with tarfile.open(fileobj=io.BytesIO(data), mode="r|") as t:
++        return [(m.name, t.extractfile(m).read()) for m in t]
++
++
++def write_members(members) -> bytes:
++    out = io.BytesIO()
++    with tarfile.open(fileobj=out, mode="w|") as t:
++        for name, body in members:
++            info = tarfile.TarInfo(name)
++            info.size = len(body)
++            t.addfile(info, io.BytesIO(body))
++    return out.getvalue()
++
++
++def reseal(members, package_key: str):
++    """What a peer WITH the package key can do (specs §18 S1 format)."""
++    raw = base64.urlsafe_b64decode(package_key[5:] + "=")
++    mk = hmac.new(raw, b"tbd1-mac", hashlib.sha256).digest()
++    out = []
++    man_digest = None
++    for name, body in members:
++        d = json.loads(body) if name.endswith(".json") else None
++        if name == "manifest.json":
++            d.pop("mac", None)
++            man_digest = hashlib.sha256(canon(d)).digest()
++            d["mac"] = hmac.new(mk, b"tbd1-man\0" + canon(d), hashlib.sha256).hexdigest()
++            body = json.dumps(d).encode()
++        elif name.startswith("r/"):
++            d.pop("mac", None)
++            d["mac"] = hmac.new(mk, b"tbd1-row\0" + name.encode() + b"\0" + man_digest + b"\0"
++                                + canon(d), hashlib.sha256).hexdigest()
++            body = json.dumps(d).encode()
++        out.append((name, body))
++    return out
++
++
++class SealTest(TwoDevices):
++    """S1: tampering without the key is detected before anything wrong is written."""
++
++    def setUp(self):
++        super().setUp()
++        self.a.namespace("x").set("k", b"wichtig")
++        self.data, self.info = self.to_b()
++        self.assertEqual(self.b.namespace("x").get("k"), b"wichtig")
++        self.tick()
++        self.a.namespace("x").set("k", b"neu")
++        self.data, self.info = self.export(since=self.b.peer_since(self.a.status()["device_id"]))
++
++    def import_b(self, data):
++        return self.b.import_(io.BytesIO(data), self.info.package_key)
++
++    def edit(self, fn):
++        return write_members([fn(n, b) for n, b in read_members(self.data)])
++
++    def test_untouched_repack_imports(self):
++        """Gegenprobe: neu verpackt, aber unverändert -> wird übernommen."""
++        self.import_b(write_members(read_members(self.data)))
++        self.assertEqual(self.b.namespace("x").get("k"), b"neu")
++
++    def test_row_turned_into_tombstone_rejected(self):
++        def f(n, b):
++            if n.startswith("r/"):
++                d = json.loads(b)
++                d.update(val=None, deleted=1)
++                b = json.dumps(d).encode()
++            return n, b
++        with self.assertRaises(self.tbd.PackageError):
++            self.import_b(self.edit(f))
++        self.assertEqual(self.b.namespace("x").get("k"), b"wichtig")
++
++    def test_row_ts_raised_rejected(self):
++        def f(n, b):
++            if n.startswith("r/"):
++                d = json.loads(b)
++                d["ts"] += 10 ** 9
++                b = json.dumps(d).encode()
++            return n, b
++        with self.assertRaises(self.tbd.PackageError):
++            self.import_b(self.edit(f))
++        self.assertEqual(self.b.namespace("x").get("k"), b"wichtig")
++
++    def test_manifest_changed_rejected_peers_untouched(self):
++        dev_a = self.a.status()["device_id"]
++        before = self.b.peer_since(dev_a)
++
++        def f(n, b):
++            if n == "manifest.json":
++                d = json.loads(b)
++                d["until_seq"] += 1000
++                b = json.dumps(d).encode()
++            return n, b
++        with self.assertRaises(self.tbd.PackageError):
++            self.import_b(self.edit(f))
++        self.assertEqual(self.b.peer_since(dev_a), before)
++        self.assertEqual(self.b.namespace("x").get("k"), b"wichtig")
++
++    def test_row_dropped_rejected(self):
++        self.tick()
++        self.a.namespace("x").set("k2", b"zwei")
++        self.data, self.info = self.export(since=self.b.peer_since(self.a.status()["device_id"]))
++        rows = [n for n, _ in read_members(self.data) if n.startswith("r/")]
++        self.assertEqual(len(rows), 2)
++        with self.assertRaises(self.tbd.PackageError):
++            self.import_b(write_members([(n, b) for n, b in read_members(self.data)
++                                         if n != rows[-1]]))
++
++    def test_rows_of_other_package_rejected(self):
++        """A row moved from another package (same key known to nobody else) does not fit."""
++        other = read_members(self.export()[0])
++        mine = read_members(self.data)
++        mixed = [mine[0]] + [m for m in other if m[0].startswith("r/")]
++        with self.assertRaises(self.tbd.PackageError):
++            self.import_b(write_members(mixed))
++        self.assertEqual(self.b.namespace("x").get("k"), b"wichtig")
++
++
++class BlobSealTest(TwoDevices):
++
++    def test_blob_swapped_for_older_version_rejected(self):
++        ns = self.a.namespace("t")
++        ns.set("big", b"A" * (64 * 1024) + os.urandom(64 * 1024))
++        old = dict(read_members(self.export()[0]))
++        self.tick()
++        ns.set("big", b"B" * (64 * 1024) + os.urandom(64 * 1024))
++        data, info = self.export()
++        members = read_members(data)
++        old_blob = next(b for n, b in old.items() if n.startswith("b/"))
++        swapped = [(n, old_blob if n.startswith("b/") else b) for n, b in members]
++        with self.assertRaises(self.tbd.PackageError):
++            self.b.import_(io.BytesIO(write_members(swapped)), info.package_key)
++        self.assertIsNone(self.b.namespace("t").get("big"))
++        self.assertEqual([p for p in self.blobs_dir(home=self.home_b).iterdir()
++                          if not p.name.endswith(".tmp")], [])
++
++
++class DekCollisionTest(TwoDevices):
++    """S2: a package (even with a valid key) may not bring a different DEK under a known key_id."""
++
++    def test_other_dek_same_key_id_rejected(self):
++        self.a.namespace("x").set("k", b"wichtig")
++        self.to_b()
++        self.tick()
++        self.a.namespace("x").set("k", b"neu")
++        data, info = self.export(since=self.b.peer_since(self.a.status()["device_id"]))
++        raw = base64.urlsafe_b64decode(info.package_key[5:] + "=")
++        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
++
++        def evil(n, b):
++            if n == "manifest.json":
++                d = json.loads(b)
++                for e in d["deks"]:
++                    kid = base64.b64decode(e["key_id"])
++                    nonce = os.urandom(12)
++                    aad = b"tbd1-pkg\0" + e["ns"].encode() + b"\0" + kid
++                    e["dek"] = base64.b64encode(nonce + AESGCM(raw).encrypt(
++                        nonce, os.urandom(32), aad)).decode()
++                b = json.dumps(d).encode()
++            return n, b
++        members = reseal([evil(n, b) for n, b in read_members(data)], info.package_key)
++        with self.assertRaises(self.tbd.PackageError) as cm:
++            self.b.import_(io.BytesIO(write_members(members)), info.package_key)
++        self.assertIn("data key", str(cm.exception))
++        self.assertEqual(self.b.namespace("x").get("k"), b"wichtig")
++
++    def test_reseal_helper_matches_format(self):
++        """Gegenprobe für den Helfer: unverändert neu versiegelt -> wird übernommen."""
++        self.a.namespace("x").set("k", b"v")
++        data, info = self.export()
++        self.b.import_(io.BytesIO(write_members(reseal(read_members(data), info.package_key))),
++                       info.package_key)
++        self.assertEqual(self.b.namespace("x").get("k"), b"v")
++
++
++class MissingBlobTest(TwoDevices):
++    """S3: a row that needs a blob but is followed by another row -> PackageError."""
++
++    def test_row_without_its_blob_rejected(self):
++        ns = self.a.namespace("t")
++        ns.set("big", os.urandom(20 * 1024))
++        ns.set("big2", os.urandom(20 * 1024))            # its blob follows the next row
++        data, info = self.export()
++        first_blob = next(n for n, _ in read_members(data) if n.startswith("b/"))
++        members = [(n, b) for n, b in read_members(data) if n != first_blob]
++        members = reseal(members, info.package_key)
++        manifest = json.loads(members[0][1])
++        self.assertEqual(manifest["count"], 2)
++        with self.assertRaises(self.tbd.PackageError) as cm:
++            self.b.import_(io.BytesIO(write_members(members)), info.package_key)
++        self.assertIn(first_blob, str(cm.exception))
++        self.assertIsNone(self.b.namespace("t").get("big"))
++
++
++class KeyFileFieldsTest(DataCase):
++    """S4: missing fields in tb_data.key -> DeviceKeyError naming the file, never KeyError."""
++
++    def test_missing_fields(self):
++        self.ns().set("k", b"v")
++        for store in list(self._stores):
++            store.close()
++        self._stores.clear()
++        for doc in ({"v": 1, "wrapped": False}, {"v": 1, "wrapped": True}):
++            self.key_file().write_text(json.dumps(doc))
++            os.environ["TB_DATA_KEY"] = "x"
++            with self.assertRaises(self.tbd.DeviceKeyError) as cm:
++                self.open()
++            self.assertIn("tb_data.key", str(cm.exception))
++
++
++class OldManifestCliTest(DataCase):
++    """U1 (Upgrade-Test Phase 8): altes strict-Manifest -> klare Meldung mit Fix, kein Traceback."""
++
++    def test_status_with_old_strict_manifest_names_the_fix(self):
++        (self.home / "tb-manifest.yaml").write_text(        # old default, as the old code wrote it
++            "manifest_version: '1.0.0'\nexternal_key_mode: strict\n"
++            "app: {name: T, instance_id: tbv2_test}\ndatabase:\n  mode: LC\n", encoding="utf-8")
++        p = self.tb("status", "--app-id", "app1")
++        err = p.stderr.decode()
++        self.assertEqual(p.returncode, 1, err)
++        self.assertIn("tb data migrate --manifest", err)
++        self.assertNotIn("Traceback", err)
++        p = self.tb("migrate", "--manifest")
++        self.assertEqual(p.returncode, 0, p.stderr.decode())
++        self.assertEqual(self.tb("status", "--app-id", "app1").returncode, 0)
+diff --git a/toolboxv2/tb_manifest/specs.md b/toolboxv2/tb_manifest/specs.md
+index 22e8227..d3c7dd2 100644
+--- a/toolboxv2/tb_manifest/specs.md
++++ b/toolboxv2/tb_manifest/specs.md
+@@ -156,7 +156,7 @@ Ausführen: `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
+ 
+ ## 12. Nachtrag tb_data (freigegeben 2026-12-21 · tb_data E32, E39, E40, E42)
+ 
+-Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 7/9.
++Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 6 (Übergang N2/N5 bis Ende Phase 9, tb_data §18), N6 in Phase 8.
+ 
+ | # | Änderung im Schema/Converter |
+ |---|---|
+@@ -165,3 +165,4 @@ Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; g
+ | N3 | Entfällt: `observability.sync` (`ObservabilitySyncConfig`) |
+ | N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt `tb data migrate --manifest` (tb_data E42) |
+ | N5 | Converter schreibt kein `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` mehr in `.env`; `config.yaml` ohne `database.mode` |
++| N6 | `set_values({dotted: value}, path=None) -> {dotted: alter Wert}`: einziger Weg, einzelne Keys zu ändern. Rohdatei unter dem Manifest-Lock (`${VAR}` und unbekannte Keys bleiben wie geschrieben), Ergebnis wird vorher wie beim Laden geprüft (strict, alte Keys); ungültig → `ManifestValidationError`, nichts geschrieben. Fehlt das Manifest → `ManifestError` mit `tb manifest init`. Aufrufer: `first_run.apply_profile`, `manifest_cli set`, `toolbox_admin.manifest_set`, `feature_manager`. Tests: `tests/test_set_values.py` |
+diff --git a/toolboxv2/tb_manifest/tests/test_set_values.py b/toolboxv2/tb_manifest/tests/test_set_values.py
+new file mode 100644
+index 0000000..7495dee
+--- /dev/null
++++ b/toolboxv2/tb_manifest/tests/test_set_values.py
+@@ -0,0 +1,108 @@
++"""specs.md §12 N6 (Phase 8 tb_data, Owner 2026-12-21): set_values({dotted: value}).
++
++Single keys change in the raw file under the manifest lock; ${VAR} and unknown keys stay as
++written; the result is validated first and an invalid result writes nothing.
++"""
++import subprocess
++import sys
++import textwrap
++import unittest
++
++import toolboxv2.tb_manifest as tm
++
++from ._helpers import SUBPROCESS_TIMEOUT, HomeCase
++
++
++class SetValuesTest(HomeCase):
++
++    def setUp(self):
++        super().setUp()
++        tm.get_manifest()                                  # default (strict) manifest
++
++    def test_sets_dotted_keys_returns_old_values(self):
++        old = tm.set_values({"app.name": "Neu", "nginx.enabled": True})
++        self.assertEqual(set(old), {"app.name", "nginx.enabled"})
++        self.assertEqual(self.raw()["app"]["name"], "Neu")
++        self.assertIs(self.raw()["nginx"]["enabled"], True)
++        self.assertEqual(tm.get_manifest().app.name, "Neu")      # cache dropped
++        self.assertEqual(tm.set_values({"app.name": "Zwei"})["app.name"], "Neu")
++
++    def test_env_placeholders_stay_written(self):
++        self.write_manifest("""
++            external_key_mode: open
++            app:
++              name: "${TBM_SV_NAME:fallback}"
++            nginx:
++              server_name: "${TBM_SV_HOST}"
++            custom_block: {keep: 1}
++        """)
++        tm.set_values({"app.debug": True})
++        raw = self.raw()
++        self.assertEqual(raw["app"]["name"], "${TBM_SV_NAME:fallback}")
++        self.assertEqual(raw["nginx"]["server_name"], "${TBM_SV_HOST}")
++        self.assertEqual(raw["custom_block"], {"keep": 1})
++        self.assertIs(raw["app"]["debug"], True)
++
++    def test_invalid_value_writes_nothing(self):
++        before = self.manifest_path.read_bytes()
++        with self.assertRaises(tm.ManifestValidationError):
++            tm.set_values({"app.name": "ok", "nginx.enabled": {"not": "a bool"}})
++        self.assertEqual(self.manifest_path.read_bytes(), before)
++
++    def test_unknown_key_in_strict_writes_nothing(self):
++        before = self.manifest_path.read_bytes()
++        with self.assertRaises(tm.ManifestValidationError):
++            tm.set_values({"app.no_such_field_xyz": 1})
++        self.assertEqual(self.manifest_path.read_bytes(), before)
++
++    def test_old_key_refused(self):
++        """N2/N4: an old key can not be written back (strict: error, nothing written)."""
++        before = self.manifest_path.read_bytes()
++        with self.assertRaises(tm.ManifestValidationError) as cm:
++            tm.set_values({"database.mode": "LC"})
++        self.assertIn("tb data migrate --manifest", str(cm.exception))
++        self.assertEqual(self.manifest_path.read_bytes(), before)
++
++    def test_missing_manifest_names_the_fix(self):
++        self.manifest_path.unlink()
++        with self.assertRaises(tm.ManifestError) as cm:
++            tm.set_values({"app.name": "x"})
++        self.assertIn("tb manifest init", str(cm.exception))
++        self.assertFalse(self.manifest_path.exists())
++
++
++_WRITER = textwrap.dedent("""
++    import sys, time
++    from pathlib import Path
++    import toolboxv2.tb_manifest as tm
++    key, go = sys.argv[1], Path(sys.argv[2])
++    end = time.monotonic() + 60
++    while not go.exists():
++        if time.monotonic() > end:
++            raise SystemExit("no go")
++        time.sleep(0.005)
++    for i in range(40):
++        tm.set_values({key: f"v{i}"})
++""")
++
++
++class ConcurrentWritersTest(HomeCase):
++
++    def test_two_processes_different_keys_no_lost_update(self):
++        """Lock: two writers on different keys, the last value of both survives."""
++        tm.get_manifest()
++        go = self.tmp / "go"
++        env = self.subprocess_env()
++        procs = [subprocess.Popen([sys.executable, "-c", _WRITER, key, str(go)], env=env,
++                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
++                 for key in ("app.name", "nginx.server_name")]
++        go.touch()
++        for p in procs:
++            out, err = p.communicate(timeout=SUBPROCESS_TIMEOUT)
++            self.assertEqual(p.returncode, 0, err)
++        raw = self.raw()
++        self.assertEqual((raw["app"]["name"], raw["nginx"]["server_name"]), ("v39", "v39"))
++
++
++if __name__ == "__main__":
++    unittest.main()

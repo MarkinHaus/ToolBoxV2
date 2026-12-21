@@ -397,12 +397,8 @@ def _build_manifest_tools(app):
     async def manifest_set(key: str, value: str) -> str:
         """Set a manifest value (auto-syncs to .env if mapping exists)."""
         try:
-            import yaml
             if not tm.manifest_file().exists():
                 return "No tb-manifest.yaml found."
-
-            with open(tm.manifest_file(), encoding="utf-8") as f:
-                data = yaml.safe_load(f)
 
             # Coerce value
             def _coerce(v):
@@ -418,19 +414,10 @@ def _build_manifest_tools(app):
                     pass
                 return v
 
-            keys = key.split(".")
-            node = data
-            for k in keys[:-1]:
-                if k not in node or not isinstance(node[k], dict):
-                    node[k] = {}
-                node = node[k]
-
-            old_val = node.get(keys[-1], "<unset>")
             new_val = _coerce(value)
-            node[keys[-1]] = new_val
-
-            with open(tm.manifest_file(), "w", encoding="utf-8") as f:
-                yaml.dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+            old_val = tm.set_values({key: new_val})[key]   # locked, validated, keeps ${VAR}
+            if old_val is None:
+                old_val = "<unset>"
 
             result = f"{key}: {old_val!r} -> {new_val!r}"
 

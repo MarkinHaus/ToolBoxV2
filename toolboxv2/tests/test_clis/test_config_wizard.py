@@ -311,11 +311,15 @@ class TestManifestLoaderRoundtrip(unittest.TestCase):
             loaded = tm.get_manifest(reload=True)
         self.assertEqual(loaded.app.name, "RoundtripApp")
 
-    def test_save_load_preserves_database_mode(self):
+    def test_save_drops_old_database_mode(self):
+        # tb_manifest specs §12 N2: database.mode has no effect any more and is never written
+        from toolboxv2.tb_manifest.loader import read_raw
         with tempfile.TemporaryDirectory() as td, _home(td):
             tm.save_manifest(TBManifest(database=DatabaseConfig(mode=DatabaseMode.RR)))
+            raw = read_raw(tm.manifest_file())
             loaded = tm.get_manifest(reload=True)
-        self.assertEqual(loaded.database.mode, DatabaseMode.RR)
+        self.assertNotIn("mode", raw["database"])
+        self.assertEqual(loaded.database.inline_max_kb, 1024)
 
     def test_load_creates_default_when_missing(self):
         # tb_manifest specs §5: a missing manifest is created with defaults

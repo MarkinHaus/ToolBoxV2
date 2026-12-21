@@ -5,6 +5,8 @@ darum entstehen die Fixtures jetzt mit ihm und werden eingecheckt.
 
 Gelaufen auf: Commit 65f0d7c (Branch claude/gallant-euler-1sxfj7, = Merge von
 claude/confident-gauss-j883pg), Python 3.13, cryptography 50.0.1, 2026-12-21.
+Erneut gelaufen nach dem Test-Review (Mapping §12 Tabelle, Keys fuer jeden Ziel-Namensraum):
+Commit f60424b + P5-Patch, Python 3.12, cryptography 51.0.1, 2026-12-21.
 
 Aufruf (aus dem Repo-Wurzelordner, schreibt nach fixtures/legacy/):
     python toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py
@@ -55,6 +57,11 @@ MINIDICT_SET = {                         # TBEF.DB.SET(query, data): data -> str
     "CONTAINER_SSH_PORT_k1": 2222,
     "SharedSection::s1": {"text": "hallo"},
     "LIVE_UI::x": "on",
+    "User::Instance::u1": {"uid": "u1", "mods": ["isaa"]},
+    "CLI::Session::s1": {"uid": "u1"},
+    "user_instances::main": ["u1"],
+    "Session::abc": {"uid": "u1"},
+    "verification_codes_main": {"123456": "u1"},
     "üñí::schlüssel": "wert ✓",
 }
 MINIDICT_APPEND = {"email_waiting_list": ["a@example.org", "b@example.org"]}  # append_on_set: Liste bleibt Liste

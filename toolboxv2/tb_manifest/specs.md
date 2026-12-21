@@ -154,14 +154,15 @@ Ausführen: `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
 | P9 | `save_manifest` schreibt keine aufgelösten Secrets: Ist ein Wert gleich dem, was seine `${VAR}`-Vorlage (aus `template_from` oder dem Schema-Default) ergibt, wird die Vorlage geschrieben. Ein vom Aufrufer selbst gesetzter Wert wird direkt geschrieben. Ist die Vorlage unlesbar: Meldung auf stderr, Vorlagen nur aus Schema-Defaults (Owner, 2026-12-15). |
 | P10 | `.env`-Werte: einfach (`[A-Za-z0-9_./:@+,=%-]`) bleiben roh, sonst in `'…'` (dotenv: wörtlich, kein `${}`). `'` oder Zeilenumbruch im Wert → `ManifestError`. |
 
-## 12. Nachtrag tb_data (Entwurf zur Freigabe, 2026-12-21 · tb_data E32, E39, E40)
+## 12. Nachtrag tb_data (freigegeben 2026-12-21 · tb_data E32, E39, E40, E42)
 
-Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 7/9.
+Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 6 (Übergang N2/N5 bis Ende Phase 9, tb_data §18), N6 in Phase 8.
 
 | # | Änderung im Schema/Converter |
 |---|---|
 | N1 | `DatabaseConfig` neu: `inline_max_kb` (1024), `chunk_kb` (4096), `tombstone_days` (30), `notify_poll_ms` (250), `busy_timeout_s` (30). Eigentümer: tb_data |
 | N2 | Entfallen: `DatabaseMode` (LC/LR/RR/CB), `LocalDBConfig`, `RedisConfig`, `MinioConfig`, `validate_database_config`, `database.mode` in den Profil-Presets |
 | N3 | Entfällt: `observability.sync` (`ObservabilitySyncConfig`) |
-| N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt die Behebung (tb_data specs §15 Q2) |
+| N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt `tb data migrate --manifest` (tb_data E42) |
 | N5 | Converter schreibt kein `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` mehr in `.env`; `config.yaml` ohne `database.mode` |
+| N6 | `set_values({dotted: value}, path=None) -> {dotted: alter Wert}`: einziger Weg, einzelne Keys zu ändern. Rohdatei unter dem Manifest-Lock (`${VAR}` und unbekannte Keys bleiben wie geschrieben), Ergebnis wird vorher wie beim Laden geprüft (strict, alte Keys); ungültig → `ManifestValidationError`, nichts geschrieben. Fehlt das Manifest → `ManifestError` mit `tb manifest init`. Aufrufer: `first_run.apply_profile`, `manifest_cli set`, `toolbox_admin.manifest_set`, `feature_manager`. Tests: `tests/test_set_values.py` |

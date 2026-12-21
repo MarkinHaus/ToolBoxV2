@@ -19,7 +19,7 @@ from pydantic import BaseModel, ValidationError
 from . import paths, remote
 from ._fileio import atomic_write_text, file_lock
 from .errors import ManifestError, ManifestValidationError, RemoteUnavailable
-from .schema import ExternalKeyMode, TBManifest
+from .schema import OLD_KEYS, OLD_KEYS_FIX, ExternalKeyMode, TBManifest
 
 HEADER = """\
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -30,7 +30,7 @@ HEADER = """\
 #
 # external_key_mode: open   -> unknown keys are kept, validate() warns
 #                    strict -> unknown keys are a load error
-# Database modes: LC local JSON | LR local Redis | RR remote Redis | CB MinIO
+# database: tb_data store settings (old database.mode: tb data migrate --manifest)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 """
@@ -104,7 +104,6 @@ def default_manifest_data() -> dict:
             "init_modules": ["CloudM", "DB"],
             "open_modules": ["CloudM.AuthHelper", "CloudM.Auth"],
         },
-        "database": {"mode": "LC"},
         "services": {"enabled": ["workers", "db"]},
     }
 
@@ -158,17 +157,29 @@ def _model(data: dict, source: str) -> TBManifest:
         raise ManifestValidationError(f"Invalid manifest ({source}):\n{e}") from e
 
 
+def old_keys(raw: dict) -> List[str]:
+    """OLD_KEYS present in a raw manifest (tb_manifest specs §12 N4)."""
+    return [k for k in OLD_KEYS
+            if isinstance(raw.get(k.split(".")[0]), dict) and k.split(".")[1] in raw[k.split(".")[0]]]
+
+
 def build_manifest(raw: dict, source: str) -> TBManifest:
     """raw dict -> validated, strict-checked, ${VAR}-resolved TBManifest."""
     unresolved = _model(raw, source)
+    old = old_keys(raw)
     if unresolved.external_key_mode == ExternalKeyMode.STRICT:
+        if old:
+            raise ManifestValidationError(
+                f"Old keys in manifest ({source}) have no effect any more: {', '.join(old)}. "
+                f"Remove them with: {OLD_KEYS_FIX} (keeps tb-manifest.yaml.bak)")
         unknown = unknown_keys(unresolved)
         if unknown:
             raise ManifestValidationError(
                 f"Unknown keys in manifest ({source}) with external_key_mode=strict: "
                 + ", ".join(unknown))
-    resolved = resolve_env_vars(unresolved.model_dump(mode="json"))
-    return _model(resolved, source)
+    resolved = _model(resolve_env_vars(unresolved.model_dump(mode="json")), source)
+    resolved._old_keys = old
+    return resolved
 
 
 # =============================================================================
@@ -263,11 +274,41 @@ def save_manifest(manifest: TBManifest, path: Optional[Path] = None,
     path = Path(path) if path is not None else paths.manifest_file()
     template_path = Path(template_from) if template_from is not None else path
     data = manifest.model_dump(mode="json", exclude_none=True)
+    for key in OLD_KEYS:                       # N2/N3: read until Phase 8, never written
+        (data.get(key.split(".")[0]) or {}).pop(key.split(".")[1], None)
     with file_lock(path):
         templates, resolved = _template_data(template_path)
         write_raw(path, _restore_env_syntax(data, templates, resolved))
     _CACHE.pop(path, None)
     return path
+
+
+def set_values(updates: Dict[str, Any], path: Optional[Path] = None) -> Dict[str, Any]:
+    """Set dotted keys ("app.profile": "local") in the manifest file; returns the old values.
+
+    The one way for callers to change single keys: raw file under lock, so ${VAR}
+    and unknown keys stay as written; the result is validated first (strict rules
+    and old keys included) and an invalid result raises and writes nothing.
+    """
+    path = Path(path) if path is not None else paths.manifest_file()
+    if not path.exists():
+        raise ManifestError(f"No manifest at {path}. Create it with: tb manifest init")
+    with file_lock(path):
+        data = read_raw(path)
+        old: Dict[str, Any] = {}
+        for dotted, value in updates.items():
+            node = data
+            *parents, leaf = dotted.split(".")
+            for k in parents:
+                if not isinstance(node.get(k), dict):
+                    node[k] = {}
+                node = node[k]
+            old[dotted] = node.get(leaf)
+            node[leaf] = value
+        build_manifest(data, str(path))          # raises on an invalid result
+        write_raw(path, data)
+    _CACHE.pop(path, None)
+    return old
 
 
 def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
@@ -279,6 +320,8 @@ def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
     level = "ERROR" if m.external_key_mode == ExternalKeyMode.STRICT else "WARN"
     for key in unknown_keys(m):
         msgs.append(f"{level}: unknown key '{key}'")
+    for key in m._old_keys:
+        msgs.append(f"{level}: old key '{key}' has no effect any more; remove with: {OLD_KEYS_FIX}")
 
     for mod, deps in m.mods.dependencies.items():
         if mod not in m.mods.installed:

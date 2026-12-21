@@ -137,3 +137,21 @@ Nichts. MinIO wurde mit `go install github.com/minio/minio@latest` gebaut; der O
 | O1 | `User::Instance::` → `cloudm.auth` (heute per Präfix) oder eigener Namensraum `userinstances`? | `userinstances` (§14 nennt UserInstances als eigene Mod) — erfordert Teständerung in `target_ns` |
 | O2 | P1–P17 in specs.md übernehmen? | ja, als Nachtrag „Phase 5“ |
 | O3 | F2/F4 (`.gitignore`, Wheel-exclude) in Phase 6 mit erledigen? | ja |
+
+## 10. Test-Review mit dem Owner (2026-12-21) — Tests eingefroren
+
+| Prüfung (Review-Session) | Ergebnis |
+|---|---|
+| Patch im sauberen Worktree auf `f60424b` | `git apply --check` ok, angewendet |
+| `tb --test data` (fast+slow) | 138 gesammelt, 136 rot, 2 grün (`LegacyRuleTest`), Gründe wie V1 (112× `open_store`, 12× `cli`/`settings` fehlt, tb_manifest-N1–N5, Dispatcher) |
+| Stichprobe Helfer/Concurrency/Migration | keine Doubles außer Uhr und Env, kein `except: pass`, Warten mit Zeitlimit |
+
+| Frage | Entscheidung |
+|---|---|
+| O1 Namensräume der Migration | **volle Präfix-Tabelle nach §14** (specs §17 P1). `target_ns` umgestellt, Fixtures mit 5 neuen Keys (`User::Instance::`, `CLI::Session::`, `user_instances::`, `Session::`, `verification_`) per `make_legacy_fixtures.py` mit dem echten Altcode neu erzeugt |
+| O2 P1–P17 | als specs.md §17 übernommen |
+| O3 F2/F4 | jetzt erledigt: `.gitignore`-Ausnahme, `pyproject.toml`-exclude |
+| Lücken (§4) | akzeptiert, als Vertrag ohne Test dokumentiert (§17 T3) |
+| F1 subTest | eigener Punkt außerhalb tb_data (§17 T4) |
+
+Hinweis: Die Wegwerf-Implementierung aus V2/V3 war gelöscht. Die geänderte `target_ns` ist darum nicht gegen eine Implementierung gelaufen; ihre Gegenprobe ist die alte Zuordnung (`User::Instance::` → `cloudm.auth`), die mit dem neuen Fixture-Key rot wird.

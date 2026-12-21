@@ -494,9 +494,12 @@ def split_args_by_runner(
     return args, None, []
 
 
+EARLY_RUNNERS = ["obs", "data"]   # handled before the App starts, without RUNNER_KEYS entry
+
+
 def _early_runner(args: List[str]):
-    """Runner that is handled before the App starts ('logs', old 'obs'), else None."""
-    _, name, _ = split_args_by_runner(args, list(RUNNER_KEYS) + ["obs"])
+    """Runner that is handled before the App starts ('logs', 'data', old 'obs'), else None."""
+    _, name, _ = split_args_by_runner(args, list(RUNNER_KEYS) + EARLY_RUNNERS)
     return name
 
 
@@ -857,6 +860,7 @@ def show_interactive_guide():
     │    mkdocs        ToolboxV2 Docs system for internal and external usage     │
     │    mods          Module manager                                            │
     │    logs          Logs + OpenObserve (tb logs -h)                           │
+    │    data          Data store: status, export/import, migrate (tb data -h)   │
     │    p2p           P2P mesh client                                           │
     │    registry      Package registry management                               │
     │    run           Execute .tbx files (TBX Lang)                             │
@@ -2716,15 +2720,18 @@ def main_runner():
             rc = run_service_manager_startup()
             os._exit(rc if isinstance(rc, int) else 0)
 
-    elif _early_runner(sys.argv[1:]) in ("logs", "obs"):
+    elif _early_runner(sys.argv[1:]) in ("logs", "obs", "data"):
         # tb_logger: `tb logs` needs no App (F29) and keeps its exit code (F28);
-        # `tb obs` was replaced by `tb logs` (F30).
-        _, name, rest = split_args_by_runner(sys.argv[1:], list(RUNNER_KEYS) + ["obs"])
+        # `tb obs` was replaced by `tb logs` (F30). tb_data: `tb data` likewise (specs §13).
+        _, name, rest = split_args_by_runner(sys.argv[1:], list(RUNNER_KEYS) + EARLY_RUNNERS)
         if name == "obs":
             print("tb obs was replaced by tb logs (see: tb logs -h)", file=sys.stderr)
             os._exit(2)
-        from toolboxv2.tb_logger import cli as _logs_cli
-        rc = _logs_cli.main(rest)
+        if name == "data":
+            from toolboxv2.tb_data import cli as _early_cli
+        else:
+            from toolboxv2.tb_logger import cli as _early_cli
+        rc = _early_cli.main(rest)
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(rc if isinstance(rc, int) else 0)

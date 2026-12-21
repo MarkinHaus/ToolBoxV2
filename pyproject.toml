@@ -98,6 +98,7 @@ exclude = [
     "toolboxv2.tests*",
     "toolboxv2.tb_manifest.tests*",
     "toolboxv2.tb_logger.tests*",
+    "toolboxv2.tb_data.tests*",  # Fixtures enthalten ein bösartiges pickle (P5 F4)
 
     # ── Exclude external projects ──
     "toolboxv2.simple-core*",
@@ -233,12 +234,14 @@ production = [
 isaa = { workspace = true }
 tb-manifest = { workspace = true }
 tb-logger = { workspace = true }
+tb-data = { workspace = true }
 
 [tool.uv.workspace]
 members = [
     "llm-gateway",
     "toolboxv2/tb_manifest",
     "toolboxv2/tb_logger",
+    "toolboxv2/tb_data",
 ]
 
 

@@ -11,6 +11,11 @@
     "CONTAINER_SSH_PORT_k1": "2222",
     "SharedSection::s1": "{'text': 'hallo'}",
     "LIVE_UI::x": "on",
+    "User::Instance::u1": "{'uid': 'u1', 'mods': ['isaa']}",
+    "CLI::Session::s1": "{'uid': 'u1'}",
+    "user_instances::main": "['u1']",
+    "Session::abc": "{'uid': 'u1'}",
+    "verification_codes_main": "{'123456': 'u1'}",
     "üñí::schlüssel": "wert ✓",
     "email_waiting_list": [
       "a@example.org",

@@ -121,6 +121,10 @@ ENV/
 /toolboxv2/.config
 *.config
 
+# tb_data: Migrations-Fixtures (Abbild des Altbestands, gewollt eingecheckt, P5 F2)
+!toolboxv2/tb_data/tests/fixtures/**/.data/
+!toolboxv2/tb_data/tests/fixtures/**/.config/
+
 
 /toolboxv2/web/node_modules/
 /toolboxv2/mods_sto
