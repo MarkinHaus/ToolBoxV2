@@ -20,6 +20,11 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | E12 | **Kein MinIO.** tb_data nutzt nur SQLite (stdlib) + verschlüsselte Dateien. Das Backend bleibt eine kleine Schnittstelle; ein S3-Backend (Garage/RustFS) nur, wenn später ein Fall „mehrere Rechner ohne haltende Instanz“ auftaucht. Gründe: MinIO archiviert, Compose-Profil kaputt (F24), 127 MiB RAM, mehr Code und Testaufbau | B0-3 | 2026-12-21 |
 | E13 | Es gibt **keinen** Fall „mehrere Rechner schreiben direkt ohne haltende Instanz“ | B0-1 | 2026-12-21 |
 | E14 | Große Inhalte (bis GB: Video, Modelle): als verschlüsselte Datei auf der Platte (in Stücken verschlüsselt, streambar), SQLite führt Index + Metadaten. Kleine Werte liegen direkt in SQLite. Grenze und Stückgröße: Block B/C | B0-2 | 2026-12-21 |
+| E15 | Verfahren: AES-256-GCM je Wert bzw. je Stück (E14), 12-Byte-Nonce vorn, AAD = Namensraum + Key + Key-ID (Vertauschen fällt auf). **Immer** verschlüsselt, kein Klartext-Modus, kein XOR-Rückfall. Basis: `cryp.encrypt_with_key/decrypt_with_key` | C1 (Empfehlung, kein Widerspruch) | 2026-12-21 |
+| E16 | Schlüssel-Hierarchie: ein Daten-Key (DEK) je Namensraum; Werte mit DEK, DEK verpackt mit Device-Key, später zusätzlich mit Account-Key (E19). Teilen = DEK für Empfänger verpacken. Schlüsselwechsel = nur DEK neu verpacken | C2 | 2026-12-21 |
+| E17 | Device-Key: eigene Datei in `tb_manifest`-Pfad `.info/` (neuer Name, Rechte 0600), optional verpackt mit eigenem Secret `TB_DATA_KEY` aus `.env` (nicht `TB_R_KEY`, das dient P2P/Remote). Keine neue Abhängigkeit. Lässt er sich nicht öffnen → **lauter Fehler**, nie still neu erzeugen | C3 | 2026-12-21 |
+| E18 | Neu anfangen: tb_data erzeugt beim ersten Start einen **eigenen** Device-Key. Der alte `.info/device.enc` bleibt unangetastet; die Migration (Block U) liest Altdaten nur, wenn sie ihn mit dem aktuellen `TB_R_KEY` öffnen kann | C4 | 2026-12-21 |
+| E19 | Account-Key: jetzt nur die Hülle (zweite Verpackung des DEK) in Format und Specs vorsehen, nicht bauen. Ziel: auf dem Gerät erzeugt, Server speichert ihn nur verpackt. `user_pass_sync` bleibt bis dahin unverändert | C5 | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -38,6 +43,8 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | UserDataAPI heute nur HTTP mit Request-User (`request_as_kwarg`) | Auth/Admin/ContainerManager schreiben ohne Request → UserDataAPI braucht einen internen Zugang (System-/Server-Namensraum). Klären in Block U |
 | UserDataAPI nutzt heute `ScopedBlobStorage` | wird durch tb_data ersetzt; Rechte/Scopes bleiben in UserDataAPI (E2) |
 | E12 kein MinIO | Rückbau in Phase 9: `MinIOManager`, MinIO-Teil `db_cli_manager`, `auth/minio_policy.py`, LiveSync-Speicherteil (`minio_helper`, presign), Manifest `database.minio`, Compose-Profil `minio`, Installer (sh/ps1/Tauri `installer.rs`), CI `build.yml`, Abhängigkeit `minio` in `pyproject.toml` |
+| E18 alter Key bleibt | Bis zur Umstellung nutzen ihn weiter: LiveSync (`config.py` HMAC der Share-Tokens, `share_store.py`), `session.py`, `minicli`, `mcp_server`, `FileHandler .config`. Erst mit ihrer Umstellung (Phase 9) fällt `cryp.DEVICE_KEY` weg |
+| E17 Details für Specs | Verhalten ohne `TB_DATA_KEY` (Datei unverpackt, nur 0600) vs. mit; was passiert, wenn `TB_DATA_KEY` später gesetzt oder geändert wird (Umverpacken per Befehl, nie automatisch raten) |
 | E12 + LiveSync | LiveSync verliert presigned URLs → Dateien gehen als tb_data-Strom über HTTP/tb_com. Neu zu klären, wenn LiveSync drankommt (E2: läuft heute nicht) |
 | E10 ohne MinIO | `data_version` sagt nur *dass* → Änderungstabelle (Folge-Nr., Namensraum, Key) |
 
@@ -113,7 +120,7 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 | B8 | Stückgröße für große Dateien | Streamen, Fortsetzen, Teil-Export (E1, E14); jedes Stück eigene AES-GCM-Nonce | a) 4 MiB · b) 1 MiB · c) 16 MiB | **a** — wenig Overhead, wenig RAM je Stück |
 | B5 | Wertformat | heute `str(dict)`+`eval`, pickle, JSON, Bytes | a) API nimmt `bytes`; Helfer `get_json/set_json` · b) beliebige Python-Objekte | **a** — kein pickle/eval (F5/F6) |
 
-## Block C — Verschlüsselung und Schlüssel
+## Block C — Verschlüsselung und Schlüssel (entschieden → E15–E19)
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
@@ -146,4 +153,4 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 
 ## Reihenfolge
 
-A ✔ → B0 ✔ → C → B → D → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
+A ✔ → B0 ✔ → C ✔ → B → D → U. Block A legt den Schnitt fest, C bestimmt das Format jeder Zeile und damit B und D.
