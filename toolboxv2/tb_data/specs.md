@@ -1,0 +1,215 @@
+# tb_data — Specs (Phase 4, Entwurf zur Freigabe)
+
+Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist nach der Freigabe die **Source of Truth**. Phase 6 schreibt genau gegen diese Punkte Tests. Offene Punkte vor der Freigabe: §15.
+
+## 1. Auftrag in einem Satz
+
+Daten der Instanz **immer verschlüsselt** in **einer SQLite-Datei** (+ verschlüsselte Dateien für Großes) ablegen, gleichzeitige Schreiber ohne Verlust einreihen, Änderungen melden und Daten als **tar-Strom** packen/entpacken. Kein MinIO, kein Transport, keine Rechte (E1, E2, E12).
+
+| Gehört zu tb_data | Gehört **nicht** zu tb_data |
+|---|---|
+| Speicher, Verschlüsselung, Device-Key, Daten-Keys (DEK), Hülle für einen zweiten Schlüssel | Account-Key erzeugen/speichern (CloudM, E19) |
+| `update` atomar, mehrere Prozesse (E9) | Schreiben über Rechnergrenzen (über UserDataAPI / tb_com, E11) |
+| Benachrichtigung (E10), Export/Import, Konflikte, Tombstones | Transport, HTTP, Rechte/Scopes (UserDataAPI, E2), Caches (E5) |
+| CLI `tb data …`, Migration per Befehl (E36) | LiveSync (bleibt, E30) |
+
+## 2. Paket (E4)
+
+`toolboxv2/tb_data/`, `pyproject.toml` Name `tb-data`, Version 0.1.29, uv-Workspace-Member, im toolboxv2-Wheel, Import `toolboxv2.tb_data`. Abhängigkeiten: stdlib, `cryptography`, `toolboxv2.tb_manifest`, `toolboxv2.tb_logger`. `minio` nur lazy in `migrate.py` für `--from-minio` (§12).
+
+| Datei | Inhalt |
+|---|---|
+| `__init__.py` | Public API §3, lädt lazy |
+| `settings.py` | Manifest-Block §11 → `DataSettings` |
+| `keys.py` | Device-Key-Datei, DEK erzeugen/verpacken, `rekey` (§6) |
+| `crypto.py` | Wert- und Stückformat §5 |
+| `store.py` | SQLite, Schema §4, `Store`, `Namespace`, Transaktionen |
+| `blobs.py` | große Werte als Datei (§5.2) |
+| `notify.py` | `watch`, Poller (§8) |
+| `package.py` | Export/Import tar-Strom (§9), Konflikte, Tombstones |
+| `migrate.py` | `tb data migrate` (§12) |
+| `cli.py` | `tb data …` (§13) |
+| `errors.py` | Fehlertypen §10 |
+| `README.MD`, `specs.md`, `tests/` | |
+
+**Legacy-Regel (E34):** `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB` dürfen in `tb_*`-Paketen und neuem Code **nicht** benutzt werden. Neuer Code nutzt `tb_data` direkt. Phase 6 prüft das per Test (Import-Scan über `toolboxv2/tb_*`).
+
+## 3. Public API
+
+```python
+from toolboxv2 import tb_data
+store = tb_data.open_store(app_id)        # app.id; Datei data_root()/<app_id>/tb_data.db
+ns = store.namespace("cloudm.auth")       # Namensraum = eigener DEK (E16)
+```
+
+| Aufruf | Verhalten |
+|---|---|
+| `open_store(app_id) -> Store` | idempotent je Prozess und Pfad. Legt `data_root()/<app_id>/` und `blobs/` an, wenn sie fehlen (E21). Öffnet den Device-Key (§6) — scheitert laut (`DeviceKeyError`) |
+| `Store.namespace(name) -> Namespace` | `name` = `[a-z0-9_.-]+`. Erster Zugriff erzeugt den DEK |
+| `ns.get(key) -> bytes \| None` | `None` = nicht da oder Tombstone |
+| `ns.set(key, value: bytes)` | > `inline_max` → Datei (§5.2), sonst Zeile. Eine Schreib-Transaktion |
+| `ns.update(key, fn) -> bytes \| None` | `fn(alt: bytes\|None) -> bytes\|None` läuft **in** `BEGIN IMMEDIATE`; `None` = löschen. Einziger Weg für Lesen-Ändern-Schreiben (E9). `fn` darf nicht schreiben |
+| `ns.delete(key) -> bool` | schreibt Tombstone (E27); `False` = war nicht da |
+| `ns.exists(key) -> bool`, `ns.list(prefix="") -> list[str]` | ohne Tombstones, sortiert |
+| `ns.get_json / set_json / update_json` | UTF-8-JSON über die Bytes-Aufrufe (E22). Kein pickle, kein eval |
+| `ns.open_reader(key)` / `ns.open_writer(key, size=None)` | Datei-artig, in Stücken (E24), für GB-Werte ohne alles im RAM |
+| `ns.watch(prefix, cb) -> Watch` | §8. `Watch.close()` |
+| `store.export(out, *, namespaces=None, key_prefix="", since=None) -> ExportInfo` | §9. `ExportInfo.package_key` (Text), `.until_seq`, `.count` |
+| `store.import_(inp, package_key) -> ImportReport` | §9 |
+| `store.peer_since(device_id) -> int` | letzter importierter Stand dieses Geräts (E29) |
+| `store.conflicts() -> list`, `store.drop_conflicts(ns=None)` | E26 |
+| `store.status() -> dict` | Pfad, Größe, Seq, Namensräume, Geräte-ID, Key verpackt ja/nein, Tombstones, Konflikte |
+| `ns.wrap_extra(name, key: bytes)` / `ns.unwrap_extra(name, key)` | Hülle E19: DEK zusätzlich mit fremdem Schlüssel verpacken (für CloudM). tb_data speichert nur die Hülle |
+| `store.close()` | per `atexit`; nach `os.fork` neue Verbindungen (`os.register_at_fork`) |
+
+Keys sind beliebige Text-Keys (≤ 1024 Byte UTF-8). **Gruppen/Untergruppen** = Präfix (`"USER::u1::"`). Thread-sicher: eine SQLite-Verbindung je Thread.
+
+## 4. SQLite (E9, E21)
+
+`PRAGMA journal_mode=WAL`, `busy_timeout = database.busy_timeout_s`. Schreiben nur in `BEGIN IMMEDIATE … COMMIT`. Kein eigener Lock, keine Queue.
+
+| Tabelle | Spalten |
+|---|---|
+| `meta` | `k` PK, `v` — `schema=1`, `device_id` (zufällig, nie MAC, F13), `seq`, `tombstone_horizon_seq` |
+| `deks` | `ns`, `key_id` (8 Byte, PK zusammen), `wrapped_dev` (DEK mit Device-Key), `extra` (JSON: Name → Hülle, E19), `created` |
+| `kv` | `ns`, `key` (PK zusammen), `val` BLOB/NULL, `blob` (Dateiname/NULL), `size`, `ts` (ms, E31), `dev`, `prev_ts`, `prev_dev`, `deleted` 0/1, `seq` (eindeutig, steigt) |
+| `peers` | `device_id` PK, `last_seq` (E29) |
+| `conflicts` | `ns`, `key`, `copy_key`, `ts`, `dev` |
+
+Jede Änderung (auch Tombstone, Import) bekommt `seq = meta.seq + 1` in derselben Transaktion. `prev_*` = `(ts, dev)` der ersetzten Version (für §9.3).
+
+## 5. Format (E15, E16, E22–E24)
+
+### 5.1 Wert in SQLite (≤ `inline_max`, Default 1 MiB)
+
+`0x01 | flags (1 B) | key_id (8 B) | nonce (12 B) | AES-256-GCM(DEK, data)` · `flags` Bit 0 = zlib (nur wenn kleiner). AAD = `b"tbd1\0" + ns + b"\0" + key + b"\0" + key_id + flags`. Umkopieren eines Wertes auf einen anderen Key → `IntegrityError` beim Lesen.
+
+### 5.2 Große Werte (> `inline_max`)
+
+Datei `blobs/<uuid4>` (Name zufällig, verrät keinen Key). Kopf `0x02 | flags | key_id | chunk_size (4 B)`, dann Stücke `len (4 B) | nonce | GCM(DEK, stück)`. AAD je Stück = AAD §5.1 + `index (8 B) + last (1 B)` → Vertauschen, Weglassen, Abschneiden → `IntegrityError`. Stückgröße `chunk_kb`, Default 4 MiB (E24). Schreiben: Datei `.tmp` → `fsync` → `rename`, danach Zeile in der Transaktion; die alte Datei wird nach `COMMIT` gelöscht. Verwaiste Dateien räumt `tb data status --fix` auf.
+
+## 6. Schlüssel (E16–E20)
+
+| Punkt | Festlegung |
+|---|---|
+| Device-Key | 32 Byte zufällig, Datei `info_dir()/tb_data.key`, Rechte 0600 (Windows: nur Besitzer), ein Key je `TB_HOME` |
+| Dateiformat | JSON `{"v":1,"wrapped":false,"key":b64}` oder mit `TB_DATA_KEY`: `{"v":1,"wrapped":true,"kdf":"scrypt","n":2**15,"r":8,"p":1,"salt":b64,"nonce":b64,"ct":b64}` |
+| fehlt die Datei | wird **nur** erzeugt, wenn `tb_data.db` noch nicht existiert. Sonst `DeviceKeyError` („Device-Key fehlt, Daten vorhanden — Sicherung von `tb_data.key` zurückspielen“) |
+| öffnen scheitert | `DeviceKeyError` mit Fix-Befehl, z. B. `tb data rekey --old-key-env OLD_TB_DATA_KEY` (E20). **Nie** neu erzeugen |
+| `TB_DATA_KEY` geändert/neu/entfernt | wirkt erst nach `tb data rekey` (packt nur die Key-Datei neu, nicht die Daten) |
+| DEK | 32 Byte je Namensraum, `key_id` zufällig. Mehrere `key_id` je Namensraum möglich (nach Import fremder Daten) |
+| alter `.info/device.enc` | wird nicht angefasst (E18). Nur `migrate.py` liest ihn (mit `TB_R_KEY`) |
+
+## 7. Gleichzeitiges Schreiben (E9, E11)
+
+Abnahme: 3 Prozesse × 300 × `update_json("n", +1)` auf derselben Datei = **900**. Gegenprobe: dasselbe mit `get_json` + `set_json` → < 900 (zeigt, dass der Test den Fehler sieht). Über Rechnergrenzen gilt E11 (Test in Phase 9/10 über UserDataAPI).
+
+## 8. Benachrichtigung (E10)
+
+`ns.watch(prefix, cb)`; `cb(Change)` mit `ns, key, op ("set"\|"delete"), seq, origin ("local"\|"process"\|"import")`.
+
+| Quelle | Weg |
+|---|---|
+| eigener Prozess | direkt nach `COMMIT`, im schreibenden Thread. Fehler im Callback → tb_logger, Schreiben bleibt gültig |
+| anderer Prozess | Poll-Thread `tb-data-notify` (startet mit dem ersten `watch`): alle `notify_poll_ms` (Default 250) `PRAGMA data_version`; geändert → `SELECT … WHERE seq > last` → Callbacks. Eigene Seqs werden übersprungen |
+| Import | wie eigener Prozess, `origin="import"` |
+
+## 9. Export / Import (E25–E29, E31)
+
+### 9.1 tar-Strom (`tarfile` `w|` / `r|`)
+
+| Eintrag (Reihenfolge) | Inhalt |
+|---|---|
+| `manifest.json` | `v`, `device_id`, `created`, `since`, `until_seq`, Auswahl, je `(ns, key_id)`: DEK verpackt mit Paket-Key (AAD = ns + key_id) |
+| `r/<seq>.json` | eine Zeile `kv` ohne `blob`; `val` = gespeicherter Chiffretext (Base64). Keine Neuverschlüsselung |
+| `b/<seq>` | Datei §5.2 unverändert (Stück-Strom) |
+
+Paket-Key: 32 Byte zufällig je Export, als Text `tbd1-<base64url>` (E28). Er steht **nie** im Paket. Falscher Key → `PackageError` vor dem ersten Schreiben.
+
+### 9.2 Auswahl (E29)
+
+Ohne Angaben = alles. `since=n` = nur `seq > n`, inkl. Tombstones. `since < tombstone_horizon_seq` → `SinceTooOld` (voller Export nötig, E27). Nach Import: `peers[device_id] = until_seq`.
+
+### 9.3 Regeln beim Import (je Zeile, eine Transaktion je Zeile)
+
+| Lokal | Eingehend | Ergebnis |
+|---|---|---|
+| fehlt | beliebig | übernehmen |
+| `(ts, dev)` gleich | – | nichts |
+| = `prev` des Eingehenden | neuer | übernehmen (Vorspulen, kein Konflikt) |
+| sonst verschieden | | Sieger = größeres `(ts, dev)` (E31). Verlierer → `<key>.conflict.<dev>.<ts>` im selben Namensraum, Zeile in `conflicts`, Change, Audit (E26) |
+
+Tombstones zählen als Version. Aufräumen nach `tombstone_days` (Default 30) beim Start und täglich; setzt `tombstone_horizon_seq`.
+
+## 10. Fehlertypen
+
+`DataError` → `DeviceKeyError`, `IntegrityError`, `PackageError`, `SinceTooOld`, `StoreBusy` (busy_timeout überschritten). Jede Meldung nennt Ursache und Behebung. Kein `except Exception: pass` (Regel 6).
+
+## 11. Manifest-Block `database:` (E32, E39, E40)
+
+```yaml
+database:
+  inline_max_kb: 1024     # E23
+  chunk_kb: 4096          # E24
+  tombstone_days: 30      # E27
+  notify_poll_ms: 250     # E10
+  busy_timeout_s: 30      # E9
+```
+
+Entfallen: `database.mode`, `.local`, `.redis`, `.minio`, `observability.sync`, Presets `database.mode`, Converter-Ausgabe `DB_MODE_KEY`/`MINIO_*`. Gelesen werden **keine** Envs (`DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*`, `DEVICE_KEY_DIR`, `TB_USER_FILES_DB`). Alte Keys → `external_key_mode` (strict: Fehler, open: Warnung) mit Behebung (§15 Q2). Nachtrag in `tb_manifest/specs.md` §12.
+
+## 12. Migration `tb data migrate` (E36, E38)
+
+Nur per Befehl, `--dry-run` zeigt nur. Altdateien bleiben liegen. Marker `meta.migrated_<quelle>`. Ohne Marker und mit gefundenen Altdaten meldet der Start **einmal** (stderr + tb_logger) den Befehl.
+
+| Quelle | Lesen | Ziel |
+|---|---|---|
+| `.data/<app>/MiniDictDB.json` (LC) | alter Device-Key + `TB_R_KEY`, `ast.literal_eval` (kein eval) | Namensräume nach §14, Rest `legacy.db` |
+| `.config/<mod>/`, `.data/<mod>/` (FileHandler-JSON) | ggf. alter Device-Key | `fh.<mod>` |
+| `data_root()/blob_cache/blobs.db` (BlobStorage/BlobFile) | alter Key; pickle nur mit Unpickler, der **jede** Klasse ablehnt | `blob.<blob_id>` |
+| `~/.tb_server_cache/*/offline.db` (CB offline, Klartext) | direkt | wie MiniDictDB |
+| MinIO-Bucket `tb-servers` (CB, Klartext) | `--from-minio` mit alten `MINIO_*` | wie MiniDictDB |
+| `~/.tb_user_files/<uid>.db`, `data_dir/user_data/<uid>.db` | alter Key | gehören UserDataAPI → mit CloudM-Umstellung |
+
+Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weiter.
+
+## 13. CLI `tb data`
+
+`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
+
+## 14. Umstellung (Phase 9, E7, E34, E35)
+
+| Bestand | Ziel |
+|---|---|
+| `TBEF.DB`, interne Daten: `CloudM/auth/*` (`AUTH_*`, `CLERK_USER::`, `USER::`, `invitation::`, `AUTH_CHALLENGE/BLACKLIST/MAGIC_LINK/DEVICE_INVITE::`), `AdminDashboard`, `DashboardAPI` (`Session::`, `email_waiting_list`), `email_services`, `UserInstances` (`CLI::Session::`, `User::Instance::`, `user_instances::`), `ContainerManager` (`CONTAINER*`), `tray_api` (`LIVE_UI::`), `CodeVerification`, `clis/user_manager`, `clis/db_cli_manager` | **tb_data direkt**, Namensraum je Mod (`cloudm.auth`, `containermanager`, …) |
+| `TBEF.DB` / `get_mod("DB")`, Nutzerdaten: `WidgetsProvider` (Boards), `Kurse`, `Minu` (`SharedSection::`), `UltimateTTT`, `TruthSeeker`, `CounterTracker`, `Canvas`, `CloudM/extras` | **UserDataAPI** (Umbau mit CloudM) |
+| `BlobFile`, `FileHandler` | dünne Adapter auf tb_data (E34). `read_pickle`/`write_pickle` entfallen (kein Aufrufer außerhalb `blobs.py`) |
+| `BlobStorage` (`root_blob_storage`, `PasswordManager`, `FileWidget`, `LogInSystem`, `session.py`, `WhatsAppTb`, `DB/ui`, `o2_intel`) | tb_data direkt |
+| Mod `DB`, `mobile_db.py`, `scoped_storage.py` (nach CloudM), `minio_manager.py`, `minio_helper.py` (utils), MinIO-Teil `db_cli_manager`, Compose-Profil `minio`, Installer-/Tauri-MinIO, CI | löschen |
+| `auth/minio_policy.py`, LiveSync, Abhängigkeit `minio` | bleiben (E30) |
+
+## 15. Offen vor der Freigabe
+
+| # | Frage | Vorschlag |
+|---|---|---|
+| Q1 | Challenge/Token-Fassade (E8): Was genau prüft ein Token, wenn der Account-Key zu CloudM gehört (E19)? | tb_data liefert **nur** die Handle-API; Token/Challenge baut CloudM über `wrap_extra`. E8 wird so präzisiert |
+| Q2 | Altes Manifest mit `database.mode` scheitert im strict-Modus beim Start. Wie wird es behoben? | Meldung nennt `tb data migrate --manifest`: entfernt die alten Keys, legt vorher `tb-manifest.yaml.bak` an. Läuft ohne gültiges Manifest |
+| Q3 | Zuordnung §14 (intern ↔ Nutzerdaten) richtig? | bitte bestätigen oder korrigieren, vor allem `Kurse`, `Minu`, `CloudM/extras` |
+| Q4 | Device-Key je `TB_HOME` (alle App-IDs teilen ihn) oder je App-ID? | je `TB_HOME` (ein Gerät = ein Key) |
+
+## 16. Tests (Phase 6, `tb_data/tests/`, unittest, über `tb --test data`)
+
+| Datei | prüft |
+|---|---|
+| `test_store.py` | API §3, Pfad E21, Tombstones, Keys/Präfixe, Threads |
+| `test_concurrency.py` | §7 900 mit echten Prozessen + Gegenprobe; `StoreBusy` |
+| `test_crypto.py` | §5: kein Klartext auf Platte (Datei-Scan), Vertauschen/Manipulieren/Abschneiden → `IntegrityError` |
+| `test_blobs.py` | > `inline_max` → Datei, Stücke, Streaming ohne alles im RAM, Aufräumen |
+| `test_keys.py` | §6 alle Zeilen, Rechte 0600, `rekey`, Fehlermeldung nennt Befehl |
+| `test_notify.py` | lokal sofort, anderer Prozess über Poller, Import-Origin |
+| `test_package.py` | Rundreise voll/Auswahl/since, falscher Key, `SinceTooOld`, Regeln §9.3 inkl. Vorspulen und Konfliktkopie |
+| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in Phase 6 mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt |
+| `test_settings.py` | Block §11, alte Keys strict/open |
+| `test_isolation.py` | lädt nur `tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography`; kein `tb_*` importiert Legacy (§2) |
+
+Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren.
