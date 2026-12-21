@@ -30,6 +30,7 @@ Patches: `patches/OODA5_betrieb__auf_0b894f9.patch` (Schritt) · `patches/tb_log
 | Gate auf master `dd19864` vs. `f337e40` (F49) | nachher 2422: 2377 grün · 9 rot · 36 skip · **neu rot: 0**; tb_logger 82/82. Davor: 1. Lauf hing im isaa-Deadlock F42 (gleicher Stack, `mount_poll_registry.py:473`); 2. Lauf: eingefrorener `test_isolation` rot durch meinen `tm.schema`-Zugriff (vor dem Commit nur die neuen Tests laufen lassen) → expliziter Import, behoben |
 | Gate auf master `f24d676` (base 2422: 2377 grün · 9 rot · 36 skip) vs. Merge `ba32a1f` (F49) | nachher 2424: 2379 grün · 9 rot · 36 skip · **neu rot: 0**; tb_logger 82/82. Merge: 5 Konfliktdateien auf master = F48-Stand → Branch-Fassung; Owner-Änderung `test_openobserve.py` (UTF-8 im Fake-Docker, wie D16) übernommen. 1. Lauf hing in F42 (`test_vfs_pooling.py:407`, 4. Mal) |
 | Gate auf master `f24d676` vs. `bec67d1` (F50) | nachher 2427: 2382 grün · 9 rot · 36 skip · **neu rot: 0**; 3 neue Tests grün; tb_logger 82/82 |
+| Gate auf master `f24d676` vs. `9cb41be` (F42) | nachher 2431: 2386 grün · 9 rot · 36 skip · **neu rot: 0**, ohne Hänger; 4 neue Tests grün; tb_logger 82/82 |
 
 ## 2. Gefunden und sofort behoben (je mit Gegenprobe)
 
@@ -128,3 +129,23 @@ uv run python scripts/o2_check.py
 | Probelauf hier | gegen ein Fake-O2-Image (nachgebaut nach den O2-v1.2.0-Quellen: Ingest-Status, Token-API, Search, Streams): 20/20. Gegenprobe (Fake speichert doppelt + Anonymisierung abgeschaltet): 2.3, 2.4, 3.4, 4.4 FAIL ✓. Das prüft das Skript, nicht O2 |
 
 **D13 (erledigt, s. §2):** Lehnt das echte O2 einen zweiten Token namens `tb-logger` ab (Fake: 400), kann sich eine **zweite Installation** nicht per `tb logs connect` an dasselbe O2 hängen. Dann Vorschlag: Token-Name je Installation (`tb-logger-<instance_id>`). Punkt 4.1 im Bericht zeigt es.
+
+## Abschluss (Owner-Freigabe 2026-12-21)
+
+| Punkt | Stand |
+|---|---|
+| Freigabe | OODA 5 vom Owner freigegeben nach F42 (2026-12-21) |
+| Pflichtvorgaben (Start-Prompt) | TLS mit Zertifikatsprüfung ✓ (4.3–4.5 echt) · Zugangsdaten nur `.env` ✓ (1.3/1.4) · Anonymisierung vor dem Verlassen ✓ (2.4 echt, F41) · Senden je Kategorie schaltbar ✓ · O2 weg: kein Blockieren, einmal laut, Puffer auf Platte, nichts verworfen ✓ (3.1–3.4 echt) · lokal nachvollziehbar ✓ (2.5 O2 = Datei) |
+| O2 echt | Owner-Rechner, Windows 11, `openobserve:v1.2.0`: `scripts/o2_check.py` 21/21 |
+| Gates | jede Änderung: gleiche Suite, gleicher Befehl, neu rot 0 (Tabelle §1) |
+| Eingefrorene Tests | 82/82; geändert nur mit Owner-OK: D16 (UTF-8) und Owner-Änderung im Fake-Docker |
+| Außerhalb gefunden | F39 `strata.py` (vom Owner nachgereicht) · F42 isaa-Deadlock (Owner frei, behoben) · Profiler-Test `test_call_chain_integrity` 1× in 21 Läufen rot (offen, Owner) |
+
+### Nachträge vom Owner-Rechner (nach Freigabe, Ergebnis wird hier ergänzt)
+
+| Punkt | Stand |
+|---|---|
+| `installer.ps1 -Mode uv` mit lokalem Wheel (`TB_WHEEL`) | offen |
+| Windows: `python -m pytest toolboxv2/tb_logger/tests` | läuft beim Owner |
+| F51 `/config`-Version | offen, klein |
+
