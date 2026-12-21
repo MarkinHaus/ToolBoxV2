@@ -24,7 +24,8 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | E16 | Schlüssel-Hierarchie: ein Daten-Key (DEK) je Namensraum; Werte mit DEK, DEK verpackt mit Device-Key, später zusätzlich mit Account-Key (E19). Teilen = DEK für Empfänger verpacken. Schlüsselwechsel = nur DEK neu verpacken | C2 | 2026-12-21 |
 | E17 | Device-Key: eigene Datei in `tb_manifest`-Pfad `.info/` (neuer Name, Rechte 0600), optional verpackt mit eigenem Secret `TB_DATA_KEY` aus `.env` (nicht `TB_R_KEY`, das dient P2P/Remote). Keine neue Abhängigkeit. Lässt er sich nicht öffnen → **lauter Fehler**, nie still neu erzeugen | C3 | 2026-12-21 |
 | E18 | Neu anfangen: tb_data erzeugt beim ersten Start einen **eigenen** Device-Key. Der alte `.info/device.enc` bleibt unangetastet; die Migration (Block U) liest Altdaten nur, wenn sie ihn mit dem aktuellen `TB_R_KEY` öffnen kann | C4 | 2026-12-21 |
-| E19 | Account-Key: jetzt nur die Hülle (zweite Verpackung des DEK) in Format und Specs vorsehen, nicht bauen. Ziel: auf dem Gerät erzeugt, Server speichert ihn nur verpackt. `user_pass_sync` bleibt bis dahin unverändert | C5 | 2026-12-21 |
+| E19 | Account-Key gehört zu **CloudM** (Erzeugen, Speichern, Wiederherstellen). tb_data liefert nur die Hülle: eine zweite Verpackung des DEK mit einem von außen übergebenen Schlüssel. Ziel in CloudM: auf dem Gerät erzeugt, Server speichert ihn nur verpackt. `user_pass_sync` bleibt bis dahin unverändert | C5, Owner | 2026-12-21 |
+| E20 | `TB_DATA_KEY` gesetzt, geändert oder entfernt → tb_data verpackt den Device-Key **nur per Befehl** neu (`tb data rekey`), nie automatisch. Passt der Schlüssel beim Start nicht → lauter Fehler | Owner | 2026-12-21 |
 | E10 | Benachrichtigung: im eigenen Prozess per Callback sofort; prozessübergreifend über das Backend (SQLite `PRAGMA data_version` abfragen, MinIO Bucket-Notifications). Kein eigener Kanal | R3 | 2026-12-21 |
 
 ## Rückfragen zu Block A (beantwortet)
@@ -44,7 +45,7 @@ Format je Frage: Kontext (warum es wichtig ist) · Optionen · **Empfehlung** mi
 | UserDataAPI nutzt heute `ScopedBlobStorage` | wird durch tb_data ersetzt; Rechte/Scopes bleiben in UserDataAPI (E2) |
 | E12 kein MinIO | Rückbau in Phase 9: `MinIOManager`, MinIO-Teil `db_cli_manager`, `auth/minio_policy.py`, LiveSync-Speicherteil (`minio_helper`, presign), Manifest `database.minio`, Compose-Profil `minio`, Installer (sh/ps1/Tauri `installer.rs`), CI `build.yml`, Abhängigkeit `minio` in `pyproject.toml` |
 | E18 alter Key bleibt | Bis zur Umstellung nutzen ihn weiter: LiveSync (`config.py` HMAC der Share-Tokens, `share_store.py`), `session.py`, `minicli`, `mcp_server`, `FileHandler .config`. Erst mit ihrer Umstellung (Phase 9) fällt `cryp.DEVICE_KEY` weg |
-| E17 Details für Specs | Verhalten ohne `TB_DATA_KEY` (Datei unverpackt, nur 0600) vs. mit; was passiert, wenn `TB_DATA_KEY` später gesetzt oder geändert wird (Umverpacken per Befehl, nie automatisch raten) |
+| E17 Details für Specs | Verhalten ohne `TB_DATA_KEY` (Datei unverpackt, nur 0600) vs. mit; Neuverpacken s. E20 |
 | E12 + LiveSync | LiveSync verliert presigned URLs → Dateien gehen als tb_data-Strom über HTTP/tb_com. Neu zu klären, wenn LiveSync drankommt (E2: läuft heute nicht) |
 | E10 ohne MinIO | `data_version` sagt nur *dass* → Änderungstabelle (Folge-Nr., Namensraum, Key) |
 
@@ -120,7 +121,7 @@ Quellen: [pinggy.io](https://pinggy.io/blog/minio_archived_self_hosted_s3_altern
 | B8 | Stückgröße für große Dateien | Streamen, Fortsetzen, Teil-Export (E1, E14); jedes Stück eigene AES-GCM-Nonce | a) 4 MiB · b) 1 MiB · c) 16 MiB | **a** — wenig Overhead, wenig RAM je Stück |
 | B5 | Wertformat | heute `str(dict)`+`eval`, pickle, JSON, Bytes | a) API nimmt `bytes`; Helfer `get_json/set_json` · b) beliebige Python-Objekte | **a** — kein pickle/eval (F5/F6) |
 
-## Block C — Verschlüsselung und Schlüssel (entschieden → E15–E19)
+## Block C — Verschlüsselung und Schlüssel (entschieden → E15–E20)
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
