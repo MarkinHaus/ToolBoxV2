@@ -103,46 +103,29 @@ class TestConfigConverter:
             assert services["autostart"]["enabled"] is True
             assert "workers" in services["autostart"]["services"]
             assert "tb -v" in services["autostart"]["commands"]
-            assert services["database"]["mode"] == "LC"
+            assert "database" not in services   # N5: tb_data needs no DB mode
 
-    def test_suggest_env_vars_for_redis(self, monkeypatch):
-        """Test env var suggestions for Redis mode."""
-        # Clear env vars that would prevent suggestions
-        monkeypatch.delenv("DB_CONNECTION_URI", raising=False)
+    @pytest.mark.parametrize("mode", ["LR", "RR", "CB"])
+    def test_no_db_env_vars_suggested(self, monkeypatch, mode):
+        """N5: the old database.mode no longer asks for DB_CONNECTION_URI / MINIO_* / DB_MODE_KEY."""
+        for var in ("DB_CONNECTION_URI", "MINIO_ENDPOINT", "MINIO_ACCESS_KEY",
+                    "MINIO_SECRET_KEY", "DB_MODE_KEY", "IS_OFFLINE_DB"):
+            monkeypatch.delenv(var, raising=False)
 
-        manifest = TBManifest(database={"mode": "LR"})
-
-        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
-            converter = ConfigConverter(manifest)
-            suggestions = converter._suggest_env_vars()
-
-            assert "DB_CONNECTION_URI" in suggestions
-
-    def test_suggest_env_vars_for_minio(self, monkeypatch):
-        """Test env var suggestions for MinIO mode."""
-        # Clear env vars that would prevent suggestions
-        monkeypatch.delenv("MINIO_ENDPOINT", raising=False)
-        monkeypatch.delenv("MINIO_ACCESS_KEY", raising=False)
-        monkeypatch.delenv("MINIO_SECRET_KEY", raising=False)
-
-        manifest = TBManifest(database={"mode": "CB"})
+        manifest = TBManifest(database={"mode": mode})
 
         with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
-            converter = ConfigConverter(manifest)
-            suggestions = converter._suggest_env_vars()
+            suggestions = ConfigConverter(manifest)._suggest_env_vars()
 
-            assert "MINIO_ENDPOINT" in suggestions
-            assert "MINIO_ACCESS_KEY" in suggestions
-            assert "MINIO_SECRET_KEY" in suggestions
+        assert not {"DB_CONNECTION_URI", "MINIO_ENDPOINT", "MINIO_ACCESS_KEY",
+                    "MINIO_SECRET_KEY", "DB_MODE_KEY", "IS_OFFLINE_DB"} & set(suggestions)
 
     def test_append_missing_env_vars_creates_file(self, monkeypatch):
         """Test append_missing_env_vars creates .env if missing."""
-        # Clear env vars that would prevent suggestions
-        monkeypatch.delenv("MINIO_ENDPOINT", raising=False)
-        monkeypatch.delenv("MINIO_ACCESS_KEY", raising=False)
-        monkeypatch.delenv("MINIO_SECRET_KEY", raising=False)
+        # Clear env vars that would prevent suggestions (TB_COOKIE_SECRET is always suggested)
+        monkeypatch.delenv("TB_COOKIE_SECRET", raising=False)
 
-        manifest = TBManifest(database={"mode": "CB"})
+        manifest = TBManifest()
 
         with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
             converter = ConfigConverter(manifest)
@@ -150,7 +133,7 @@ class TestConfigConverter:
 
             env_path = Path(tmpdir) / ".env"
             assert env_path.exists()
-            assert len(added) > 0
+            assert "TB_COOKIE_SECRET" in added
 
     def test_append_missing_env_vars_preserves_existing(self):
         """Test append_missing_env_vars doesn't overwrite existing values."""

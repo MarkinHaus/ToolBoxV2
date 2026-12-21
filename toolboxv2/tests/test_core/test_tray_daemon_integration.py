@@ -356,25 +356,25 @@ class TestProfileDefaults(unittest.TestCase):
                           f"Profile '{profile_name}' missing in PROFILE_DEFAULTS")
 
     def test_local_defaults_offline(self):
-        """Local: LC (local), kein nginx."""
+        """Local: kein nginx; kein database.mode mehr (tb_data, N2)."""
         from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS
         d = PROFILE_DEFAULTS["local"]
-        self.assertEqual(d["database.mode"], "LC")
+        self.assertNotIn("database.mode", d)
         self.assertFalse(d["nginx.enabled"])
 
     def test_server_defaults_remote(self):
-        """Server: CB (cloud), nginx an."""
+        """Server: nginx an; kein database.mode mehr (tb_data, N2)."""
         from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS
         d = PROFILE_DEFAULTS["server"]
-        self.assertEqual(d["database.mode"], "CB")
+        self.assertNotIn("database.mode", d)
         self.assertTrue(d["nginx.enabled"])
 
     def test_developer_defaults_debug(self):
-        """Developer: debug an, LC."""
+        """Developer: debug an; kein database.mode mehr (tb_data, N2)."""
         from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS
         d = PROFILE_DEFAULTS["developer"]
         self.assertTrue(d["app.debug"])
-        self.assertEqual(d["database.mode"], "LC")
+        self.assertNotIn("database.mode", d)
 
     def test_developer_starts_workers(self):
         """Developer: workers auto-start."""

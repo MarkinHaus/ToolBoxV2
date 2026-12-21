@@ -136,8 +136,7 @@ def onboarding_state(app=None) -> dict:
 
 def apply_profile(profile: str) -> dict:
     """Persist profile + its manifest defaults. No prompts. Idempotent."""
-    import yaml
-    from toolboxv2.tb_manifest import manifest_file, save_manifest
+    from toolboxv2.tb_manifest import ManifestError, manifest_file, save_manifest, set_values
     from toolboxv2.tb_manifest.schema import TBManifest
 
     chosen = normalize_profile(profile)
@@ -145,22 +144,10 @@ def apply_profile(profile: str) -> dict:
     if not path.exists():
         save_manifest(TBManifest())
 
-    # Typed write (not manifest_cli.cmd_set: it stringifies lists).
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    for dotted, value in {**PROFILE_DEFAULTS.get(chosen, {}), "app.profile": chosen}.items():
-        node = data
-        *parents, leaf = dotted.split(".")
-        for k in parents:
-            if not isinstance(node.get(k), dict):
-                node[k] = {}
-            node = node[k]
-        node[leaf] = value
-
     errors = []
-    try:
-        TBManifest.model_validate(data)  # never persist an invalid manifest
-        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    except Exception as e:
+    try:  # typed, validated write through tb_manifest (never persists an invalid manifest)
+        set_values({**PROFILE_DEFAULTS.get(chosen, {}), "app.profile": chosen})
+    except ManifestError as e:
         errors.append(str(e))
 
     return {"ok": not errors, "profile": chosen, "errors": errors, "manifest": str(path)}

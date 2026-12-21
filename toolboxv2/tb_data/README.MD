@@ -1,20 +1,43 @@
-# Row
+# tb_data
 
-tb_data aufgaben.
+Verschlüsselter Datenspeicher der Instanz: eine SQLite-Datei je App-ID, große Werte als verschlüsselte Dateien, Änderungen melden, Export/Import als tar-Strom. Source of Truth: [`specs.md`](specs.md).
 
-mein daten da wo ich bin. 100% private.
-daten verschlüsselt spicher in minio oder sqllite.
-mehere reder und wirter bewust. über que und einen master writer.
-nuttzt com und manifest. so wie auto sync under der über das manifest.
+## Nutzung
 
-api public :
+```python
+from toolboxv2 import tb_data
 
-create_challenge() # from device infos on divice idepotant
+store = tb_data.open_store(app.id)            # TB_HOME/.data/<app.id>/tb_data.db
+ns = store.namespace("cloudm.auth")           # eigener Daten-Key je Namensraum
 
-get_token(challenge)
+ns.set("USER::u1::name", b"alice")            # nur bytes
+ns.get("USER::u1::name")                      # b"alice" | None
+ns.set_json("USER::u1", {"level": 1})         # JSON, kein pickle/eval
+ns.update_json("counter", lambda v: (v or 0) + 1)   # atomar über Prozesse (BEGIN IMMEDIATE)
+ns.list("USER::u1::")                         # Präfix = Gruppe, sortiert
+ns.delete("USER::u1::name")                   # Tombstone
 
-get(key, token)
-set(key, value, token)
-delete(key, token)
+with ns.open_writer("video") as w:            # große Werte in Stücken
+    w.write(chunk)
+w = ns.watch("USER::", lambda change: ...)    # change.ns/key/op/seq/origin; w.close()
+```
 
-refresh_token(token, challenge)
+## Befehle
+
+| Befehl | Wirkung |
+|---|---|
+| `tb data status [--fix]` | Pfad, Größe, Seq, Namensräume, Key; `--fix` löscht verwaiste Blob-Dateien |
+| `tb data rekey [--old-key-env VAR]` | `tb_data.key` mit dem aktuellen `TB_DATA_KEY` neu verpacken (Daten bleiben) |
+| `tb data export <datei\|-> [--ns …] [--prefix] [--since]` | tar-Paket; der Paket-Key steht nie im Paket |
+| `tb data import <datei\|-> --key tbd1-…` | Paket einspielen, Konflikte als `<key>.conflict.<dev>.<ts>` |
+| `tb data conflicts [list\|drop] [--ns]` | Konfliktkopien zeigen/löschen |
+| `tb data migrate [--dry-run] [--from-minio]` | Altdaten (MiniDictDB, FileHandler, BlobStorage, CB) übernehmen |
+| `tb data migrate --manifest` | alte Keys (`database.mode` …) aus `tb-manifest.yaml` entfernen, `.bak` bleibt |
+
+Alle Befehle nehmen `--app-id` (Default wie die App). Exit: 0 ok, 1 Fehler, 2 Bedienfehler.
+
+## Wichtig
+
+- **`TB_HOME/.info/tb_data.key` sichern.** Ohne ihn sind die Daten nicht lesbar; er wird nie neu erzeugt, solange Daten da sind.
+- Manifest-Block `database:` (`inline_max_kb`, `chunk_kb`, `tombstone_days`, `notify_poll_ms`, `busy_timeout_s`). Envs werden nicht gelesen, außer `TB_DATA_KEY`.
+- Tests: `tb --test data` (eigener Prozess).

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tb-data"
+version = "0.1.29"   # = toolboxv2 version (specs.md §2)
+description = "ToolBoxV2 data store: encrypted SQLite + blob files, notify, export/import"
+readme = "README.MD"
+requires-python = ">=3.10"
+dependencies = [
+    "cryptography>=45.0.7",
+    "tb-manifest",
+    "tb-logger",
+]
+
+[project.optional-dependencies]
+minio = ["minio>=7.2.20"]   # only `tb data migrate --from-minio` (§12)
+
+# Import name is toolboxv2.tb_data (shipped inside the toolboxv2 wheel).
+[tool.setuptools]
+package-dir = { "toolboxv2.tb_data" = "." }
+packages = ["toolboxv2.tb_data"]
+
+[tool.uv.sources]
+tb-manifest = { workspace = true }
+tb-logger = { workspace = true }
