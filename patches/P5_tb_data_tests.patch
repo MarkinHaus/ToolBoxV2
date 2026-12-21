@@ -1,0 +1,3404 @@
+diff --git a/conftest.py b/conftest.py
+index 6656eb7..bb135a4 100644
+--- a/conftest.py
++++ b/conftest.py
+@@ -59,6 +59,8 @@ AREAS = {
+                   "toolboxv2/tests/test_core/test_tb_logger_test_isolation.py",
+                   "toolboxv2/tests/test_core/test_tb_logger_token_name.py",
+                   "toolboxv2/tests/test_core/test_tb_logger_unwritable_home.py"),
++    # tb_data (specs §16): eigener Prozess (Regel 11), App startet tb_data mit
++    "data": ("toolboxv2/tb_data/tests",),
+     "container": ("toolboxv2/mods/ContainerManager/tests",),
+     "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
+     "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
+@@ -83,8 +85,9 @@ OWN_RUN = {
+ }
+ 
+ # Bereiche im eigenen pytest-Prozess, gleiche venv (E21, README-Regel 11): tb_logger (D1);
+-# kurse ersetzt beim Import sys.modules["toolboxv2"] durch einen Stub (test_store.py).
+-OWN_PROCESS = ("tb_logger", "kurse")
++# kurse ersetzt beim Import sys.modules["toolboxv2"] durch einen Stub (test_store.py);
++# data: tb_data (Store-Cache, Poll-Thread, Uhr-Double) wie tb_logger.
++OWN_PROCESS = ("tb_logger", "kurse", "data")
+ 
+ # Nicht gesammelt (E15, F8/F9). Pfad -> Grund.
+ EXCLUDED = {
+@@ -135,9 +138,15 @@ ONLINE = frozenset({
+     'toolboxv2/tests/test_mini/test_cloudm/test_cloudm_types.py::TestUserCreator',
+     'toolboxv2/tests/test_mini/test_extras/test_blobs.py::TestBlobFileE2ECustomKey',
+     'toolboxv2/tests/test_mini/test_extras/test_blobs.py::TestBlobStorageE2EMinIO',
++    # tb_data Phase 5: echter lokaler MinIO (aus Quellcode gebaut), --from-minio
++    'toolboxv2/tb_data/tests/test_migrate.py::MinioTest',
+ })
+ 
+ SLOW = frozenset({
++    # tb_data P5 (V4): seriell gemessen >= 1,5 s (Unterprozesse `tb data …`, Busy-Timeout, 3 Prozesse)
++    'toolboxv2/tb_data/tests/test_cli.py',
++    'toolboxv2/tb_data/tests/test_concurrency.py',
++    'toolboxv2/tb_data/tests/test_keys.py::RekeyTest::test_rekey_is_audited_without_key_material',
+     # OODA 5: Waechter B1/B2 (echte Unterprozesse)
+     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestAbbruchOhneWaisen',
+     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestEigeneVenvSammeltEigenenBaum',
+diff --git a/toolboxv2/tb_data/P5_bericht.md b/toolboxv2/tb_data/P5_bericht.md
+new file mode 100644
+index 0000000..190642f
+--- /dev/null
++++ b/toolboxv2/tb_data/P5_bericht.md
+@@ -0,0 +1,139 @@
++# tb_data — Phase 5 (Tests): Bericht
++
++Stand 2026-12-21 · Branch `claude/gallant-euler-1sxfj7` · Basis `<base>` = `65f0d7c` (Merge von `claude/confident-gauss-j883pg`, specs.md „freigegeben 2026-12-21“) · Patch `patches/P5_tb_data_tests.patch`
++
++**Ergebnis:** 139 Tests (138 fast/slow + 1 online) in `toolboxv2/tb_data/tests/`. Ohne tb_data: 137 rot aus dem richtigen Grund. Gegen eine Wegwerf-Implementierung: 139/139 grün. 26 eingebaute Fehler, jeder macht ≥ 1 Test rot. Kein Produktcode.
++
++## 1. Gebaut
++
++| Datei | Tests | prüft |
++|---|---|---|
++| `_helpers.py` | – | `DataCase`: TB_HOME + HOME je Test, §11-Envs geleert, `database:`-Block, Uhr-Double (`time.time`/`time_ns`), `cli()` in-proc, `tb()` = echter Unterprozess `python -m toolboxv2 data …`, `child()` mit nacktem Namensraum-Vorspann, Legacy-Fixtures einspielen |
++| `test_store.py` | 25 | §3 API, §4 Schema/Seq/prev/ts, E21 Pfad, Tombstones, Keys ≤ 1024 B, Präfix wörtlich, Namensraum-Regel, JSON ohne eval/pickle, Threads 4×100 |
++| `test_concurrency.py` | 2 | §7: 3 echte Prozesse × 300 `update_json` = 900, Gegenprobe get+set < 900; `StoreBusy` nach `busy_timeout_s` |
++| `test_crypto.py` | 10 | §5.1: kein Klartext in db/-wal/-shm (auch nach Checkpoint), Device-Key nicht in db, Format/zlib/Nonce, Umkopieren/Flip/Abschneiden → `IntegrityError` ohne Wert in der Meldung |
++| `test_blobs.py` | 14 | §5.2: Datei uuid4, Stückformat, Vertauschen/Weglassen/Abschneiden/Flip/fremde Datei → `IntegrityError` (get + `open_reader`), Aufräumen, 32 MiB Streaming mit Peak < 4 MiB |
++| `test_keys.py` | 17 | §6 jede Zeile: Datei 0600, scrypt unabhängig nachgerechnet, `.env`, ein Key je TB_HOME, `device.enc` unberührt, Fehler laut mit Fix-Befehl, `rekey`, Audit ohne Key, `wrap_extra`/`unwrap_extra` |
++| `test_notify.py` | 10 | §8: lokal sofort im Schreib-Thread, Präfix/Gruppen, Callback-Fehler → tb_logger, Poller über echten 2. Prozess, eigene Seqs übersprungen, Import-Origin |
++| `test_package.py` | 23 | §9: Rundreise, tar-Layout, Key nie im tar, falscher Key → nichts geschrieben, Pipes, Auswahl/since/`peer_since`, Regeln §9.3 (Vorspulen trotz Uhr rückwärts, Konfliktkopie beide Richtungen, gleicher ts → größere dev), Tombstone-Aufräumen + `SinceTooOld` |
++| `test_migrate.py` | 13 | §12 jede Quelle gegen Fixtures aus dem **echten Altcode**, Marker, dry-run, falscher `TB_R_KEY`, kaputte Quelle, bösartiges pickle, MiniDictDB-Text mit Python-Ausdruck, Start-Hinweis einmal, `--manifest` mit `.bak`, `--from-minio` (online) |
++| `test_settings.py` | 9 | §11 Block, alte Keys strict/open mit `tb data migrate --manifest`, Envs wirkungslos, Converter ohne DB_MODE/MINIO |
++| `test_cli.py` | 12 | §13 über den echten Eingang: alle Befehle, Exit-Codes, `--app-id`, stdin/stdout |
++| `test_isolation.py` | 4 | §2: AST-Scan aller `toolboxv2/tb_*` auf Legacy (+ Selbsttest mit 8 Fehlbeispielen); Unterprozess lädt nur tb_data/tb_manifest/tb_logger/cryptography, minio nie, Import ist faul |
++| `fixtures/make_legacy_fixtures.py` + `fixtures/legacy/` | – | gelaufen auf `65f0d7c`, Python 3.13, cryptography 50.0.1; echte Klassen `MiniDictDB`, `BlobDB`, `FileHandlerV2`, `BlobStorage`/`BlobFile`, `cryp.get_or_create_device_key` |
++| `conftest.py` (Wurzel) | – | `AREAS["data"]`, `OWN_PROCESS += "data"`, `ONLINE += MinioTest`, `SLOW` (V4) |
++
++## 2. Prüfungen V1–V6
++
++| | Ergebnis | Beleg |
++|---|---|---|
++| **V1** rot, richtiger Grund | 139 gesammelt; 137 rot, 2 grün | 112× `no attribute 'open_store'`, 13× `cannot import name` (cli/settings/errors), 5× Kindprozess-Traceback derselben Art, 5× tb_manifest-Nachtrag N1–N5 fehlt (neue Keys unbekannt, `mode: LC` im Default, keine Meldung bei alten Keys), 2× Dispatcher `tb data` fehlt (Exit 1 statt 2/0). Grün: `LegacyRuleTest` ×2 — die Regel gilt heute schon, der Selbsttest zeigt, dass der Scanner rot wird |
++| **V2** Wegwerf-Impl. | **139/139 grün** (fast+slow 138, online 1 gegen echten MinIO) | im Scratchpad, ~1 350 Zeilen, nie committet, danach gelöscht. Nicht erreichbar: der Windows-Zweig von „nur Besitzer“ (`skipIf win32`/Unix-0600 läuft) |
++| **V3** Gegenprobe | 26/26 Fehler rot | Tabelle §3 |
++| **V4** < 2 s | fast: 122 Tests in 4,5 s | SLOW: `test_cli.py` (Unterprozesse, 0,9–3,8 s), `test_concurrency.py` (1,5/2,0 s), `test_keys.py::RekeyTest::test_rekey_is_audited_without_key_material` (1,8 s). Schwelle seriell ≥ 1,5 s (Reserve für langsamere Rechner) |
++| **V5** Baseline | **neu rot: 0** außerhalb `data` | `tb --test -- -p no:cacheprovider -rfE`, vorher (Worktree auf `65f0d7c`) und nachher: Hauptlauf je 168 failed / 5354 passed / 186 skipped / 13 errors, FAILED/ERROR-Listen identisch (190 IDs); tb_logger 0, kurse 0; `data` 1 (= V1). Ein erster Nachher-Lauf war ungültig: ich hatte während des Laufs den Bericht geschrieben, der Schreibschutz-Wächter hat das gemeldet → wiederholt |
++| **V6** Spec → Test | Tabelle §4 | Lücken offen genannt |
++
++## 3. V3: Fehler → roter Test
++
++| eingebauter Fehler | rot (Auswahl) |
++|---|---|
++| Schreiben ohne `BEGIN IMMEDIATE` | ThreadTest 400, Concurrency 900, BusyTest (3) |
++| `fn` außerhalb der Transaktion | ThreadTest, Concurrency (2) |
++| alte Blob-Datei bleibt | CleanupTest (1) |
++| Callback-Fehler bricht Schreiben | LocalTest callback (1) |
++| Poller liefert eigene Seqs | OtherProcess ×2 |
++| Tombstones nie aufgeräumt | TombstoneCleanup ×2 |
++| `since` ignoriert | Selection, CLI `--since` (2) |
++| Tombstones nicht exportiert | Selection, tombstone_is_a_version, Cleanup (3) |
++| Paket-Key im tar | key_format_and_never_in_package (1) |
++| keine Konfliktkopie | ImportRules ×7 |
++| Klartext statt GCM | 30 Tests (Scan, Format, Tamper) |
++| AAD ohne ns/key | 51 Tests |
++| zlib immer | Format ×2 |
++| feste Nonce | same_value_twice (1) |
++| Stück-AAD ohne Index | swapped / dropped chunk (2) |
++| letztes Stück nicht geprüft | cut_off_end (1) |
++| fehlende Key-Datei still neu | FailLoud, CLI status (2) |
++| Key im Audit | rekey_audited (1) |
++| Namensraum ungeprüft | namespace_name_rule (1) |
++| `LIKE` statt wörtlichem Präfix | list_prefix_is_literal (1) |
++| Manifest ignoriert | 17 Tests (Blobs, Busy, Settings, Tombstone-Tage) |
++| Bedienfehler Exit 1 | usage_error_exit_2 (1) |
++| migrate ohne Marker | markers_second_run (1) |
++| `pickle.loads` | PickleTest (1) |
++| `eval` statt `literal_eval` | EvalTest (1) — erst nach Nachrüsten, s. F3 |
++| Legacy-Import in `tb_data/` | LegacyRuleTest (1) |
++
++## 4. V6: Spec → Test, Lücken
++
++| Spec | Test | Lücke |
++|---|---|---|
++| §2 Paket/Isolation | test_isolation | – |
++| §3 API | test_store, test_blobs, test_keys | **`os.register_at_fork`**: ein Test (Eltern+Kind je 200 `update_json`) blieb auch mit geerbter Verbindung grün → nicht aufgenommen. **`atexit`-close** und **„`fn` darf nicht schreiben“** ohne Test (kein beobachtbares Verhalten festgelegt) |
++| §4 SQLite | test_store, test_concurrency | – |
++| §5.1/5.2 Format | test_crypto, test_blobs | `fsync` nicht prüfbar ohne Stromausfall; `.tmp`-Rest wird geprüft |
++| §6 Schlüssel | test_keys, test_cli | Windows-ACL nur unter Windows |
++| §7 | test_concurrency | Rechnergrenzen: Phase 9/10 (Spec) |
++| §8 | test_notify | – |
++| §9 | test_package | Aufräumen **täglich** (nur „beim Start“ getestet) |
++| §10 Fehlertypen | alle (Unterklasse `DataError`, Meldung nennt Fix) | – |
++| §11 | test_settings | – |
++| §12 | test_migrate | `~/.tb_user_files` → CloudM (Spec: später) |
++| §13 | test_cli | – |
++| §14 | – | Phase 9 |
++
++## 5. Abweichungen von §16
++
++| # | Abweichung | Grund |
++|---|---|---|
++| A1 | `test_cli.py` zusätzlich (nicht in §16) | §13 sonst ohne Test; Owner-Auftrag nennt ihn |
++| A2 | 6 Tests in `test_settings.py` (neuer Block strict, Werte, Default-Manifest, alte Keys strict/open, Converter) hängen am **tb_manifest-Nachtrag N1–N5**, nicht an tb_data | §11 „Nachtrag in tb_manifest/specs.md §12“ — Phase 6 muss tb_manifest mit ändern |
++| A3 | `tb data` muss als früher Eingang in `toolboxv2/__main__.py` dispatchen (wie `tb logs`) | heute startet `tb data status` die App (1 s, legt `.config/.data/.info` an), Exit 1 |
++| A4 | `toolboxv2/tests/test_core/test_testeingang.py` `ALL_AREAS` += `"data"` | Pflicht-Folge von `AREAS["data"]` (sonst `test_area_names` rot) |
++
++## 6. Präzisierungen (Vorschlag Nachtrag specs.md)
++
++| # | Präzisierung | Quelle |
++|---|---|---|
++| P1 | MiniDictDB/CB: Key unverändert, Wert = UTF-8-JSON des alten Werts; `AUTH_*`, `USER::`, `User::`, `CLERK_USER::`, `invitation::` → `cloudm.auth`; `CONTAINER*` → `containermanager`; Rest → `legacy.db` | Owner 2026-12-21 |
++| P2 | FileHandler: `.config/<Mod>/_main.json` → `fh.<mod klein>.config`, `.data/<Mod>/…` → `fh.<mod klein>.data`; Key aus `_main.json`, Wert JSON | Owner 2026-12-21 |
++| P3 | BlobStorage: `blob.<blob_id klein>`, Key = Pfad im Blob (`|` → `/`), Wert = Datei-Bytes | Tests |
++| P4 | Jeder CLI-Befehl nimmt `--app-id`; Default = `<data_root()/last-app-prefix.txt>-<platform.node()>` (wie die App) | Owner 2026-12-21 |
++| P5 | Exit-Codes: 0 ok · 1 `DataError` (stderr) · 2 Bedienfehler; `migrate` 1, wenn eine Quelle scheiterte | Tests |
++| P6 | `export -`: tar → stdout, Paket-Key → stderr; `export <datei>`: Key → stdout | Tests |
++| P7 | Marker-Namen `migrated_minidictdb`, `_filehandler`, `_blobstorage`, `_cb_offline`, `_minio`; dry-run legt keine db an und nennt die Quelldateien | Tests |
++| P8 | Poller meldet je Key die **letzte** Version seit `last` (Set+Delete im anderen Prozess → ein `delete`) | folgt aus §8 `seq > last` |
++| P9 | `close()` beendet den Poll-Thread; `open_store` nach `close()` = neues Objekt; ein Store bleibt an die Pfade beim Öffnen gebunden | Tests |
++| P10 | Namensraum ≠ Regel → `ValueError`; Key > 1024 B → `ValueError`; Wert nicht `bytes` → `TypeError` | Tests |
++| P11 | `open_writer`: Wert erst nach `close()` sichtbar (eine Transaktion) | Tests |
++| P12 | Verpackung mit `TB_DATA_KEY`: `ct = AESGCM(scrypt(TB_DATA_KEY, salt, n, r, p, 32)).encrypt(nonce, device_key, None)`; `TB_DATA_KEY` aus `os.environ`, sonst `TB_HOME/.env` | Tests |
++| P13 | Stückformat big-endian; `len` = GCM-Chiffrat inkl. Tag | Tests |
++| P14 | `settings.load() -> DataSettings` (wie tb_logger) | Tests |
++| P15 | `status()`-Keys: `path, size, seq, namespaces, device_id, key_wrapped, tombstones, conflicts`; `conflicts()` = Liste von Dicts `ns, key, copy_key, ts, dev`; Konfliktkopie trägt `ts` des Verlierers | Tests |
++| P16 | `StoreBusy`-Meldung nennt `busy_timeout_s`; `DeviceKeyError` nennt `tb_data.key` bzw. `TB_DATA_KEY` + `tb data rekey --old-key-env` | Tests |
++| P17 | Audit-Aktionen enthalten `rekey`, `export`, `import`, `conflict` — nie Key-Material oder Werte | Tests |
++
++## 7. Funde (gemeldet, nicht behoben)
++
++| # | Fund | Wirkung |
++|---|---|---|
++| F1 | pytest 9 `subTest`: `SUBFAILED` lässt den Eltern-Test **PASSED** | V1 hätte grün gezeigt; Tests nutzen Schleifen statt `subTest`. Repo-weit prüfen |
++| F2 | `.gitignore` (`*.data` Z. 118, `*.config` Z. 122) versteckt die Fixtures | mit `git add -f` eingecheckt; Ausnahme `!toolboxv2/tb_data/tests/fixtures/**` vorschlagen |
++| F3 | Altcode `mods/DB/local_instance.py:27` liest MiniDictDB mit **`eval`** | Test `EvalTest` nachgerüstet (V3 hatte die Lücke gezeigt) |
++| F4 | `pyproject.toml` exclude: `toolboxv2.tb_data.tests*` fehlt | Tests + Fixtures (mit bösartigem pickle) landen sonst im Wheel |
++| F5 | `User::Instance::` (§14 UserInstances) fällt per `User::` unter `cloudm.auth` | gewollt? s. Frage O1 |
++| F6 | `session.py` nutzt `BlobFile` mit eigenem Key → nicht migrierbar | Phase 8/9 |
++| F7 | MinIO-Server ruft beim Start `dl.min.io` (Update-Check) | im Netz geblockt, Test unberührt |
++
++## 8. Blockiert
++
++Nichts. MinIO wurde mit `go install github.com/minio/minio@latest` gebaut; der Online-Test läuft gegen ihn (`TB_TEST_MINIO_BIN` oder `~/go/bin/minio`; fehlt die Binärdatei, schlägt er mit Bauanleitung fehl).
++
++## 9. Offene Fragen
++
++| # | Frage | Empfehlung |
++|---|---|---|
++| O1 | `User::Instance::` → `cloudm.auth` (heute per Präfix) oder eigener Namensraum `userinstances`? | `userinstances` (§14 nennt UserInstances als eigene Mod) — erfordert Teständerung in `target_ns` |
++| O2 | P1–P17 in specs.md übernehmen? | ja, als Nachtrag „Phase 5“ |
++| O3 | F2/F4 (`.gitignore`, Wheel-exclude) in Phase 6 mit erledigen? | ja |
+diff --git a/toolboxv2/tb_data/tests/__init__.py b/toolboxv2/tb_data/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/toolboxv2/tb_data/tests/_helpers.py b/toolboxv2/tb_data/tests/_helpers.py
+new file mode 100644
+index 0000000..06a8a31
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/_helpers.py
+@@ -0,0 +1,250 @@
++"""Gemeinsame Helfer fuer die tb_data-Tests (specs.md §16).
++
++Regeln (docs/devdocs/testing_guide.md):
++- eigenes TB_HOME (und HOME) je Test im Tempordner, echte Dateien, echtes SQLite,
++  echte Prozesse, echtes `cryptography` (Regel 1, 6)
++- einziges Double: die Uhr (time.time / time.time_ns), Prozessgrenze (Regel 2)
++- jeder Unterprozess und jedes Warten hat ein Zeitlimit (Regel 12)
++- kein `except Exception: pass` (Regel 11)
++"""
++import base64
++import contextlib
++import hashlib
++import io
++import json
++import os
++import re
++import shutil
++import sqlite3
++import subprocess
++import sys
++import tempfile
++import textwrap
++import time
++import unittest
++from pathlib import Path
++from unittest import mock
++
++PKG_DIR = Path(__file__).resolve().parents[1]      # .../toolboxv2/tb_data
++TB_PKG_DIR = PKG_DIR.parent                         # .../toolboxv2
++REPO_ROOT = TB_PKG_DIR.parent
++FIXTURES = Path(__file__).resolve().parent / "fixtures" / "legacy"
++
++SUBPROCESS_TIMEOUT = 120
++WAIT = 10.0
++APP = "app1"
++PACKAGE_KEY_RE = re.compile(r"tbd1-[A-Za-z0-9_-]+={0,2}")
++
++# Envs, die tb_data nicht lesen darf (specs §11) bzw. die ein Test selbst setzt
++_CLEARED = ("TB_HOME", "TB_DATA_KEY", "OLD_TB_DATA_KEY", "TB_R_KEY", "DB_MODE_KEY",
++            "DB_MODE_KEY_TEST", "IS_OFFLINE_DB", "DEVICE_KEY_DIR", "TB_USER_FILES_DB",
++            "SERVER_ID")
++
++
++def wait_until(pred, timeout: float = WAIT, step: float = 0.02, what: str = "condition"):
++    end = time.monotonic() + timeout
++    while time.monotonic() < end:
++        v = pred()
++        if v:
++            return v
++        time.sleep(step)
++    raise AssertionError(f"{what} not met within {timeout}s")
++
++
++def sha256_file(path: Path) -> str:
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def tree_snapshot(root: Path) -> dict:
++    """relpath -> sha256 of every file below root (what a person sees on disk)."""
++    out = {}
++    for p in sorted(Path(root).rglob("*")):
++        if p.is_file():
++            out[p.relative_to(root).as_posix()] = sha256_file(p)
++    return out
++
++
++def b64url_decode(text: str) -> bytes:
++    text = text + "=" * (-len(text) % 4)
++    return base64.urlsafe_b64decode(text)
++
++
++class DataCase(unittest.TestCase):
++    """Own TB_HOME + HOME per test; envs from §11 cleared; stores closed afterwards."""
++
++    manifest_db = None          # dict -> `database:` block written before the first open
++
++    def setUp(self):
++        self.tmp = Path(tempfile.mkdtemp(prefix="tbd_")).resolve()
++        self.addCleanup(shutil.rmtree, self.tmp, True)
++        self.home = self.tmp / "home"
++        self.userhome = self.tmp / "userhome"
++        self.home.mkdir()
++        self.userhome.mkdir()
++        env = {k: v for k, v in os.environ.items()
++               if k not in _CLEARED and not k.startswith(("MINIO_", "CLOUD_"))}
++        env.update(TB_HOME=str(self.home), HOME=str(self.userhome), USERPROFILE=str(self.userhome))
++        p = mock.patch.dict(os.environ, env, clear=True)
++        p.start()
++        self.addCleanup(p.stop)
++        self._stores = []
++        if self.manifest_db is not None:
++            self.write_manifest(self.manifest_db)
++
++    def tearDown(self):
++        for s in reversed(self._stores):
++            s.close()
++
++    # -- tb_data ---------------------------------------------------------------
++    @property
++    def tbd(self):
++        from toolboxv2 import tb_data
++        return tb_data
++
++    def open(self, app: str = APP):
++        store = self.tbd.open_store(app)
++        if store not in self._stores:
++            self._stores.append(store)
++        return store
++
++    def ns(self, name: str = "t", app: str = APP):
++        return self.open(app).namespace(name)
++
++    def use_home(self, home: Path):
++        """Switch TB_HOME (a second 'device' in the same process)."""
++        home.mkdir(parents=True, exist_ok=True)
++        os.environ["TB_HOME"] = str(home)
++
++    # -- files -----------------------------------------------------------------
++    def app_dir(self, app: str = APP, home: Path = None) -> Path:
++        return (home or Path(os.environ["TB_HOME"])) / ".data" / app
++
++    def db_path(self, app: str = APP, home: Path = None) -> Path:
++        return self.app_dir(app, home) / "tb_data.db"
++
++    def blobs_dir(self, app: str = APP, home: Path = None) -> Path:
++        return self.app_dir(app, home) / "blobs"
++
++    def key_file(self, home: Path = None) -> Path:
++        return (home or Path(os.environ["TB_HOME"])) / ".info" / "tb_data.key"
++
++    def sql(self, query: str, args=(), app: str = APP, home: Path = None):
++        """Read the documented schema (§4) from outside, like a person with sqlite3."""
++        con = sqlite3.connect(str(self.db_path(app, home)), timeout=30)
++        try:
++            return con.execute(query, args).fetchall()
++        finally:
++            con.close()
++
++    def sql_write(self, query: str, args=(), app: str = APP, home: Path = None):
++        con = sqlite3.connect(str(self.db_path(app, home)), timeout=30)
++        try:
++            con.execute(query, args)
++            con.commit()
++        finally:
++            con.close()
++
++    def write_manifest(self, database: dict = None, extra: str = "", strict: bool = False,
++                       home: Path = None):
++        db = database or {}
++        lines = ["manifest_version: '1.0.0'",
++                 f"external_key_mode: {'strict' if strict else 'open'}",
++                 "app: {name: T, instance_id: tbv2_test}",
++                 "observability: {terminal_level: CRITICAL}"]
++        if db:
++            lines.append("database:")
++            lines += [f"  {k}: {v}" for k, v in db.items()]
++        text = "\n".join(lines) + "\n" + textwrap.dedent(extra)
++        path = (home or Path(os.environ["TB_HOME"])) / "tb-manifest.yaml"
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(text, encoding="utf-8")
++        from toolboxv2 import tb_manifest as tm
++        tm.get_manifest(reload=True)
++        return path
++
++    # -- clock (process boundary) ----------------------------------------------
++    def fix_clock(self, start: float = 1_800_000_000.0):
++        """Freeze time.time()/time.time_ns(); advance with self.advance(seconds)."""
++        self.now = start
++        for target, fn in (("time.time", lambda: self.now),
++                           ("time.time_ns", lambda: int(self.now * 1_000_000_000))):
++            p = mock.patch(target, new=fn)
++            p.start()
++            self.addCleanup(p.stop)
++
++    def advance(self, seconds: float):
++        self.now += seconds
++
++    # -- tb_logger (what lands in TB_HOME/logs) --------------------------------
++    def start_logger(self):
++        from toolboxv2 import tb_logger as tbl
++        tbl.shutdown(timeout=1.0)
++        self.addCleanup(tbl.shutdown, 1.0)
++        tbl.start()
++        return tbl
++
++    def log_text(self, cat: str) -> str:
++        from toolboxv2 import tb_logger as tbl
++        tbl.flush(2.0)
++        logs = Path(os.environ["TB_HOME"]) / "logs"
++        return "".join(p.read_text(encoding="utf-8") for p in sorted(logs.glob(f"{cat}-*.jsonl")))
++
++    # -- CLI -------------------------------------------------------------------
++    def cli(self, *argv):
++        """tb_data.cli.main(argv) as the `tb data` dispatcher calls it -> (code, out, err)."""
++        from toolboxv2.tb_data import cli
++        out, err = io.StringIO(), io.StringIO()
++        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
++            code = cli.main(list(argv))
++        return code, out.getvalue(), err.getvalue()
++
++    def tb(self, *argv, env=None, input_bytes=None, cwd=None):
++        """The real entry point `tb data ...` in a child process."""
++        e = dict(os.environ)
++        e["PYTHONPATH"] = str(REPO_ROOT)
++        e.update(env or {})
++        return subprocess.run([sys.executable, "-m", "toolboxv2", "data", *argv], env=e,
++                              cwd=str(cwd or self.tmp), input=input_bytes,
++                              stdin=None if input_bytes is not None else subprocess.DEVNULL,
++                              capture_output=True, timeout=SUBPROCESS_TIMEOUT)
++
++    def child(self, code: str, *args, env=None, timeout=SUBPROCESS_TIMEOUT):
++        """Fresh interpreter; `toolboxv2` as bare namespace (only tb_* load)."""
++        e = dict(os.environ)
++        e.update(env or {})
++        return subprocess.run([sys.executable, "-I", "-c", CHILD_PRELUDE + code,
++                               str(TB_PKG_DIR), *args], env=e, cwd=str(self.tmp),
++                              capture_output=True, text=True, timeout=timeout)
++
++    def spawn(self, code: str, *args, env=None):
++        e = dict(os.environ)
++        e.update(env or {})
++        return subprocess.Popen([sys.executable, "-I", "-c", CHILD_PRELUDE + code,
++                                 str(TB_PKG_DIR), *args], env=e, cwd=str(self.tmp),
++                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
++
++    # -- legacy fixtures ---------------------------------------------------------
++    def expected_legacy(self) -> dict:
++        return json.loads((FIXTURES / "expected.json").read_text(encoding="utf-8"))
++
++    def install_legacy(self, parts=("home", "userhome")):
++        """Copy the checked-in legacy tree (made with the old code) into TB_HOME / HOME."""
++        for part, dst in (("home", self.home), ("userhome", self.userhome)):
++            if part in parts:
++                shutil.copytree(FIXTURES / part, dst, dirs_exist_ok=True)
++        os.environ["TB_R_KEY"] = self.expected_legacy()["TB_R_KEY"]
++
++
++# Child prelude: register toolboxv2 as a bare namespace so only tb_data, tb_manifest,
++# tb_logger (and their deps) load; toolboxv2/__init__.py has side effects outside.
++CHILD_PRELUDE = r"""
++import json, os, sys, types
++pkg = types.ModuleType("toolboxv2")
++pkg.__path__ = [sys.argv[1]]
++sys.modules["toolboxv2"] = pkg
++ARGS = sys.argv[2:]
++def foreign():
++    return sorted(m for m in sys.modules if m.startswith("toolboxv2") and m != "toolboxv2"
++                  and not m.startswith(("toolboxv2.tb_data", "toolboxv2.tb_logger",
++                                        "toolboxv2.tb_manifest")))
++"""
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json b/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json
+new file mode 100644
+index 0000000..fecc509
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json
+@@ -0,0 +1,3 @@
++{
++    "data": "gAAAAABrKKCmTHAFgWPRzK5kDOUFNK9QfOz7_-eCMWnjrnSx9joo9fl3nnHe83VS8Ao6Yl3Hc3Txv_ZI-ELVv3-HOA2FZCQc50aqm93it-wSLb68QwLEs5pPi9Us2SjGblRdprJJnf2Tuyhhe8IoW_l9DbhQ2doJy4B1LQPsy7NmTTNNTNfp-Nk="
++}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/evil/blobs.db b/toolboxv2/tb_data/tests/fixtures/legacy/evil/blobs.db
+new file mode 100644
+index 0000000000000000000000000000000000000000..907c014127b5006a3392405bd5f9b653c9a18a55
+GIT binary patch
+literal 45056
+zcmeI*&u`jR00(dzS_nxq_Ct}iLnW)11g%*C12LN_4H8HY1oDHXNq4Xw_JcSvHo=BK
+zw`oc@X@9|P`$KlyaX+N(vfFOEY?p17rb*jn(w+?j$P%fV)T!&f7TD(b{qXy|XNL!|
+z+1)Pb4i)QGyGa~T;$Gx<o_k9aIgazQ=Nx;ErT|;HHhRI9{KWcItA6hFkH4G`|G~|M
+z{^aJr2!B2A%nLVKH-4CVIJXq~bN2hI5+WP|5P$##AOHafK;S6|oRLsakR<+*?vR>6
+zPl=-*Dt4!4t8KmI=$2_;5;VKIlgm_dVl|U3<-|)Oh)c8LaB30fP+>ENwoS2`+pmgS
+zJB7{6&Vg9W9o#;TrV_)b5%pNnwLz?Mr7D*1l}Zy)+LSm{Q`nnSR(weu#SqtW`OLji
+zRa`pi7&<XE(qCFMt<%Lw#LGUCn+*sD63^+TMtk;&!QSmEq~loLYvq#NS7Mh0&TY*E
+zgx6l<4?L)0Ha0!!P*bHBUWTTCE^J&fNt51YDI;fgFeu!-$$yX@<k>e>#jqOoa5*!b
+z%P@4pmRS|b)!ce+XA)J++^bd!WtMm|SFVoz+?Ke?mZ)x9U$xcIo78qlv-QOA<5D&1
+z5Z$o7tOw2ET=yz{_NG_qCflwNmicfQn5y(BbfVJ7v_II-OZ!om7#%uYk3p$-0s&$5
+z=2e|wRE`oGtp(q{77*?T{QF)n(X}3H8P-XaPK)g=)oO-Sv#$^LwNPHm?TdelBUZ|y
+z7jJ1QDeJ(I9Y5<!0)KLzx!2~**y-3_l52m<dLqU+<B7n?hdw?i2m=3+>cM*1cr)J=
+zsTVZiIqnvhg1T)ZW=oaq`SCVxTU&of&wJqLa2#(|52<==cbe19G2VVrWx98b<Ee(#
+z(MIs2!+*Sa!eF|j^Ap3OrnjB`;y6i{wr#h+kB*+vzMrRvjpM48=}^;AoPO&<$2yO_
+zNLnpJSBZNJ-LX`MI?J}h&Q{HdBH3A@-EXm;^JIno({o+K7ZC0WS9No*?Uk6faL4vD
+z?q8I7_Vmqv$%U`8872ro00Izz00bZa0SG_<0uXri1s<h+FDyKI*LOA_<b=@OP>^<Y
+zqmgl^Y`a)oZN_>TZTT=?HV!-aBfUV(+{0SQ-rGnR>c-w_v#_;Zjmv~?7u%a%OS<3L
+z-_JDnc8j~m#<E;HO>WdoDVsg++o@i6oit9UoQ-dEPZD)D+O2J^>y2beUvJv2a-!bp
+zZEHo-$Y-Uk&7J!RTFVx!%7&!nx3%oC7GLWhHBNV{rw93R>OsGeDHgXWT{cNBdXQ|l
+zcI)ezyWFSsG*Ky~X;mgsO;%GWLL{oHE2@-E$V4TQoYpid*ODvAWGr5*ucXp-7Our(
+zv824Br8D1swG{bGzwZtHuNt9evY+eU{xNgwtjE8waP}@gw3`VwEK8fTlRL?R)3K6U
+zN0q~VB5U-_LNSr(w5obsi>_Mfed__u$9k*wVOcJcT6AwMy0>b`X(gkOgIps2fb1-H
+zonnRB(Uy5?NvCVwlk}d_-MAOaZ&lW$<H}K#Y?VsA*5=(_vYwKnBoUJnah1wiqQ)vp
+z5-V~vwW7w8NfKM3aypjKQY%_amXdK*(nwv6rE4TEB~xl*Q1!;EPgM0;*0X)#$6WX^
+z`;s0L1Rwwb2tWV=5P$##AOHafKmY>IgTRb`fp<R`@&)}1A@@^`!TA4YF8q7==jWk<
+zr~?Eb009U<00Izz00bZa0SG|ge=iX73%vJV0lpc(5c1Xr<NqJI@NeNC|MxxsfB*y_
+z009U<00Izz00bZa0SNrJ1#b9*{OFPh-<&@f8eJsdUjNUBf8y8!69gat0SG_<0uX=z
+z1Rwwb2tWV=&w;?pygw4Q*^L>SL>b-$G3I{%&xe2E*aH&;AOHafKmY;|fB*y_009U<
+z00Pg2z)Su}X!-*H@BaVcPq^?mY=#K}5P$##AOHafKmY;|fB*y_0D*s9AnFTn3$FxM
+z-5d6`I?m|V3f{Tp{`BIlH$?Ue0k_3l!*BB4*Y8F7K??WIewU_*M=zup{Qv*2T=>_2
+zy?Q7R0uX=z1Rwwb2tWV=5P$##AOL}<CUArI-{kGSsVaum@VVoE?!~887&3+c1Rwwb
+z2tWV=5P$##AOHafK;Rh=aIgQz`2QJb2<!p`AOHafKmY;|fB*y_009U<;3*3H1+EV0
+AO8@`>
+
+literal 0
+HcmV?d00001
+
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/expected.json b/toolboxv2/tb_data/tests/fixtures/legacy/expected.json
+new file mode 100644
+index 0000000..fbf52b5
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/expected.json
+@@ -0,0 +1,62 @@
++{
++  "TB_R_KEY": "tb-data-fixture-r-key",
++  "app_id": "main-fixture",
++  "server_id": "srv1",
++  "minidict": {
++    "AUTH_USER::alice": "{'name': 'alice', 'level': 1}",
++    "USER::alice::settings": "{'theme': 'dark'}",
++    "CLERK_USER::c1": "{\"id\": \"c1\"}",
++    "invitation::abc": "pending",
++    "CONTAINER::k1": "{'port': 2222, 'owner': 'alice'}",
++    "CONTAINER_SSH_PORT_k1": "2222",
++    "SharedSection::s1": "{'text': 'hallo'}",
++    "LIVE_UI::x": "on",
++    "üñí::schlüssel": "wert ✓",
++    "email_waiting_list": [
++      "a@example.org",
++      "b@example.org"
++    ]
++  },
++  "cb": {
++    "AUTH_USER::bob": {
++      "name": "bob"
++    },
++    "CONTAINER::c2": {
++      "port": 2223
++    },
++    "Kurse::k1": [
++      1,
++      2,
++      3
++    ],
++    "plain": "text"
++  },
++  "fh": {
++    "CloudM": {
++      "kind": "config",
++      "values": {
++        "provider": "local",
++        "debug": false,
++        "ac_user": "alice"
++      }
++    },
++    "MyMod-Sub": {
++      "kind": "data",
++      "values": {
++        "count": 3,
++        "items": [
++          "x",
++          "y"
++        ]
++      }
++    }
++  },
++  "blobs": {
++    "cli/macros.json": "eyJtMSI6ICJlY2hvIGhpIn0=",
++    "isaa/dreamer/state.json": "eyJzdGVwIjogN30=",
++    "Users/x/y/board.bin": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f7/"
++  },
++  "evil_good": {
++    "good/a.txt": "Z3V0"
++  }
++}
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json
+new file mode 100644
+index 0000000..08744fe
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json
+@@ -0,0 +1 @@
++gAAAAABrKKCmmaZn7UokyTK9jA2Cf2fvXhTbDawrM3o4198fwHmUuLeFZ9TnAGlvLckA-Ndf8pw48alJ9xiQsEfEsgEBve3I0u2NN_QO1Ev7EE2fwfjOIpJHk49ijAj89FnZG02cRJnAKWMTtboZF-Q6KEaJyn2wNw==
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json
+new file mode 100644
+index 0000000..5d482cf
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json
+@@ -0,0 +1 @@
++{"count": 3, "items": ["x", "y"]}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/blob_cache/blobs.db b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/blob_cache/blobs.db
+new file mode 100644
+index 0000000000000000000000000000000000000000..98038a53417b2e48238ae2ac543c072e73ffccc0
+GIT binary patch
+literal 45056
+zcmeI*$*be`9RP6qdGg-8*_?I=J`I?VGV@5>(Y~}9QZMrIY|H!FgOIgYk|kM|WXo15
+zWzs^S<W%UX6nf}C(EI~Ec7f7EPtC0a(o0)HC^S6;D*Nq|8JH$16T(;6mh{{8`TZnY
+z^0Qv2RnvVXt<GIb^wW6k<ybr(`%XF?i^USr^JersoA#rHYiBFbJbr2US&NC-H-Gl~
+z+sTh(Hx56E-TqzjkGK8Xsawvi4{nAx9~^#i<FC)k2;m?A0w4eaAOHd&00RF9fyd(E
+zK?=v?Z|lA|F_l2{B~9>_6Hjt=$Jgh!_mrR;`8JpBa_Me1SL4!8NsxYUBYiqKqOS?j
+zi?6tLy2}l_>1Ml9&$dVDDmQxLJeee#=0uccf-aw=;v3yG->cOwC2<weS7agjkQ!BA
+zOP{4k7r0`!SL>!97)w(ZZCTtrxNpyc`$tE+;*Yo+`>7EgkLk9oti6R9ecBbor9a=T
+z3r}gjfIcPgX7l=f>h;&-qaD;~F`lwmDz>CNv3hs~=!wV&wrDADL^+Qhdj|)pd-vi$
+zWKYW6*pgt*r{3xO`qffSLoeAzRu#U>mALk0)O5DjZB+OubDiV67k=BGc$TdwZTtFJ
+zvA%98o-bO?bHiWMDl5LIo8GSIlkV_e+HLgXZ|^qRisEH4D*SZ5e`TZ3LN9IfOxc{Y
+z^Qq%#C7Mg+>UNye`fz_gmB06_L2y=&fSxTKeD~UZ>R~GWgWV|6<#p6E(I6F;PSjdO
+zo|yBA_tI%wD|~?)razS?-Qd%^bPuj%jRx>hI}wegRD5w>_^!_*V}I%GvRwOA(U($O
+z6nrW0=tq0;gH$RN|FN`#-4(NY*}Foz3%cZaF)W@6y6u~EuGYw%?{61<>*=9#J_65n
+z$BSr5Q>2-<w61o?Mf{U0S4Y=HI?0?b<umxR-Txx`lEKxQ&JPUtW!?2R_b;-n6xZ91
+z_p`m{tnKGH(2KOv-1ZgQ7yOO$#K1aFeP47OQ<uc;KJ;)d`HG+M{OD+9U8*uVO1K**
+z8adBb>1RFG9qsL>9;Kc&%y)e+pu5@j-2VFZ9p!fPOkDqE?9N|q|2mq%1Ogxc0w4ea
+zAOHd{T;L~n5_eKReQodY?SokA@X_^yo)>+5n`XCD&aGDS7F#7b)?l&?`nWJgUA$1T
+z1~loQLbYSNVMccpc9bc%sh%?zv$-re#3(Y)Rq`#9+(_kPrOp+m1z}u}>zl#c*vNUa
+zv(7C%+MXQ`jb(%EG4!%w_O;Av!B#_e5!y3MV=~1dF)h#Lqba`N=EHhbTxBgm3~ODR
+zEKV6(MK^|eJYDogHH`@nC0}A@K1)?;M-Oe=ovNr)93!40tl9>vjq-d)=KHG|U02z9
+zzF1z+%3N<)Wv{5oeWyxIa3$FECzY8bV4X2i5)3o6i}m7aQ7O|S+-%#WuE1IpGjv*{
+zYKRMkmzF{}9NBH5EENY-t>AWg1`-CL7B(eg+K`r`a#;!IT%lpP3}3O3MmQKx^^9oe
+zgtEO_m@T%nP^+bJZi;pLDpu7ir9oTD+Ez&&>oPaUvbrPpr)00(D;0v4)vS7c#XoMT
+zVkckfDtT?Kk#gO3gW5D-6~n+37X!k`by}l}rc8+O!0Ry@(-n-I?96NU5bd$;3R!Fu
+zV;oZiV$dswwuejwaUzc~s?*Y(Nxf3o6i1`7)66b1enAbZ1!r6nN@IQFj@ty)7K5R=
+zTF&RlYQXj#uAggIf?^1kUmR9@v*;QF&Wz{LkjP_#;<=e+p*`-`NGrb-jX**&d^6)(
+zK{1pvUWXl%W;bvLlM3S1yb3aKCJVpcp_>9-${Si<kd0p17-6L)#R-d%)tOmD*a-s7
+zQ+=JyTgYH-5_L(T-8qK4;y4q^^Cc}heL<PJ<*BF5c&jzz!%QaI-gqk-T@A)4LzB(b
+zY~y!KHL%=DK`IAJel*k?a;2$8qa+)cnQo@e2wcG#HT=4qF?cyB52@jJoyily${nKP
+zc~=@y<$kM{o5-C}u|)bMq*e7teUo&pLZ)#XRK^{@FkOa5akxQwnK3rC4aV7<JcZW!
+zL$oILil#^R<Y~F2i))W>H6*`);(@VT9#2Z^IooP`CZ08lMo9~M7N;Dys``|qN4%C>
+zXC<P;8Mb3*ZFW@^>J_Wql*(&Fb@WD2DYt!!nie*J+?-Z%QB)gPmn?(`R~itxM!S0~
+z3~PDE<h3U4&nkgNJ67&E%c-hT_Dgz~az-tC$+tHnJXc|BY{r>bEGFd$*~hIyAT_Nz
+zIViLQL{dv5#2w{b)~08(+-g1~=iRvw<hw<oSRJBu8!s9~-fougj=63e7iav`5P3ph
+zgpEqx-WZJDtkuYJ9>;r<zu{@2q*7UfE#}7_VPhn&5*lv09(nB@M3o7Jl%s8-L=qDf
+zf)*(irLf5aBS{jSh|~l_2#TRZnj$d@B~VpXC5cfbhEz$C$iDZ72S>lj{(N_$`mD3b
+zZ0@)EpFckM@a=Ex-FfBh?!^I7_eAmX@sMaQnIXgFd40C*Sw*>;73R(W5gK^D=OHV>
+ztdbJ1w+qt=)91V?$%Ydzz_ozt_8poxuu0z@;Nv_dO^@}(tkUge$5~ch*%?C2QbNP;
+z;1X@A!GuL7$JkJ5BiZ_z><OBaDRnwkqD2v{0ndpQt;$JAx!9kSDbH^`dKCK=&EPnK
+zv$(2A6r)gxLdY17v8ad=5<w^mL&?!9iIOxX(ISq?Dnn8js*0G5FsLY=IKB1m^Etg1
+zzjODplVs|bnM#NvHoA@DjfTm^b$u-7rYL7SMwumq<CWbFSIw|BT;%LbDV!U9ed^-5
+zTByy!{&<<0G)rMa!<GzBlLeB_<;LrEUv`iorxvxGU)qpekK<i|DlA%Sc8xpo%w)BJ
+zt+@^2I67<$TYR|mn`Azij@MS5QD#ALW>0IumMJ=9NT^6KERG^Hr4k|&jU)tDF-*cp
+znr1LjQYAEsCMjB`X(<wvMVb^9kr7cGIc0kDo#$e@5xv7Fk{`s9A0+>i{P2ap-9rOF
+z00ck)1V8`;KmY_l00ck)1V8`;KC{4KA{F0VI8R(pyb|ADG1}Wt+&zpgiJYAOzaLBf
+zJNb{~`=7Z2$Or-;00JNY0w4eaAOHd&00JNY0wC~W1-2*uyT1iUoG<NNPoxfaVJGMR
+z@5Pe;O8zbR-ivK0)D8k500JNY0w4eaAOHd&00JNY0wD0e3fxK@#Ls?NlDJrT>)pMZ
+ziG#zFm^a_q{{BCn{Cg~Vzytyy00JNY0w4eaAOHd&00JNY0wC}e5cqmLag_9;8#7v>
+zaC#F&bo>2(Jo(R9^neKjKmY_l00ck)1V8`;KmY_l00cnbD<SZ;#L?l^3jn+O|0nfW
+z@=wWML^GH`00ck)1V8`;KmY_l00ck)1V8`;K92yF*pH>|9&o$c@HtEW?Eg7@@73);
+zQhfDWX%wZ1H`1@3elfod_&&0?AA9BQL4JF~zNcpSRE~%7{n*_oM|5Yu=gV;N_x~To
+zk{^AZjf1=(00JNY0w4eaAOHd&00JNY0w4eaUoL@L@x;Bjx3ML`oKF+m^Z(e(U#=EH
+zYd`=5KmY_l00ck)1V8`;KmY_l00h2Rf$i`A;r#!LHHFeZ00ck)1V8`;KmY_l00ck)
+K1VG@+Ch%WR=EJlA
+
+literal 0
+HcmV?d00001
+
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json
+new file mode 100644
+index 0000000..154deae
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json
+@@ -0,0 +1,3 @@
++{
++    "data": "gAAAAABrKKCmF9Nvkf9f-xJPHBX6ReWGx3jl5aAHdWBBuOpr5PAFjHM9Zkc02xCifazp1y9-l6K0ApJjpA4syvV98KU0ShJNFHSsJNepa8Z3k1NIoGykkvqIurYVMYXQJEW18mkberkIdedTh3YRgZBnKRzLYAI2-y4fduRh1fSKF0k_rlToxZ1VAg_yVeEu1rVJa2NcHRMjIEh8wxW4ikdNzgv3PnVAkyKVDtvCpMgh2-MxaMACAIHEif5uLph-cPQvlSUfMxLFsg9uchgXzWC_NyP0Lv4u9f7dDSwnqftgRIdeV2SllI_Vmk0Lzu5467S0Ih4NaV-RnivI3Xn6IIBbBrEh-2tZKp_qwOBF8BKmsblAyaE1Ap_M0aDxPHeQFon0DgVhehzCZ7gHYnkDAmS6Jo2e800hIKKa28ojnVJPMdzN8PlUHXNoLoCkbspSDlt4CKHCS2YmXrh7VOp9mqlJhad7NDmaNxzN7GYB1iodmfJzFL_RqZ-UjKZBbTQLuU79pS_--iVCMrJGudBFn_vsJ_gAWb1VPPBGAc6uB2RfiXjKM9XaRUMNXE5yb60AZv-VktNMyZCDyeicWjVTV2ngPW59Mov0d9BTudJtglRgeT0NJ0XiIWc="
++}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.info/device.enc b/toolboxv2/tb_data/tests/fixtures/legacy/home/.info/device.enc
+new file mode 100644
+index 0000000..3b1fda5
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.info/device.enc
+@@ -0,0 +1 @@
++A�K�+�7����HX���(;=|����%߻��"��v:xݓ���GL��4�y䈨���^َ����	fx�
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/userhome/.tb_server_cache/srv1/offline.db b/toolboxv2/tb_data/tests/fixtures/legacy/userhome/.tb_server_cache/srv1/offline.db
+new file mode 100644
+index 0000000000000000000000000000000000000000..1a450fbc4d9d26ec2bf9c32f5fd0066f0df393b4
+GIT binary patch
+literal 20480
+zcmeI&PiP%Q7y$6y>`S)^zHCd2uNG^UcS&MGGc!B0vzsFL5}#Q5Of`K0i-gC_?hK9j
+z^U}PHB$f(MK@h={7kd;u34-9U_TojQy?9f>lXwsW4@ED6^X4_Lh9n@UsPHYk?Ck7j
+zzi)m!m-%)tKi^m?RH)k<tD*=a=a}QV&XZy2IL?Uq4VvHXHeed1-2=0C|Ij|HIpUmq
+z_w#b_t5Yi9b4G3jcgpuh-ahPN=m!B1009sH0T2KI5C8!X009vAn+0}GdVb~18F%M;
+zA>@i$6>Cdcb&B16X?DI|Yu3YNZKhEVcYDLJ;qZWMS#5{S`U}nQx%msv*5<E-7wcCh
+z54<wlP@+(I%d9ia{TutP8J{X0smz{nou##0ZFR1#n1yLeY!+>M+}h2fg?C$nua#ZD
+zQmMGFZ`*OmmA35IKLdM4V7m@Ue_a$;|78BTC`35ZxHJ>aU22AN3ysDh<GiY}<<91+
+zz3su5Y_6M|J)k)FqR#eO*6I|Z*zEK&e5(F*ZK2T&NAsnPVtaHy;P}9i$`h5t04+lc
+z+nr}-)Y0y&Dw}or;6pz+!5bs*1SiUGnI>!?00JNY0w4eaAOHd&00JQJe-_vYkNVN8
+zJ7vGp*?1XG^%s-pUh1^hUaZbunrqfB%+=?or!!KW46C(;<}<B@%iRvymffC<n;RW9
+zJ-v*(2kR?hX|1}L3#BOKQ6_1eVw6jzxK1=ik_v`#7AKNu$|;o@O%kSw7Ez3(X68sB
+z#cN-GF*bhN`_QiEmVAHWR6j!-!Dd%2)K*c&3g<`@hVw}9SPLSt)LDXYOc75QCozdA
+zijsuq5|K1XBtujpni7?2#A6%k)8B5{P{EM%UbNDW^_MgjnIbF`T62{lj-otgBsPg5
+zN@9~6&M1p0&Xq<a5-Fn@!#q_Cr7V*<VubcG`}rfA*_P+0WBtVXk7X(&*5Z0~y}eOX
+zr$a(WbR*SSDopS^iD@pVq)Z}Ca7sliBhiKCnI=Twm?W{zIL>n-6wg!|F&WYOCSNVu
+z$YypABOAFr=;O!wIoRhuwTyc+1y6=#GK?0@bCg(<EYb;OgycC!h+)cN8poLD9GQWl
+zgkhEPj1z&PG($4iB1^SETt~e@|2SbozvBAmAMXe3PrWHK^X`v&O{^+2>S}i`-bh(2
+z1xctG0XL!Y#LNoDbBz<Ebb?8QVxHwJA>71{Op-`5MPqFKCqj~uUhLZ+*x18n+=IcJ
+zPVjy3ad0!ZW16sm00@8p2!H?xfB*=900@8p2!H?x{4)Y4yb0G<rXJLN{D(c<>)TU;
+z7(DHzz3zS05wGG!y;FNDI!8}?=ZEaw_tzH6W;~_f{qFkz%it5!fDHsd00ck)1V8`;
+zKmY_l00ck)1VG^55I9!yD!#1?*f;mLhrT)Kd1w9p2PwVx`M=yeHQ<f<{h~nkOP1c5
+z@2)-KdgFe7?QcJ6>7BasX!repDfr9@ehR(~?wST{AOHd&00JNY0w4eaAOHd&00JNY
+l0{=;YA+O@v`ar4dopt+l0q?js>h7rr3>^2yhxXP1eg`-u-C_U$
+
+literal 0
+HcmV?d00001
+
+diff --git a/toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py b/toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py
+new file mode 100644
+index 0000000..1a5c88e
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py
+@@ -0,0 +1,215 @@
++"""Erzeugt die Migrations-Fixtures fuer test_migrate.py mit dem ECHTEN Altcode.
++
++tb_data specs.md §12, §16; Owner-Auftrag Phase 5: der Altcode wird in Phase 8 geloescht,
++darum entstehen die Fixtures jetzt mit ihm und werden eingecheckt.
++
++Gelaufen auf: Commit 65f0d7c (Branch claude/gallant-euler-1sxfj7, = Merge von
++claude/confident-gauss-j883pg), Python 3.13, cryptography 50.0.1, 2026-12-21.
++
++Aufruf (aus dem Repo-Wurzelordner, schreibt nach fixtures/legacy/):
++    python toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py
++
++Benutzter Altcode (unveraendert, echte Klassen):
++| Quelle            | Altcode                                                   | Ergebnis |
++|-------------------|-----------------------------------------------------------|----------|
++| Device-Key        | utils/security/cryp.get_or_create_device_key (TB_R_KEY)    | home/.info/device.enc |
++| Mod DB LC         | mods/DB/local_instance.MiniDictDB (initialize/set/append_on_set/exit) | home/.data/<app>/MiniDictDB.json |
++| FileHandler       | utils/system/file_handler.FileHandlerV2 (.config, .data)    | home/.config/CloudM/_main.json, home/.data/MyMod-Sub/_main.json |
++| BlobStorage/File  | utils/extras/blobs.BlobStorage(OFFLINE) + BlobFile         | home/.data/blob_cache/blobs.db |
++| CB offline        | mods/DB/blob_instance.BlobDB (IS_OFFLINE_DB=true)           | userhome/.tb_server_cache/srv1/offline.db |
++| boesartiges pickle| BlobStorage.create_blob(pickle mit __reduce__ -> os.system) | evil/blobs.db |
++| boesartiger Text  | MiniDictDB.exit() mit data, dessen str() ein Python-Ausdruck mit os.system ist | evil/MiniDictDB.json |
++
++Einzige Nachbildung: tb_adapter.pre_function wandelt bei TBEF.DB.SET den Wert mit str()
++um (mods/DB/tb_adapter.py:20-27). Das macht dieses Skript vor MiniDictDB.set genauso, weil
++der Import von tb_adapter eine App startet. mods/DB/__init__.py wird aus demselben Grund
++nicht ausgefuehrt: das Paket toolboxv2.mods.DB wird als leerer Namensraum registriert,
++die Module local_instance/blob_instance/types sind der echte Code.
++"""
++import base64
++import json
++import os
++import pickle
++import shutil
++import sqlite3
++import sys
++import tempfile
++import types
++from pathlib import Path
++
++HERE = Path(__file__).resolve().parent
++OUT = HERE / "legacy"
++REPO = HERE.parents[3]
++
++TB_R_KEY = "tb-data-fixture-r-key"      # bekannter Test-TB_R_KEY (test_migrate setzt ihn)
++APP_ID = "main-fixture"
++SERVER_ID = "srv1"
++
++# --- Inhalte (expected.json haelt sie fest) ------------------------------------------
++MINIDICT_SET = {                         # TBEF.DB.SET(query, data): data -> str(data)
++    "AUTH_USER::alice": {"name": "alice", "level": 1},
++    "USER::alice::settings": {"theme": "dark"},
++    "CLERK_USER::c1": '{"id": "c1"}',
++    "invitation::abc": "pending",
++    "CONTAINER::k1": {"port": 2222, "owner": "alice"},
++    "CONTAINER_SSH_PORT_k1": 2222,
++    "SharedSection::s1": {"text": "hallo"},
++    "LIVE_UI::x": "on",
++    "üñí::schlüssel": "wert ✓",
++}
++MINIDICT_APPEND = {"email_waiting_list": ["a@example.org", "b@example.org"]}  # append_on_set: Liste bleibt Liste
++
++CB_SET = {                               # BlobDB.set(query, value): json.dumps(value)
++    "AUTH_USER::bob": {"name": "bob"},
++    "CONTAINER::c2": {"port": 2223},
++    "Kurse::k1": [1, 2, 3],
++    "plain": "text",
++}
++
++FH_CONFIG = ("fixture.config", "CloudM", {"provider": "local", "debug": False, "ac_user": "alice"})
++FH_DATA = ("mod.data", "MyMod.Sub", {"count": 3, "items": ["x", "y"]})
++
++BLOB_FILES = {                           # BlobFile(path) -> blob_id/ordner…/datei
++    "cli/macros.json": ("json", {"m1": "echo hi"}),
++    "isaa/dreamer/state.json": ("json", {"step": 7}),
++    "Users/x/y/board.bin": ("raw", bytes(range(256)) * 3),
++}
++
++
++class EvilText:
++    """str() liefert, was der Alt-Loader (eval) ausfuehren wuerde; literal_eval lehnt es ab."""
++
++    def __str__(self):
++        return "{'k': __import__('os').system('touch \"$TB_HOME/PWNED_by_eval\"')}"
++
++
++class Evil:
++    """Gegenprobe F5: pickle.loads fuehrt os.system aus (specs §12: jede Klasse ablehnen)."""
++
++    def __reduce__(self):
++        return (os.system, ('touch "$TB_HOME/PWNED_by_pickle"',))
++
++
++def _bare_package(name: str, path: Path):
++    mod = types.ModuleType(name)
++    mod.__path__ = [str(path)]
++    sys.modules[name] = mod
++
++
++def _checkpoint(db: Path):
++    con = sqlite3.connect(str(db))
++    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
++    con.execute("PRAGMA journal_mode=DELETE")
++    con.close()
++
++
++def main():
++    work = Path(tempfile.mkdtemp(prefix="tbd_legacy_")).resolve()
++    home, userhome = work / "home", work / "userhome"
++    home.mkdir()
++    userhome.mkdir()
++    os.environ.update(TB_HOME=str(home), HOME=str(userhome), TB_R_KEY=TB_R_KEY,
++                      IS_OFFLINE_DB="true", SERVER_ID=SERVER_ID)
++    for k in ("DEVICE_KEY_DIR", "MINIO_ENDPOINT", "DB_MODE_KEY"):
++        os.environ.pop(k, None)
++    sys.path.insert(0, str(REPO))
++
++    from toolboxv2.tb_manifest import data_root, info_dir
++    from toolboxv2.utils.security.cryp import get_or_create_device_key
++    device_key = get_or_create_device_key()          # erzeugt home/.info/device.enc
++
++    _bare_package("toolboxv2.mods.DB", REPO / "toolboxv2" / "mods" / "DB")
++    from toolboxv2.mods.DB.local_instance import MiniDictDB
++    from toolboxv2.mods.DB.blob_instance import BlobDB
++
++    # Mod DB LC
++    loc = data_root() / APP_ID
++    loc.mkdir(parents=True)
++    db = MiniDictDB()
++    db.initialize(str(loc), device_key)
++    for k, v in MINIDICT_SET.items():
++        assert db.set(k, str(v)).is_ok(), k
++    for k, v in MINIDICT_APPEND.items():
++        assert db.append_on_set(k, list(v)).is_ok(), k
++    assert db.exit().is_ok()
++
++    # CB offline
++    cb = BlobDB()
++    assert cb.initialize().is_ok()
++    for k, v in CB_SET.items():
++        assert cb.set(k, v).is_ok(), k
++    cb.exit()
++
++    # FileHandler
++    from toolboxv2.utils.system.file_handler import FileHandlerV2
++    for fname, mod, values in (FH_CONFIG, FH_DATA):
++        fh = FileHandlerV2(fname, name=mod, backend="local")
++        for k, v in values.items():
++            fh.add_to_save_file_handler(k, v)
++        fh.save_file_handler()
++
++    # BlobStorage / BlobFile (offline)
++    from toolboxv2.utils.extras.blobs import BlobFile, BlobStorage, StorageMode
++    storage = BlobStorage(mode=StorageMode.OFFLINE, storage_directory=str(data_root() / "blob_cache"),
++                          auto_sync=False)
++    for path, (kind, value) in BLOB_FILES.items():
++        with BlobFile(path, "w", storage=storage) as f:
++            f.write_json(value) if kind == "json" else f.write(value)
++    storage.local_db.close() if hasattr(storage.local_db, "close") else None
++
++    evil_dir = work / "evil"
++    evil = BlobStorage(mode=StorageMode.OFFLINE, storage_directory=str(evil_dir), auto_sync=False)
++    with BlobFile("good/a.txt", "w", storage=evil) as f:
++        f.write(b"gut")
++    evil.create_blob(pickle.dumps(Evil()), blob_id="evil")
++    evil.local_db.close() if hasattr(evil.local_db, "close") else None
++
++    evil_txt = work / "evil_txt"
++    evil_txt.mkdir()
++    edb = MiniDictDB()
++    edb.initialize(str(evil_txt), device_key)
++    edb.data = EvilText()
++    assert edb.exit().is_ok()
++
++    # --- kopieren ------------------------------------------------------------------
++    files = {
++        "home/.info/device.enc": info_dir() / "device.enc",
++        f"home/.data/{APP_ID}/MiniDictDB.json": loc / "MiniDictDB.json",
++        "home/.config/CloudM/_main.json": home / ".config" / "CloudM" / "_main.json",
++        "home/.data/MyMod-Sub/_main.json": home / ".data" / "MyMod-Sub" / "_main.json",
++        "home/.data/blob_cache/blobs.db": data_root() / "blob_cache" / "blobs.db",
++        f"userhome/.tb_server_cache/{SERVER_ID}/offline.db":
++            userhome / ".tb_server_cache" / SERVER_ID / "offline.db",
++        "evil/blobs.db": evil_dir / "blobs.db",
++        "evil/MiniDictDB.json": evil_txt / "MiniDictDB.json",
++    }
++    if OUT.exists():
++        shutil.rmtree(OUT)
++    for rel, src in files.items():
++        if src.suffix == ".db":
++            _checkpoint(src)
++        dst = OUT / rel
++        dst.parent.mkdir(parents=True, exist_ok=True)
++        shutil.copyfile(src, dst)
++
++    expected = {
++        "TB_R_KEY": TB_R_KEY,
++        "app_id": APP_ID,
++        "server_id": SERVER_ID,
++        # MiniDictDB speichert, was TBEF.DB.SET bekam: str(wert); append_on_set: Liste
++        "minidict": {**{k: str(v) for k, v in MINIDICT_SET.items()}, **MINIDICT_APPEND},
++        "cb": CB_SET,
++        "fh": {"CloudM": {"kind": "config", "values": FH_CONFIG[2]},
++               "MyMod-Sub": {"kind": "data", "values": FH_DATA[2]}},
++        "blobs": {p: base64.b64encode(json.dumps(v).encode() if k == "json" else v).decode()
++                  for p, (k, v) in BLOB_FILES.items()},
++        "evil_good": {"good/a.txt": base64.b64encode(b"gut").decode()},
++    }
++    (OUT / "expected.json").write_text(json.dumps(expected, indent=2, ensure_ascii=False) + "\n",
++                                       encoding="utf-8")
++    shutil.rmtree(work, ignore_errors=True)
++    print(f"fixtures -> {OUT}")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/toolboxv2/tb_data/tests/test_blobs.py b/toolboxv2/tb_data/tests/test_blobs.py
+new file mode 100644
+index 0000000..c1a6f00
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_blobs.py
+@@ -0,0 +1,227 @@
++"""specs.md §5.2 (E14, E23, E24): große Werte als verschlüsselte Datei in Stücken, Streaming.
++
++P (Stückformat, Byte-Reihenfolge big-endian): Kopf `0x02 | flags | key_id (8) | chunk_size (4)`,
++dann je Stück `len (4) | nonce (12) | GCM(stück)`, `len` = Länge des GCM-Chiffrats inkl. Tag.
++"""
++import hashlib
++import os
++import re
++import struct
++import tracemalloc
++import unittest
++
++from ._helpers import DataCase
++
++KB = 1024
++UUID4 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
++
++
++def parse_blob(data: bytes):
++    """-> (header dict, [(len, nonce, ct)]) following §5.2."""
++    head = {"version": data[0], "flags": data[1], "key_id": data[2:10],
++            "chunk_size": struct.unpack(">I", data[10:14])[0]}
++    pos, chunks = 14, []
++    while pos < len(data):
++        n = struct.unpack(">I", data[pos:pos + 4])[0]
++        chunks.append((n, data[pos + 4:pos + 16], data[pos + 16:pos + 16 + n]))
++        pos += 16 + n
++    return head, chunks
++
++
++def build_blob(data: bytes, chunks) -> bytes:
++    out = data[:14]
++    for n, nonce, ct in chunks:
++        out += struct.pack(">I", n) + nonce + ct
++    return out
++
++
++class BlobCase(DataCase):
++    manifest_db = {"inline_max_kb": 4, "chunk_kb": 4}
++
++    def blob_files(self):
++        return sorted(p for p in self.blobs_dir().iterdir() if p.is_file())
++
++    def row(self, key):
++        return self.sql("SELECT val, blob, size FROM kv WHERE key=?", (key,))[0]
++
++
++class LargeValueTest(BlobCase):
++
++    def test_small_stays_inline_large_goes_to_random_file(self):
++        """E23: ≤ inline_max in der Zeile, darüber Datei blobs/<uuid4> (verrät keinen Key)."""
++        ns = self.ns()
++        ns.set("small", os.urandom(4 * KB))
++        val, blob, size = self.row("small")
++        self.assertIsNotNone(val)
++        self.assertIsNone(blob)
++        self.assertEqual(self.blob_files(), [])
++        big = os.urandom(20 * KB + 1)
++        ns.set("USER::alice::video", big)
++        val, blob, size = self.row("USER::alice::video")
++        self.assertIsNone(val)
++        self.assertRegex(blob, UUID4)
++        self.assertEqual(size, len(big))
++        self.assertEqual([p.name for p in self.blob_files()], [blob])
++        self.assertEqual(ns.get("USER::alice::video"), big)
++
++    def test_file_format_and_chunk_count(self):
++        """§5.2 Kopf + Stücke zu chunk_kb; kein Klartext in der Datei."""
++        big = os.urandom(20 * KB + 1)
++        self.ns().set("k", big)
++        data = self.blob_files()[0].read_bytes()
++        self.assertNotIn(big[:64], data)
++        head, chunks = parse_blob(data)
++        self.assertEqual(head["version"], 0x02)
++        self.assertEqual(head["chunk_size"], 4 * KB)
++        self.assertEqual(head["key_id"], self.sql("SELECT key_id FROM deks WHERE ns='t'")[0][0])
++        self.assertEqual(len(chunks), 6)                         # 5 × 4 KiB + 1 Byte
++        self.assertEqual([c[0] for c in chunks], [4 * KB + 16] * 5 + [1 + 16])
++        self.assertEqual(len({c[1] for c in chunks}), 6)         # own nonce per chunk
++
++    def test_manifest_values_are_used(self):
++        """§11: inline_max_kb und chunk_kb kommen aus dem Manifest."""
++        self.write_manifest({"inline_max_kb": 8, "chunk_kb": 2})
++        ns = self.ns("m")
++        ns.set("a", os.urandom(8 * KB))
++        self.assertEqual(self.blob_files(), [])
++        ns.set("b", os.urandom(8 * KB + 1))
++        head, chunks = parse_blob(self.blob_files()[0].read_bytes())
++        self.assertEqual(head["chunk_size"], 2 * KB)
++        self.assertEqual(len(chunks), 5)
++
++
++class TamperBlobTest(BlobCase):
++
++    def setUp(self):
++        super().setUp()
++        self.big = os.urandom(20 * KB + 1)
++        self.ns().set("k", self.big)
++        self.open().close()
++        self.path = self.blob_files()[0]
++        self.data = self.path.read_bytes()
++        self.head, self.chunks = parse_blob(self.data)
++
++    def assert_broken(self, data: bytes):
++        self.path.write_bytes(data)
++        with self.assertRaises(self.tbd.IntegrityError):
++            self.ns().get("k")
++        with self.assertRaises(self.tbd.IntegrityError):
++            with self.ns().open_reader("k") as r:
++                while r.read(64 * KB):
++                    pass
++
++    def test_parser_matches_file(self):
++        self.assertEqual(build_blob(self.data, self.chunks), self.data)
++        self.assertEqual(self.ns().get("k"), self.big)
++
++    def test_swapped_chunks_fail(self):
++        c = list(self.chunks)
++        c[1], c[2] = c[2], c[1]
++        self.assert_broken(build_blob(self.data, c))
++
++    def test_dropped_chunk_fails(self):
++        self.assert_broken(build_blob(self.data, self.chunks[:2] + self.chunks[3:]))
++
++    def test_cut_off_end_fails(self):
++        """Abschneiden nach einem ganzen Stück: das Bit `last` fehlt."""
++        self.assert_broken(build_blob(self.data, self.chunks[:-1]))
++
++    def test_flipped_byte_fails(self):
++        d = bytearray(self.data)
++        d[len(d) // 2] ^= 0x01
++        self.assert_broken(bytes(d))
++
++    def test_blob_file_of_other_key_fails(self):
++        """Datei auf einen anderen Key umgehängt → IntegrityError (AAD enthält den Key)."""
++        ns = self.ns()
++        ns.set("other", os.urandom(20 * KB + 1))
++        self.open().close()
++        mine = self.sql("SELECT blob FROM kv WHERE key='k'")[0][0]
++        self.sql_write("UPDATE kv SET blob=? WHERE key='other'", (mine,))
++        with self.assertRaises(self.tbd.IntegrityError):
++            self.ns().get("other")
++
++
++class CleanupTest(BlobCase):
++
++    def test_old_file_removed_after_overwrite_delete_and_shrink(self):
++        ns = self.ns()
++        ns.set("k", os.urandom(20 * KB))
++        f1 = self.blob_files()
++        ns.set("k", os.urandom(30 * KB))
++        f2 = self.blob_files()
++        self.assertEqual(len(f2), 1)
++        self.assertNotEqual(f1, f2)
++        ns.set("k", b"small now")
++        self.assertEqual(self.blob_files(), [])
++        ns.set("k", os.urandom(20 * KB))
++        ns.delete("k")
++        self.assertEqual(self.blob_files(), [])
++        self.assertEqual([p for p in self.blobs_dir().iterdir()], [], "no .tmp left over")
++
++    def test_update_to_large_value(self):
++        ns = self.ns()
++        ns.set("k", b"a")
++        ns.update("k", lambda old: old * (30 * KB))
++        self.assertEqual(ns.get("k"), b"a" * (30 * KB))
++
++
++class StreamTest(BlobCase):
++    manifest_db = {"inline_max_kb": 64, "chunk_kb": 256}
++
++    def test_writer_and_reader_do_not_hold_the_value_in_ram(self):
++        """E24: 32 MiB in 64-KiB-Stücken schreiben und lesen; Python-RAM-Spitze < 4 MiB."""
++        ns = self.ns()
++        piece = 64 * KB
++        total = 32 * 1024 * KB
++        h_in = hashlib.sha256()
++        tracemalloc.start()
++        try:
++            tracemalloc.reset_peak()
++            with ns.open_writer("big", size=total) as w:
++                seed = os.urandom(piece)
++                for i in range(total // piece):
++                    chunk = bytes([i % 256]) + seed[1:]
++                    h_in.update(chunk)
++                    w.write(chunk)
++            _, peak_write = tracemalloc.get_traced_memory()
++            tracemalloc.reset_peak()
++            h_out = hashlib.sha256()
++            n = 0
++            with ns.open_reader("big") as r:
++                while True:
++                    b = r.read(piece)
++                    if not b:
++                        break
++                    n += len(b)
++                    h_out.update(b)
++            _, peak_read = tracemalloc.get_traced_memory()
++        finally:
++            tracemalloc.stop()
++        self.assertEqual(n, total)
++        self.assertEqual(h_out.hexdigest(), h_in.hexdigest())
++        self.assertLess(peak_write, 4 * 1024 * KB, f"write peak {peak_write}")
++        self.assertLess(peak_read, 4 * 1024 * KB, f"read peak {peak_read}")
++        self.assertEqual(self.row("big")[2], total)
++
++    def test_writer_commits_only_on_close(self):
++        """P: der Wert wird erst beim Schließen des Writers sichtbar (eine Transaktion)."""
++        ns = self.ns()
++        ns.set("k", b"old")
++        w = ns.open_writer("k")
++        w.write(os.urandom(200 * KB))
++        self.assertEqual(ns.get("k"), b"old")
++        w.close()
++        self.assertEqual(len(ns.get("k")), 200 * KB)
++
++    def test_reader_on_inline_value_and_missing_key(self):
++        ns = self.ns()
++        ns.set("s", b"short")
++        with ns.open_reader("s") as r:
++            self.assertEqual(r.read(), b"short")
++        with self.assertRaises(KeyError):
++            ns.open_reader("missing")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_cli.py b/toolboxv2/tb_data/tests/test_cli.py
+new file mode 100644
+index 0000000..7fd5ff2
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_cli.py
+@@ -0,0 +1,211 @@
++"""specs.md §13: `tb data …` über den echten Eingang (Unterprozess `python -m toolboxv2 data …`).
++
++P (Exit-Codes): 0 = ok, 1 = DataError (Meldung auf stderr), 2 = Bedienfehler.
++P: jeder Befehl nimmt `--app-id`; ohne sie dieselbe ID wie die App:
++   `<Inhalt von data_root()/last-app-prefix.txt>-<platform.node()>`.
++P: `export -` schreibt den tar-Strom auf stdout, den Paket-Key auf stderr; `export <datei>`
++   schreibt den Paket-Key auf stdout.
++"""
++import io
++import json
++import os
++import platform
++import tarfile
++import unittest
++import uuid
++
++from ._helpers import APP, PACKAGE_KEY_RE, DataCase
++
++
++class CliCase(DataCase):
++    manifest_db = {"inline_max_kb": 4, "chunk_kb": 4}
++
++    def ok(self, *argv, **kw):
++        p = self.tb(*argv, **kw)
++        self.assertEqual(p.returncode, 0, (argv, p.stdout[-2000:], p.stderr[-2000:]))
++        return p
++
++    def text(self, p):
++        return p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
++
++
++class StatusTest(CliCase):
++
++    def test_status_shows_path_and_seq(self):
++        s = self.open()
++        s.namespace("t").set("k", b"v")
++        s.close()
++        out, err = self.text(self.ok("status", "--app-id", APP))
++        self.assertIn(str(self.db_path()), out)
++        self.assertIn("seq", out.lower())
++
++    def test_status_fix_removes_orphan_blob_files_only(self):
++        """§5.2: verwaiste Dateien räumt `tb data status --fix` auf."""
++        ns = self.ns()
++        ns.set("big", os.urandom(20 * 1024))
++        self.open().close()
++        kept = self.sql("SELECT blob FROM kv WHERE key='big'")[0][0]
++        orphan = self.blobs_dir() / str(uuid.uuid4())
++        orphan.write_bytes(b"\x02junk")
++        self.ok("status", "--app-id", APP)
++        self.assertTrue(orphan.exists(), "status without --fix must not delete")
++        self.ok("status", "--fix", "--app-id", APP)
++        self.assertFalse(orphan.exists())
++        self.assertTrue((self.blobs_dir() / kept).exists())
++        self.assertEqual(len(self.ns().get("big")), 20 * 1024)
++
++    def test_default_app_id_like_the_app(self):
++        (self.home / ".data").mkdir(parents=True, exist_ok=True)
++        (self.home / ".data" / "last-app-prefix.txt").write_text("xyz", encoding="utf-8")
++        app_id = f"xyz-{platform.node()}"
++        s = self.open(app_id)
++        s.namespace("t").set("k", b"v")
++        s.close()
++        out, _ = self.text(self.ok("status"))
++        self.assertIn(str(self.db_path(app_id)), out)
++
++    def test_usage_error_exit_2(self):
++        self.assertEqual(self.tb("frobnicate").returncode, 2)
++        self.assertEqual(self.tb("import", "x.tar").returncode, 2)       # --key fehlt
++
++    def test_device_key_error_exit_1_names_fix(self):
++        self.ns().set("k", b"v")
++        self.open().close()
++        self.key_file().unlink()
++        p = self.tb("status", "--app-id", APP)
++        self.assertEqual(p.returncode, 1)
++        self.assertIn("tb_data.key", p.stderr.decode())
++
++
++class RekeyCliTest(CliCase):
++
++    def test_rekey_wraps_key_file(self):
++        self.ns().set("k", b"v")
++        self.open().close()
++        self.ok("rekey", env={"TB_DATA_KEY": "cli-secret"})
++        self.assertIs(json.loads(self.key_file().read_text())["wrapped"], True)
++        p = self.tb("status", "--app-id", APP)
++        self.assertEqual(p.returncode, 1)
++        self.assertIn("tb data rekey --old-key-env", p.stderr.decode())
++        self.ok("rekey", "--old-key-env", "OLDK", env={"OLDK": "cli-secret", "TB_DATA_KEY": "new"})
++        self.ok("status", "--app-id", APP, env={"TB_DATA_KEY": "new"})
++
++
++class ExportImportCliTest(CliCase):
++
++    def setUp(self):
++        super().setUp()
++        t = self.ns()
++        t.set("USER::u1::a", b"1")
++        t.set("OTHER::b", b"2")
++        self.ns("x").set("k", b"3")
++        self.open().close()
++        self.home_b = self.tmp / "home_b"
++        self.home_b.mkdir()
++        self.write_manifest(self.manifest_db, home=self.home_b)
++
++    def b(self, *argv, **kw):
++        env = {"TB_HOME": str(self.home_b)}
++        env.update(kw.pop("env", {}))
++        return self.tb(*argv, env=env, **kw)
++
++    def b_store(self):
++        self.use_home(self.home_b)
++        return self.open()
++
++    def test_export_file_prints_key_import_file(self):
++        out_file = self.tmp / "pkg.tar"
++        out, err = self.text(self.ok("export", str(out_file), "--app-id", APP))
++        keys = PACKAGE_KEY_RE.findall(out)
++        self.assertEqual(len(keys), 1, out)
++        self.assertTrue(tarfile.is_tarfile(out_file))
++        self.assertNotIn(keys[0].encode(), out_file.read_bytes())
++        p = self.b("import", str(out_file), "--key", keys[0], "--app-id", APP)
++        self.assertEqual(p.returncode, 0, p.stderr)
++        b = self.b_store()
++        self.assertEqual(b.namespace("t").get("USER::u1::a"), b"1")
++        self.assertEqual(b.namespace("x").get("k"), b"3")
++
++    def test_export_stdout_import_stdin(self):
++        p = self.ok("export", "-", "--app-id", APP)
++        keys = PACKAGE_KEY_RE.findall(p.stderr.decode())
++        self.assertEqual(len(keys), 1, p.stderr)
++        with tarfile.open(fileobj=io.BytesIO(p.stdout), mode="r|") as t:
++            self.assertEqual(next(iter(t)).name, "manifest.json")
++        q = self.b("import", "-", "--key", keys[0], "--app-id", APP, input_bytes=p.stdout)
++        self.assertEqual(q.returncode, 0, q.stderr)
++        self.assertEqual(self.b_store().namespace("t").get("OTHER::b"), b"2")
++
++    def test_export_selection_ns_prefix_since(self):
++        p = self.ok("export", "-", "--app-id", APP, "--ns", "t", "--prefix", "USER::")
++        key = PACKAGE_KEY_RE.findall(p.stderr.decode())[0]
++        self.assertEqual(self.b("import", "-", "--key", key, "--app-id", APP,
++                                input_bytes=p.stdout).returncode, 0)
++        b = self.b_store()
++        self.assertEqual(b.namespace("t").list(), ["USER::u1::a"])
++        self.assertEqual(b.namespace("x").list(), [])
++        b.close()
++        self.use_home(self.home)
++        s = self.open()
++        seq = s.status()["seq"]
++        s.namespace("t").set("NEW", b"n")
++        s.close()
++        p = self.ok("export", "-", "--app-id", APP, "--since", str(seq))
++        rows = [m.name for m in tarfile.open(fileobj=io.BytesIO(p.stdout), mode="r|")
++                if m.name.startswith("r/")]
++        self.assertEqual(rows, [f"r/{seq + 1}.json"])
++
++    def test_import_wrong_key_exit_1_nothing_written(self):
++        out_file = self.tmp / "pkg.tar"
++        self.ok("export", str(out_file), "--app-id", APP)
++        p = self.b("import", str(out_file), "--key", "tbd1-" + "A" * 43, "--app-id", APP)
++        self.assertEqual(p.returncode, 1)
++        self.assertTrue(p.stderr.strip())
++        self.assertEqual(self.b_store().namespace("t").list(), [])
++
++
++class ConflictsCliTest(CliCase):
++
++    def test_conflicts_list_and_drop(self):
++        self.fix_clock()
++        a = self.open()
++        home_b = self.tmp / "home_b"
++        self.use_home(home_b)
++        b = self.open()
++        a.namespace("t").set("k", b"base")
++        buf = io.BytesIO()
++        info = a.export(buf)
++        b.import_(io.BytesIO(buf.getvalue()), info.package_key)
++        self.advance(1)
++        b.namespace("t").set("k", b"b")
++        self.advance(1)
++        a.namespace("t").set("k", b"a")
++        buf = io.BytesIO()
++        info = a.export(buf, since=b.peer_since(a.status()["device_id"]))
++        b.import_(io.BytesIO(buf.getvalue()), info.package_key)
++        copy_key = b.conflicts()[0]["copy_key"]
++        a.close()
++        b.close()
++        env = {"TB_HOME": str(home_b)}
++        out = self.ok("conflicts", "list", "--app-id", APP, env=env).stdout.decode()
++        self.assertIn(copy_key, out)
++        self.ok("conflicts", "drop", "--ns", "t", "--app-id", APP, env=env)
++        out = self.ok("conflicts", "list", "--app-id", APP, env=env).stdout.decode()
++        self.assertNotIn(copy_key, out)
++        self.assertEqual(self.open().conflicts(), [])
++
++
++class MigrateCliTest(CliCase):
++
++    def test_migrate_dry_run_and_run(self):
++        self.install_legacy()
++        app = self.expected_legacy()["app_id"]
++        env = {"TB_R_KEY": os.environ["TB_R_KEY"]}
++        self.ok("migrate", "--dry-run", "--app-id", app, env=env)
++        self.assertFalse(self.db_path(app).exists())
++        self.ok("migrate", "--app-id", app, env=env)
++        self.assertEqual(self.open(app).namespace("cloudm.auth").get_json("invitation::abc"), "pending")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_concurrency.py b/toolboxv2/tb_data/tests/test_concurrency.py
+new file mode 100644
+index 0000000..ddd1935
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_concurrency.py
+@@ -0,0 +1,82 @@
++"""specs.md §7 (E9): 3 echte Prozesse × 300 update_json = 900, Gegenprobe < 900; StoreBusy (§10)."""
++import sqlite3
++import time
++import unittest
++
++from ._helpers import APP, DataCase
++
++_WORKER = r"""
++import time
++from pathlib import Path
++from toolboxv2 import tb_data
++app, mode, go = ARGS
++ns = tb_data.open_store(app).namespace("cnt")
++end = time.monotonic() + 60
++while not Path(go).exists():             # start together, so the writers really overlap
++    if time.monotonic() > end:
++        raise SystemExit("no go signal")
++    time.sleep(0.005)
++for _ in range(300):
++    if mode == "update":
++        ns.update_json("n", lambda v: (v or 0) + 1)
++    else:                                  # Gegenprobe: getrennt lesen und schreiben
++        v = ns.get_json("n") or 0
++        time.sleep(0)                      # yield, as a real caller between two calls would
++        ns.set_json("n", v + 1)
++print("done")
++"""
++
++
++class ConcurrencyTest(DataCase):
++
++    def _run(self, mode: str) -> int:
++        store = self.open()
++        store.namespace("cnt").set_json("n", 0)
++        go = self.tmp / f"go_{mode}"
++        procs = [self.spawn(_WORKER, APP, mode, str(go)) for _ in range(3)]
++        time.sleep(0.5)                    # all three import and open the store
++        go.touch()
++        for p in procs:
++            out, err = p.communicate(timeout=120)
++            self.assertEqual(p.returncode, 0, err)
++        return store.namespace("cnt").get_json("n")
++
++    def test_three_processes_update_json_900_and_split_get_set_loses(self):
++        """Handprüfung §7: drei Prozesse zählen je 300 hoch → 900. Gegenprobe im selben Test:
++        get_json + set_json verliert Updates (< 900), der Aufbau sieht den Fehler also."""
++        self.assertEqual(self._run("update"), 900)
++        lost = self._run("split")
++        self.assertLess(lost, 900, "split get/set should lose updates; the setup cannot see E9")
++
++
++class BusyTest(DataCase):
++
++    manifest_db = {"busy_timeout_s": 1}
++
++    def test_store_busy_when_lock_held_longer_than_busy_timeout(self):
++        """§10: StoreBusy nach busy_timeout_s, Meldung nennt Ursache; danach wieder schreibbar."""
++        ns = self.ns()
++        ns.set("k", b"1")
++        con = sqlite3.connect(str(self.db_path()), timeout=0, isolation_level=None)
++        con.execute("BEGIN IMMEDIATE")                       # another writer holds the lock
++        try:
++            t = time.monotonic()
++            with self.assertRaises(self.tbd.StoreBusy) as cm:
++                ns.set("k", b"2")
++            took = time.monotonic() - t
++            self.assertGreaterEqual(took, 0.8)
++            self.assertLess(took, 5.0)
++            self.assertIsInstance(cm.exception, self.tbd.DataError)
++            self.assertIn("busy_timeout_s", str(cm.exception))
++            with self.assertRaises(self.tbd.StoreBusy):
++                ns.update("k", lambda old: b"3")
++        finally:
++            con.execute("ROLLBACK")
++            con.close()
++        self.assertEqual(ns.get("k"), b"1")
++        ns.set("k", b"4")
++        self.assertEqual(ns.get("k"), b"4")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_crypto.py b/toolboxv2/tb_data/tests/test_crypto.py
+new file mode 100644
+index 0000000..08f3b41
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_crypto.py
+@@ -0,0 +1,140 @@
++"""specs.md §5.1 (E15, E16, E22): Wertformat in SQLite, AAD, kein Klartext auf Platte."""
++import os
++import unittest
++
++from ._helpers import DataCase
++
++HEADER = 1 + 1 + 8 + 12           # 0x01 | flags | key_id | nonce
++TAG = 16
++
++
++class NoPlaintextTest(DataCase):
++
++    def test_db_and_wal_files_hold_no_plaintext(self):
++        """Handprüfung: bekannten Marker schreiben, DB-, WAL- und SHM-Datei durchsuchen.
++        Zufallsbytes lassen sich nicht komprimieren, also sähe man Klartext sofort."""
++        marker = os.urandom(48)
++        text_marker = b"TB-DATA-PLAINTEXT-MARKER-" + os.urandom(8).hex().encode()
++        ns = self.ns()
++        ns.set("k1", marker)
++        ns.set("k2", text_marker)
++        ns.set_json("k3", {"secret": text_marker.decode()})
++        files = [p for p in self.app_dir().iterdir() if p.name.startswith("tb_data.db")]
++        self.assertTrue(any(p.name.endswith("-wal") for p in files), files)   # WAL in use
++        for p in files:
++            data = p.read_bytes()
++            self.assertNotIn(marker, data, p.name)
++            self.assertNotIn(text_marker, data, p.name)
++        self.open().close()                                   # checkpoint into the main file
++        data = self.db_path().read_bytes()
++        self.assertNotIn(marker, data)
++        self.assertNotIn(text_marker, data)
++        self.assertEqual(self.ns().get("k1"), marker)          # still readable
++
++    def test_key_file_and_dek_not_in_db(self):
++        """Der Device-Key steht nur in der Key-Datei, nicht in der DB."""
++        import base64
++        import json
++        self.ns().set("k", b"v")
++        dev_key = base64.b64decode(json.loads(self.key_file().read_text())["key"])
++        self.open().close()
++        self.assertNotIn(dev_key, self.db_path().read_bytes())
++
++
++class FormatTest(DataCase):
++
++    def _val(self, key, ns="t"):
++        return self.sql("SELECT val FROM kv WHERE ns=? AND key=?", (ns, key))[0][0]
++
++    def test_inline_format_version_flags_key_id(self):
++        """§5.1: 0x01 | flags | key_id (8) | nonce (12) | GCM(data) — key_id = DEK des Namensraums."""
++        data = os.urandom(300)
++        self.ns().set("k", data)
++        val = self._val("k")
++        self.assertEqual(val[0], 0x01)
++        self.assertEqual(val[1] & 1, 0, "random data must not be compressed")
++        self.assertEqual(len(val), HEADER + len(data) + TAG)
++        key_id = self.sql("SELECT key_id FROM deks WHERE ns='t'")[0][0]
++        self.assertEqual(val[2:10], key_id)
++
++    def test_zlib_only_when_smaller(self):
++        """§5.1 flags Bit 0 = zlib, nur wenn kleiner."""
++        ns = self.ns()
++        ns.set("small", b"a" * 10_000)
++        val = self._val("small")
++        self.assertEqual(val[1] & 1, 1)
++        self.assertLess(len(val), 1000)
++        self.assertEqual(ns.get("small"), b"a" * 10_000)
++        ns.set("tiny", b"x")
++        self.assertEqual(self._val("tiny")[1] & 1, 0)
++        self.assertEqual(len(self._val("tiny")), HEADER + 1 + TAG)
++
++    def test_same_value_twice_gives_different_ciphertext(self):
++        """Eigene Nonce je Wert."""
++        ns = self.ns()
++        ns.set("a", b"same")
++        ns.set("b", b"same")
++        self.assertNotEqual(self._val("a")[10:22], self._val("b")[10:22])
++
++
++class TamperTest(DataCase):
++
++    def setUp(self):
++        super().setUp()
++        self.n = self.ns()
++        self.n.set("k1", b"value-one")
++        self.n.set("k2", b"value-two")
++        self.open().close()                        # file is the only truth now
++
++    def _get(self, key, ns="t"):
++        return self.ns(ns).get(key)
++
++    def test_value_copied_to_other_key_fails(self):
++        """§5.1 AAD enthält den Key: Umkopieren → IntegrityError beim Lesen."""
++        v1 = self.sql("SELECT val FROM kv WHERE key='k1'")[0][0]
++        self.sql_write("UPDATE kv SET val=? WHERE key='k2'", (v1,))
++        with self.assertRaises(self.tbd.IntegrityError):
++            self._get("k2")
++        self.assertEqual(self._get("k1"), b"value-one")
++
++    def test_value_copied_to_other_namespace_with_same_key_fails(self):
++        """AAD enthält den Namensraum."""
++        self.ns("u").set("k1", b"other")
++        v1 = self.sql("SELECT val FROM kv WHERE ns='t' AND key='k1'")[0][0]
++        self.open().close()
++        self.sql_write("UPDATE kv SET val=? WHERE ns='u' AND key='k1'", (v1,))
++        with self.assertRaises(self.tbd.IntegrityError):
++            self._get("k1", ns="u")
++
++    def test_flipped_byte_fails(self):
++        for pos in (-1, 25, 1):                    # tag, ciphertext, flags (flags are in the AAD)
++            v = bytearray(self.sql("SELECT val FROM kv WHERE key='k1'")[0][0])
++            orig = bytes(v)
++            v[pos] ^= 0x01
++            self.sql_write("UPDATE kv SET val=? WHERE key='k1'", (bytes(v),))
++            with self.assertRaises(self.tbd.IntegrityError, msg=f"byte {pos}"):
++                self._get("k1")
++            self.open().close()
++            self.sql_write("UPDATE kv SET val=? WHERE key='k1'", (orig,))
++            self.assertEqual(self._get("k1"), b"value-one")
++            self.open().close()
++
++    def test_truncated_value_fails(self):
++        v = self.sql("SELECT val FROM kv WHERE key='k1'")[0][0]
++        self.sql_write("UPDATE kv SET val=? WHERE key='k1'", (v[:-5],))
++        with self.assertRaises(self.tbd.IntegrityError):
++            self._get("k1")
++
++    def test_integrity_error_is_data_error_and_names_the_key(self):
++        """§10: Meldung nennt Ursache; IntegrityError ist ein DataError."""
++        v1 = self.sql("SELECT val FROM kv WHERE key='k1'")[0][0]
++        self.sql_write("UPDATE kv SET val=? WHERE key='k2'", (v1,))
++        with self.assertRaises(self.tbd.DataError) as cm:
++            self._get("k2")
++        self.assertIsInstance(cm.exception, self.tbd.IntegrityError)
++        self.assertIn("k2", str(cm.exception))
++        self.assertNotIn("value-one", str(cm.exception))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_isolation.py b/toolboxv2/tb_data/tests/test_isolation.py
+new file mode 100644
+index 0000000..f6616ed
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_isolation.py
+@@ -0,0 +1,136 @@
++"""specs.md §2 (E4, E34): tb_data lädt nur tb_data*, tb_manifest*, tb_logger* (+ cryptography,
++lazy wie tb_manifest P5); kein Modul unter toolboxv2/tb_* benutzt die Legacy-APIs.
++
++Der Legacy-Scan liest Quelltext. Das ist hier gewollt (Owner, E34: „per Test, Import-Scan“):
++geprüft wird eine statische Regel über alle Pakete, kein Verhalten. Der Scanner bekommt
++einen eigenen Gegenprobe-Test auf erzeugten Dateien.
++"""
++import ast
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from ._helpers import APP, TB_PKG_DIR, DataCase
++
++LEGACY_NAMES = {"BlobFile", "BlobStorage", "FileHandler", "FileHandlerV2"}
++LEGACY_MODULES = ("toolboxv2.utils.extras.blobs", "toolboxv2.utils.system.file_handler",
++                  "toolboxv2.mods.DB")
++
++
++def legacy_uses(path: Path) -> list:
++    """-> list of 'file:line what' for every legacy use in one Python file."""
++    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
++    found = []
++
++    def hit(node, what):
++        found.append(f"{path}:{node.lineno} {what}")
++    for node in ast.walk(tree):
++        if isinstance(node, ast.ImportFrom):
++            mod = node.module or ""
++            names = {a.name for a in node.names}
++            if any(mod == m or mod.startswith(m + ".") or mod.endswith(m.split("toolboxv2")[1])
++                   for m in LEGACY_MODULES):
++                hit(node, f"from {mod} import …")
++            if mod.endswith("mods") and "DB" in names:
++                hit(node, "from …mods import DB")
++            for n in names & LEGACY_NAMES:
++                hit(node, f"import {n}")
++        elif isinstance(node, ast.Import):
++            for a in node.names:
++                if any(a.name == m or a.name.startswith(m + ".") for m in LEGACY_MODULES):
++                    hit(node, f"import {a.name}")
++        elif isinstance(node, ast.Attribute):
++            if node.attr == "DB" and isinstance(node.value, ast.Name) and node.value.id == "TBEF":
++                hit(node, "TBEF.DB")
++            if node.attr in LEGACY_NAMES:
++                hit(node, f".{node.attr}")
++        elif isinstance(node, ast.Call):
++            f = node.func
++            name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
++            if name == "get_mod" and node.args and isinstance(node.args[0], ast.Constant) \
++                    and node.args[0].value == "DB":
++                hit(node, 'get_mod("DB")')
++    return found
++
++
++def scan(root: Path) -> list:
++    out = []
++    for pkg in sorted(root.glob("tb_*")):
++        if not pkg.is_dir():
++            continue
++        for f in sorted(pkg.rglob("*.py")):
++            if "tests" in f.relative_to(pkg).parts:     # tests may use the old code (fixtures)
++                continue
++            out += legacy_uses(f)
++    return out
++
++
++class LegacyRuleTest(unittest.TestCase):
++
++    def test_no_tb_package_uses_legacy_apis(self):
++        """E34: kein Modul unter toolboxv2/tb_* nutzt BlobFile, BlobStorage, FileHandler, TBEF.DB, mods.DB."""
++        self.assertEqual(scan(TB_PKG_DIR), [])
++
++    def test_scanner_sees_each_legacy_use(self):
++        """Gegenprobe: jede verbotene Form in einem erzeugten tb_x-Paket wird gefunden."""
++        bad = {
++            "a.py": "from toolboxv2.utils.extras.blobs import BlobFile\n",
++            "b.py": "from toolboxv2 import FileHandler\n",
++            "c.py": "from toolboxv2 import TBEF\nTBEF.DB.GET\n",
++            "d.py": "import toolboxv2.mods.DB.tb_adapter\n",
++            "e.py": "def f(app):\n    return app.get_mod('DB')\n",
++            "f.py": "from ..utils.extras.blobs import BlobStorage\n",
++            "g.py": "from toolboxv2.mods import DB\n",
++            "h.py": "import toolboxv2\nx = toolboxv2.FileHandler\n",
++        }
++        with tempfile.TemporaryDirectory() as d:
++            pkg = Path(d) / "tb_x"
++            pkg.mkdir()
++            (Path(d) / "tb_x" / "tests").mkdir()
++            (pkg / "tests" / "test_ok.py").write_text(bad["a.py"])      # tests are allowed
++            (pkg / "clean.py").write_text("from toolboxv2 import tb_data\nimport sqlite3\n")
++            for name, src in bad.items():
++                (pkg / name).write_text(src)
++            hits = scan(Path(d))
++        files = sorted({Path(h.split(":")[0]).name for h in hits})
++        self.assertEqual(files, sorted(bad))
++
++
++_FULL_USE = r"""
++import io
++import toolboxv2.tb_data as tbd
++lazy = sorted(m for m in ("cryptography", "yaml", "pydantic", "minio") if m in sys.modules)
++s = tbd.open_store(ARGS[0])
++ns = s.namespace("iso")
++ns.set("k", b"v"); ns.get("k"); ns.update_json("n", lambda v: (v or 0) + 1); ns.list()
++w = ns.watch("", lambda c: None); w.close()
++info = s.export(io.BytesIO())
++s.status(); s.conflicts()
++from toolboxv2.tb_data import cli
++cli.main(["status", "--app-id", ARGS[0]])
++cli.main(["migrate", "--dry-run", "--app-id", ARGS[0]])
++s.close()
++print(json.dumps({"lazy": lazy, "foreign": foreign(), "minio": "minio" in sys.modules}))
++"""
++
++
++class ImportGraphTest(DataCase):
++
++    def _run(self):
++        proc = self.child(_FULL_USE, APP)
++        self.assertEqual(proc.returncode, 0, proc.stderr)
++        return json.loads(proc.stdout.strip().splitlines()[-1])
++
++    def test_full_api_loads_only_tb_data_manifest_logger(self):
++        out = self._run()
++        self.assertEqual(out["foreign"], [])
++        self.assertFalse(out["minio"], "minio only lazily for --from-minio")
++
++    def test_package_import_is_lazy(self):
++        """wie tb_manifest P5: `import toolboxv2.tb_data` lädt cryptography/yaml/pydantic erst bei Nutzung."""
++        self.assertEqual(self._run()["lazy"], [])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_keys.py b/toolboxv2/tb_data/tests/test_keys.py
+new file mode 100644
+index 0000000..f002f63
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_keys.py
+@@ -0,0 +1,241 @@
++"""specs.md §6 (E16–E20, E41, E44): Device-Key-Datei, TB_DATA_KEY, rekey, DEK-Hülle.
++
++P (Verpackung mit TB_DATA_KEY): ct = AES-256-GCM(scrypt(TB_DATA_KEY, salt, n, r, p, 32), nonce,
++device_key, aad=None). P: TB_DATA_KEY kommt aus os.environ, sonst aus env_file() (TB_HOME/.env).
++"""
++import base64
++import json
++import os
++import stat
++import sys
++import unittest
++
++from cryptography.hazmat.primitives.ciphers.aead import AESGCM
++from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
++
++from ._helpers import APP, DataCase
++
++FIX_CMD = "tb data rekey --old-key-env"
++
++
++def unwrap(doc: dict, secret: str) -> bytes:
++    kdf = Scrypt(salt=base64.b64decode(doc["salt"]), length=32, n=doc["n"], r=doc["r"], p=doc["p"])
++    k = kdf.derive(secret.encode())
++    return AESGCM(k).decrypt(base64.b64decode(doc["nonce"]), base64.b64decode(doc["ct"]), None)
++
++
++class KeyFileTest(DataCase):
++
++    def doc(self):
++        return json.loads(self.key_file().read_text(encoding="utf-8"))
++
++    def test_created_on_first_open_unwrapped_32_bytes(self):
++        self.assertFalse(self.key_file().exists())
++        self.open()
++        d = self.doc()
++        self.assertEqual(d["v"], 1)
++        self.assertIs(d["wrapped"], False)
++        self.assertEqual(len(base64.b64decode(d["key"])), 32)
++
++    @unittest.skipIf(sys.platform == "win32", "POSIX-Rechte; Windows: nur Besitzer (nicht automatisch geprüft)")
++    def test_permissions_0600(self):
++        self.open()
++        self.assertEqual(stat.S_IMODE(self.key_file().stat().st_mode), 0o600)
++
++    def test_wrapped_with_tb_data_key_scrypt(self):
++        """E17: mit TB_DATA_KEY verpackt, scrypt n=2**15 r=8 p=1; Klartext-Key nicht in der Datei."""
++        os.environ["TB_DATA_KEY"] = "correct horse battery staple"
++        self.ns().set("k", b"v")
++        d = self.doc()
++        self.assertIs(d["wrapped"], True)
++        self.assertEqual((d["kdf"], d["n"], d["r"], d["p"]), ("scrypt", 2 ** 15, 8, 1))
++        self.assertNotIn("key", d)
++        dev = unwrap(d, "correct horse battery staple")
++        self.assertEqual(len(dev), 32)
++        self.assertNotIn(base64.b64encode(dev).decode(), self.key_file().read_text())
++        self.assertIs(self.open().status()["key_wrapped"], True)
++
++    def test_tb_data_key_from_env_file(self):
++        """E17: TB_DATA_KEY aus TB_HOME/.env, auch ohne App (Prozess ohne die Env)."""
++        (self.home / ".env").write_text("TB_DATA_KEY=from-env-file\n", encoding="utf-8")
++        proc = self.child("from toolboxv2 import tb_data\n"
++                          "tb_data.open_store(ARGS[0]).namespace('t').set('k', b'v')\nprint('ok')", APP)
++        self.assertEqual(proc.returncode, 0, proc.stderr)
++        self.assertEqual(len(unwrap(self.doc(), "from-env-file")), 32)
++
++    def test_one_key_per_tb_home_shared_by_apps(self):
++        """E44: ein Key je TB_HOME, alle App-IDs teilen ihn."""
++        self.ns(app="a").set("k", b"1")
++        before = self.key_file().read_bytes()
++        self.ns(app="b").set("k", b"2")
++        self.assertEqual(self.key_file().read_bytes(), before)
++        self.assertEqual(sorted(p.name for p in self.key_file().parent.iterdir()
++                                if p.name.startswith("tb_data")), ["tb_data.key"])
++
++    def test_old_device_enc_untouched(self):
++        """E18: .info/device.enc wird weder gelesen-und-geschrieben noch ersetzt."""
++        info = self.home / ".info"
++        info.mkdir()
++        old = info / "device.enc"
++        old.write_bytes(b"\x01legacy-device-key-blob")
++        os.utime(old, (1_000_000_000, 1_000_000_000))
++        self.ns().set("k", b"v")
++        self.assertEqual(old.read_bytes(), b"\x01legacy-device-key-blob")
++        self.assertEqual(old.stat().st_mtime, 1_000_000_000)
++        self.assertNotEqual(self.key_file().read_bytes(), old.read_bytes())
++
++    def test_device_key_dir_env_has_no_effect(self):
++        """§11: DEVICE_KEY_DIR wird nicht gelesen; Ort bleibt info_dir()."""
++        elsewhere = self.tmp / "elsewhere"
++        os.environ["DEVICE_KEY_DIR"] = str(elsewhere)
++        self.open()
++        self.assertTrue(self.key_file().exists())
++        self.assertFalse(elsewhere.exists())
++
++
++class FailLoudTest(DataCase):
++
++    def setUp(self):
++        super().setUp()
++        self.ns().set("k", b"v")
++        self.open().close()
++
++    def assert_key_error(self, *needles):
++        before = self.key_file().read_bytes() if self.key_file().exists() else None
++        with self.assertRaises(self.tbd.DeviceKeyError) as cm:
++            self.open()
++        msg = str(cm.exception)
++        for n in needles:
++            self.assertIn(n, msg)
++        after = self.key_file().read_bytes() if self.key_file().exists() else None
++        self.assertEqual(after, before, "key file must never be recreated or rewritten")
++        self.assertIsInstance(cm.exception, self.tbd.DataError)
++        return msg
++
++    def test_missing_key_with_existing_db(self):
++        """§6: Datei fehlt, DB da → DeviceKeyError mit Behebung, kein neuer Key."""
++        self.key_file().unlink()
++        self.assert_key_error("tb_data.key")
++        self.assertFalse(self.key_file().exists())
++
++    def test_corrupt_key_file_never_regenerated(self):
++        self.key_file().write_text("not json", encoding="utf-8")
++        self.assert_key_error("tb_data.key")
++
++    def test_wrapped_but_tb_data_key_missing(self):
++        self._wrap("k1")
++        os.environ.pop("TB_DATA_KEY")
++        self.assert_key_error("TB_DATA_KEY", FIX_CMD)
++
++    def test_wrapped_but_wrong_tb_data_key(self):
++        """E20: Meldung nennt den Fix-Befehl."""
++        self._wrap("k1")
++        os.environ["TB_DATA_KEY"] = "wrong"
++        self.assert_key_error("TB_DATA_KEY", FIX_CMD)
++
++    def test_new_tb_data_key_without_rekey_has_no_effect(self):
++        """§6: TB_DATA_KEY neu → wirkt erst nach rekey; Datei bleibt unverpackt, Daten lesbar."""
++        before = self.key_file().read_bytes()
++        os.environ["TB_DATA_KEY"] = "new"
++        self.assertEqual(self.ns().get("k"), b"v")
++        self.assertEqual(self.key_file().read_bytes(), before)
++
++    def test_existing_data_unreadable_with_other_device_key_gives_integrity_error(self):
++        """Key-Datei einer anderen Instanz eingespielt → Werte nicht lesbar (laut, nicht leer)."""
++        other = self.tmp / "other"
++        self.use_home(other)
++        self.ns().set("k", b"x")
++        self.open().close()
++        foreign = self.key_file().read_bytes()
++        self.use_home(self.home)
++        self.key_file().write_bytes(foreign)
++        with self.assertRaises(self.tbd.DataError):
++            self.ns().get("k")
++
++    def _wrap(self, secret):
++        os.environ["TB_DATA_KEY"] = secret
++        code, out, err = self.cli("rekey")
++        self.assertEqual(code, 0, err)
++        self.assertIs(json.loads(self.key_file().read_text())["wrapped"], True)
++
++
++class RekeyTest(DataCase):
++
++    def setUp(self):
++        super().setUp()
++        self.ns().set("k", b"v")
++        self.ns().set("big", os.urandom(1 << 20) + os.urandom(10))
++        self.open().close()
++        self.data_before = self.sql("SELECT key, val, blob FROM kv ORDER BY key")
++        self.dev = base64.b64decode(json.loads(self.key_file().read_text())["key"])
++
++    def doc(self):
++        return json.loads(self.key_file().read_text(encoding="utf-8"))
++
++    def test_rekey_wraps_then_rewraps_then_unwraps_data_untouched(self):
++        """E20: nur per Befehl; packt nur die Key-Datei neu, nicht die Daten."""
++        os.environ["TB_DATA_KEY"] = "k1"
++        code, out, err = self.cli("rekey")
++        self.assertEqual(code, 0, err)
++        self.assertEqual(unwrap(self.doc(), "k1"), self.dev)
++        os.environ.update(OLD_TB_DATA_KEY="k1", TB_DATA_KEY="k2")
++        code, out, err = self.cli("rekey", "--old-key-env", "OLD_TB_DATA_KEY")
++        self.assertEqual(code, 0, err)
++        self.assertEqual(unwrap(self.doc(), "k2"), self.dev)
++        self.assertEqual(self.ns().get("k"), b"v")
++        self.open().close()
++        os.environ.pop("TB_DATA_KEY")
++        os.environ["OLD_TB_DATA_KEY"] = "k2"
++        code, out, err = self.cli("rekey", "--old-key-env", "OLD_TB_DATA_KEY")
++        self.assertEqual(code, 0, err)
++        d = self.doc()
++        self.assertIs(d["wrapped"], False)
++        self.assertEqual(base64.b64decode(d["key"]), self.dev)
++        self.assertEqual(self.sql("SELECT key, val, blob FROM kv ORDER BY key"), self.data_before)
++        self.assertEqual(self.ns().get("k"), b"v")
++
++    def test_rekey_with_wrong_old_key_fails_and_keeps_file(self):
++        os.environ["TB_DATA_KEY"] = "k1"
++        self.assertEqual(self.cli("rekey")[0], 0)
++        before = self.key_file().read_bytes()
++        os.environ.update(OLD_TB_DATA_KEY="nope", TB_DATA_KEY="k2")
++        code, out, err = self.cli("rekey", "--old-key-env", "OLD_TB_DATA_KEY")
++        self.assertNotEqual(code, 0)
++        self.assertIn("OLD_TB_DATA_KEY", err)
++        self.assertEqual(self.key_file().read_bytes(), before)
++
++    def test_rekey_is_audited_without_key_material(self):
++        """E33: Audit für Rekey, nie Schlüssel loggen."""
++        self.start_logger()
++        os.environ["TB_DATA_KEY"] = "secret-k1"
++        self.assertEqual(self.cli("rekey")[0], 0)
++        audit = self.log_text("audit")
++        self.assertIn("rekey", audit.lower())
++        for s in ("secret-k1", base64.b64encode(self.dev).decode(), self.dev.hex()):
++            self.assertNotIn(s, audit + self.log_text("system") + self.log_text("error"))
++
++
++class ExtraHullTest(DataCase):
++
++    def test_wrap_extra_roundtrip_and_wrong_key(self):
++        """E19/E41: DEK zusätzlich mit fremdem Schlüssel verpacken; tb_data speichert nur die Hülle.
++        P: unwrap_extra liefert den DEK (32 Byte); falscher Schlüssel → IntegrityError."""
++        ns = self.ns("cloudm.auth")
++        ns.set("k", b"v")
++        account = os.urandom(32)
++        ns.wrap_extra("account", account)
++        extra = json.loads(self.sql("SELECT extra FROM deks WHERE ns='cloudm.auth'")[0][0])
++        self.assertIn("account", extra)
++        raw = self.db_path().read_bytes() + b"".join(
++            p.read_bytes() for p in self.app_dir().iterdir() if p.name.startswith("tb_data.db-"))
++        self.assertNotIn(account, raw)
++        dek = ns.unwrap_extra("account", account)
++        self.assertEqual(len(dek), 32)
++        self.assertNotIn(dek, raw)
++        with self.assertRaises(self.tbd.IntegrityError):
++            ns.unwrap_extra("account", os.urandom(32))
++        self.assertEqual(ns.get("k"), b"v")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_migrate.py b/toolboxv2/tb_data/tests/test_migrate.py
+new file mode 100644
+index 0000000..63690df
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_migrate.py
+@@ -0,0 +1,342 @@
++"""specs.md §12 (E36, E38, E42): `tb data migrate` gegen Fixtures, die mit dem echten Altcode
++erzeugt wurden (fixtures/make_legacy_fixtures.py).
++
++Owner-Entscheidungen 2026-12-21 (Phase 5, im Bericht P-Nummern):
++- MiniDictDB / CB: Keys unverändert, Wert = UTF-8-JSON des alten Werts. AUTH_*, USER::, User::,
++  CLERK_USER::, invitation:: → cloudm.auth; CONTAINER* → containermanager; Rest → legacy.db
++- FileHandler: `.config/<Mod>/_main.json` → fh.<mod klein>.config, `.data/<Mod>/_main.json`
++  → fh.<mod klein>.data; Key = Key aus _main.json, Wert = JSON
++- BlobStorage: blob.<blob_id klein>, Key = Ordner/…/Datei (`|` → `/`), Wert = Bytes der Datei
++- CLI: `--app-id` (Default wie die App)
++"""
++import base64
++import os
++import shutil
++import socket
++import subprocess
++import sys
++import time
++import unittest
++from pathlib import Path
++
++from ._helpers import FIXTURES, REPO_ROOT, DataCase, tree_snapshot, wait_until
++
++AUTH_PREFIXES = ("USER::", "User::", "CLERK_USER::", "invitation::")
++MARKERS = {"migrated_minidictdb", "migrated_filehandler", "migrated_blobstorage", "migrated_cb_offline"}
++
++
++def target_ns(key: str) -> str:
++    if key.startswith("AUTH_") or key.startswith(AUTH_PREFIXES):
++        return "cloudm.auth"
++    if key.startswith("CONTAINER"):
++        return "containermanager"
++    return "legacy.db"
++
++
++class MigrateCase(DataCase):
++
++    def setUp(self):
++        super().setUp()
++        self.exp = self.expected_legacy()
++        self.app = self.exp["app_id"]
++        self.install_legacy()
++
++    def migrate(self, *args):
++        return self.cli("migrate", "--app-id", self.app, *args)
++
++    def store(self):
++        return self.open(self.app)
++
++    def legacy_files(self):
++        return {**{f"home/{k}": v for k, v in tree_snapshot(self.home).items()},
++                **{f"userhome/{k}": v for k, v in tree_snapshot(self.userhome).items()}}
++
++    def assert_minidict(self):
++        s = self.store()
++        for key, value in self.exp["minidict"].items():
++            self.assertEqual(s.namespace(target_ns(key)).get_json(key), value, key)
++
++    def assert_cb(self):
++        s = self.store()
++        for key, value in self.exp["cb"].items():
++            self.assertEqual(s.namespace(target_ns(key)).get_json(key), value, key)
++
++    def assert_fh(self):
++        s = self.store()
++        for mod, d in self.exp["fh"].items():
++            ns = s.namespace(f"fh.{mod.lower()}.{d['kind']}")
++            self.assertEqual(sorted(ns.list()), sorted(d["values"]), mod)
++            for k, v in d["values"].items():
++                self.assertEqual(ns.get_json(k), v, (mod, k))
++
++    def assert_blobs(self, expected=None):
++        s = self.store()
++        for path, b64 in (expected or self.exp["blobs"]).items():
++            parts = path.split("/")
++            ns = s.namespace(f"blob.{parts[0].lower()}")
++            self.assertEqual(ns.get("/".join(parts[1:])), base64.b64decode(b64), path)
++
++
++class SourcesTest(MigrateCase):
++
++    def test_every_source_migrated_old_files_stay(self):
++        """§12 jede Quelle; Altdateien bleiben liegen (byte-gleich)."""
++        before = {k: v for k, v in self.legacy_files().items()}
++        code, out, err = self.migrate()
++        self.assertEqual(code, 0, err)
++        self.assert_minidict()
++        self.assert_cb()
++        self.assert_fh()
++        self.assert_blobs()
++        after = self.legacy_files()
++        for rel, digest in before.items():
++            self.assertEqual(after.get(rel), digest, f"legacy file changed or removed: {rel}")
++
++    def test_cb_keys_come_back_with_double_colon(self):
++        """CB speichert `::` als `/` im Pfad; die Keys kommen aus der Manifest-Tabelle zurück."""
++        self.assertEqual(self.migrate()[0], 0)
++        auth = self.store().namespace("cloudm.auth")
++        self.assertIn("AUTH_USER::bob", auth.list())
++        self.assertNotIn("AUTH_USER/bob", auth.list())
++        self.assertIsNone(self.store().namespace("legacy.db").get("_manifest"))
++
++    def test_markers_set_and_second_run_does_not_repeat(self):
++        """Marker meta.migrated_<quelle> verhindert eine Wiederholung."""
++        self.assertEqual(self.migrate()[0], 0)
++        meta = {k for (k,) in self.sql("SELECT k FROM meta WHERE k LIKE 'migrated_%'", app=self.app)}
++        self.assertEqual(meta, MARKERS)
++        auth = self.store().namespace("cloudm.auth")
++        auth.set_json("AUTH_USER::alice", "changed after migration")
++        self.store().close()
++        code, out, err = self.migrate()
++        self.assertEqual(code, 0, err)
++        self.assertEqual(self.store().namespace("cloudm.auth").get_json("AUTH_USER::alice"),
++                         "changed after migration")
++
++    def test_dry_run_changes_nothing_and_shows_sources(self):
++        before = self.legacy_files()
++        code, out, err = self.migrate("--dry-run")
++        self.assertEqual(code, 0, err)
++        self.assertEqual(self.legacy_files(), before, "dry-run wrote something")
++        self.assertFalse(self.db_path(self.app).exists())
++        for name in ("MiniDictDB.json", "offline.db", "blobs.db", "_main.json"):
++            self.assertIn(name, out)
++
++    def test_tb_r_key_wrong_encrypted_sources_fail_loud_plain_ones_migrate(self):
++        """E18: Altdaten nur mit dem aktuellen TB_R_KEY; nicht lesbar → laut, die anderen laufen."""
++        os.environ["TB_R_KEY"] = "wrong"
++        code, out, err = self.migrate()
++        self.assertNotEqual(code, 0)
++        self.assertIn("TB_R_KEY", err)
++        self.assertIn("MiniDictDB.json", err)
++        self.assert_cb()                                            # Klartext
++        ns = self.store().namespace("fh.mymod-sub.data")            # unverschlüsselt
++        self.assertEqual(ns.get_json("count"), 3)
++        self.assertIsNone(self.store().namespace("cloudm.auth").get("AUTH_USER::alice"))
++        meta = {k for (k,) in self.sql("SELECT k FROM meta WHERE k LIKE 'migrated_%'", app=self.app)}
++        self.assertNotIn("migrated_minidictdb", meta)
++
++    def test_unreadable_source_loud_others_continue_and_retry_later(self):
++        mdb = self.home / ".data" / self.app / "MiniDictDB.json"
++        good = mdb.read_bytes()
++        mdb.write_text('{"data": "kaputt"}', encoding="utf-8")
++        code, out, err = self.migrate()
++        self.assertNotEqual(code, 0)
++        self.assertIn("MiniDictDB.json", err)
++        self.assert_cb()
++        self.assert_fh()
++        self.assert_blobs()
++        self.store().close()
++        mdb.write_bytes(good)                                       # Behebung, dann erneut
++        code, out, err = self.migrate()
++        self.assertEqual(code, 0, err)
++        self.assert_minidict()
++
++
++class PickleTest(MigrateCase):
++
++    def test_malicious_pickle_rejected_other_blobs_and_sources_migrate(self):
++        """§12: Unpickler lehnt jede Klasse ab; __reduce__ → os.system läuft nicht."""
++        shutil.copyfile(FIXTURES / "evil" / "blobs.db", self.home / ".data" / "blob_cache" / "blobs.db")
++        pwned = self.home / "PWNED_by_pickle"
++        code, out, err = self.migrate()
++        self.assertFalse(pwned.exists(), "pickle payload was executed")
++        self.assertNotEqual(code, 0)
++        self.assertIn("evil", err)
++        self.assert_blobs(self.exp["evil_good"])
++        self.assertEqual(self.store().namespace("blob.evil").list(), [])
++        self.assert_minidict()
++
++
++class EvalTest(MigrateCase):
++
++    def test_minidictdb_python_expression_not_evaluated(self):
++        """§13: MiniDictDB mit `ast.literal_eval`, nie eval (der Altcode evaluiert, local_instance.py:27)."""
++        shutil.copyfile(FIXTURES / "evil" / "MiniDictDB.json",
++                        self.home / ".data" / self.app / "MiniDictDB.json")
++        pwned = self.home / "PWNED_by_eval"
++        code, out, err = self.migrate()
++        self.assertFalse(pwned.exists(), "MiniDictDB text was evaluated")
++        self.assertNotEqual(code, 0)
++        self.assertIn("MiniDictDB.json", err)
++        self.assertIsNone(self.store().namespace("legacy.db").get("k"))
++        self.assert_cb()
++
++
++class StartNoticeTest(MigrateCase):
++
++    _OPEN_TWICE = r"""
++from toolboxv2 import tb_data
++s = tb_data.open_store(ARGS[0]); s.close()
++s = tb_data.open_store(ARGS[0]); s.namespace("t").set("k", b"v"); s.close()
++print("ok")
++"""
++
++    def notices(self, proc):
++        self.assertEqual(proc.returncode, 0, proc.stderr)
++        return [l for l in proc.stderr.splitlines() if "tb data migrate" in l]
++
++    def test_notice_once_per_start_until_migrated(self):
++        """E38: Altdaten ohne Marker → der Start meldet einmal `tb data migrate`, kein Import."""
++        self.assertEqual(len(self.notices(self.child(self._OPEN_TWICE, self.app))), 1)
++        self.assertIsNone(self.store().namespace("cloudm.auth").get("AUTH_USER::alice"))
++        self.store().close()
++        self.assertEqual(self.migrate()[0], 0)
++        self.store().close()
++        self.assertEqual(self.notices(self.child(self._OPEN_TWICE, self.app)), [])
++
++    def test_no_notice_without_legacy_data(self):
++        for d in (self.home, self.userhome):
++            shutil.rmtree(d)
++            d.mkdir()
++        self.assertEqual(self.notices(self.child(self._OPEN_TWICE, "fresh-app")), [])
++
++
++_OLD_MANIFEST = """\
++manifest_version: '1.0.0'
++external_key_mode: strict
++app: {name: Keep, instance_id: tbv2_keep}
++database:
++  mode: CB
++  inline_max_kb: 2048
++  local: {path: ./x}
++  redis: {url: "redis://localhost"}
++  minio: {endpoint: "127.0.0.1:9000"}
++observability:
++  terminal_level: CRITICAL
++  sync: {enabled: true}
++"""
++
++
++class ManifestTest(DataCase):
++
++    def setUp(self):
++        super().setUp()
++        self.path = self.home / "tb-manifest.yaml"
++        self.path.write_text(_OLD_MANIFEST, encoding="utf-8")
++
++    def test_manifest_removes_old_keys_with_bak(self):
++        """E42: entfernt database.mode/local/redis/minio und observability.sync, legt .bak an,
++        liest rohes YAML (das alte Manifest ist mit strict ungültig)."""
++        import yaml
++        code, out, err = self.cli("migrate", "--manifest")
++        self.assertEqual(code, 0, err)
++        self.assertEqual((self.home / "tb-manifest.yaml.bak").read_text(encoding="utf-8"), _OLD_MANIFEST)
++        new = yaml.safe_load(self.path.read_text(encoding="utf-8"))
++        self.assertEqual(new["database"], {"inline_max_kb": 2048})
++        self.assertNotIn("sync", new["observability"])
++        self.assertEqual(new["observability"]["terminal_level"], "CRITICAL")
++        self.assertEqual(new["app"]["name"], "Keep")
++        self.assertEqual(new["external_key_mode"], "strict")
++        from toolboxv2 import tb_manifest as tm
++        m = tm.get_manifest(reload=True)                      # now valid with strict
++        ok, msgs = tm.validate(m)
++        self.assertTrue(ok, msgs)
++
++    def test_manifest_dry_run_changes_nothing(self):
++        code, out, err = self.cli("migrate", "--manifest", "--dry-run")
++        self.assertEqual(code, 0, err)
++        self.assertEqual(self.path.read_text(encoding="utf-8"), _OLD_MANIFEST)
++        self.assertFalse((self.home / "tb-manifest.yaml.bak").exists())
++        self.assertIn("database.mode", out)
++
++
++# --------------------------------------------------------------------------- online
++_MINIO_GEN = r"""
++import os, sys, types
++sys.path.insert(0, sys.argv[1])
++pkg = types.ModuleType("toolboxv2.mods.DB"); pkg.__path__ = [os.path.join(sys.argv[1], "toolboxv2", "mods", "DB")]
++import toolboxv2  # real package (legacy code needs it)
++sys.modules["toolboxv2.mods.DB"] = pkg
++from toolboxv2.mods.DB.blob_instance import BlobDB
++db = BlobDB()
++assert db.initialize().is_ok()
++assert db._local_minio is not None, "legacy BlobDB did not use MinIO"
++for k, v in {"AUTH_USER::m1": {"name": "m1"}, "CONTAINER::m2": {"port": 1}, "misc::m3": [1]}.items():
++    assert db.set(k, v).is_ok(), k
++db.exit()
++print("ok")
++"""
++
++
++def _minio_binary():
++    for cand in (os.environ.get("TB_TEST_MINIO_BIN"), shutil.which("minio"),
++                 str(Path.home() / "go" / "bin" / "minio")):
++        if cand and Path(cand).is_file():
++            return cand
++    return None
++
++
++class MinioTest(DataCase):
++    """online (conftest ONLINE): echter lokaler MinIO, Daten mit dem echten Alt-BlobDB (CB) geschrieben."""
++
++    def setUp(self):
++        real_home = os.environ.get("HOME", "")
++        super().setUp()
++        binary = _minio_binary() or (str(Path(real_home) / "go" / "bin" / "minio") if real_home else None)
++        if not binary or not Path(binary).is_file():
++            self.fail("MinIO binary not found (TB_TEST_MINIO_BIN, PATH, ~/go/bin/minio); "
++                      "build: go install github.com/minio/minio@latest")
++        s = socket.socket()
++        s.bind(("127.0.0.1", 0))
++        self.port = s.getsockname()[1]
++        s.close()
++        env = dict(os.environ, MINIO_ROOT_USER="tbtestadmin", MINIO_ROOT_PASSWORD="tbtestsecret123")
++        self.proc = subprocess.Popen([binary, "server", str(self.tmp / "minio"),
++                                      "--address", f"127.0.0.1:{self.port}", "--console-address",
++                                      "127.0.0.1:0"], env=env, stdout=subprocess.DEVNULL,
++                                     stderr=subprocess.DEVNULL)
++        self.addCleanup(self._stop)
++
++        def up():
++            with socket.socket() as c:
++                return c.connect_ex(("127.0.0.1", self.port)) == 0
++        wait_until(up, timeout=30, what="minio listening")
++        time.sleep(1.0)
++        self.minio_env = {"MINIO_ENDPOINT": f"127.0.0.1:{self.port}", "MINIO_ACCESS_KEY": "tbtestadmin",
++                          "MINIO_SECRET_KEY": "tbtestsecret123", "MINIO_SECURE": "false",
++                          "SERVER_ID": "srvm", "IS_OFFLINE_DB": "false"}
++
++    def _stop(self):
++        self.proc.terminate()
++        self.proc.wait(20)
++
++    def test_from_minio(self):
++        """§12: --from-minio liest den CB-Bucket tb-servers mit den alten MINIO_*."""
++        env = dict(os.environ, **self.minio_env)
++        gen = subprocess.run([sys.executable, "-c", _MINIO_GEN, str(REPO_ROOT)], env=env,
++                             capture_output=True, text=True, timeout=180, cwd=str(self.tmp))
++        self.assertEqual(gen.returncode, 0, gen.stdout + gen.stderr)
++        os.environ.update(self.minio_env)
++        code, out, err = self.cli("migrate", "--app-id", "app-m", "--from-minio")
++        self.assertEqual(code, 0, err)
++        s = self.open("app-m")
++        self.assertEqual(s.namespace("cloudm.auth").get_json("AUTH_USER::m1"), {"name": "m1"})
++        self.assertEqual(s.namespace("containermanager").get_json("CONTAINER::m2"), {"port": 1})
++        self.assertEqual(s.namespace("legacy.db").get_json("misc::m3"), [1])
++        meta = {k for (k,) in self.sql("SELECT k FROM meta WHERE k LIKE 'migrated_%'", app="app-m")}
++        self.assertIn("migrated_minio", meta)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_notify.py b/toolboxv2/tb_data/tests/test_notify.py
+new file mode 100644
+index 0000000..ad36390
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_notify.py
+@@ -0,0 +1,180 @@
++"""specs.md §8 (E10): watch im eigenen Prozess sofort, anderer Prozess über den Poller, Import."""
++import io
++import threading
++import time
++import unittest
++
++from ._helpers import APP, DataCase, wait_until
++
++POLL_MS = 100
++TOLERANCE_S = 2.0
++
++_WRITER = r"""
++from toolboxv2 import tb_data
++ns = tb_data.open_store(ARGS[0]).namespace("t")
++for op in ARGS[1:]:                      # "set:<key>" | "del:<key>"
++    verb, key = op.split(":", 1)
++    if verb == "set":
++        ns.set(key, b"from child")
++    else:
++        ns.delete(key)
++print("done")
++"""
++
++
++class Collect:
++    def __init__(self):
++        self.items = []
++        self.threads = []
++        self.lock = threading.Lock()
++
++    def __call__(self, change):
++        with self.lock:
++            self.items.append(change)
++            self.threads.append(threading.get_ident())
++
++    def keys(self):
++        return [(c.key, c.op, c.origin) for c in self.items]
++
++
++class LocalTest(DataCase):
++
++    def test_own_process_immediately_in_writing_thread(self):
++        """Callback direkt nach COMMIT im schreibenden Thread, origin local."""
++        ns = self.ns()
++        got = Collect()
++        ns.watch("USER::", got)
++        ns.set("USER::u1", b"1")
++        self.assertEqual(got.keys(), [("USER::u1", "set", "local")])   # before set returned
++        self.assertEqual(got.threads, [threading.get_ident()])
++        c = got.items[0]
++        self.assertEqual(c.ns, "t")
++        self.assertEqual(c.seq, self.open().status()["seq"])
++        ns.delete("USER::u1")
++        ns.update("USER::u2", lambda old: b"x")
++        self.assertEqual(got.keys()[1:], [("USER::u1", "delete", "local"), ("USER::u2", "set", "local")])
++
++    def test_prefix_filter_group_and_subgroup_and_namespace(self):
++        store = self.open()
++        ns = store.namespace("t")
++        group, sub, everything, other_ns = Collect(), Collect(), Collect(), Collect()
++        ns.watch("USER::", group)
++        ns.watch("USER::u1::", sub)
++        ns.watch("", everything)
++        store.namespace("u").watch("", other_ns)
++        for k in ("USER::u1::a", "USER::u2::b", "OTHER::c"):
++            ns.set(k, b"1")
++        self.assertEqual([c.key for c in group.items], ["USER::u1::a", "USER::u2::b"])
++        self.assertEqual([c.key for c in sub.items], ["USER::u1::a"])
++        self.assertEqual(len(everything.items), 3)
++        self.assertEqual(other_ns.items, [])
++
++    def test_watch_close_stops_callbacks(self):
++        ns = self.ns()
++        got = Collect()
++        w = ns.watch("", got)
++        ns.set("a", b"1")
++        w.close()
++        ns.set("b", b"1")
++        self.assertEqual([c.key for c in got.items], ["a"])
++
++    def test_callback_error_does_not_break_write_and_goes_to_tb_logger(self):
++        """§8: Fehler im Callback → tb_logger, Schreiben bleibt gültig, andere Watcher laufen."""
++        self.start_logger()
++        ns = self.ns()
++
++        def bad(change):
++            raise RuntimeError("callback exploded")
++        good = Collect()
++        ns.watch("", bad)
++        ns.watch("", good)
++        ns.set("k", b"v")                                   # must not raise
++        self.assertEqual(ns.get("k"), b"v")
++        self.assertEqual([c.key for c in good.items], ["k"])
++        self.assertIn("callback exploded", self.log_text("error"))
++
++    def test_poll_thread_starts_with_first_watch(self):
++        """Poll-Thread `tb-data-notify` startet mit dem ersten watch."""
++        ns = self.ns()
++        names = lambda: [t.name for t in threading.enumerate()]
++        self.assertNotIn("tb-data-notify", names())
++        ns.watch("", Collect())
++        self.assertIn("tb-data-notify", names())
++        self.open().close()                                   # P: close() beendet den Poller
++        wait_until(lambda: "tb-data-notify" not in names(), timeout=2.0, what="poller stopped")
++
++
++class OtherProcessTest(DataCase):
++
++    manifest_db = {"notify_poll_ms": POLL_MS}
++
++    def test_other_process_change_arrives_via_poller(self):
++        """Anderer Prozess schreibt → Callback innerhalb notify_poll_ms + Toleranz, origin process."""
++        ns = self.ns()
++        got = Collect()
++        ns.watch("USER::", got)
++        ns.set("USER::gone", b"x")
++        got.items.clear()
++        got.threads.clear()
++        proc = self.child(_WRITER, APP, "set:USER::child", "del:USER::gone")
++        self.assertEqual(proc.returncode, 0, proc.stderr)
++        t_done = time.monotonic()
++        wait_until(lambda: len(got.items) >= 2, timeout=POLL_MS / 1000 + TOLERANCE_S,
++                   what="poller delivers set + delete")
++        self.assertLess(time.monotonic() - t_done, POLL_MS / 1000 + TOLERANCE_S)
++        self.assertEqual(got.keys(), [("USER::child", "set", "process"),
++                                      ("USER::gone", "delete", "process")])
++        self.assertNotIn(threading.get_ident(), got.threads)       # delivered by the poll thread
++        self.assertTrue(got.items[0].seq < got.items[1].seq)
++
++    def test_poller_reports_latest_version_per_key(self):
++        """P: §8 liest `seq > last` aus kv → Zwischenstände eines Keys verschmelzen zur letzten Version."""
++        ns = self.ns()
++        got = Collect()
++        ns.watch("USER::", got)
++        proc = self.child(_WRITER, APP, "set:USER::k", "del:USER::k")
++        self.assertEqual(proc.returncode, 0, proc.stderr)
++        wait_until(lambda: got.items, timeout=POLL_MS / 1000 + TOLERANCE_S, what="poller event")
++        time.sleep(3 * POLL_MS / 1000)
++        self.assertEqual(got.keys(), [("USER::k", "delete", "process")])
++
++    def test_other_process_prefix_filter(self):
++        ns = self.ns()
++        got = Collect()
++        ns.watch("USER::", got)
++        self.assertEqual(self.child(_WRITER, APP, "set:OTHER::x").returncode, 0)
++        self.assertEqual(self.child(_WRITER, APP, "set:USER::y").returncode, 0)
++        wait_until(lambda: got.items, timeout=TOLERANCE_S)
++        time.sleep(3 * POLL_MS / 1000)
++        self.assertEqual(got.keys(), [("USER::y", "set", "process")])
++
++    def test_own_writes_not_delivered_twice_by_poller(self):
++        """Eigene Seqs werden vom Poller übersprungen."""
++        ns = self.ns()
++        got = Collect()
++        ns.watch("", got)
++        ns.set("k", b"1")
++        time.sleep(5 * POLL_MS / 1000)
++        self.assertEqual(got.keys(), [("k", "set", "local")])
++
++
++class ImportOriginTest(DataCase):
++
++    def test_import_changes_have_origin_import(self):
++        a = self.open()
++        a.namespace("t").set("USER::a", b"1")
++        buf = io.BytesIO()
++        info = a.export(buf)
++        a.close()
++        self.use_home(self.tmp / "home_b")
++        ns = self.ns()
++        got = Collect()
++        ns.watch("USER::", got)
++        buf.seek(0)
++        self.open().import_(buf, info.package_key)
++        self.assertEqual(got.keys(), [("USER::a", "set", "import")])
++        self.assertEqual(got.threads, [threading.get_ident()])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_package.py b/toolboxv2/tb_data/tests/test_package.py
+new file mode 100644
+index 0000000..f3f8f87
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_package.py
+@@ -0,0 +1,431 @@
++"""specs.md §9 (E25–E29, E31): Export/Import als tar-Strom, Auswahl, Regeln §9.3, Tombstones.
++
++Zwei „Geräte“ = zwei TB_HOME im selben Prozess. P: ein Store bleibt an die Pfade gebunden,
++mit denen er geöffnet wurde (TB_HOME wird nur bei open_store gelesen).
++"""
++import base64
++import io
++import json
++import os
++import tarfile
++import threading
++import unittest
++
++from ._helpers import APP, PACKAGE_KEY_RE, DataCase, b64url_decode
++
++DAY = 86400.0
++
++
++class TwoDevices(DataCase):
++    manifest_db = {"inline_max_kb": 4, "chunk_kb": 4}
++
++    def setUp(self):
++        super().setUp()
++        self.fix_clock()
++        self.home_b = self.tmp / "home_b"
++        self.write_manifest(self.manifest_db, home=self.home_b)
++        self.a = self.open()
++        self.use_home(self.home_b)
++        self.b = self.open()
++        self.use_home(self.home)
++
++    def export(self, store=None, **kw):
++        buf = io.BytesIO()
++        info = (store or self.a).export(buf, **kw)
++        return buf.getvalue(), info
++
++    def to_b(self, **kw):
++        data, info = self.export(**kw)
++        self.b.import_(io.BytesIO(data), info.package_key)
++        return data, info
++
++    def members(self, data):
++        with tarfile.open(fileobj=io.BytesIO(data), mode="r|") as t:
++            out = []
++            for m in t:
++                f = t.extractfile(m)
++                out.append((m.name, f.read() if f else b""))
++            return out
++
++    def tick(self, s=1.0):
++        self.advance(s)
++
++
++class RoundTripTest(TwoDevices):
++
++    def test_full_roundtrip_values_blobs_namespaces(self):
++        ns = self.a.namespace("t")
++        ns.set("k", b"v")
++        ns.set_json("USER::u1", {"a": 1})
++        big = os.urandom(20 * 1024 + 7)
++        ns.set("big", big)
++        self.a.namespace("cloudm.auth").set("AUTH_USER::x", b"secret")
++        data, info = self.to_b()
++        tb = self.b.namespace("t")
++        self.assertEqual(tb.get("k"), b"v")
++        self.assertEqual(tb.get_json("USER::u1"), {"a": 1})
++        self.assertEqual(tb.get("big"), big)
++        self.assertEqual(self.b.namespace("cloudm.auth").get("AUTH_USER::x"), b"secret")
++        self.assertEqual(info.until_seq, self.a.status()["seq"])
++        self.assertEqual(info.count, 4)
++
++    def test_tar_layout_and_no_reencryption(self):
++        """§9.1: manifest.json zuerst, r/<seq>.json mit gespeichertem Chiffretext, b/<seq> unverändert."""
++        ns = self.a.namespace("t")
++        ns.set("k", b"v")
++        ns.set("big", os.urandom(20 * 1024))
++        data, info = self.export()
++        members = self.members(data)
++        names = [n for n, _ in members]
++        self.assertEqual(names[0], "manifest.json")
++        man = json.loads(members[0][1])
++        self.assertEqual(man["device_id"], self.a.status()["device_id"])
++        self.assertEqual(man["until_seq"], info.until_seq)
++        for f in ("v", "created", "since"):
++            self.assertIn(f, man)
++        rows = {json.loads(b)["key"]: (n, json.loads(b)) for n, b in members if n.startswith("r/")}
++        self.assertEqual(sorted(rows), ["big", "k"])
++        stored = dict(self.sql("SELECT key, val FROM kv WHERE val IS NOT NULL"))
++        n, row = rows["k"]
++        self.assertEqual(n, f"r/{row['seq']}.json")
++        self.assertEqual(base64.b64decode(row["val"]), stored["k"])
++        self.assertNotIn("blob", row)
++        _, brow = rows["big"]
++        blob_name = self.sql("SELECT blob FROM kv WHERE key='big'")[0][0]
++        file_bytes = (self.blobs_dir() / blob_name).read_bytes()
++        self.assertIn((f"b/{brow['seq']}", file_bytes), members)
++
++    def test_package_key_format_and_never_in_package(self):
++        """E28: tbd1-<base64url>, 32 Byte, steht nie im Paket."""
++        self.a.namespace("t").set("k", b"v")
++        data, info = self.export()
++        self.assertRegex(info.package_key, "^" + PACKAGE_KEY_RE.pattern + "$")
++        raw = b64url_decode(info.package_key[5:])
++        self.assertEqual(len(raw), 32)
++        for needle in (info.package_key.encode(), raw, raw.hex().encode(),
++                       base64.b64encode(raw), base64.urlsafe_b64encode(raw).rstrip(b"=")):
++            self.assertNotIn(needle, data)
++        _, info2 = self.export()
++        self.assertNotEqual(info.package_key, info2.package_key)       # new key per export
++
++    def test_wrong_key_package_error_before_any_write(self):
++        """§9.1: falscher Key → PackageError vor dem ersten Schreiben."""
++        self.a.namespace("t").set("k", b"v")
++        self.a.namespace("t").set("big", os.urandom(20 * 1024))
++        data, info = self.export()
++        before_seq = self.b.status()["seq"]
++        blobs_before = sorted(os.listdir(self.blobs_dir(home=self.home_b)))
++        wrong = "tbd1-" + base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
++        with self.assertRaises(self.tbd.PackageError) as cm:
++            self.b.import_(io.BytesIO(data), wrong)
++        self.assertIsInstance(cm.exception, self.tbd.DataError)
++        self.assertEqual(self.b.status()["seq"], before_seq)
++        self.assertEqual(self.b.namespace("t").list(), [])
++        self.assertEqual(sorted(os.listdir(self.blobs_dir(home=self.home_b))), blobs_before)
++        for bad in ("not-a-key", "tbd1-!!", ""):
++            with self.assertRaises(self.tbd.PackageError):
++                self.b.import_(io.BytesIO(data), bad)
++
++    def test_broken_stream_package_error(self):
++        self.a.namespace("t").set("k", b"v")
++        data, info = self.export()
++        with self.assertRaises(self.tbd.PackageError):
++            self.b.import_(io.BytesIO(b"no tar at all" * 100), info.package_key)
++
++    def test_stream_over_pipe_not_seekable(self):
++        """E25: tar-Strom (`w|`/`r|`): Export in eine Pipe, Import aus einer Pipe (nicht seekbar).
++        Der Paket-Key steht erst nach export() fest, darum laufen die zwei Pipes nacheinander."""
++        ns = self.a.namespace("t")
++        ns.set("k", b"v")
++        big = os.urandom(200 * 1024)
++        ns.set("big", big)
++        data, info = self._through_pipe(lambda out: self.a.export(out))
++        self.assertEqual(self.members(data)[0][0], "manifest.json")
++        r, w = os.pipe()
++        t = threading.Thread(target=self._feed, args=(w, data))
++        t.start()
++        with os.fdopen(r, "rb") as inp:
++            self.assertFalse(inp.seekable())
++            self.b.import_(inp, info.package_key)
++        t.join(30)
++        self.assertEqual(self.b.namespace("t").get("big"), big)
++        self.assertEqual(self.b.namespace("t").get("k"), b"v")
++
++    @staticmethod
++    def _feed(fd, data):
++        with os.fdopen(fd, "wb") as out:
++            out.write(data)
++
++    def _through_pipe(self, produce):
++        r, w = os.pipe()
++        result = {}
++
++        def run():
++            with os.fdopen(w, "wb") as out:
++                self.assertFalse(out.seekable())
++                result["info"] = produce(out)
++        t = threading.Thread(target=run)
++        t.start()
++        with os.fdopen(r, "rb") as inp:
++            data = inp.read()
++        t.join(30)
++        return data, result["info"]
++
++    def test_export_audited_without_key_or_values(self):
++        """E33: Audit für Export und Import; nie Werte oder Schlüssel."""
++        self.start_logger()
++        marker = "VALUE-MARKER-" + os.urandom(6).hex()
++        self.a.namespace("t").set("k", marker.encode())
++        data, info = self.to_b()
++        audit = self.log_text("audit").lower()
++        self.assertIn("export", audit)
++        self.assertIn("import", audit)
++        everything = self.log_text("audit") + self.log_text("system") + self.log_text("error")
++        self.assertNotIn(info.package_key, everything)
++        self.assertNotIn(info.package_key[5:], everything)
++        self.assertNotIn(marker, everything)
++
++
++class SelectionTest(TwoDevices):
++
++    def setUp(self):
++        super().setUp()
++        t = self.a.namespace("t")
++        t.set("USER::u1::a", b"1")
++        t.set("USER::u2::b", b"2")
++        t.set("OTHER::c", b"3")
++        self.a.namespace("x").set("USER::u1::z", b"4")
++
++    def test_namespaces(self):
++        _, info = self.to_b(namespaces=["x"])
++        self.assertEqual(self.b.namespace("t").list(), [])
++        self.assertEqual(self.b.namespace("x").list(), ["USER::u1::z"])
++        self.assertEqual(info.count, 1)
++
++    def test_key_prefix(self):
++        self.to_b(key_prefix="USER::u1::")
++        self.assertEqual(self.b.namespace("t").list(), ["USER::u1::a"])
++        self.assertEqual(self.b.namespace("x").list(), ["USER::u1::z"])
++
++    def test_since_only_newer_including_tombstones_and_peer_since(self):
++        """E29: since=n → nur seq > n, inkl. Tombstones; peers[device_id] = until_seq."""
++        _, first = self.to_b()
++        dev_a = self.a.status()["device_id"]
++        self.assertEqual(self.b.peer_since(dev_a), first.until_seq)
++        self.tick()
++        t = self.a.namespace("t")
++        t.set("NEW", b"n")
++        t.delete("OTHER::c")
++        data, info = self.export(since=self.b.peer_since(dev_a))
++        self.assertEqual(info.count, 2)
++        rows = [json.loads(b) for n, b in self.members(data) if n.startswith("r/")]
++        self.assertEqual(sorted(r["key"] for r in rows), ["NEW", "OTHER::c"])
++        self.b.import_(io.BytesIO(data), info.package_key)
++        tb = self.b.namespace("t")
++        self.assertEqual(tb.get("NEW"), b"n")
++        self.assertIsNone(tb.get("OTHER::c"))                # tombstone transferred
++        self.assertEqual(self.b.peer_since(dev_a), info.until_seq)
++
++    def test_peer_since_unknown_device_is_zero(self):
++        self.assertEqual(self.b.peer_since("unknown-device"), 0)
++
++
++class ImportRulesTest(TwoDevices):
++    """§9.3 je Tabellenzeile."""
++
++    def setUp(self):
++        super().setUp()
++        self.ta = self.a.namespace("t")
++        self.tb = self.b.namespace("t")
++        self.dev_a = self.a.status()["device_id"]
++        self.dev_b = self.b.status()["device_id"]
++
++    def sync(self):
++        data, info = self.export(since=self.b.peer_since(self.dev_a))
++        self.b.import_(io.BytesIO(data), info.package_key)
++
++    def row_b(self, key):
++        return self.sql("SELECT ts, dev, seq FROM kv WHERE key=?", (key,), home=self.home_b)[0]
++
++    def test_missing_locally_take_it(self):
++        self.ta.set("k", b"a1")
++        self.sync()
++        self.assertEqual(self.tb.get("k"), b"a1")
++        ts, dev, _ = self.row_b("k")
++        self.assertEqual(dev, self.dev_a)                    # version keeps its origin (ts, dev)
++        self.assertEqual(ts, int(self.now * 1000))
++
++    def test_same_version_nothing(self):
++        """(ts, dev) gleich → nichts: kein neues seq, kein Konflikt, keine Change."""
++        self.ta.set("k", b"a1")
++        data, info = self.export()
++        self.b.import_(io.BytesIO(data), info.package_key)
++        seq = self.b.status()["seq"]
++        got = []
++        self.tb.watch("", got.append)
++        self.b.import_(io.BytesIO(data), info.package_key)
++        self.assertEqual(self.b.status()["seq"], seq)
++        self.assertEqual(self.b.conflicts(), [])
++        self.assertEqual(got, [])
++
++    def test_fast_forward_when_local_is_prev(self):
++        """Lokal = prev des Eingehenden, Eingehendes neuer → übernehmen, kein Konflikt."""
++        self.ta.set("k", b"a1")
++        self.sync()
++        self.tick()
++        self.ta.set("k", b"a2")
++        self.sync()
++        self.assertEqual(self.tb.get("k"), b"a2")
++        self.assertEqual(self.b.conflicts(), [])
++        self.assertEqual(self.tb.list(), ["k"])
++
++    def test_fast_forward_even_if_local_ts_is_larger(self):
++        """Vorspulen hängt an prev, nicht an der Uhr: B kennt nur die Vorversion."""
++        self.ta.set("k", b"a1")
++        self.sync()
++        self.advance(-100)                                   # A's clock now behind
++        self.ta.set("k", b"a2")
++        self.sync()
++        self.assertEqual(self.tb.get("k"), b"a2")
++        self.assertEqual(self.b.conflicts(), [])
++
++    def _diverge(self, a_later: bool):
++        self.ta.set("k", b"base")
++        self.sync()
++        if a_later:
++            self.tick(1)
++            self.tb.set("k", b"from-b")
++            self.tick(1)
++            self.ta.set("k", b"from-a")
++        else:
++            self.tick(1)
++            self.ta.set("k", b"from-a")
++            self.tick(1)
++            self.tb.set("k", b"from-b")
++        self.b_ts_before = self.row_b("k")[0]
++        got = []
++        self.tb.watch("", got.append)
++        self.sync()
++        return got
++
++    def _copy_key(self, dev, value):
++        keys = [k for k in self.tb.list("k.conflict.")]
++        self.assertEqual(len(keys), 1, keys)
++        k = keys[0]
++        _, dev_part, ts_part = k.rsplit(".", 2)
++        self.assertEqual(k, f"k.conflict.{dev}.{ts_part}")
++        self.assertEqual(self.tb.get(k), value)
++        return k, int(ts_part)
++
++    def test_conflict_incoming_newer_wins_local_becomes_copy(self):
++        """Sonst verschieden → größeres (ts, dev) gewinnt; Verlierer als <key>.conflict.<dev>.<ts>."""
++        got = self._diverge(a_later=True)
++        self.assertEqual(self.tb.get("k"), b"from-a")
++        k, ts = self._copy_key(self.dev_b, b"from-b")
++        self.assertEqual(ts, self.b_ts_before)            # loser keeps its own ts
++        c = self.b.conflicts()
++        self.assertEqual(len(c), 1)
++        self.assertEqual((c[0]["ns"], c[0]["key"], c[0]["copy_key"], c[0]["dev"]),
++                         ("t", "k", k, self.dev_b))
++        self.assertEqual(self.b.status()["conflicts"], 1)
++        self.assertTrue(any(ch.key == "k" and ch.origin == "import" for ch in got))
++        self.assertTrue(any(ch.key == k and ch.origin == "import" for ch in got))
++
++    def test_conflict_local_newer_wins_incoming_becomes_copy(self):
++        self._diverge(a_later=False)
++        self.assertEqual(self.tb.get("k"), b"from-b")
++        k, ts = self._copy_key(self.dev_a, b"from-a")
++        (a_ts,), = self.sql("SELECT ts FROM kv WHERE key='k'")
++        self.assertEqual(ts, a_ts)
++
++    def test_conflict_same_ts_larger_device_id_wins(self):
++        """E31: Gleichstand der Uhr → Geräte-ID entscheidet."""
++        self.ta.set("k", b"base")
++        self.sync()
++        self.tick()
++        self.ta.set("k", b"from-a")
++        self.tb.set("k", b"from-b")                          # same frozen ms
++        self.sync()
++        winner = b"from-a" if self.dev_a > self.dev_b else b"from-b"
++        loser_dev = self.dev_b if self.dev_a > self.dev_b else self.dev_a
++        self.assertEqual(self.tb.get("k"), winner)
++        self.assertEqual(self.tb.list("k.conflict.")[0].split(".")[2], loser_dev)
++
++    def test_tombstone_is_a_version(self):
++        """Tombstones zählen als Version: neuere Löschung gewinnt, alter Wert bleibt als Kopie."""
++        self.ta.set("k", b"base")
++        self.sync()
++        self.tick()
++        self.tb.set("k", b"b-edit")
++        self.tick()
++        self.ta.delete("k")
++        self.sync()
++        self.assertIsNone(self.tb.get("k"))
++        self._copy_key(self.dev_b, b"b-edit")
++
++    def test_conflict_audited(self):
++        self.start_logger()
++        self._diverge(a_later=True)
++        self.assertIn("conflict", self.log_text("audit").lower())
++        self.assertNotIn("from-b", self.log_text("audit"))
++
++    def test_conflicts_list_and_drop(self):
++        """E26: tb data conflicts auflisten / löschen; drop_conflicts(ns=…) nur dieser Namensraum."""
++        self._diverge(a_later=True)
++        self.a.namespace("u").set("k", b"base")
++        self.sync()
++        self.tick()
++        self.b.namespace("u").set("k", b"ub")
++        self.tick()
++        self.a.namespace("u").set("k", b"ua")
++        self.sync()
++        self.assertEqual(sorted(c["ns"] for c in self.b.conflicts()), ["t", "u"])
++        self.b.drop_conflicts(ns="u")
++        self.assertEqual([c["ns"] for c in self.b.conflicts()], ["t"])
++        self.assertEqual(self.b.namespace("u").list("k.conflict."), [])
++        self.b.drop_conflicts()
++        self.assertEqual(self.b.conflicts(), [])
++        self.assertEqual(self.tb.list("k.conflict."), [])
++        self.assertEqual(self.tb.get("k"), b"from-a")
++
++
++class TombstoneCleanupTest(TwoDevices):
++    manifest_db = {"inline_max_kb": 4, "chunk_kb": 4, "tombstone_days": 30}
++
++    def test_cleanup_after_tombstone_days_sets_horizon_and_since_too_old(self):
++        """E27: Aufräumen nach tombstone_days beim Start; danach since < horizon → SinceTooOld."""
++        t = self.a.namespace("t")
++        t.set("old", b"1")
++        t.set("young", b"1")
++        t.delete("old")
++        self.advance(25 * DAY)
++        t.delete("young")
++        seq_old_tomb = self.sql("SELECT seq FROM kv WHERE key='old'")[0][0]
++        self.a.export(io.BytesIO(), since=0)                   # still fine
++        self.a.close()
++        self.advance(6 * DAY)                                  # old: 31 days, young: 6 days
++        self.a = self.open()
++        self.assertEqual(self.sql("SELECT key FROM kv WHERE deleted=1"), [("young",)])
++        self.assertEqual(self.a.status()["tombstones"], 1)
++        horizon = int(dict(self.sql("SELECT k, v FROM meta"))["tombstone_horizon_seq"])
++        self.assertGreaterEqual(horizon, seq_old_tomb)
++        with self.assertRaises(self.tbd.SinceTooOld) as cm:
++            self.a.export(io.BytesIO(), since=0)
++        self.assertIsInstance(cm.exception, self.tbd.DataError)
++        self.a.export(io.BytesIO(), since=horizon)             # at the horizon: ok
++        data, info = self.export()                             # full export always works
++        self.assertGreater(info.count, 0)
++
++    def test_tombstone_days_from_manifest(self):
++        self.write_manifest({"tombstone_days": 2})
++        t = self.a.namespace("t")
++        t.set("k", b"1")
++        t.delete("k")
++        self.a.close()
++        self.advance(3 * DAY)
++        self.a = self.open()
++        self.assertEqual(self.sql("SELECT key FROM kv WHERE deleted=1"), [])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_settings.py b/toolboxv2/tb_data/tests/test_settings.py
+new file mode 100644
+index 0000000..bc86691
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_settings.py
+@@ -0,0 +1,138 @@
++"""specs.md §11 (E32, E39, E40, E42), tb_manifest specs §12 N1–N5: Block `database:`.
++
++P: `toolboxv2.tb_data.settings.load() -> DataSettings` (wie tb_logger.settings.load).
++"""
++import json
++import os
++import unittest
++from pathlib import Path
++
++import yaml
++
++from ._helpers import DataCase
++
++DEFAULTS = {"inline_max_kb": 1024, "chunk_kb": 4096, "tombstone_days": 30,
++            "notify_poll_ms": 250, "busy_timeout_s": 30}
++FIX = "tb data migrate --manifest"
++
++
++class BlockTest(DataCase):
++
++    def load(self):
++        from toolboxv2.tb_data import settings
++        return settings.load()
++
++    def test_defaults_without_block(self):
++        self.write_manifest()
++        s = self.load()
++        self.assertEqual({k: getattr(s, k) for k in DEFAULTS}, DEFAULTS)
++
++    def test_values_from_manifest(self):
++        vals = {"inline_max_kb": 8, "chunk_kb": 16, "tombstone_days": 2, "notify_poll_ms": 50,
++                "busy_timeout_s": 3}
++        self.write_manifest(vals, strict=True)
++        s = self.load()
++        self.assertEqual({k: getattr(s, k) for k in vals}, vals)
++
++    def test_new_block_valid_in_strict_mode(self):
++        """N1: die fünf Keys sind Teil des Schemas (kein unbekannter Key in strict)."""
++        self.write_manifest(DEFAULTS, strict=True)
++        from toolboxv2 import tb_manifest as tm
++        ok, msgs = tm.validate(tm.get_manifest(reload=True))
++        self.assertTrue(ok, msgs)
++        self.assertEqual([m for m in msgs if "database" in m], [])
++
++    def test_fresh_home_default_manifest_works(self):
++        """N2: das neu erzeugte Default-Manifest hat kein database.mode und lädt in strict."""
++        self.open()
++        raw = yaml.safe_load((self.home / "tb-manifest.yaml").read_text(encoding="utf-8"))
++        self.assertNotIn("mode", raw.get("database") or {})
++        from toolboxv2 import tb_manifest as tm
++        ok, msgs = tm.validate(tm.get_manifest(reload=True))
++        self.assertTrue(ok, msgs)
++
++
++class OldKeysTest(DataCase):
++
++    OLD = {"database": "database:\n  mode: CB\n",
++           "database.local": "database:\n  local: {path: ./x}\n",
++           "database.redis": "database:\n  redis: {url: 'redis://x'}\n",
++           "database.minio": "database:\n  minio: {endpoint: '127.0.0.1:9000'}\n",
++           "observability.sync": "observability:\n  sync: {enabled: true}\n"}
++
++    def _write(self, block: str, mode: str):
++        (self.home / "tb-manifest.yaml").write_text(
++            f"manifest_version: '1.0.0'\nexternal_key_mode: {mode}\napp: {{name: T}}\n" + block,
++            encoding="utf-8")
++
++    def test_strict_old_keys_fail_and_name_the_fix(self):
++        """E32/E42: strict → ManifestValidationError, Meldung nennt `tb data migrate --manifest`."""
++        from toolboxv2 import tb_manifest as tm
++        for name, block in self.OLD.items():
++            self._write(block, "strict")
++            with self.assertRaises(tm.ManifestValidationError, msg=name) as cm:
++                tm.get_manifest(reload=True)
++            self.assertIn(FIX, str(cm.exception), name)
++
++    def test_open_old_keys_warn_and_name_the_fix(self):
++        from toolboxv2 import tb_manifest as tm
++        for name, block in self.OLD.items():
++            self._write(block, "open")
++            ok, msgs = tm.validate(tm.get_manifest(reload=True))
++            warns = [m for m in msgs if m.startswith("WARN") and FIX in m]
++            self.assertTrue(warns, (name, msgs))
++
++    def test_open_old_keys_store_still_opens(self):
++        self._write(self.OLD["database"], "open")
++        self.ns().set("k", b"v")
++        self.assertEqual(self.ns().get("k"), b"v")
++
++
++class EnvTest(DataCase):
++
++    def test_legacy_envs_have_no_effect(self):
++        """§11: DB_MODE_KEY, IS_OFFLINE_DB, MINIO_*, DEVICE_KEY_DIR, TB_USER_FILES_DB werden nicht gelesen."""
++        self.write_manifest()
++        ref = self._observe()
++        odd = self.tmp / "odd"
++        os.environ.update(DB_MODE_KEY="CB", IS_OFFLINE_DB="true", MINIO_ENDPOINT="127.0.0.1:1",
++                          MINIO_ACCESS_KEY="x", MINIO_SECRET_KEY="y", MINIO_SECURE="true",
++                          DEVICE_KEY_DIR=str(odd / "keys"), TB_USER_FILES_DB=str(odd / "u.db"))
++        self.use_home(self.tmp / "home2")
++        self.write_manifest()
++        got = self._observe()
++        self.assertEqual(got, ref)
++        self.assertFalse(odd.exists())
++
++    def _observe(self):
++        from toolboxv2.tb_data import settings
++        s = settings.load()
++        st = self.open().status()
++        self.ns().set("k", b"v")
++        home = Path(os.environ["TB_HOME"])
++        return ({k: getattr(s, k) for k in DEFAULTS},
++                Path(st["path"]).resolve().relative_to(home.resolve()).as_posix(),
++                self.key_file().exists())
++
++
++class ConverterTest(DataCase):
++
++    def test_converter_writes_no_db_mode_or_minio(self):
++        """N5: kein DB_MODE_KEY, IS_OFFLINE_DB, MINIO_* in den Ausgaben; kein database.mode."""
++        self.write_manifest(DEFAULTS)
++        from toolboxv2 import tb_manifest as tm
++        from toolboxv2.tb_manifest.converter import ConfigConverter
++        written = ConfigConverter(tm.get_manifest(reload=True)).apply_all()
++        self.assertTrue(written)
++        for p in written:
++            text = Path(p).read_text(encoding="utf-8")
++            for bad in ("DB_MODE_KEY", "IS_OFFLINE_DB", "MINIO_"):
++                self.assertNotIn(bad, text, p)
++            data = json.loads(text) if str(p).endswith(".json") else (
++                yaml.safe_load(text) if str(p).endswith((".yaml", ".yml")) else None)
++            if isinstance(data, dict):
++                self.assertNotIn("mode", data.get("database") or {}, p)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tb_data/tests/test_store.py b/toolboxv2/tb_data/tests/test_store.py
+new file mode 100644
+index 0000000..e381cd7
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_store.py
+@@ -0,0 +1,282 @@
++"""specs.md §3 (API), §4 (SQLite, Schema, Seq), E21 (Pfad), E27 (Tombstones), Threads."""
++import json
++import os
++import threading
++import unittest
++import uuid
++
++from ._helpers import APP, DataCase
++
++
++class PathTest(DataCase):
++
++    def test_open_store_creates_app_dir_db_and_blobs(self):
++        """E21: data_root()/<app_id>/ und blobs/ werden angelegt, Datei tb_data.db."""
++        self.assertFalse(self.app_dir().exists())
++        self.open()
++        self.assertTrue(self.db_path().is_file())
++        self.assertTrue(self.blobs_dir().is_dir())
++
++    def test_open_store_is_idempotent_per_path(self):
++        a = self.open()
++        b = self.open()
++        self.assertIs(a, b)
++        other = self.open("app2")
++        self.assertIsNot(a, other)
++        self.assertTrue(self.db_path("app2").is_file())
++
++    def test_close_then_open_gives_new_store_with_same_data(self):
++        """P: nach close() liefert open_store ein neues Objekt (neuer Start)."""
++        s = self.open()
++        s.namespace("t").set("k", b"v")
++        s.close()
++        s2 = self.open()
++        self.assertIsNot(s, s2)
++        self.assertEqual(s2.namespace("t").get("k"), b"v")
++
++    def test_status_reports_path_seq_namespaces_device(self):
++        s = self.open()
++        s.namespace("a").set("k", b"1")
++        s.namespace("b").set("k", b"2")
++        st = s.status()
++        self.assertEqual(os.path.realpath(st["path"]), os.path.realpath(self.db_path()))
++        self.assertEqual(st["seq"], 2)
++        self.assertEqual(sorted(st["namespaces"]), ["a", "b"])
++        self.assertEqual(st["device_id"], self.sql("SELECT v FROM meta WHERE k='device_id'")[0][0])
++        self.assertIs(st["key_wrapped"], False)
++        self.assertEqual(st["tombstones"], 0)
++        self.assertEqual(st["conflicts"], 0)
++        self.assertGreater(st["size"], 0)
++
++
++class SchemaTest(DataCase):
++
++    def test_wal_and_tables(self):
++        """§4: WAL, Tabellen und Spalten wie spezifiziert, schema=1."""
++        self.ns().set("k", b"v")
++        self.assertEqual(self.sql("PRAGMA journal_mode")[0][0].lower(), "wal")
++        cols = {t: {r[1] for r in self.sql(f"PRAGMA table_info({t})")}
++                for t in ("meta", "deks", "kv", "peers", "conflicts")}
++        self.assertEqual(cols["meta"], {"k", "v"})
++        self.assertLessEqual({"ns", "key_id", "wrapped_dev", "extra", "created"}, cols["deks"])
++        self.assertLessEqual({"ns", "key", "val", "blob", "size", "ts", "dev", "prev_ts",
++                              "prev_dev", "deleted", "seq"}, cols["kv"])
++        self.assertLessEqual({"device_id", "last_seq"}, cols["peers"])
++        self.assertLessEqual({"ns", "key", "copy_key", "ts", "dev"}, cols["conflicts"])
++        meta = dict(self.sql("SELECT k, v FROM meta"))
++        self.assertEqual(str(meta["schema"]), "1")
++        self.assertIn("tombstone_horizon_seq", meta)
++
++    def test_device_id_random_not_mac_and_differs_per_home(self):
++        """F13: device_id zufällig, nie die MAC."""
++        s = self.open()
++        dev1 = s.status()["device_id"]
++        mac = uuid.getnode()
++        self.assertNotIn(f"{mac:012x}", dev1.lower().replace(":", "").replace("-", ""))
++        self.assertNotIn(str(mac), dev1)
++        self.use_home(self.tmp / "home2")
++        dev2 = self.open().status()["device_id"]
++        self.assertNotEqual(dev1, dev2)
++
++    def test_seq_strictly_increases_for_set_update_delete(self):
++        """§4: jede Änderung (auch Tombstone) bekommt meta.seq + 1."""
++        ns = self.ns()
++        ns.set("a", b"1")
++        ns.set("b", b"1")
++        ns.update("a", lambda old: old + b"2")
++        ns.delete("b")
++        seqs = sorted(r[0] for r in self.sql("SELECT seq FROM kv"))
++        self.assertEqual(seqs, [3, 4])           # a: 3 (update), b: 4 (tombstone)
++        self.assertEqual(int(self.sql("SELECT v FROM meta WHERE k='seq'")[0][0]), 4)
++
++    def test_prev_is_ts_dev_of_replaced_version(self):
++        self.fix_clock()
++        ns = self.ns()
++        ns.set("k", b"1")
++        (ts1, dev1), = self.sql("SELECT ts, dev FROM kv WHERE key='k'")
++        self.assertEqual(ts1, int(self.now * 1000))           # E31: Wanduhr in ms
++        self.advance(1.5)
++        ns.set("k", b"2")
++        ts2, dev2, pts, pdev = self.sql("SELECT ts, dev, prev_ts, prev_dev FROM kv WHERE key='k'")[0]
++        self.assertEqual((pts, pdev), (ts1, dev1))
++        self.assertEqual(ts2, ts1 + 1500)
++
++    def test_namespace_gets_own_dek_with_random_key_id(self):
++        """E16: ein DEK je Namensraum, erster Zugriff erzeugt ihn, key_id 8 Byte."""
++        s = self.open()
++        s.namespace("a").set("k", b"1")
++        s.namespace("b").set("k", b"1")
++        rows = self.sql("SELECT ns, key_id FROM deks ORDER BY ns")
++        self.assertEqual([r[0] for r in rows], ["a", "b"])
++        self.assertEqual([len(r[1]) for r in rows], [8, 8])
++        self.assertNotEqual(rows[0][1], rows[1][1])
++
++
++class ApiTest(DataCase):
++
++    def test_get_set_roundtrip_bytes(self):
++        ns = self.ns()
++        self.assertIsNone(ns.get("missing"))
++        for v in (b"", b"\x00\xff", "üñí".encode()):
++            ns.set("k", v)
++            self.assertEqual(ns.get("k"), v)
++
++    def test_values_survive_a_new_process(self):
++        self.ns().set("k", b"persist")
++        self.open().close()
++        proc = self.child("from toolboxv2 import tb_data\n"
++                          "print(tb_data.open_store(ARGS[0]).namespace('t').get('k').decode())", APP)
++        self.assertEqual(proc.returncode, 0, proc.stderr)
++        self.assertEqual(proc.stdout.strip().splitlines()[-1], "persist")
++
++    def test_delete_writes_tombstone_get_none_exists_false(self):
++        """E27: delete = Tombstone; False, wenn nicht da."""
++        ns = self.ns()
++        ns.set("k", b"v")
++        self.assertTrue(ns.delete("k"))
++        self.assertIsNone(ns.get("k"))
++        self.assertFalse(ns.exists("k"))
++        self.assertFalse(ns.delete("k"))
++        self.assertFalse(ns.delete("never"))
++        rows = self.sql("SELECT deleted, val, blob FROM kv WHERE key='k'")
++        self.assertEqual(rows, [(1, None, None)])
++
++    def test_set_after_delete_revives(self):
++        ns = self.ns()
++        ns.set("k", b"1")
++        ns.delete("k")
++        ns.set("k", b"2")
++        self.assertEqual(ns.get("k"), b"2")
++        self.assertTrue(ns.exists("k"))
++
++    def test_list_prefix_sorted_without_tombstones(self):
++        """Gruppen/Untergruppen = Präfix."""
++        ns = self.ns()
++        for k in ("USER::u2::b", "USER::u1::a", "USER::u1::c", "OTHER::x", "USER::u1::gone"):
++            ns.set(k, b"1")
++        ns.delete("USER::u1::gone")
++        self.assertEqual(ns.list("USER::u1::"), ["USER::u1::a", "USER::u1::c"])
++        self.assertEqual(ns.list("USER::"), ["USER::u1::a", "USER::u1::c", "USER::u2::b"])
++        self.assertEqual(ns.list(), ["OTHER::x", "USER::u1::a", "USER::u1::c", "USER::u2::b"])
++        self.assertEqual(ns.list("NOPE"), [])
++
++    def test_list_prefix_is_literal_not_like_pattern(self):
++        ns = self.ns()
++        ns.set("a%b", b"1")
++        ns.set("axb", b"1")
++        ns.set("a_c", b"1")
++        self.assertEqual(ns.list("a%"), ["a%b"])
++        self.assertEqual(ns.list("a_"), ["a_c"])
++
++    def test_namespaces_are_separate(self):
++        s = self.open()
++        s.namespace("a").set("k", b"A")
++        s.namespace("b").set("k", b"B")
++        self.assertEqual(s.namespace("a").get("k"), b"A")
++        self.assertEqual(s.namespace("b").get("k"), b"B")
++        self.assertEqual(s.namespace("c").list(), [])
++
++    def test_namespace_name_rule(self):
++        """§3: name = [a-z0-9_.-]+. P: sonst ValueError."""
++        s = self.open()
++        for good in ("cloudm.auth", "fh.mymod-sub.data", "a_1"):
++            s.namespace(good)
++        for bad in ("", "CloudM", "a b", "a/b", "ä"):
++            with self.assertRaises(ValueError, msg=bad):
++                s.namespace(bad)
++
++    def test_key_length_limit_1024_bytes(self):
++        """§3: Keys ≤ 1024 Byte UTF-8. P: länger → ValueError."""
++        ns = self.ns()
++        ok = "ä" * 512                       # 1024 Byte
++        ns.set(ok, b"1")
++        self.assertEqual(ns.get(ok), b"1")
++        with self.assertRaises(ValueError):
++            ns.set(ok + "x", b"1")
++
++    def test_set_rejects_non_bytes(self):
++        """E22: der Kern speichert nur bytes. P: sonst TypeError."""
++        with self.assertRaises(TypeError):
++            self.ns().set("k", "text")
++
++    def test_update_runs_fn_with_old_value_and_none_deletes(self):
++        ns = self.ns()
++        seen = []
++
++        def fn(old):
++            seen.append(old)
++            return (old or b"") + b"x"
++        self.assertEqual(ns.update("k", fn), b"x")
++        self.assertEqual(ns.update("k", fn), b"xx")
++        self.assertEqual(seen, [None, b"x"])
++        self.assertIsNone(ns.update("k", lambda old: None))
++        self.assertIsNone(ns.get("k"))
++        self.assertEqual(self.sql("SELECT deleted FROM kv WHERE key='k'"), [(1,)])
++
++    def test_update_fn_error_leaves_value_unchanged(self):
++        ns = self.ns()
++        ns.set("k", b"1")
++        seq = self.open().status()["seq"]
++
++        def boom(old):
++            raise RuntimeError("fn failed")
++        with self.assertRaises(RuntimeError):
++            ns.update("k", boom)
++        self.assertEqual(ns.get("k"), b"1")
++        self.assertEqual(self.open().status()["seq"], seq)
++        ns.set("k2", b"still writable")              # transaction was rolled back, lock free
++        self.assertEqual(ns.get("k2"), b"still writable")
++
++    def test_json_helpers(self):
++        """E22: UTF-8-JSON über die Bytes-Aufrufe."""
++        ns = self.ns()
++        value = {"a": [1, 2], "ü": "✓", "n": None}
++        ns.set_json("j", value)
++        self.assertEqual(ns.get_json("j"), value)
++        self.assertEqual(json.loads(ns.get("j").decode("utf-8")), value)
++        self.assertIsNone(ns.get_json("missing"))
++        self.assertEqual(ns.update_json("n", lambda v: (v or 0) + 1), 1)
++        self.assertEqual(ns.update_json("n", lambda v: v + 1), 2)
++        self.assertEqual(ns.get_json("n"), 2)
++
++    def test_get_json_does_not_eval_or_unpickle(self):
++        """E22: kein pickle, kein eval: Python-Literal ist kein JSON."""
++        ns = self.ns()
++        ns.set("j", b"{'a': 1}")
++        with self.assertRaises(ValueError):
++            ns.get_json("j")
++
++
++class ThreadTest(DataCase):
++
++    def test_threads_update_without_loss(self):
++        """§3: Thread-sicher, eine Verbindung je Thread; 4 × 100 update_json = 400."""
++        ns = self.ns()
++        errors = []
++
++        def work():
++            try:
++                for _ in range(100):
++                    ns.update_json("n", lambda v: (v or 0) + 1)
++            except Exception as e:  # collected, asserted below
++                errors.append(e)
++        ts = [threading.Thread(target=work) for _ in range(4)]
++        for t in ts:
++            t.start()
++        for t in ts:
++            t.join(60)
++        self.assertEqual(errors, [])
++        self.assertEqual(ns.get_json("n"), 400)
++
++    def test_store_usable_in_thread_it_was_not_opened_in(self):
++        ns = self.ns()
++        ns.set("k", b"main")
++        out = {}
++        t = threading.Thread(target=lambda: out.update(v=ns.get("k")))
++        t.start()
++        t.join(10)
++        self.assertEqual(out["v"], b"main")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tests/test_core/test_testeingang.py b/toolboxv2/tests/test_core/test_testeingang.py
+index 1fc3696..28005a9 100644
+--- a/toolboxv2/tests/test_core/test_testeingang.py
++++ b/toolboxv2/tests/test_core/test_testeingang.py
+@@ -24,7 +24,7 @@ ROOT_CONFTEST = REPO / "conftest.py"
+ 
+ ALL_AREAS = {
+     "core", "mini", "web", "isaa", "clis", "exotic", "manifest", "tb_logger",
+-    "container", "isaa_ui", "videoflow", "desktop", "repo", "kurse", "registry", "llm_gateway",
++    "container", "isaa_ui", "videoflow", "desktop", "repo", "kurse", "data", "registry", "llm_gateway",
+ }
+ SKIP_DIRS = {".git", "node_modules", "__pycache__", "target", "dist", "build"}
+ 
