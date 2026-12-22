@@ -15,7 +15,8 @@ Umgebung: Linux-Container, Python 3.12, kein litellm installiert, kein Zugang zu
 
 Der Browser fand zwei Fehler, die behoben sind: Die Vorbelegung überschrieb schon getippte Modelle, und unter den Details stand „false“.
 Ein flackernder Test fand einen dritten: Ein Auftrag galt als fertig, bevor sein Prozess beendet war, und ließ seinen Agent-Ordner liegen.
-Behoben, danach 24 Wiederholungen ohne Fehler.
+Der erste Fix reichte nicht (1 von 12 Wiederholungen rot): psutil meldet einen Prozess schon als tot, während seine Threads noch enden.
+Jetzt entscheidet `poll()`. Danach 90 Wiederholungen von `test_agent` und `test_stream` und 3 volle Bench-Läufe (je 181 Tests) ohne Fehler.
 
 ## Baseline
 

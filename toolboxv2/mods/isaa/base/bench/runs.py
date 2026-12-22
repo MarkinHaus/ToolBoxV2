@@ -123,7 +123,8 @@ class RunManager:
     def _job_status(self, d: Path, cancelled: bool) -> dict:
         # gerade angelegt und noch leer = startet
         start = _read(d / "start.json", {"claimed": time.time()}) if (d / "start.json").exists() else None
-        alive = start is not None and _alive(start)
+        own = self._procs.get(d)  # selbst gestartet: poll() ist genau. psutil meldet "zombie", solange Threads noch enden
+        alive = own.poll() is None if own else start is not None and _alive(start)
         out = {"done": 0, "total": 0, "score": None, "provisional": False, "open_checks": 0, "judge_ok": None,
                "error": "", "errors": 0, "pid": (start or {}).get("pid"), "last": ""}
         for ev in self.events(d):
