@@ -103,7 +103,7 @@ class FallbackKetteTest(unittest.TestCase):
     """Handpruefung: drei Anbieter, eigener Schluessel je Anbieter. Vorher bekam B den Schluessel von A,
     C wurde nie gefragt und aus `Mo` wurde `mo`."""
 
-    def anfragen(self, *fehler, runden=1, wartezeit=""):
+    def anfragen(self, *fehler, runden=1, wartezeit="", stream=False):
         self.log = []
 
         class Anbieter:
@@ -117,6 +117,9 @@ class FallbackKetteTest(unittest.TestCase):
                 return CompletionResult(content=s.name, tool_calls=None, finish_reason="stop", usage=UsageData(),
                                         model=model)
 
+            async def stream(s, session, api_key, model, messages, tools, metrics=None, **kw):
+                yield StreamChunk(content=(await s.complete(session, api_key, model, messages, tools)).content)
+
         limiter = irl.IntelligentRateLimiter(config_path=Path(tempfile.mkdtemp()) / "l.json",
                                              persist_learned_limits=False, use_default_fallback_chains=False)
         r = CompletionRouter(session=MagicMock(), rate_limiter=limiter, strict_mode=True)
@@ -127,6 +130,8 @@ class FallbackKetteTest(unittest.TestCase):
         limiter.add_fallback_chain("a/Mo", ["b/Mo", "c/Mo"])
 
         async def los():
+            if stream:
+                return [c.content async for c in r.stream("a/Mo", [{"role": "user", "content": "x"}], cache=False)]
             return [(await r.complete("a/Mo", [{"role": "user", "content": "x"}], cache=False)).content
                     for _ in range(runden)]
         with patch.dict("os.environ", env):
@@ -141,6 +146,10 @@ class FallbackKetteTest(unittest.TestCase):
             with self.subTest(fehler):
                 self.assertEqual(["c"], self.anfragen(*fehler))
                 self.assertEqual(["a", "b", "c"], [x[0] for x in self.log])
+
+    def test_stream_nimmt_dieselbe_kette(self):
+        self.assertEqual(["c"], self.anfragen(429, 429, 0, stream=True))
+        self.assertEqual([(n, "Mo", f"schluessel-{n}") for n in "abc"], self.log)
 
     def test_gesperrtes_modell_wird_nicht_wieder_gefragt_solange_ein_freies_da_ist(self):
         """Tageslimit bei A und B: jede weitere Anfrage geht direkt an C, ohne zu warten."""
