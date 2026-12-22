@@ -27,7 +27,7 @@ from pathlib import Path
 from toolboxv2.mods.isaa.base.bench import paths
 from toolboxv2.mods.isaa.base.bench.adapters import (
     AGENT_ADAPTERS, adapter_reports_tools, check_target, create_adapter, select_tasks)
-from toolboxv2.mods.isaa.base.bench.core import Report
+from toolboxv2.mods.isaa.base.bench.core import JudgeProfile, Report, write_atomic
 from toolboxv2.mods.isaa.base.bench.harness import kill_tree
 
 WAITING, RUNNING, DONE, FAILED, CANCELLED = "wartet", "läuft", "fertig", "fehlgeschlagen", "abgebrochen"
@@ -41,14 +41,12 @@ def safe_name(name: str) -> str:
 def _read(path: Path, default=None):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):  # noch nicht oder gerade halb geschrieben
+    except (FileNotFoundError, PermissionError, json.JSONDecodeError):  # noch nicht da oder gerade im Schreiben
         return default
 
 
 def _write(path: Path, obj) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    write_atomic(path, json.dumps(obj, indent=2, ensure_ascii=False))
 
 
 def _alive(start: dict) -> bool:
@@ -270,7 +268,6 @@ def run_job(job_dir: str | Path) -> int:
 
     async def go() -> Report:
         profile = _read(Path(spec["judge_profile"]))
-        from toolboxv2.mods.isaa.base.bench.core import JudgeProfile
         tasks, _ = select_tasks(spec["task_dir"], spec["suite"], spec["modalities"],
                                 adapter_reports_tools(spec["adapter"]))
         emit(type="start", total=len(tasks))

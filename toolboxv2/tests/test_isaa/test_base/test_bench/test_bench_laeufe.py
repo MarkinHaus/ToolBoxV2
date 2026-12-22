@@ -218,5 +218,27 @@ class PageEngineTest(AgentTest):
         self.pruefe("page")
 
 
+class NpmStartdateiTest(unittest.TestCase):
+    """Windows: `pi` ist dort `pi.cmd`. Vorlage mit npms eigenem cmd-shim erzeugt."""
+
+    def test_js_programm_wird_direkt_gestartet(self):
+        import tempfile
+        from unittest.mock import patch
+        from toolboxv2.mods.isaa.base.bench.harness import unwrap_npm_cmd
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shim = d / "pi.cmd"
+        zeile = '"%_prog%"  "%dp0%\\node_modules\\@x\\pi\\dist\\cli.js" %*'
+        shim.write_text('@ECHO off\r\nSET "_prog=%dp0%\\node.exe"\r\n' + zeile)
+        node = d / "node"
+        node.write_text("")
+        node.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": str(d)}):
+            if os.name != "nt":
+                self.assertEqual([str(node), str(d / "node_modules/@x/pi/dist/cli.js")], unwrap_npm_cmd(str(shim)))
+            shim.write_text("@echo off\r\nmein.exe %*")
+            with self.assertRaisesRegex(ValueError, "Batch-Datei"):
+                unwrap_npm_cmd(str(shim))
+
+
 if __name__ == "__main__":
     unittest.main()

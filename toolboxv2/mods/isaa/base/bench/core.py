@@ -7,11 +7,27 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+
+def write_atomic(path: str | Path, text: str) -> None:
+    """Erst daneben schreiben, dann ersetzen: nie eine halbe Datei. Unter Windows sperrt ein Leser
+    das Ziel kurz, deshalb ein paar Versuche."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for attempt in range(20):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
 
 
 @dataclass
@@ -304,11 +320,7 @@ class Report:
         return r
 
     def save(self, path: str | Path):
-        """Erst daneben schreiben, dann ersetzen: nie ein halber Bericht."""
-        path = Path(path)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), indent=2, default=str, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        write_atomic(path, json.dumps(self.to_dict(), indent=2, default=str, ensure_ascii=False))
 
     @classmethod
     def load(cls, path: str | Path) -> Report:
