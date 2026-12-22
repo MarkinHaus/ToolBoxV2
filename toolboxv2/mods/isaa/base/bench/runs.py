@@ -142,9 +142,10 @@ class RunManager:
                        time_s=rep["cost"]["total_time_s"], aborted=bool(rep["metadata"].get("aborted")),
                        skipped=len(rep["metadata"].get("skipped_tasks", [])),
                        judge_detail=(rep.get("judge") or {}).get("detail", ""))
-            out["status"] = FAILED if rep["error"] else DONE
-        elif alive:
+        if alive:  # auch mit Bericht: erst nach dem Prozessende ist der Agent-Ordner frei
             out["status"] = RUNNING
+        elif rep:
+            out["status"] = FAILED if rep["error"] else DONE
         elif cancelled:
             out["status"] = CANCELLED
         elif start is None:

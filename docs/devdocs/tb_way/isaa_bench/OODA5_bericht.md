@@ -14,6 +14,8 @@ Umgebung: Linux-Container, Python 3.12, kein litellm installiert, kein Zugang zu
 | npm-Startdatei `pi.cmd`, mit npms eigenem `cmd-shim` erzeugt | JS-Pfad richtig erkannt |
 
 Der Browser fand zwei Fehler, die behoben sind: Die Vorbelegung überschrieb schon getippte Modelle, und unter den Details stand „false“.
+Ein flackernder Test fand einen dritten: Ein Auftrag galt als fertig, bevor sein Prozess beendet war, und ließ seinen Agent-Ordner liegen.
+Behoben, danach 24 Wiederholungen ohne Fehler.
 
 ## Baseline
 
