@@ -93,7 +93,7 @@ class _Server:
         self.users = {}
         self.env = dict(
             os.environ,
-            MOCK_EXTERNAL_SERVICES="true", IS_OFFLINE_DB="true",
+            MOCK_EXTERNAL_SERVICES="true",
             HOME=str(self.home), USERPROFILE=str(self.home),
             TB_HOME=str(self.data),
             TB_JWT_SECRET=secrets.token_hex(24),   # zufaellig, nur dieser Lauf
@@ -175,7 +175,7 @@ class _DeviceCase(unittest.IsolatedAsyncioTestCase):
         env = patch.dict(os.environ, {
             "TB_HOME": str(root / "data"), "HOME": str(root / "home"),
             "USERPROFILE": str(root / "home"),
-            "MOCK_EXTERNAL_SERVICES": "true", "IS_OFFLINE_DB": "true",
+            "MOCK_EXTERNAL_SERVICES": "true",
             "TOOLBOXV2_REMOTE_BASE": server.base})   # Ziel von link_account
         env.start()
         self.addCleanup(env.stop)

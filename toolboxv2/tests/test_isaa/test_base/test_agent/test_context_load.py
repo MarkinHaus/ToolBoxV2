@@ -221,7 +221,6 @@ class _ContextLoadBase(unittest.IsolatedAsyncioTestCase):
             "APPDATA": os.path.join(tmp, "appdata"),
             "LOCALAPPDATA": os.path.join(tmp, "local"),
             "MOCK_EXTERNAL_SERVICES": "true",
-            "IS_OFFLINE_DB": "true",
         }
         if not os.environ.get("TB_TEST_DATA_LOCK"):
             env["TB_HOME"] = os.path.join(tmp, "data")

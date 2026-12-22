@@ -128,7 +128,7 @@ class _Proc:
             "HOME": str(self.tmp / "home"), "USERPROFILE": str(self.tmp / "home"),
             "APPDATA": str(self.tmp / "appdata"), "LOCALAPPDATA": str(self.tmp / "local"),
             "TB_HOME": str(self.tmp),   # manifest + .data/.info/.config + .env
-            "MOCK_EXTERNAL_SERVICES": "true", "IS_OFFLINE_DB": "true",
+            "MOCK_EXTERNAL_SERVICES": "true",
             "PYTHONPATH": os.pathsep.join(
                 [str(_REPO)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])),
         })

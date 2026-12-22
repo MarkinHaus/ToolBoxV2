@@ -1217,7 +1217,6 @@ async def interactive_user_dashboard():
                         manifest = tm.get_manifest(reload=True)
                         print_box_content(f"Version: {manifest.manifest_version}", "info")
                         print_box_content(f"Environment: {manifest.app.environment.value}", "info")
-                        print_box_content(f"DB Mode: {manifest.database.mode.value}", "info")
                     except Exception as e:
                         print_box_content(f"Error loading: {e}", "error")
                 else:
@@ -1408,7 +1407,6 @@ async def interactive_user_dashboard():
                 ("TOOLBOXV2_REMOTE_BASE", "Remote server base URL", os.getenv("TOOLBOXV2_REMOTE_BASE", "")),
                 ("APP_BASE_URL", "Application base URL", os.getenv("APP_BASE_URL", "")),
                 ("TB_R_KEY", "Remote access key", os.getenv("TB_R_KEY", "")),
-                ("DB_MODE_KEY", "Database mode", os.getenv("DB_MODE_KEY", "LC")),
                 ("PYTHON_EXECUTABLE", "Python executable path", os.getenv("PYTHON_EXECUTABLE", "")),
                 ("RUST_LOG", "Rust log level", os.getenv("RUST_LOG", "")),
             ]
@@ -1661,7 +1659,6 @@ async def interactive_user_dashboard():
                 "environment": {
                     "remote_base": os.getenv("TOOLBOXV2_REMOTE_BASE", "not set"),
                     "app_base_url": os.getenv("APP_BASE_URL", "not set"),
-                    "db_mode": os.getenv("DB_MODE_KEY", "LC")
                 }
             }
 

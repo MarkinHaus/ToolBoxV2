@@ -561,7 +561,6 @@ def mock_external_services(monkeypatch):
         yield
         return
 
-    monkeypatch.setenv("IS_OFFLINE_DB", "true")
     monkeypatch.setenv("MOCK_EXTERNAL_SERVICES", "true")
 
     try:

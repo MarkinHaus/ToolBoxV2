@@ -42,7 +42,7 @@ BASH = _find_native_bash()
 # Real Windows-path trap: installer.sh's banner print interprets backslash
 # escapes (echo -e style), so "\t" inside temp paths (...\Temp\tb_inst_x)
 # is emitted as a real TAB on stderr and breaks raw string assertions.
-_SUBENV_DROP = ("MOCK_EXTERNAL_SERVICES", "IS_OFFLINE_DB")
+_SUBENV_DROP = ("MOCK_EXTERNAL_SERVICES",)
 
 
 def _subenv(**over):

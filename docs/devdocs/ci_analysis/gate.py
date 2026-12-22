@@ -37,7 +37,7 @@ def main(argv):
     targets = argv or ["toolboxv2/tests/"]
     if card and not argv:
         targets = sorted({t.split("::")[0] for t, r in catalog.items() if r["karte"] == card})
-    env = dict(os.environ, MOCK_EXTERNAL_SERVICES="true", IS_OFFLINE_DB="true")
+    env = dict(os.environ, MOCK_EXTERNAL_SERVICES="true")
     cmd = [sys.executable, "-m", "pytest", *targets, "-q", "-rfE", "--tb=no", "-p", "no:cacheprovider"]
     out = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
     red = set()

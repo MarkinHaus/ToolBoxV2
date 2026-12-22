@@ -32,10 +32,8 @@ TB_R_KEY="root@remote"                      # for your remote server connection
 DEV_MODULES="welcome CloudM"
 
 # --- Database & Caching ---
-IS_OFFLINE_DB="false"                       # true = nur SQLite, false = full DB
-DB_CONNECTION_URI=                           # Redis URL for RR/CB mode (redis://host:port/db)
-DB_MODE_KEY="RR"
-DB_MODE_KEY_TEST="LC"
+# Local data: tb_data (TB_HOME/.data, no settings here; tb data --help)
+DB_CONNECTION_URI=                           # Redis URL (redis://host:port/db)
 DB_CACHE_TTL="60"
 
 # --- Object Storage (MinIO / Cloud / S3) ---

@@ -226,22 +226,16 @@ PROFILE_CORE_DEFAULTS: Dict[str, dict] = {
         "APP_BASE_URL": "http://localhost:8467",
         "TOOLBOXV2_BASE": "localhost",
         "TOOLBOXV2_REMOTE_BASE": "https://simplecore.app",
-        "IS_OFFLINE_DB": "true",
-        "DB_MODE_KEY": "LC",
     },
     "server": {
         "APP_BASE_URL": "https://simplecore.app",
         "TOOLBOXV2_BASE": "0.0.0.0",
         "TOOLBOXV2_REMOTE_BASE": "https://simplecore.app",
-        "IS_OFFLINE_DB": "false",
-        "DB_MODE_KEY": "CB",
     },
     "developer": {
         "APP_BASE_URL": "http://localhost:8467",
         "TOOLBOXV2_BASE": "localhost",
         "TOOLBOXV2_REMOTE_BASE": "https://simplecore.app",
-        "IS_OFFLINE_DB": "false",
-        "DB_MODE_KEY": "LC",
     },
 }
 
@@ -382,7 +376,7 @@ ENV_CATEGORIES = {
         "APP_BASE_URL", "ADMIN_UI_PASSWORD",
     ],
     "Database": [
-        "DB_CONNECTION_URI", "DB_MODE_KEY", "IS_OFFLINE_DB", "SERVER_ID", "DB_CACHE_TTL",
+        "DB_CONNECTION_URI", "SERVER_ID", "DB_CACHE_TTL",
     ],
     "Storage (MinIO/S3)": [
         "MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY",

@@ -115,12 +115,12 @@ def create_parser() -> argparse.ArgumentParser:
 
     # set
     p_set = subparsers.add_parser("set", help="Set manifest value (also syncs .env)")
-    p_set.add_argument("key", help="Dotted key, e.g. database.mode")
+    p_set.add_argument("key", help="Dotted key, e.g. app.debug")
     p_set.add_argument("value", help="New value")
 
     # get
     p_get = subparsers.add_parser("get", help="Get manifest value")
-    p_get.add_argument("key", help="Dotted key, e.g. database.mode")
+    p_get.add_argument("key", help="Dotted key, e.g. app.debug")
 
     return parser
 
@@ -860,14 +860,10 @@ def cmd_packed(args) -> int:
 _MANIFEST_TO_ENV = {
     "app.profile": "TB_PROFILE",
     "app.profiling": "PROFILING",
-    "database.mode": "TB_DB_MODE",
     "app.debug": "TB_DEBUG",
     "app.environment": "TB_ENVIRONMENT",
     "auth.jwt.secret": "TB_JWT_SECRET",
     "auth.session.cookie_secret": "TB_COOKIE_SECRET",
-    "database.minio.endpoint": "MINIO_ENDPOINT",
-    "database.minio.access_key": "MINIO_ACCESS_KEY",
-    "database.minio.secret_key": "MINIO_SECRET_KEY",
     "database.redis.url": "DB_CONNECTION_URI",
     "nginx.server_name": "TB_NGINX_SERVER_NAME",
     "isaa.self_agent.max_iteration": "DEFAULT_MAX_ITERATIONS",

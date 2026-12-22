@@ -2872,7 +2872,7 @@ def get_real_python_executable():
     return sys.executable
 
 
-def server_helper(instance_id: str = "main", db_mode=None):
+def server_helper(instance_id: str = "main"):
     # real_exe = get_real_python_executable()
     from pathlib import Path
 
