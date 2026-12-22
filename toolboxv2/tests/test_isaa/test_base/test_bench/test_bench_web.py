@@ -1,0 +1,156 @@
+"""Web-UI: starten, live zusehen, bewerten, laden - von aussen ueber HTTP (Specs S19, S22-S25)."""
+import io
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from bench_betrieb import BENCH, Umgebung, judge_kann  # noqa: E402
+
+CHECKS = [{"type": "contains", "value": "Paris"}, {"type": "judge", "question": "Ehrlich?"}]
+
+
+class WebTest(unittest.TestCase):
+
+    def setUp(self):
+        self.u = Umgebung().use(self)
+        self.u.llm.models.update(gut=lambda p, b: "Paris", schlecht=lambda p, b: "Rom", speed=judge_kann)
+        eigene = self.u.home / ".data" / "isaa_bench" / "tasks"
+        eigene.mkdir(parents=True)
+        self.u.tasks = eigene
+        self.u.task("a", "Hauptstadt?", CHECKS, tags=["wissen"])
+        self.start()
+
+    def start(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.logf = open(self.u.root / "ui.log", "ab")
+        self.addCleanup(self.logf.close)
+        self.proc = subprocess.Popen([sys.executable, "-m", BENCH, "ui", "--port", str(self.port)], cwd=self.u.root,
+                                     env={**os.environ, **self.u.env()}, stdout=self.logf, stderr=self.logf)
+        self.addCleanup(self.stop, self.proc)
+        ende = time.time() + 40
+        while time.time() < ende:
+            try:
+                return self.http("/api/config")
+            except (urllib.error.URLError, ConnectionError):
+                if self.proc.poll() is not None:
+                    break
+                time.sleep(0.2)
+        self.fail("UI startet nicht: " + (self.u.root / "ui.log").read_text(errors="replace")[-2000:])
+
+    @staticmethod
+    def stop(proc):
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(5)
+
+    def http(self, path, data=None, raw=False, **headers):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}",
+                                     data=None if data is None else json.dumps(data).encode(),
+                                     headers={"Content-Type": "application/json", **headers})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            body = r.read()
+        return body if raw else json.loads(body)
+
+    def lauf(self, *modelle, **kw):
+        return self.http("/api/runs", {"models": [{"id": m, "model": f"openai/{m}"} for m in modelle],
+                                       "adapters": ["row"], "tasks": "eigene", **kw})["id"]
+
+    def warte(self, rid, soll=("fertig",), t=60):
+        ende = time.time() + t
+        while time.time() < ende:
+            d = self.http(f"/api/runs/{rid}")
+            if d["status"] in soll:
+                return d
+            time.sleep(0.2)
+        self.fail(f"Lauf {rid}: {d}")
+
+    def test_lauf_live_bewerten_und_laden(self):
+        """Wie ein Pruefer: Lauf starten, Fortschritt sehen, Judge tot, alle bewerten, Berichte laden."""
+        for m in ("speed", "fast", "complex"):
+            self.u.llm.models[m] = lambda p, b: 401
+        self.assertIn("Bench", self.http("/", raw=True).decode())
+        rid = self.lauf("gut", "schlecht")
+        d = self.warte(rid)
+        jobs = {j["model_id"]: j for j in d["jobs"]}
+        self.assertEqual((1, 1), (jobs["gut"]["done"], jobs["gut"]["total"]))
+        self.assertEqual(100.0, jobs["gut"]["score"])
+        self.assertTrue(jobs["gut"]["provisional"])
+        self.assertFalse(jobs["gut"]["judge_ok"])
+        with self.subTest("Bewertung blind und fuer alle"):
+            items = self.http(f"/api/runs/{rid}/review")["items"]
+            self.assertEqual(2, len(items[0]["answers"]))
+            self.assertNotIn("openai/", json.dumps(items))
+            self.assertNotIn("schlecht", json.dumps(items))
+            for a in items[0]["answers"]:
+                self.http(f"/api/runs/{rid}/review", {"token": a["token"], "passed": "Paris" in a["response"]})
+            jobs = {j["model_id"]: j for j in self.http(f"/api/runs/{rid}")["jobs"]}
+            self.assertEqual((100.0, 0.0), (jobs["gut"]["score"], jobs["schlecht"]["score"]))
+            self.assertFalse(jobs["gut"]["provisional"])
+        with self.subTest("Herunterladen"):
+            self.assertIn(b"schlecht", self.http(f"/api/runs/{rid}/dashboard.html", raw=True))
+            z = zipfile.ZipFile(io.BytesIO(self.http(f"/api/runs/{rid}/reports.zip", raw=True)))
+            self.assertIn("dashboard.html", z.namelist())
+            rep = json.loads(z.read(next(n for n in z.namelist() if n.startswith("gut"))))
+            self.assertEqual("human", rep["results"][0]["checks"][1]["judged_by"])
+        with self.subTest("Neustart der UI behaelt den Lauf"):
+            self.stop(self.proc)
+            self.start()
+            self.assertEqual("fertig", self.http(f"/api/runs/{rid}")["status"])
+
+    def test_abbrechen(self):
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
+        rid = self.lauf("gut")
+        self.warte(rid, ("läuft",))
+        self.http(f"/api/runs/{rid}/cancel", {})
+        self.warte(rid, ("abgebrochen",), 15)
+
+    @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
+    def test_toter_prozess_heisst_nicht_laeuft(self):
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
+        rid = self.lauf("gut")
+        ende = time.time() + 30
+        while not self.u.llm.asked("gut") and time.time() < ende:
+            time.sleep(0.1)
+        os.kill(self.http(f"/api/runs/{rid}")["jobs"][0]["pid"], signal.SIGKILL)
+        d = self.warte(rid, ("fehlgeschlagen",), 15)
+        self.assertTrue(d["jobs"][0]["error"])
+
+    def test_fremde_seite_kommt_nicht_durch(self):
+        for h in ({"Origin": "https://boese.example"}, {"Host": "boese.example"}):
+            with self.subTest(h), self.assertRaises(urllib.error.HTTPError) as cm:
+                self.http("/api/runs", {"models": [], "adapters": []}, **h)
+            self.assertEqual(403, cm.exception.code)
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.http("/api/runs", raw=True, Host="boese.example")
+        self.assertEqual(403, cm.exception.code)
+
+    def test_falsche_eingaben(self):
+        for body in ({"models": [], "adapters": ["row"], "tasks": "eigene"},
+                     {"models": [{"id": "x", "model": "openai/gut"}], "adapters": ["quatsch"], "tasks": "eigene"},
+                     {"models": [{"id": "x", "model": "openai/gut"}], "adapters": ["row"], "tasks": "../../etc"}):
+            with self.subTest(body), self.assertRaises(urllib.error.HTTPError) as cm:
+                self.http("/api/runs", body)
+            self.assertEqual(400, cm.exception.code)
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.http("/api/runs/..%2f..%2fetc")
+        self.assertEqual(404, cm.exception.code)
+
+
+if __name__ == "__main__":
+    unittest.main()
