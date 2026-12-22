@@ -2883,13 +2883,8 @@ def server_helper(instance_id: str = "main", db_mode=None):
     sys.argv.append("--debug")
     app, _ = loop.run_until_complete(setup_app(instance_id))
     app.loop = loop
-    if db_mode is None:
-        db_mode = os.getenv("DB_MODE_KEY", "LC")
     app.is_server = True
 
-    # db = app.get_mod("DB")
-    # db.edit_cli(db_mode)
-    # db.initialize_database()
     # execute all flows starting with server as bg tasks
     def task():
         flows_dict = flows_dict_func(remote=False)

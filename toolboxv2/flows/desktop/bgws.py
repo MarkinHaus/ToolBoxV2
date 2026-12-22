@@ -16,9 +16,6 @@ async def run(app: App, app_args:AppArgs):
         app.print(f"ADDING :  {mods}")
         app.watch_mod(mods)
 
-    app.get_mod("DB").initialize_database()
-    app.sprint("DB initialized")
-
     await asyncio.gather(*[
         app.get_mod("isaa"),
         app.load_all_mods_in_file(),

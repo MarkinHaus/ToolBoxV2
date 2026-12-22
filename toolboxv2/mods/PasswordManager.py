@@ -20,7 +20,7 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 
 from toolboxv2 import App, Result, MainTool, get_app
-from toolboxv2.utils.security.cryp import Code, DEVICE_KEY
+from toolboxv2.utils.security.cryp import Code
 from toolboxv2.utils.extras.blobs import BlobStorage, BlobFile
 
 Name = "PasswordManager"
@@ -137,39 +137,35 @@ class ImportResult:
             self.warnings = []
 
 
+class _Vault:
+    """Password entries in tb_data, namespace `passwordmanager` (tb_data specs §14)."""
+
+    def __init__(self, app: App):
+        from toolboxv2 import tb_data
+        self.ns = tb_data.open_store(app.id).namespace("passwordmanager")
+
+    def if_exist(self, entry_id: str) -> bool:
+        return self.ns.exists(entry_id)
+
+    def get(self, entry_id: str):
+        """'all' -> list of all entries, else one entry dict (None if missing)."""
+        if entry_id == "all":
+            return [self.ns.get_json(k) for k in self.ns.list()]
+        return self.ns.get_json(entry_id)
+
+    def set(self, entry_id: str, data: dict) -> None:
+        self.ns.set_json(entry_id, data)
+
+    def delete(self, entry_id: str) -> bool:
+        return self.ns.delete(entry_id)
+
+
 class PasswordManagerCore:
     """Core password management functionality"""
 
     def __init__(self, app: App):
         self.app = app
-        self.device_key = DEVICE_KEY()
-        self.storage_client = None
-        self.password_db = None
-        self.blob_path = "password_manager/vault.json"
-        self._initialize_storage()
-
-    def _initialize_storage(self):
-        """Initialize blob storage for passwords"""
-        try:
-            # Get blob storage servers from config
-            self.storage_client = self.app.root_blob_storage
-
-            # Initialize encrypted password database
-
-            from toolboxv2.mods.DB.blob_instance import BlobDB
-            self.password_db = BlobDB()
-            result = self.password_db.initialize(
-                db_path=self.blob_path,
-                key=self.device_key,
-                storage_client=self.storage_client
-            )
-
-            if result.is_error():
-                raise Exception(f"Failed to initialize password storage: {result.info}")
-
-        except Exception as e:
-            self.app.logger.error(f"Password storage initialization failed: {e}")
-            raise
+        self.password_db = _Vault(app)
 
     def add_password(self, entry: PasswordEntry) -> Result:
         """Add new password entry"""
@@ -185,7 +181,6 @@ class PasswordManagerCore:
 
             # Store in database
             self.password_db.set(entry.id, entry.to_dict())
-            self.password_db.exit()  # Save to blob storage
 
             return Result.ok(data=entry.to_dict(), info="Password added successfully")
 
@@ -204,7 +199,6 @@ class PasswordManagerCore:
             # Update last used timestamp
             entry.last_used = time.time()
             self.password_db.set(entry.id, entry.to_dict())
-            self.password_db.exit()
 
             return Result.ok(data=entry.to_dict())
 
@@ -275,7 +269,6 @@ class PasswordManagerCore:
 
             entry.updated_at = time.time()
             self.password_db.set(entry.id, entry.to_dict())
-            self.password_db.exit()
 
             return Result.ok(data=entry.to_dict(), info="Password updated successfully")
 
@@ -289,7 +282,6 @@ class PasswordManagerCore:
                 return Result.default_user_error("Password entry not found")
 
             self.password_db.delete(entry_id)
-            self.password_db.exit()
 
             return Result.ok(info="Password deleted successfully")
 

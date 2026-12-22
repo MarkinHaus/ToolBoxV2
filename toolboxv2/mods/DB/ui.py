@@ -2,11 +2,9 @@ import contextlib
 import json
 
 from toolboxv2 import RequestData, Result, get_app
-from toolboxv2.mods.DB.types import DatabaseModes
 from toolboxv2.utils.extras.base_widget import get_user_from_request
 
-# --- Unchanged Backend API Endpoints ---
-# These functions are kept as provided, as the refactoring is focused on the UI.
+# Backend API (key browser over the tb_data adapter, E45). Admin-only check for writes.
 
 Name = "DB"
 export = get_app(from_="DB.EXPORT").tb
@@ -37,182 +35,17 @@ async def _is_admin_or_trusted(app, request: RequestData) -> bool:
     return user.name in trusted_users
 
 
-@export(mod_name=Name, name="api_get_blob_status", api=True, request_as_kwarg=True)
-async def api_get_blob_status(self, request: RequestData):
-    """Returns blob storage status - admin/trusted only."""
-    if not await _is_admin_or_trusted(self.app, request):
-        return Result.default_user_error("Access denied")
-
-    try:
-        blob_storage = self.app.root_blob_storage
-        if not blob_storage:
-            return Result.json(data={"status": "unavailable", "servers": []})
-
-        # Get server status
-        servers_status = []
-        for server in blob_storage.servers:
-            try:
-                # Basic health check
-                status = "online" if server else "offline"
-                servers_status.append({
-                    "address": str(server),
-                    "status": status
-                })
-            except Exception:
-                servers_status.append({
-                    "address": str(server),
-                    "status": "error"
-                })
-
-        return Result.json(data={
-            "status": "available",
-            "servers": servers_status,
-            "storage_dir": getattr(blob_storage, 'storage_directory', 'unknown')
-        })
-    except Exception as e:
-        return Result.default_internal_error(f"Blob status error: {str(e)}")
-
-
-@export(mod_name=Name, name="api_list_blob_files", api=True, request_as_kwarg=True)
-async def api_list_blob_files(self, request: RequestData):
-    """List blob files - admin/trusted only."""
-    if not await _is_admin_or_trusted(self.app, request):
-        return Result.default_user_error("Access denied")
-
-    try:
-        blob_storage = self.app.root_blob_storage
-        if not blob_storage:
-            return Result.json(data=[])
-
-        # Get blob IDs
-        blob_ids = blob_storage.list_blobs()
-        blob_files = []
-
-        for blob_id in blob_ids[:100]:  # Limit to first 100
-            try:
-                info = blob_storage.get_blob_info(blob_id)
-                blob_files.append({
-                    "id": blob_id,
-                    "size": info.get("size", 0),
-                    "created": info.get("created", "unknown"),
-                    "encrypted": info.get("encrypted", False)
-                })
-            except Exception:
-                blob_files.append({
-                    "id": blob_id,
-                    "size": 0,
-                    "created": "unknown",
-                    "encrypted": False
-                })
-
-        return Result.json(data=blob_files)
-    except Exception as e:
-        return Result.default_internal_error(f"Blob listing error: {str(e)}")
-
-
-@export(mod_name=Name, name="api_get_cluster_status", api=True, request_as_kwarg=True)
-async def api_get_cluster_status(self, request: RequestData):
-    """Get DB cluster status - admin/trusted only."""
-    if not await _is_admin_or_trusted(self.app, request):
-        return Result.default_user_error("Access denied")
-
-    try:
-        from toolboxv2.utils.clis.db_cli_manager import ClusterManager
-        manager = ClusterManager()
-        online_list, server_list = manager.status_all(silent=True)
-
-        instances = []
-        for instance_id, instance in manager.instances.items():
-            pid, version = instance.read_state()
-            instances.append({
-                "id": instance_id,
-                "port": instance.port,
-                "host": instance.host,
-                "status": "online" if pid else "offline",
-                "pid": pid,
-                "version": version
-            })
-
-        return Result.json(data={
-            "instances": instances,
-            "online_count": len(online_list),
-            "total_count": len(server_list)
-        })
-    except Exception as e:
-        return Result.default_internal_error(f"Cluster status error: {str(e)}")
-
-
-@export(mod_name=Name, name="api_manage_cluster", api=True, api_methods=['POST'], request_as_kwarg=True)
-async def api_manage_cluster(self, request: RequestData):
-    """Manage cluster instances - admin/trusted only."""
-    if not await _is_admin_or_trusted(self.app, request):
-        return Result.default_user_error("Access denied")
-
-    data = request.body
-    if not data or 'action' not in data:
-        return Result.default_user_error("Request body must contain 'action'.")
-
-    action = data['action']
-    instance_id = data.get('instance_id')
-
-    try:
-        from toolboxv2.utils.clis.db_cli_manager import ClusterManager, get_executable_path
-        manager = ClusterManager()
-
-        if action == 'start':
-            executable_path = get_executable_path()
-            if instance_id:
-                result = manager.start(executable_path, "current", instance_id)
-            else:
-                result = manager.start_all(executable_path, "current")
-            return Result.ok(data=f"Start command executed: {result}")
-
-        elif action == 'stop':
-            if instance_id:
-                result = manager.stop(instance_id)
-            else:
-                result = manager.stop_all()
-            return Result.ok(data=f"Stop command executed: {result}")
-
-        elif action == 'restart':
-            if instance_id:
-                manager.stop(instance_id)
-                executable_path = get_executable_path()
-                result = manager.start(executable_path, "current", instance_id)
-            else:
-                manager.stop_all()
-                executable_path = get_executable_path()
-                result = manager.start_all(executable_path, "current")
-            return Result.ok(data=f"Restart command executed: {result}")
-
-        else:
-            return Result.default_user_error("Invalid action")
-
-    except Exception as e:
-        return Result.default_internal_error(f"Cluster management error: {str(e)}")
-
-
 @export(mod_name=Name, name="api_get_status", api=True, request_as_kwarg=True)
 async def api_get_status(self, request: RequestData):
     """Returns the current status of the DB manager."""
-    return Result.json(data={"mode": self.mode})
+    return Result.json(data={"mode": "tb_data"})
 
 
 @export(mod_name=Name, name="api_get_all_keys", api=True, request_as_kwarg=True)
 async def api_get_all_keys(self, request: RequestData):
     """Returns a list of all keys in the database."""
-    if self.data_base:
-        keys_result = self.data_base.get('all-k')
-        if keys_result.is_error():
-            return keys_result
-
-        unwrapped_keys = _unwrap_data(keys_result.get())
-        if not isinstance(unwrapped_keys, list):
-            self.app.logger.warning(f"get_all_keys did not return a list. Got: {type(unwrapped_keys)}")
-            return Result.json(data=[])
-
-        return Result.json(data=sorted(unwrapped_keys))
-    return Result.default_internal_error("DB not initialized")
+    keys_result = self.get('all-k')
+    return Result.json(data=[] if keys_result.is_error() else sorted(keys_result.get()))
 
 
 @export(mod_name=Name, name="api_get_value", api=True, request_as_kwarg=True)
@@ -261,16 +94,6 @@ async def api_delete_key(self, request: RequestData):
     if not key:
         return Result.default_user_error("Key parameter is required.")
     return self.delete(key)
-
-
-@export(mod_name=Name, name="api_change_mode", api=True, api_methods=['POST'], request_as_kwarg=True)
-async def api_change_mode(self, request: RequestData):
-    """Changes the database mode from a JSON POST body."""
-    data = request.body
-    if not data or "mode" not in data:
-        return Result.default_user_error("Request body must contain 'mode'.")
-    new_mode = data.get("mode", "LC")
-    return self.edit_programmable(DatabaseModes.crate(new_mode))
 
 
 # --- Refactored UI ---
@@ -487,21 +310,10 @@ def db_manager_ui(**kwargs):
         <div id="dbManagerContainer" class="db-manager-container">
             <header class="db-header">
                 <h1>DB Manager</h1>
-                <div class="db-mode-selector">
-                    <label for="modeSelect">Mode:</label>
-                    <select id="modeSelect">
-                        <option value="LC">Local Dict</option>
-                        <option value="CB">Cloud Blob</option>
-                        <option value="LR">Local Redis</option>
-                        <option value="RR">Remote Redis</option>
-                    </select>
-                </div>
             </header>
 
             <div class="tab-container">
                 <button class="tab-button active" data-tab="database">Database</button>
-                <button class="tab-button" data-tab="blob-storage" id="blobTab" style="display:none;">Blob Storage</button>
-                <button class="tab-button" data-tab="cluster" id="clusterTab" style="display:none;">Cluster</button>
             </div>
 
             <main class="db-main-content">
@@ -537,62 +349,20 @@ def db_manager_ui(**kwargs):
                     </section>
                 </div>
 
-                <!-- Blob Storage Tab -->
-                <div id="blob-storage-tab" class="tab-content">
-                    <div class="status-grid">
-                        <div class="status-card">
-                            <h3>Blob Storage Status</h3>
-                            <div id="blobStorageStatus">Loading...</div>
-                        </div>
-                        <div class="status-card">
-                            <h3>Server Health</h3>
-                            <div id="serverHealth">Loading...</div>
-                        </div>
-                    </div>
-                    <div class="db-panel">
-                        <div class="panel-header">
-                            <h2>Blob Files</h2>
-                            <div class="header-actions">
-                                <button id="refreshBlobsBtn">🔄 Refresh</button>
-                            </div>
-                        </div>
-                        <div id="blobFileList" class="blob-file-list">Loading...</div>
-                    </div>
-                </div>
-
-                <!-- Cluster Tab -->
-                <div id="cluster-tab" class="tab-content">
-                    <div class="cluster-controls">
-                        <button id="startAllBtn" class="primary">Start All</button>
-                        <button id="stopAllBtn" class="danger">Stop All</button>
-                        <button id="restartAllBtn">Restart All</button>
-                        <button id="refreshClusterBtn">🔄 Refresh</button>
-                    </div>
-                    <div class="db-panel">
-                        <div class="panel-header">
-                            <h2>Cluster Instances</h2>
-                        </div>
-                        <div id="instanceList" class="instance-list">Loading...</div>
-                    </div>
-                </div>
             </main>
         </div>
         <script>
         (() => {
             "use strict";
             const API_NAME = "DB";
-            let isAdminUser = false;
 
             class DBManager {
                 constructor() {
                     this.cache = {
                         keys: [],
-                        selectedKey: null,
-                        blobFiles: [],
-                        clusterStatus: null
+                        selectedKey: null
                     };
                     this.dom = {
-                        modeSelect: document.getElementById('modeSelect'),
                         keySearchInput: document.getElementById('keySearchInput'),
                         keyTreeContainer: document.getElementById('keyTreeContainer'),
                         editorPanel: document.getElementById('editorPanel'),
@@ -605,41 +375,14 @@ def db_manager_ui(**kwargs):
                         deleteBtn: document.getElementById('deleteBtn'),
                         formatBtn: document.getElementById('formatBtn'),
                         tabButtons: document.querySelectorAll('.tab-button'),
-                        tabContents: document.querySelectorAll('.tab-content'),
-                        blobTab: document.getElementById('blobTab'),
-                        clusterTab: document.getElementById('clusterTab'),
-                        refreshBlobsBtn: document.getElementById('refreshBlobsBtn'),
-                        blobFileList: document.getElementById('blobFileList'),
-                        blobStorageStatus: document.getElementById('blobStorageStatus'),
-                        serverHealth: document.getElementById('serverHealth'),
-                        instanceList: document.getElementById('instanceList'),
-                        startAllBtn: document.getElementById('startAllBtn'),
-                        stopAllBtn: document.getElementById('stopAllBtn'),
-                        restartAllBtn: document.getElementById('restartAllBtn'),
-                        refreshClusterBtn: document.getElementById('refreshClusterBtn')
+                        tabContents: document.querySelectorAll('.tab-content')
                     };
                     this.init();
                 }
 
                 async init() {
                     this.addEventListeners();
-                    await this.checkAdminAccess();
-                    await this.loadInitialStatus();
                     await this.loadKeys();
-                }
-
-                async checkAdminAccess() {
-                    try {
-                        const res = await this.apiRequest('api_get_blob_status', null, 'GET');
-                        if (!res.error) {
-                            isAdminUser = true;
-                            this.dom.blobTab.style.display = 'block';
-                            this.dom.clusterTab.style.display = 'block';
-                        }
-                    } catch (e) {
-                        // User doesn't have admin access
-                        isAdminUser = false;
-                    }
                 }
 
                 addEventListeners() {
@@ -651,26 +394,11 @@ def db_manager_ui(**kwargs):
                         });
                     });
 
-                    // Blob storage events
-                    if (this.dom.refreshBlobsBtn) {
-                        this.dom.refreshBlobsBtn.addEventListener('click', () => this.loadBlobFiles());
-                    }
-
-                    // Cluster events
-                    if (this.dom.startAllBtn) {
-                        this.dom.startAllBtn.addEventListener('click', () => this.manageCluster('start'));
-                        this.dom.stopAllBtn.addEventListener('click', () => this.manageCluster('stop'));
-                        this.dom.restartAllBtn.addEventListener('click', () => this.manageCluster('restart'));
-                        this.dom.refreshClusterBtn.addEventListener('click', () => this.loadClusterStatus());
-                    }
-
-                    this.dom.refreshKeysBtn.addEventListener('click', () => this.loadKeys());
                     this.dom.addKeyBtn.addEventListener('click', () => this.showAddKeyModal());
                     this.dom.saveBtn.addEventListener('click', () => this.saveValue());
                     this.dom.deleteBtn.addEventListener('click', () => this.confirmDeleteKey());
                     this.dom.formatBtn.addEventListener('click', () => this.formatJson());
                     this.dom.keySearchInput.addEventListener('input', (e) => this.renderKeyTree(e.target.value));
-                    this.dom.modeSelect.addEventListener('change', (e) => this.changeMode(e.target.value));
 
                     this.dom.keyTreeContainer.addEventListener('click', (e) => {
                         const label = e.target.closest('.node-label');
@@ -706,11 +434,6 @@ def db_manager_ui(**kwargs):
                         if (window.TB?.ui?.Toast) TB.ui.Toast.showError("Application or network error.", { duration: 5000 });
                         return { error: true, message: "Network error" };
                     }
-                }
-
-                async loadInitialStatus() {
-                    const res = await this.apiRequest('api_get_status', null, 'GET');
-                    if (!res.error) this.dom.modeSelect.value = res.data.mode;
                 }
 
                 async loadKeys() {
@@ -876,21 +599,6 @@ def db_manager_ui(**kwargs):
                     });
                 }
 
-                async changeMode(newMode) {
-                    if (window.TB?.ui?.Loader) TB.ui.Loader.show(`Switching to ${newMode}...`);
-                    const res = await this.apiRequest('api_change_mode', { mode: newMode });
-                    if (!res.error) {
-                       this.cache.selectedKey = null;
-                       this.showEditor(false);
-                       await this.loadKeys();
-                       if (window.TB?.ui?.Toast) TB.ui.Toast.showSuccess(`Switched to ${newMode} mode.`);
-                    } else {
-                       if (window.TB?.ui?.Toast) TB.ui.Toast.showError(`Failed to switch mode.`);
-                       await this.loadInitialStatus(); // Revert dropdown to actual status
-                    }
-                    if (window.TB?.ui?.Loader) TB.ui.Loader.hide();
-                }
-
                 showEditor(show) {
                     this.dom.editorPanel.classList.toggle('hidden', !show);
                     this.dom.placeholderPanel.classList.toggle('hidden', show);
@@ -909,106 +617,8 @@ def db_manager_ui(**kwargs):
                     this.dom.tabContents.forEach(content => content.classList.remove('active'));
                     document.getElementById(`${tabName}-tab`).classList.add('active');
 
-                    // Load tab-specific data
-                    if (tabName === 'blob-storage' && isAdminUser) {
-                        this.loadBlobStatus();
-                        this.loadBlobFiles();
-                    } else if (tabName === 'cluster' && isAdminUser) {
-                        this.loadClusterStatus();
-                    }
                 }
 
-                async loadBlobStatus() {
-                    const res = await this.apiRequest('api_get_blob_status', null, 'GET');
-                    if (!res.error) {
-                        const data = res.data;
-                        this.dom.blobStorageStatus.innerHTML = `
-                            <div><span class="status-indicator status-${data.status === 'available' ? 'online' : 'offline'}"></span>${data.status}</div>
-                            <div>Storage: ${data.storage_dir}</div>
-                        `;
-
-                        const serverHtml = data.servers.map(server =>
-                            `<div><span class="status-indicator status-${server.status}"></span>${server.address}</div>`
-                        ).join('');
-                        this.dom.serverHealth.innerHTML = serverHtml || 'No servers';
-                    }
-                }
-
-                async loadBlobFiles() {
-                    const res = await this.apiRequest('api_list_blob_files', null, 'GET');
-                    if (!res.error) {
-                        this.cache.blobFiles = res.data;
-                        this.renderBlobFiles();
-                    }
-                }
-
-                renderBlobFiles() {
-                    if (this.cache.blobFiles.length === 0) {
-                        this.dom.blobFileList.innerHTML = '<div class="blob-file-item">No blob files found</div>';
-                        return;
-                    }
-
-                    const html = this.cache.blobFiles.map(file => `
-                        <div class="blob-file-item">
-                            <div>
-                                <strong>${file.id}</strong>
-                                <div style="font-size: 0.875rem; color: var(--color-text-muted);">
-                                    ${this.formatBytes(file.size)} • ${file.created} • ${file.encrypted ? '🔒 Encrypted' : '🔓 Plain'}
-                                </div>
-                            </div>
-                        </div>
-                    `).join('');
-
-                    this.dom.blobFileList.innerHTML = html;
-                }
-
-                async loadClusterStatus() {
-                    const res = await this.apiRequest('api_get_cluster_status', null, 'GET');
-                    if (!res.error) {
-                        this.cache.clusterStatus = res.data;
-                        this.renderClusterStatus();
-                    }
-                }
-
-                renderClusterStatus() {
-                    if (!this.cache.clusterStatus) return;
-
-                    const html = this.cache.clusterStatus.instances.map(instance => `
-                        <div class="instance-item">
-                            <div>
-                                <strong>${instance.id}</strong>
-                                <div style="font-size: 0.875rem; color: var(--color-text-muted);">
-                                    ${instance.host}:${instance.port} • PID: ${instance.pid || 'N/A'} • ${instance.version || 'Unknown'}
-                                </div>
-                            </div>
-                            <div>
-                                <span class="status-indicator status-${instance.status}"></span>
-                                ${instance.status}
-                            </div>
-                        </div>
-                    `).join('');
-
-                    this.dom.instanceList.innerHTML = html;
-                }
-
-                async manageCluster(action) {
-                    if (window.TB?.ui?.Loader) TB.ui.Loader.show(`${action}ing cluster...`);
-                    const res = await this.apiRequest('api_manage_cluster', { action });
-                    if (window.TB?.ui?.Loader) TB.ui.Loader.hide();
-
-                    if (!res.error) {
-                        if (window.TB?.ui?.Toast) TB.ui.Toast.showSuccess(`Cluster ${action} completed`);
-                        setTimeout(() => this.loadClusterStatus(), 2000);
-                    }
-                }
-
-                formatBytes(bytes) {
-                    if (bytes === 0) return '0 Bytes';
-                    const k = 1024;
-                    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-                    const i = Math.floor(Math.log(bytes) / Math.log(k));
-                    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-                }
             }
 
             function onTbReady() { new DBManager(); }
