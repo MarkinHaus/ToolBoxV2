@@ -12,9 +12,9 @@ Features:
 - Token Blacklisting
 
 ARCHITECTURE:
-- TBEF.DB = Single Source of Truth (NO BlobFile, NO global dicts)
+- tb_data = Single Source of Truth (NO BlobFile, NO global dicts)
 - Provider-agnostic: system is "blind" to auth provider
-- All state externalized via TBEF.DB namespaces
+- All state externalized via tb_data namespaces (tb_data.router)
 - Multi-worker safe (no in-memory state)
 - Split into sub-modules under auth/ for maintainability
 
@@ -31,7 +31,7 @@ DB NAMESPACES:
 SUB-MODULES:
 - auth/models.py       - Data classes (OAuthProvider, Passkey, UserData)
 - auth/config.py       - Constants & environment helpers
-- auth/db_helpers.py   - Low-level TBEF.DB operations
+- auth/db_helpers.py   - Low-level tb_data operations
 - auth/user_store.py   - User CRUD (save, load, find)
 - auth/state.py        - OAuth state, WebAuthn challenges, token blacklist
 - auth/jwt_tokens.py   - JWT generation & validation

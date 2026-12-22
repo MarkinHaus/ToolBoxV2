@@ -757,7 +757,7 @@ def page_settings():
     st.info(
         "HTTP containers: `9000 – 9500`  \n"
         "SSH ports: `22000 – 22500`  \n\n"
-        "Both pools are tracked in TBEF.DB under `CONTAINER_PORT_POOL` and `CONTAINER_SSH_PORT_POOL`."
+        "Both pools are tracked in tb_data (ns containermanager) under `CONTAINER_PORT_POOL` and `CONTAINER_SSH_PORT_POOL`."
     )
 
     st.markdown("---")

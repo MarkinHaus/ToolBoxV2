@@ -2,8 +2,8 @@
 ToolBox V2 - CLI & Web Login System (Custom Auth)
 Handles authentication via Magic Link Email + Device Invite Code.
 
-NO Clerk dependency. NO BlobFile.
-Token storage via TBEF.DB for multi-worker safety.
+NO Clerk dependency.
+CLI token storage: tb_data (ns cli_sessions, encrypted with the device key).
 
 CLI Auth Methods:
 1. Magic Link Email: User enters email -> receives link -> clicks -> JWT issued
@@ -13,12 +13,10 @@ Web Login:
 Redirects to /web/assets/login.html (Discord/Google/Passkey UI)
 """
 
-import json
-import pickle
 import time
 from typing import Optional
 
-from toolboxv2 import App, get_app, Result, TBEF
+from toolboxv2 import App, get_app, Result
 
 # CLI Printing Utilities
 from toolboxv2.utils.clis.cli_printing import (
@@ -36,69 +34,37 @@ export = get_app(f"{Name}.EXPORT").tb
 AUTH_MODULE = "CloudM.Auth"
 
 
-# =================== CLI Token Storage (via BlobFile - Encrypted) ===================
+# =================== CLI Token Storage (tb_data ns cli_sessions, key login/<username>) ===================
 
-def _get_cli_session_storage_dir():
-    """Get unified storage directory for CLI sessions."""
-    from toolboxv2.tb_manifest import data_root
-
-    # R2 (V3): session storage lives in the one data root
-    storage_dir = data_root() / "cli_sessions"
-    storage_dir.mkdir(parents=True, exist_ok=True)
-    return str(storage_dir)
+_LOGIN = "login/"
 
 
-def _get_blob_storage():
-    """Get unified BlobStorage instance for CLI sessions."""
-    from toolboxv2.utils.extras.blobs import BlobStorage, StorageMode
-
-    storage = BlobStorage(
-        mode=StorageMode.OFFLINE,
-        storage_directory=_get_cli_session_storage_dir()
-    )
-    return storage
+def _cli_ns():
+    """tb_data namespace of the CLI sessions on this device (encrypted, E34)."""
+    from toolboxv2 import tb_data
+    from toolboxv2.tb_data.cli import default_app_id
+    return tb_data.open_store(default_app_id()).namespace("cli_sessions")
 
 
 async def _save_cli_token(app: App, username: str, token_data: dict) -> bool:
-    """Save CLI session token via BlobFile (encrypted with device key)."""
+    """Save CLI session token."""
+    from toolboxv2.tb_data import DataError
     try:
-        from toolboxv2.utils.extras.blobs import BlobFile
-        from toolboxv2.utils.security.cryp import Code
-
-        key = Code.DK()()  # Device Key für Verschlüsselung
-
-        # Speichere verschlüsselt via BlobFile
-        with BlobFile(f"cli_sessions/{username}/session.json", mode="w", key=key, storage=_get_blob_storage()) as blob:
-            blob.write_json(token_data)
-
+        _cli_ns().set_json(_LOGIN + username, token_data)
         return True
-    except Exception as e:
+    except DataError as e:
         print_status(f"Failed to save session: {e}", "error")
         return False
 
 
 async def _load_cli_token(app: App, username: str) -> Optional[dict]:
-    """Load CLI session token via BlobFile (encrypted with device key)."""
-    try:
-        from toolboxv2.utils.extras.blobs import BlobFile
-        from toolboxv2.utils.security.cryp import Code
-
-        key = Code.DK()()
-
-        with BlobFile(f"cli_sessions/{username}/session.json", mode="r", key=key, storage=_get_blob_storage()) as blob:
-            return blob.read_json()
-    except Exception:
-        return None
+    """Load CLI session token (None if there is none)."""
+    return _cli_ns().get_json(_LOGIN + username)
 
 
 async def _clear_cli_token(app: App, username: str) -> bool:
-    """Clear CLI session token via BlobFile."""
-    try:
-        storage = _get_blob_storage()
-        storage.delete_blob(f"cli_sessions/{username}")
-        return True
-    except Exception:
-        return False
+    """Clear CLI session token."""
+    return _cli_ns().delete(_LOGIN + username)
 
 
 # =================== Main CLI Login ===================
@@ -344,7 +310,7 @@ def _invalidate_app_session(app: App):
 
 async def auto_login_from_blob(app) -> bool:
     """
-    Auto-Login aus BlobFile mit Token-Refresh. Ersetzt log_in() in main().
+    Auto-Login aus der gespeicherten CLI-Session mit Token-Refresh. Ersetzt log_in() in main().
 
     Usage:
         from toolboxv2.mods.CloudM.LogInSystem import auto_login_from_blob
@@ -368,62 +334,17 @@ async def auto_login_from_blob(app) -> bool:
 
 def _find_cli_session(app: App = None, username: str = None) -> Optional[dict]:
     """
-    Findet gespeicherte CLI-Session aus dem BlobFile-Speicher.
-    Liest den Blob "cli_sessions" direkt und iteriert seine Keys.
+    Findet die gespeicherte CLI-Session (tb_data ns cli_sessions).
 
     Returns:
         dict {"username": str, "session_data": dict} oder None
     """
-    from toolboxv2.utils.extras.blobs import BlobFile
-    from toolboxv2.utils.security.cryp import Code
-
-    storage = _get_blob_storage()
-
-    # Blob "cli_sessions" direkt lesen (raw pickle dict)
-    raw = storage.read_blob("cli_sessions", decrypt=False)
-    if raw is None:
-        return None
-
-    # Entschlüsseln auf Blob-Ebene (Device-Key, ohne custom key)
-    try:
-        raw = storage.crypto.decrypt(raw)
-    except Exception:
-        pass  # Vielleicht schon entschlüsselt
-
-    try:
-        blob_content = pickle.loads(raw)
-    except Exception:
-        return None
-
-    if not isinstance(blob_content, dict) or not blob_content:
-        return None
-
-    # Username-Discovery: entweder spezifisch oder erster gefundener
-    if username:
-        usernames = [username] if username in blob_content else []
-    else:
-        usernames = list(blob_content.keys())
-
-    for uname in usernames:
-        user_folder = blob_content.get(uname, {})
-        if not isinstance(user_folder, dict):
-            continue
-
-        file_data = user_folder.get("session.json")
-        if file_data is None:
-            continue
-
-        # Entschlüsseln mit Device-Key (BlobFile custom key)
-        try:
-            key = Code.DK()()
-            decrypted = storage.crypto.decrypt(file_data, key)
-            import json
-            session_data = json.loads(decrypted.decode())
-            if session_data and session_data.get("access_token"):
-                return {"username": uname, "session_data": session_data}
-        except Exception:
-            continue
-
+    ns = _cli_ns()
+    keys = [_LOGIN + username] if username else ns.list(_LOGIN)
+    for key in keys:
+        session_data = ns.get_json(key)
+        if session_data and session_data.get("access_token"):
+            return {"username": key[len(_LOGIN):], "session_data": session_data}
     return None
 
 async def _check_existing_session(app: App, username: str = None) -> Optional[dict]:
@@ -521,7 +442,7 @@ async def _check_existing_session(app: App, username: str = None) -> Optional[di
 
 @export(mod_name=Name, version=version)
 async def cli_logout(app: App = None):
-    """Logout — BlobFile-korrekt."""
+    """Logout."""
     if app is None:
         app = get_app("CloudM.cli_logout")
 
@@ -561,7 +482,7 @@ async def cli_logout(app: App = None):
 
 @export(mod_name=Name, version=version)
 async def cli_status(app: App = None):
-    """Show current CLI session status — BlobFile-korrekt."""
+    """Show current CLI session status."""
     if app is None:
         app = get_app("CloudM.cli_status")
 
@@ -601,26 +522,15 @@ async def cli_status(app: App = None):
 
 @export(mod_name=Name, version=version)
 async def cli_generate_invite(app: App = None):
-    """Generate a device invite code for CLI pairing via BlobFile."""
+    """Generate a device invite code for CLI pairing."""
     if app is None:
         app = get_app("CloudM.cli_generate_invite")
 
-    # Check if logged in via BlobFile
-    from toolboxv2.utils.extras.blobs import BlobFile
-    from toolboxv2.utils.security.cryp import Code
-
-    storage = _get_blob_storage()
-    blobs = storage.list_blobs(prefix="cli_sessions/")
-
-    if not blobs:
+    found = _find_cli_session(app)
+    if not found:
         print_status("You must be logged in to generate an invite code", "error")
         return Result.default_user_error("Not authenticated")
-
-    username = blobs[0]['blob_id'].replace('cli_sessions/', '')
-
-    key = Code.DK()()
-    with BlobFile(f"cli_sessions/{username}/session.json", mode="r", key=key, storage=_get_blob_storage()) as blob:
-        token_data = blob.read_json()
+    token_data = found["session_data"]
 
     if not token_data or not token_data.get("user_id"):
         print_status("No valid session found", "error")

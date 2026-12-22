@@ -1,33 +1,25 @@
-import os
-import tempfile
-import unittest
-from unittest.mock import patch
+"""Tests for FileHandler — thin adapter on tb_data (P9, E34).
 
-from toolboxv2.utils.system.file_handler import (
-    FileHandlerV2,
-    FileHandler,  # Legacy alias
-    StorageScope,
-    StorageBackend,
-    UserContext,
-    set_current_context,
-    get_current_context,
-    create_config_handler,
-    create_data_handler,
-    LocalStorageBackend
-)
+Storage scopes, backends (local files, UserDataAPI), UserContext, the async API and the
+factory functions are gone with tb_data Phase 9; their tests went with them. Each test uses
+its own handler name, i.e. its own tb_data namespace in this worker's TB_HOME.
+"""
+import unittest
+import uuid
+
+from toolboxv2.utils.system.file_handler import FileHandler
+
+
+def _unique() -> str:
+    return f"fhtest-{uuid.uuid4().hex[:10]}"
 
 
 class TestFileHandler(unittest.TestCase):
     def setUp(self):
-        self.test_dir = tempfile.mkdtemp()
-
-    def tearDown(self):
-        import shutil
-        shutil.rmtree(self.test_dir, ignore_errors=True)
+        self.mod = _unique()
 
     def _fh(self, name='test.config', **kwargs):
-        from pathlib import Path
-        return FileHandler(name, base_path=Path(self.test_dir), **kwargs)
+        return FileHandler(name, self.mod, **kwargs)
 
     def test_initialization(self):
         # Test valid filename extensions
@@ -121,10 +113,8 @@ class TestFileHandler(unittest.TestCase):
         # Delete the file
         file_handler.delete_file()
 
-        # Verify file is deleted
-        self.assertFalse(os.path.exists(
-            os.path.join(self.test_dir, '.test/test.config')
-        ))
+        # Verify the stored data is gone (P9: tb_data namespace instead of a file)
+        self.assertEqual(self._fh('test.config').load_file_handler().to_dict(), {})
 
     def test_file_handler_error_handling(self):
         # Test various error scenarios
@@ -162,185 +152,12 @@ class TestFileHandler(unittest.TestCase):
         self.assertEqual(reloaded_handler.get_file_handler('1234567890'), 'updated_value')
 
 
-"""
-Tests for FileHandlerV2
-=======================
-
-Run with: python -m unittest test_file_handler_v2
-"""
-
-import asyncio
-import json
-import os
-import shutil
-import tempfile
-import unittest
-from pathlib import Path
-
-
-class TestStorageScope(unittest.TestCase):
-    """Test scope detection from filenames."""
-
-    def test_config_file_scope(self):
-        """Config files should have CONFIG scope."""
-        fh = FileHandlerV2("test.config", name="test")
-        self.assertEqual(fh.scope, StorageScope.CONFIG)
-
-    def test_private_data_scope(self):
-        """private.data should have USER_PRIVATE scope."""
-        fh = FileHandlerV2("private.data", name="test")
-        self.assertEqual(fh.scope, StorageScope.USER_PRIVATE)
-
-    def test_public_data_scope(self):
-        """public.data should have USER_PUBLIC scope."""
-        fh = FileHandlerV2("public.data", name="test")
-        self.assertEqual(fh.scope, StorageScope.USER_PUBLIC)
-
-    def test_shared_data_scope(self):
-        """shared.data should have PUBLIC_RW scope."""
-        fh = FileHandlerV2("shared.data", name="test")
-        self.assertEqual(fh.scope, StorageScope.PUBLIC_RW)
-
-    def test_server_data_scope(self):
-        """server.data should have SERVER_SCOPE scope."""
-        fh = FileHandlerV2("server.data", name="test")
-        self.assertEqual(fh.scope, StorageScope.SERVER_SCOPE)
-
-    def test_default_data_scope(self):
-        """Regular .data files should have MOD_DATA scope."""
-        fh = FileHandlerV2("mymodule.data", name="test")
-        self.assertEqual(fh.scope, StorageScope.MOD_DATA)
-
-    def test_explicit_scope_override(self):
-        """Explicit scope should override filename detection."""
-        fh = FileHandlerV2("test.data", name="test", scope=StorageScope.USER_PRIVATE)
-        self.assertEqual(fh.scope, StorageScope.USER_PRIVATE)
-
-    def test_invalid_filename_raises(self):
-        """Invalid filename should raise ValueError."""
-        with self.assertRaises(ValueError):
-            FileHandlerV2("test.txt", name="test")
-
-
-class TestUserContext(unittest.TestCase):
-    """Test UserContext creation and management."""
-
-    def test_system_context(self):
-        """System context should be admin."""
-        ctx = UserContext.system()
-        self.assertEqual(ctx.user_id, "system")
-        self.assertTrue(ctx.is_admin)
-        self.assertTrue(ctx.is_authenticated)
-
-    def test_anonymous_context(self):
-        """Anonymous context should not be authenticated."""
-        ctx = UserContext.anonymous()
-        self.assertEqual(ctx.user_id, "anonymous")
-        self.assertFalse(ctx.is_authenticated)
-        self.assertFalse(ctx.is_admin)
-
-    def test_global_context(self):
-        """Global context should be settable and gettable."""
-        ctx = UserContext(user_id="test_user", is_authenticated=True)
-        set_current_context(ctx)
-
-        retrieved = get_current_context()
-        self.assertEqual(retrieved.user_id, "test_user")
-
-        # Clean up
-        set_current_context(None)
-
-    def test_default_context_is_system(self):
-        """Default context should be system when not set."""
-        set_current_context(None)
-        ctx = get_current_context()
-        self.assertEqual(ctx.user_id, "system")
-
-
-class TestLocalStorageBackend(unittest.TestCase):
-    """Test LocalStorageBackend."""
+class TestFileHandlerShortApi(unittest.TestCase):
+    """Short API (get/set/load/save, context manager, dict access)."""
 
     def setUp(self):
-        """Create temp directory for tests."""
-        self.temp_dir = tempfile.mkdtemp()
-        self.backend = LocalStorageBackend(Path(self.temp_dir))
-
-    def tearDown(self):
-        """Clean up temp directory."""
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
-
-    def test_save_and_load(self):
-        """Test basic save and load."""
-        data = {"key": "value", "number": 42}
-        self.assertTrue(self.backend.save("test", data))
-
-        loaded = self.backend.load("test")
-        self.assertEqual(loaded, data)
-
-    def test_load_nonexistent(self):
-        """Loading nonexistent key should return None."""
-        self.assertIsNone(self.backend.load("nonexistent"))
-
-    def test_exists(self):
-        """Test exists check."""
-        self.assertFalse(self.backend.exists("test"))
-        self.backend.save("test", {"data": True})
-        self.assertTrue(self.backend.exists("test"))
-
-    def test_delete(self):
-        """Test delete."""
-        self.backend.save("test", {"data": True})
-        self.assertTrue(self.backend.exists("test"))
-
-        self.backend.delete("test")
-        self.assertFalse(self.backend.exists("test"))
-
-    def test_list_keys(self):
-        """Test key listing."""
-        self.backend.save("key1", {})
-        self.backend.save("key2", {})
-        self.backend.save("other", {})
-
-        keys = self.backend.list_keys()
-        self.assertEqual(set(keys), {"key1", "key2", "other"})
-
-        # With prefix
-        self.backend.save("prefix_a", {})
-        self.backend.save("prefix_b", {})
-        keys = self.backend.list_keys("prefix_")
-        self.assertEqual(set(keys), {"prefix_a", "prefix_b"})
-
-    def test_complex_data(self):
-        """Test saving complex data structures."""
-        data = {
-            "string": "hello",
-            "number": 3.14,
-            "boolean": True,
-            "null": None,
-            "list": [1, 2, 3],
-            "nested": {"a": {"b": {"c": 1}}},
-        }
-        self.backend.save("complex", data)
-        loaded = self.backend.load("complex")
-        self.assertEqual(loaded, data)
-
-
-class TestFileHandlerV2Sync(unittest.TestCase):
-    """Test FileHandlerV2 synchronous API."""
-
-    def setUp(self):
-        """Create temp directory and handler."""
-        self.temp_dir = tempfile.mkdtemp()
-        self.fh = FileHandlerV2(
-            "test.data",
-            name="test_mod",
-            backend=StorageBackend.LOCAL,
-            base_path=Path(self.temp_dir),
-        )
-
-    def tearDown(self):
-        """Clean up."""
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
+        self.mod = _unique()
+        self.fh = FileHandler("test.data", name=self.mod)
 
     def test_set_and_get(self):
         """Test basic set and get."""
@@ -357,32 +174,17 @@ class TestFileHandlerV2Sync(unittest.TestCase):
         self.fh.save()
 
         # Create new handler
-        fh2 = FileHandlerV2(
-            "test.data",
-            name="test_mod",
-            backend=StorageBackend.LOCAL,
-            base_path=Path(self.temp_dir),
-        )
+        fh2 = FileHandler("test.data", name=self.mod)
         fh2.load()
         self.assertEqual(fh2.get("persistent"), "data")
 
     def test_context_manager(self):
         """Test context manager usage."""
-        with FileHandlerV2(
-            "context.data",
-            name="test_mod",
-            backend=StorageBackend.LOCAL,
-            base_path=Path(self.temp_dir),
-        ) as fh:
+        with FileHandler("context.data", name=self.mod) as fh:
             fh.set("context_key", "context_value")
 
         # Data should be saved
-        fh2 = FileHandlerV2(
-            "context.data",
-            name="test_mod",
-            backend=StorageBackend.LOCAL,
-            base_path=Path(self.temp_dir),
-        )
+        fh2 = FileHandler("context.data", name=self.mod)
         fh2.load()
         self.assertEqual(fh2.get("context_key"), "context_value")
 
@@ -407,88 +209,17 @@ class TestFileHandlerV2Sync(unittest.TestCase):
         self.assertEqual(set(self.fh.items()), {("x", 1), ("y", 2)})
 
 
-class TestFileHandlerV2Async(unittest.TestCase):
-    """Test FileHandlerV2 async API."""
-
-    def setUp(self):
-        """Create temp directory."""
-        self.temp_dir = tempfile.mkdtemp()
-
-    def tearDown(self):
-        """Clean up."""
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
-
-    def test_async_save_and_load(self):
-        """Test async save and load."""
-        async def run_test():
-            fh = FileHandlerV2(
-                "async.data",
-                name="test_mod",
-                backend=StorageBackend.LOCAL,
-                base_path=Path(self.temp_dir),
-            )
-
-            await fh.aset("async_key", "async_value")
-            await fh.asave()
-
-            # New handler
-            fh2 = FileHandlerV2(
-                "async.data",
-                name="test_mod",
-                backend=StorageBackend.LOCAL,
-                base_path=Path(self.temp_dir),
-            )
-            await fh2.aload()
-            value = await fh2.aget("async_key")
-            self.assertEqual(value, "async_value")
-
-        asyncio.run(run_test())
-
-    def test_async_context_manager(self):
-        """Test async context manager."""
-        async def run_test():
-            async with FileHandlerV2(
-                "async_ctx.data",
-                name="test_mod",
-                backend=StorageBackend.LOCAL,
-                base_path=Path(self.temp_dir),
-            ) as fh:
-                await fh.aset("key", "value")
-
-            # Verify saved
-            fh2 = FileHandlerV2(
-                "async_ctx.data",
-                name="test_mod",
-                backend=StorageBackend.LOCAL,
-                base_path=Path(self.temp_dir),
-            )
-            await fh2.aload()
-            self.assertEqual(await fh2.aget("key"), "value")
-
-        asyncio.run(run_test())
-
-
 class TestLegacyCompatibility(unittest.TestCase):
     """Test backward compatibility with legacy FileHandler API."""
 
     def setUp(self):
-        """Create temp directory."""
-        self.temp_dir = tempfile.mkdtemp()
-
-    def tearDown(self):
-        """Clean up."""
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
-
-    def test_legacy_alias(self):
-        """FileHandler should be alias for FileHandlerV2."""
-        self.assertIs(FileHandler, FileHandlerV2)
+        self.mod = _unique()
 
     def test_legacy_methods(self):
         """Test legacy method names work."""
         fh = FileHandler(
             "legacy.config",
-            name="legacy_test",
-            base_path=Path(self.temp_dir),
+            name=self.mod,
         )
 
         # Legacy methods
@@ -500,8 +231,7 @@ class TestLegacyCompatibility(unittest.TestCase):
         # Load in new handler
         fh2 = FileHandler(
             "legacy.config",
-            name="legacy_test",
-            base_path=Path(self.temp_dir),
+            name=self.mod,
         )
         fh2.load_file_handler()
         self.assertEqual(fh2.get_file_handler("key"), "value")
@@ -510,30 +240,14 @@ class TestLegacyCompatibility(unittest.TestCase):
         """Test legacy key mapping."""
         fh = FileHandler(
             "mapping.config",
-            name="test",
+            name=self.mod,
             keys={"short": "full_key_name"},
             defaults={"short": "default_value"},
-            base_path=Path(self.temp_dir),
         )
 
         # Access via short key
         self.assertEqual(fh.get("short"), "default_value")
         self.assertEqual(fh.get("full_key_name"), "default_value")
-
-
-class TestFactoryFunctions(unittest.TestCase):
-    """Test factory functions."""
-
-    def test_create_config_handler(self):
-        """Test create_config_handler."""
-        fh = create_config_handler("test_mod")
-        self.assertEqual(fh.scope, StorageScope.CONFIG)
-        self.assertTrue(fh.encrypt)
-
-    def test_create_data_handler(self):
-        """Test create_data_handler."""
-        fh = create_data_handler("test_mod", scope=StorageScope.USER_PRIVATE)
-        self.assertEqual(fh.scope, StorageScope.USER_PRIVATE)
 
 
 if __name__ == "__main__":

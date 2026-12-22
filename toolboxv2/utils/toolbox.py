@@ -240,30 +240,6 @@ class App(AppType, metaclass=Singleton):
 
         if len(sys.argv) > 2 and sys.argv[1] == "db":
             return
-        from .clis.db_cli_manager import status as min_io_db_status, start as min_io_db_start, all_modes as min_io_db_all_modes
-        from .extras.blobs import create_server_storage, create_desktop_storage, create_offline_storage
-
-        if self.manifest.database.mode.value == "CB":
-            modes = min_io_db_all_modes()
-            for name, mode in modes:
-                if min_io_db_status(mode):
-                    break
-            else:
-                if len(modes) == 0:
-                    self.print("No minio db conferred run tb db -h")
-                elif len(modes) == 1:
-                    min_io_db_start(modes[0][0])
-                    self.print(f"starting db name={modes[0][0]} of mode={modes[0][1]}")
-                else:
-                    print(modes)
-                    try:
-                        self.print(f"Starting default node {self.manifest.database.minio.default_name}")
-                        min_io_db_start(self.manifest.database.minio.default_name)
-                    except Exception as e:
-                        self.debug_rains(e)
-
-        self.root_blob_storage = create_server_storage() if os.getenv("IS_OFFLINE_DB", "false")!="true" else create_offline_storage()
-        self.desktop_blob_storage = create_desktop_storage() if os.getenv("IS_OFFLINE_DB", "false")!="true" else create_offline_storage()
         self.mkdocs = add_to_app(self)
 
     def _start_event_loop(self):

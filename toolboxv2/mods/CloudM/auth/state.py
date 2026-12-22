@@ -1,6 +1,6 @@
 """
 Ephemeral state management — OAuth state, WebAuthn challenges, token blacklist.
-All stored in TBEF.DB with timestamp-based expiry.
+All stored in tb_data (ns cloudm.auth, via db_helpers) with timestamp-based expiry.
 """
 
 import time

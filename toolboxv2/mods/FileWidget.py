@@ -5,7 +5,6 @@ import mimetypes
 import os
 import secrets  # For generating secure share IDs
 import time
-from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,7 +12,27 @@ from typing import Any
 # Assuming toolboxv2 and its components are in the Python path
 from toolboxv2 import App, MainTool, RequestData, Result, get_app
 from toolboxv2.utils.extras.base_widget import get_current_user_from_request
-from toolboxv2.utils.extras.blobs import BlobFile, BlobStorage
+
+
+class UserFiles:
+    """Files of one user: tb_data ns filewidget, key <uid>/<path> (specs §14, E34)."""
+
+    def __init__(self, app_id: str, uid: str):
+        from toolboxv2 import tb_data
+        self.ns = tb_data.open_store(app_id).namespace("filewidget")
+        self.prefix = f"{uid}/"
+
+    def exists(self, path: str) -> bool:
+        return self.ns.exists(self.prefix + path)
+
+    def read(self, path: str) -> bytes:
+        return self.ns.get(self.prefix + path)
+
+    def open_writer(self, path: str):
+        return self.ns.open_writer(self.prefix + path)
+
+    def list(self) -> list:
+        return [k[len(self.prefix):] for k in self.ns.list(self.prefix)]
 
 # --- Constants ---
 MOD_NAME = Name = "FileWidget"
@@ -38,14 +57,13 @@ class FileUploadHandler:
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         # self.app = get_app().app # If logger is needed here
 
-    def save_file(self, chunk_info: ChunkInfo, storage: BlobStorage) -> str:
-        """Speichert die Datei oder Chunk. Chunks werden lokal gespeichert, dann zu BlobStorage gemerged."""
+    def save_file(self, chunk_info: ChunkInfo, storage: "UserFiles") -> str:
+        """Speichert die Datei oder Chunk. Chunks werden lokal gespeichert, dann im Speicher zusammengesetzt."""
         final_blob_path = Path(chunk_info.filename).name  # Use only filename part for security within blob storage
 
         if chunk_info.total_chunks == 1:
-            # Komplette Datei direkt in BlobStorage speichern
-            # print(f"Saving single part file: {final_blob_path} to BlobStorage directly.") # Debug
-            with BlobFile(final_blob_path, 'w', storage=storage) as bf:
+            # Komplette Datei direkt speichern
+            with storage.open_writer(final_blob_path) as bf:
                 bf.write(chunk_info.content)
         else:
             # Chunk lokal speichern
@@ -59,13 +77,12 @@ class FileUploadHandler:
                 f.write(chunk_info.content)
 
             if self._all_chunks_received(safe_base_filename, chunk_info.total_chunks):
-                # print(f"All chunks received for {safe_base_filename}. Merging to BlobStorage path: {final_blob_path}") # Debug
                 self._merge_chunks_to_blob(safe_base_filename, chunk_info.total_chunks, final_blob_path, storage)
                 self._cleanup_chunks(safe_base_filename, chunk_info.total_chunks)
             # else:
             # print(f"Still waiting for more chunks for {safe_base_filename}.") # Debug
 
-        return final_blob_path  # Path within BlobStorage
+        return final_blob_path  # Path within the user storage
 
     def _all_chunks_received(self, safe_base_filename: str, total_chunks: int) -> bool:
         for i in range(total_chunks):
@@ -77,9 +94,8 @@ class FileUploadHandler:
         return True
 
     def _merge_chunks_to_blob(self, safe_base_filename: str, total_chunks: int, final_blob_path: str,
-                              storage: BlobStorage):
-        # print(f"Merging {total_chunks} chunks for {safe_base_filename} into Blob: {final_blob_path}") # Debug
-        with BlobFile(final_blob_path, 'w', storage=storage) as outfile:
+                              storage: "UserFiles"):
+        with storage.open_writer(final_blob_path) as outfile:
             for i in range(total_chunks):
                 chunk_path = self.upload_dir / f"{safe_base_filename}.part{i}"
                 # print(f"Appending chunk {i} ({chunk_path}) to Blob.") # Debug
@@ -190,28 +206,23 @@ class Tools(MainTool):
         return None
 
     async def get_blob_storage(self, request: RequestData | None = None,
-                               owner_uid_override: str | None = None) -> BlobStorage:
+                               owner_uid_override: str | None = None) -> UserFiles:
         user_uid: str | None = None
 
         if owner_uid_override:
             user_uid = owner_uid_override
-            self.app.logger.debug(f"BlobStorage access for overridden UID: {user_uid}")
+            self.app.logger.debug(f"Storage access for overridden UID: {user_uid}")
         elif request:
             user_uid = await self._get_user_uid_from_request(request)
             if not user_uid:
                 self.app.logger.warning("Authenticated action attempted, but no user UID found in request session.")
                 raise ValueError("User authentication required, or UID not found in session for storage access.")
-            self.app.logger.debug(f"BlobStorage access for authenticated user UID: {user_uid}")
+            self.app.logger.debug(f"Storage access for authenticated user UID: {user_uid}")
         else:
-            self.app.logger.error("BlobStorage access attempted without user context (no request and no UID override).")
-            raise ValueError("Cannot determine user context for BlobStorage access.")
+            self.app.logger.error("Storage access attempted without user context (no request and no UID override).")
+            raise ValueError("Cannot determine user context for storage access.")
 
-        # User-specific storage path
-        storage_path = Path(self.app.data_dir) / 'user_storages' / user_uid
-        # Ensure storage_path is not trying to escape (e.g. if user_uid had '..')
-        # Path resolution should handle this, but being explicit is safer if user_uid is not strictly controlled.
-        # For now, assume user_uid is a safe directory name.
-        return BlobStorage(self.app.root_blob_storage.servers, storage_directory=str(storage_path))
+        return UserFiles(self.app.id, user_uid)
 
 
 def get_template_content() -> str:
@@ -727,7 +738,7 @@ async def handle_upload(self, request: RequestData, form_data: dict[str, Any] | 
         return Result.default_internal_error(info="An unexpected error occurred during upload.")
 
 
-async def _prepare_file_response(self, storage: BlobStorage, blob_path: str, row=False) -> Result:
+async def _prepare_file_response(self, storage: UserFiles, blob_path: str, row=False) -> Result:
     try:
         # Basic sanitization for blob_path. BlobFile should handle sandboxing.
         # Ensure blob_path is relative and doesn't try to escape.
@@ -738,27 +749,16 @@ async def _prepare_file_response(self, storage: BlobStorage, blob_path: str, row
             self.app.logger.warning(f"Attempt to access potentially unsafe path: {blob_path}")
             return Result.default_user_error(info="Invalid file path.", exec_code=400)
 
-        if not BlobFile(blob_path, storage=storage).exists():
-            self.app.logger.warning(f"File not found in BlobStorage: {blob_path}")
+        if not storage.exists(blob_path):
+            self.app.logger.warning(f"File not found in storage: {blob_path}")
             return Result.default_user_error(info="File not found.", exec_code=404)
 
         filename = Path(blob_path).name
         content_type, _ = mimetypes.guess_type(filename)
         if content_type is None:
             content_type = 'application/octet-stream'
-        with BlobFile(blob_path, 'r', storage=storage) as bf:
-            data = bf.read()
+        data = storage.read(blob_path)
         file_size = len(data)
-
-        async def file_streamer() -> AsyncGenerator[bytes, None]:
-            with BlobFile(blob_path, 'r', storage=storage) as bf:
-                # Stream in chunks for large files
-                chunk_size = 1024 * 1024  # 1MB chunks
-                while True:
-                    data_chunk = bf.read(chunk_size)
-                    if not data_chunk:
-                        break
-                    yield data_chunk
         if row:
             return Result.file(data, filename)
 
@@ -852,28 +852,7 @@ async def get_file_tree(self, request: RequestData) -> Result:
     try:
         storage = await self.get_blob_storage(request)  # Handles auth
         tree: dict[str, Any] = {}
-        all_paths = []
-
-        # Adapt to BlobStorage's way of listing files.
-        # Assuming BlobStorage might have a more direct way or we fall back to iterating.
-        if hasattr(storage, 'list_files'):  # Ideal: storage.list_files(recursive=True) -> List[str]
-            all_paths = storage.list_files(recursive=True)
-        elif hasattr(storage, '_get_all_blob_ids_and_paths'):  # Method from original thought process
-            all_paths = storage._get_all_blob_ids_and_paths()
-        elif hasattr(storage, '_get_all_blob_ids'):  # Fallback if only opaque IDs are available
-            blob_ids = storage._get_all_blob_ids()
-            # This implies blob_id is the path or can be resolved to a path.
-            # The original code had complex pickle loading here which is highly specific.
-            # Assuming blob_id itself is the path string for simplicity.
-            all_paths = [str(bid) for bid in blob_ids]  # Filter out potentially invalid ids
-        elif storage.storage_root and Path(storage.storage_root).exists():  # Filesystem-based fallback
-            self.app.logger.debug(f"Falling back to filesystem scan for BlobStorage at {storage.storage_root}")
-            for item in Path(storage.storage_root).rglob('*'):
-                if item.is_file():
-                    all_paths.append(str(item.relative_to(storage.storage_root)))
-        else:
-            self.app.logger.warning("BlobStorage does not support standard listing methods, and no fallback possible.")
-            return Result.ok(data={})  # Return empty if listing is not possible
+        all_paths = storage.list()
 
         for file_path_str in sorted(all_paths):  # Sort paths for consistent tree structure
             path_parts = Path(file_path_str).parts  # Use Path parts for OS-agnostic splitting
@@ -940,8 +919,8 @@ async def create_share_link(self, request: RequestData, file_path: str | None = 
         return Result.default_user_error(info="Parameter 'file_path' is required.", exec_code=400)
 
     try:
-        user_storage: BlobStorage = await self.get_blob_storage(request)  # Validates user auth implicitly
-        if not BlobFile(file_path, storage=user_storage).exists():
+        user_storage = await self.get_blob_storage(request)  # Validates user auth implicitly
+        if not user_storage.exists(file_path):
             return Result.default_user_error(info=f"File not found in your storage: {file_path}", exec_code=404)
     except ValueError as e:  # From get_blob_storage if auth fails
         return Result.default_user_error(info=str(e), exec_code=401)
@@ -987,7 +966,7 @@ async def access_shared_file(self, request: RequestData, share_id: str, filename
     file_path_in_owner_storage = share_info["file_path"]
 
     try:
-        # Get BlobStorage for the owner, not the current request's user (if any)
+        # Get the storage of the owner, not the current request's user (if any)
         owner_storage = await self.get_blob_storage(
             owner_uid_override=owner_uid)  # Crucially, pass request=None if not needed
         self.app.logger.info(

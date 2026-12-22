@@ -21,7 +21,6 @@ from pathlib import Path
 
 from toolboxv2 import App, Result, MainTool, get_app
 from toolboxv2.utils.security.cryp import Code
-from toolboxv2.utils.extras.blobs import BlobStorage, BlobFile
 
 Name = "PasswordManager"
 export = get_app(from_="PasswordManager.EXPORT").tb

@@ -9,7 +9,6 @@ import os
 import socket
 import time
 import weakref
-from pathlib import Path
 from typing import Optional
 
 import requests
@@ -21,9 +20,7 @@ from toolboxv2.utils.singelton_class import Singleton
 from toolboxv2.utils.system.getting_and_closing_app import get_logger
 from toolboxv2.utils.system.types import Result
 
-# NEU: Blob Storage & Security Imports
-from toolboxv2.utils.extras.blobs import BlobStorage, BlobFile, StorageMode
-from toolboxv2.utils.security.cryp import Code
+from toolboxv2.tb_data import DataError
 
 
 class RequestSession:
@@ -48,7 +45,7 @@ class RequestSession:
 class Session(metaclass=Singleton):
     """
     Session manager for ToolBox V2.
-    Uses Encrypted BlobStorage for persistent CLI sessions.
+    Persistent CLI sessions live in tb_data (ns cli_sessions).
     """
 
     # Option C: loop-scoped sessions — each event loop gets its own
@@ -72,8 +69,6 @@ class Session(metaclass=Singleton):
             base = base.replace("api/", "")
         self.base = base.rstrip('/') if base else None
 
-        # Initialize Storage Provider
-        self._storage = self._init_storage()
 
     @property
     def session(self):
@@ -102,139 +97,74 @@ class Session(metaclass=Singleton):
         """Delegate to session property (Option C)."""
         _ = self.session
 
-    # =================== Secure Storage (BlobFile) ===================
+    # =================== Secure Storage (tb_data, ns cli_sessions) ===================
 
-    def _init_storage(self) -> BlobStorage:
-        """Initialize BlobStorage for CLI sessions."""
-        # <TB_HOME>/.data
-        from toolboxv2.tb_manifest import data_root
-        data_dir = str(data_root())
+    @staticmethod
+    def _store():
+        """tb_data namespace of the CLI sessions (encrypted with the device key, E34)."""
+        from toolboxv2 import tb_data
+        from toolboxv2.tb_data.cli import default_app_id
+        return tb_data.open_store(default_app_id()).namespace("cli_sessions")
 
-        storage_path = Path(data_dir) / "cli_sessions"
-        return BlobStorage(
-            mode=StorageMode.OFFLINE,
-            storage_directory=str(storage_path)
-        )
-
-    # Until 2026-11 every user on a device shared this one file; read once and migrated.
-    _LEGACY_BLOB_NAME = "user/_session.json"
-
-    def _get_blob_name(self) -> str:
-        """Determines the blob name (filename): one session file per user."""
-        # Default to 'default' if no username, allows basic session persistence without login
+    def _session_key(self) -> str:
+        """One session per user; 'default' without username."""
         safe_name = self.username or "default"
-        # Sanitize filename
-        safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in safe_name)[:32]
-        # BlobFile needs "<blob_id>/<file>"; the blob is "user", one file per user inside it
-        return f"user/{safe_name}_session.json"
-
-    def _migrate_legacy_session(self) -> Optional[dict]:
-        """Move a session from the old device-wide file to this user's file (once).
-
-        Only when the old file belongs to this user (or has no owner recorded);
-        another user's old session is left untouched.
-        """
-        key = self._get_encryption_key()
-        try:
-            with BlobFile(self._LEGACY_BLOB_NAME, mode="r", key=key, storage=self._storage) as blob:
-                data = blob.read_json()
-        except Exception:
-            return None
-        if not data:
-            return None
-        owner = data.get("username") or ""
-        if self.username and owner and owner != self.username:
-            return None
-        with BlobFile(self._get_blob_name(), mode="w", key=key, storage=self._storage) as blob:
-            blob.write_json(data)
-        with BlobFile(self._LEGACY_BLOB_NAME, mode="w", key=key, storage=self._storage) as blob:
-            blob.write_json({})
-        get_logger().info(f"Session migrated from {self._LEGACY_BLOB_NAME} to {self._get_blob_name()}")
-        return data
-
-    def _get_encryption_key(self) -> str:
-        """
-        Returns the Device Key (DK) for encryption.
-        This binds the session file to the current hardware.
-        """
-        try:
-            return Code.DK()()
-        except Exception as e:
-            get_logger().warning(f"Could not generate Device Key, falling back to weak key: {e}")
-            return "fallback-weak-key-cli"
+        return "".join(c if c.isalnum() or c in "-_" else "_" for c in safe_name)[:32]
 
     def _save_session_token(self, access_token: str, refresh_token: str = "", user_id: str = None):
-        """Save session tokens to encrypted BlobFile."""
+        """Save session tokens (tb_data)."""
         try:
-            session_data = {
+            self._store().set_json(self._session_key(), {
                 "access_token": access_token,
                 "refresh_token": refresh_token,
                 "user_id": user_id or self.user_id or "",
                 "username": self.username or "",
                 "base_url": self.base,  # Persist the URL used for this token
                 "updated_at": str(time.time())
-            }
-            key = self._get_encryption_key()
-            blob_name = self._get_blob_name()
-            with BlobFile(blob_name, mode="w", key=key, storage=self._storage) as blob:
-                blob.write_json(session_data)
-            self.access_token = access_token
-            self.refresh_token = refresh_token
-            self.user_id = user_id
-            return True
-        except Exception as e:
+            })
+        except DataError as e:
             get_logger().error(f"Failed to save secure session token: {e}")
             return False
+        self.access_token = access_token
+        self.refresh_token = refresh_token
+        self.user_id = user_id
+        return True
 
     def _load_session_token(self) -> Optional[dict]:
-        """Load session tokens from encrypted BlobFile."""
+        """Load session tokens (tb_data)."""
         try:
-            blob_name = self._get_blob_name()
+            session_data = self._store().get_json(self._session_key())
+        except DataError as e:
+            get_logger().debug(f"No valid session token found: {e}")
+            return None
+        if not session_data:
+            return None
 
-            try:
-                with BlobFile(blob_name, mode="r", key=self._get_encryption_key(), storage=self._storage) as blob:
-                    session_data = blob.read_json()
-            except Exception:
-                session_data = None
+        self.access_token = session_data.get("access_token")
+        self.refresh_token = session_data.get("refresh_token")
+        self.user_id = session_data.get("user_id")
 
-            if not session_data:
-                session_data = self._migrate_legacy_session()
-            if not session_data:
-                return None
+        # Restore username and base URL if missing in current instance
+        if not self.username:
+            self.username = session_data.get("username")
 
-            self.access_token = session_data.get("access_token")
-            self.refresh_token = session_data.get("refresh_token")
-            self.user_id = session_data.get("user_id")
-
-            # Restore username and base URL if missing in current instance
-            if not self.username:
-                self.username = session_data.get("username")
-
-            # Critical: Restore the base URL this token belongs to if not explicitly overridden
-            saved_base = session_data.get("base_url")
-            if saved_base and "TOOLBOXV2_REMOTE_BASE" not in os.environ:
-                self.base = saved_base
-
-            return session_data
-        except Exception as e:
-            get_logger().debug(f"No valid session token found or decryption failed: {e}")
-        return None
+        # Critical: Restore the base URL this token belongs to if not explicitly overridden
+        saved_base = session_data.get("base_url")
+        if saved_base and "TOOLBOXV2_REMOTE_BASE" not in os.environ:
+            self.base = saved_base
+        return session_data
 
     def _clear_session_token(self):
-        """Delete the session BlobFile."""
+        """Delete the stored session."""
         try:
-            blob_name = self._get_blob_name()
-            # Try to find and delete the blob
-            with BlobFile(blob_name, mode="w", key=self._get_encryption_key(), storage=self._storage) as blob:
-                blob.write_json({})
-
-            self.access_token = None
-            self.refresh_token = None
-            self.user_id = None
-            return True
-        except Exception as e:
+            self._store().delete(self._session_key())
+        except DataError as e:
             get_logger().error(f"Error clearing session: {e}")
             return False
+        self.access_token = None
+        self.refresh_token = None
+        self.user_id = None
+        return True
 
     # =================== Authentication ===================
 

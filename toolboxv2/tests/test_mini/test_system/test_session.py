@@ -30,102 +30,57 @@ class TestSessionStorage(unittest.TestCase):
         self.env_patcher.start()
         self.addCleanup(self.env_patcher.stop)
 
-        # Mock the storage subsystem to prevent any real I/O
-        self.mock_storage_patcher = patch('toolboxv2.utils.system.session.BlobStorage')
-        self.mock_storage_cls = self.mock_storage_patcher.start()
-
         from toolboxv2.utils.system.session import Session
         self.sess = Session(username="testuser", base="http://localhost:8000")
 
     def tearDown(self):
-        self.mock_storage_patcher.stop()
         _reset_session_singleton()
 
-    def test_get_blob_name_sanitizes_special_characters(self):
-        # Arrange
+    # P9: sessions live in tb_data (ns cli_sessions), no BlobStorage/BlobFile to mock;
+    # the tests use the real store under this test's TB_HOME.
+    def test_session_key_sanitizes_special_characters(self):
         self.sess.username = "user@evil/../../name!"
+        self.assertEqual(self.sess._session_key(), "user_evil_______name_")
 
-        # Act
-        blob_name = self.sess._get_blob_name()
-
-        # Assert
-        self.assertEqual(blob_name, "user/user_evil_______name__session.json")
-
-    def test_get_blob_name_empty_username_uses_default(self):
-        # Arrange
+    def test_session_key_empty_username_uses_default(self):
         self.sess.username = None
+        self.assertEqual(self.sess._session_key(), "default")
 
-        # Act
-        blob_name = self.sess._get_blob_name()
+    def test_save_session_token_writes_json(self):
+        result = self.sess._save_session_token("access_123", "refresh_456", "user_789")
 
-        # Assert
-        self.assertEqual(blob_name, "user/default_session.json")
-
-    @patch('toolboxv2.utils.system.session.BlobFile')
-    @patch('toolboxv2.utils.system.session.Code')
-    def test_save_session_token_writes_encrypted_json(self, mock_code, mock_blob_file):
-        # Arrange
-        mock_code.DK.return_value.return_value = "fake-device-key"
-        mock_blob_instance = mock_blob_file.return_value.__enter__.return_value
-        # Act
-        import traceback
-        try:
-            result = self.sess._save_session_token("access_123", "refresh_456", "user_789")
-        except Exception as e:
-            print(traceback.format_exc())
-            result = False
-
-        # Assert
         self.assertTrue(result)
         self.assertEqual(self.sess.access_token, "access_123")
-
-        mock_blob_file.assert_called_with(
-            "user/testuser_session.json",
-            mode="w",
-            key="fake-device-key",
-            storage=self.sess._storage
-        )
-        mock_blob_instance.write_json.assert_called_once()
-        written_data = mock_blob_instance.write_json.call_args[0][0]
+        written_data = self.sess._store().get_json("testuser")
         self.assertEqual(written_data["access_token"], "access_123")
         self.assertEqual(written_data["username"], "testuser")
 
-    @patch('toolboxv2.utils.system.session.BlobFile')
-    def test_load_session_token_restores_state(self, mock_blob_file):
-        # Arrange
-        self.sess._storage.list_blobs.return_value = [{"blob_id": "testuser_session.json"}]
-        mock_blob_instance = mock_blob_file.return_value.__enter__.return_value
-        mock_blob_instance.read_json.return_value = {
+    def test_load_session_token_restores_state(self):
+        self.sess._store().set_json("testuser", {
             "access_token": "acc_loaded",
             "refresh_token": "ref_loaded",
             "user_id": "user_loaded",
             "username": "testuser",
             "base_url": "https://remote.app"
-        }
+        })
 
         # Temporarily clear base to test restoration
         os.environ.pop("TOOLBOXV2_REMOTE_BASE", None)
 
-        # Act
         data = self.sess._load_session_token()
 
-        # Assert
         self.assertIsNotNone(data)
         self.assertEqual(self.sess.access_token, "acc_loaded")
         self.assertEqual(self.sess.base, "https://remote.app")
 
-    def test_clear_session_token_deletes_blob_and_clears_attributes(self):
-        # Arrange
-        self.sess.access_token = "some_token"
-        self.sess._storage.list_blobs.return_value = [{"blob_id": "testuser_session.json"}]
+    def test_clear_session_token_deletes_entry_and_clears_attributes(self):
+        self.sess._save_session_token("some_token")
 
-        # Act
         result = self.sess._clear_session_token()
 
-        # Assert
         self.assertTrue(result)
         self.assertIsNone(self.sess.access_token)
-        self.sess._storage.delete_blob.assert_called_with("testuser_session.json")
+        self.assertFalse(self.sess._store().exists("testuser"))
 
 
 class TestSessionAuth(unittest.IsolatedAsyncioTestCase):
@@ -139,7 +94,6 @@ class TestSessionAuth(unittest.IsolatedAsyncioTestCase):
 
         from toolboxv2.utils.system.session import Session
         self.sess = Session(username="testuser", base="http://test.local")
-        self.sess._storage = MagicMock()
 
         # Initialize loop/session
         self.sess._ensure_session()
@@ -269,7 +223,6 @@ class TestSessionNetwork(unittest.IsolatedAsyncioTestCase):
         from toolboxv2.utils.system.session import Session
         self.sess = Session(username="testuser", base="http://test.local")
         self.sess.access_token = "auth_token_123"
-        self.sess._storage = MagicMock()
         self.sess._ensure_session()
 
     async def asyncTearDown(self):
