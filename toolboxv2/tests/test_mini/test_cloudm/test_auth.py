@@ -17,6 +17,8 @@ import sys
 import time
 import unittest
 from unittest.mock import MagicMock, AsyncMock, patch
+
+from toolboxv2.tests.test_data_umstellung.store_app import StoreApp
 from dataclasses import asdict
 
 from toolboxv2.tests.a_util import IsolatedTestCase, _is_mock
@@ -109,11 +111,7 @@ class TestJWTValidation(IsolatedTestCase, unittest.IsolatedAsyncioTestCase):
 
     async def test_valid_access_token(self):
         auth = _import_auth()
-        mock_app = MagicMock()
-        # _is_blacklisted needs to return False via DB
-        mock_app.a_run_any = AsyncMock(return_value=MagicMock(
-            is_error=MagicMock(return_value=True)  # IF_EXIST returns error => not blacklisted
-        ))
+        mock_app = StoreApp()
         token_str = auth._generate_access_token("u_1", "alice", 1, "discord")
         valid, payload = await auth._validate_jwt(mock_app, token_str, "access")
         self.assertTrue(valid)
@@ -122,10 +120,7 @@ class TestJWTValidation(IsolatedTestCase, unittest.IsolatedAsyncioTestCase):
     async def test_expired_token_is_invalid(self):
         auth = _import_auth()
         import jwt as pyjwt
-        mock_app = MagicMock()
-        mock_app.a_run_any = AsyncMock(return_value=MagicMock(
-            is_error=MagicMock(return_value=True)
-        ))
+        mock_app = StoreApp()
         # Create an already-expired token
         payload = {
             "sub": "u_1", "user_name": "alice", "level": 1,
@@ -138,10 +133,7 @@ class TestJWTValidation(IsolatedTestCase, unittest.IsolatedAsyncioTestCase):
 
     async def test_wrong_token_type_is_invalid(self):
         auth = _import_auth()
-        mock_app = MagicMock()
-        mock_app.a_run_any = AsyncMock(return_value=MagicMock(
-            is_error=MagicMock(return_value=True)
-        ))
+        mock_app = StoreApp()
         token_str = auth._generate_refresh_token("u_1")
         # Trying to validate refresh token as access should fail
         valid, _ = await auth._validate_jwt(mock_app, token_str, "access")
@@ -153,35 +145,24 @@ class TestTokenBlacklisting(IsolatedTestCase, unittest.IsolatedAsyncioTestCase):
 
     async def test_blacklist_token_stores_in_db(self):
         auth = _import_auth()
-        mock_app = MagicMock()
-        mock_app.a_run_any = AsyncMock(return_value=MagicMock(is_error=MagicMock(return_value=False)))
+        mock_app = StoreApp()
 
         token_str = auth._generate_access_token("u_1", "alice", 1)
         await auth._blacklist_token(mock_app, token_str)
 
-        # Verify DB SET was called with AUTH_BLACKLIST:: prefix
-        calls = mock_app.a_run_any.call_args_list
-        set_calls = [c for c in calls if 'AUTH_BLACKLIST::' in str(c)]
-        self.assertTrue(len(set_calls) > 0, "Should have stored blacklist entry in DB")
+        set_keys = [k for k in mock_app.db.keys() if k.startswith('AUTH_BLACKLIST::')]
+        self.assertTrue(len(set_keys) > 0, "Should have stored blacklist entry in DB")
 
     async def test_is_blacklisted_returns_true_when_exists(self):
         auth = _import_auth()
-        mock_app = MagicMock()
-        # IF_EXIST returns success with count > 0 => blacklisted
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = False
-        mock_result.get.return_value = 1
-        mock_app.a_run_any = AsyncMock(return_value=mock_result)
+        mock_app = StoreApp()
+        mock_app.db["AUTH_BLACKLIST::some-jti"] = {"blacklisted_at": time.time(), "expires": 0}
         result = await auth._is_blacklisted(mock_app, "some-jti")
         self.assertTrue(result)
 
     async def test_is_blacklisted_returns_false_when_not_exists(self):
         auth = _import_auth()
-        mock_app = MagicMock()
-        # IF_EXIST returns error => not found => not blacklisted
-        mock_app.a_run_any = AsyncMock(return_value=MagicMock(
-            is_error=MagicMock(return_value=True)
-        ))
+        mock_app = StoreApp()
         result = await auth._is_blacklisted(mock_app, "unknown-jti")
         self.assertFalse(result)
 
@@ -191,34 +172,13 @@ class TestOAuthState(IsolatedTestCase, unittest.IsolatedAsyncioTestCase):
 
     async def test_store_and_validate_state(self):
         auth = _import_auth()
-        mock_app = MagicMock()
-        stored_data = {}
-
-        async def fake_run_any(cmd, **kwargs):
-            from toolboxv2 import TBEF
-            if cmd == TBEF.DB.SET:
-                stored_data[kwargs.get('query', '')] = kwargs.get('data', '')
-                return MagicMock(is_error=MagicMock(return_value=False))
-            elif cmd == TBEF.DB.GET:
-                key = kwargs.get('query', '')
-                if key in stored_data:
-                    return MagicMock(
-                        is_error=MagicMock(return_value=False),
-                        get=MagicMock(return_value=stored_data[key].encode() if isinstance(stored_data[key], str) else stored_data[key])
-                    )
-                return MagicMock(is_error=MagicMock(return_value=True))
-            elif cmd == TBEF.DB.DELETE:
-                stored_data.pop(kwargs.get('query', ''), None)
-                return MagicMock(is_error=MagicMock(return_value=False))
-            return MagicMock(is_error=MagicMock(return_value=True))
-
-        mock_app.a_run_any = AsyncMock(side_effect=fake_run_any)
+        mock_app = StoreApp()
 
         state = await auth._store_oauth_state(mock_app, "discord")
         self.assertTrue(len(state) > 0)
 
         # Verify the state was stored
-        matching_keys = [k for k in stored_data if state in k]
+        matching_keys = [k for k in mock_app.db.keys() if state in k]
         self.assertTrue(len(matching_keys) > 0, "State should be stored in DB")
 
 

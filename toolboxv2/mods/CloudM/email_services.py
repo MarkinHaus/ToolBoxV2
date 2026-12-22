@@ -22,6 +22,8 @@ except ImportError:
     print("Warning: toolboxv2.utils.security.cryp.Code not found, using placeholder.")
 
 from toolboxv2 import App, Result, get_app, get_logger  # MainTool not used directly here
+from toolboxv2.mods.CloudM.auth import db_helpers as db
+from toolboxv2.utils.system.legacy_value import parse
 from toolboxv2.utils.system.types import (
     ApiResult,
     ToolBoxInterfaces,  # ToolBoxError, ToolBoxInterfaces not used directly
@@ -307,34 +309,40 @@ def send_signup_invitation_email(app: App, invited_user_email: str, invited_user
     return sender.send_html_email(invited_user_email, subject, content_html, preview_text)
 
 
+# --- waiting list: tb_data ns cloudm.dashboard (via tb_data.router) ---
+WAITING_LIST_KEY = "email_waiting_list"
+
+
+def _emails(value) -> list:
+    """List of e-mails; old form {"set": [...]} is read too."""
+    value = parse(value)
+    if isinstance(value, dict):
+        value = value.get("set", [])
+    return [e for e in value if isinstance(e, str)] if isinstance(value, list) else []
+
+
+def waiting_list(app: App) -> list:
+    return _emails(db.get(app, WAITING_LIST_KEY))
+
+
+def update_waiting_list(app: App, fn) -> tuple[list, list]:
+    """Atomically replace the list by fn(list); returns (before, after)."""
+    before = []
+
+    def apply(old):
+        before[:] = _emails(old)
+        return fn(list(before))
+    return before, db.ns(app, WAITING_LIST_KEY).update_json(WAITING_LIST_KEY, apply)
+
+
 @export(mod_name=Name, api=True, interface=ToolBoxInterfaces.api, state=True, test=False)
 def add(app: App, email: str) -> ApiResult:
     if app is None:
         app = get_app("email_waiting_list")
-    # if "db" not in list(app.MOD_LIST.keys()):
-    #    return "Server has no database module"
-    tb_token_jwt = app.run_any('DB', 'append_on_set', query="email_waiting_list", data=[email], get_results=True)
-
-    # Default response for internal error
-    out = "My apologies, unfortunately, you could not be added to the Waiting list."
-    result = Result.default_user_error(info=out, data={"message": out})
-    flag = False
-    if tb_token_jwt.info.exec_code == -4:
-        app.run_any('DB', 'set', query="email_waiting_list", data={"set":[email]}, get_results=True)
-    # Check if the email is already in the waiting list
-    elif tb_token_jwt.info.exec_code == -5:
+    before, _ = update_waiting_list(app, lambda emails: emails if email in emails else emails + [email])
+    if email in before:
         out = "You are already in the list, please do not try to add yourself more than once."
-        result = Result.default_user_error(info=out, data={"message": out})
-        flag = True
-
-    elif tb_token_jwt.is_error():
-        if tb_token_jwt.info.help_text == "":
-            tb_token_jwt.info.help_text = out
-        result = tb_token_jwt
-        flag = True
-
-    if flag:
-        return result
+        return Result.default_user_error(info=out, data={"message": out})
 
     out = "You will receive an invitation email in a few days"
     sending_result = send_waiting_list_confirmation_email(app, email)

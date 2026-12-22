@@ -4,7 +4,6 @@ import json
 from dataclasses import asdict
 
 from toolboxv2 import TBEF, App, RequestData, Result, get_app
-from toolboxv2.utils.system.legacy_value import parse
 from toolboxv2.mods.CloudM import mini
 from toolboxv2.mods.CloudM.auth.AuthHelpers import (
     db_helper_delete_user,
@@ -14,47 +13,13 @@ from toolboxv2.mods.CloudM.auth.AuthHelpers import (
 from toolboxv2.mods.CloudM.ModManager import list_modules as list_all_modules
 
 # For Waiting List invites, we'll call CloudM.email_services.send_signup_invitation_email
-from .email_services import send_signup_invitation_email
+from .auth import db_helpers as db
+from .email_services import send_signup_invitation_email, update_waiting_list, waiting_list
 from .types import User
 from .UserAccountManager import get_current_user_from_request
 
 Name = 'CloudM.AdminDashboard'
 
-
-# --- storage: tb_data, namespace per key via tb_data.router (specs §17 P1) -------------
-def _ns(app, key: str):
-    from toolboxv2 import tb_data
-    from toolboxv2.tb_data.router import target_ns
-    return tb_data.open_store(app.id).namespace(target_ns(key))
-
-
-def _db_get(app, key: str):
-    return parse(_ns(app, key).get_json(key))
-
-
-def _db_scan(app, prefix: str) -> list:
-    ns = _ns(app, prefix)
-    return [parse(ns.get_json(k)) for k in ns.list(prefix)]
-
-
-def _db_set(app, key: str, value) -> None:
-    _ns(app, key).set_json(key, value)
-
-
-def _db_delete(app, key: str) -> bool:
-    return _ns(app, key).delete(key)
-
-
-def _waiting(value) -> list:
-    """email_waiting_list: list of e-mails; old form {"set": [...]} (email_services fallback)."""
-    value = parse(value)
-    if isinstance(value, dict):
-        value = value.get("set", [])
-    return [e for e in value if isinstance(e, str)] if isinstance(value, list) else []
-
-
-def waiting_list(app) -> list:
-    return _waiting(_ns(app, "email_waiting_list").get_json("email_waiting_list"))
 
 export = get_app(Name + ".Export").tb
 version = '0.1.1'  # Incremented version
@@ -2176,7 +2141,7 @@ async def list_users_admin(app: App, request: RequestData):
 
     # 1. Custom Auth Users (AUTH_USER::*) - Primary source
     try:
-        for user_dict in _db_scan(app, "AUTH_USER::"):
+        for _, user_dict in db.scan(app, "AUTH_USER::"):
             if not isinstance(user_dict, dict):
                 continue
             uid = user_dict.get("user_id", "N/A")
@@ -2204,7 +2169,7 @@ async def list_users_admin(app: App, request: RequestData):
 
     # 2. Clerk-Benutzer aus Datenbank (CLERK_USER::*) - Legacy/readonly
     try:
-        for user_dict in _db_scan(app, "CLERK_USER::"):
+        for _, user_dict in db.scan(app, "CLERK_USER::"):
             if not isinstance(user_dict, dict):
                 continue
             uid = user_dict.get("cloudm_user_id", user_dict.get("uid", "N/A"))
@@ -2224,7 +2189,7 @@ async def list_users_admin(app: App, request: RequestData):
 
     # 3. Legacy-Benutzer aus Datenbank (USER::*)
     try:
-        for user_dict in _db_scan(app, "USER::"):
+        for _, user_dict in db.scan(app, "USER::"):
             if not isinstance(user_dict, dict):
                 continue
             uid = user_dict.get("uid", "N/A")
@@ -2282,14 +2247,14 @@ async def update_user_admin(app: App, request: RequestData, data: dict=None, **k
 
     # 1. Try Custom Auth user (AUTH_USER::*)
     try:
-        user_dict = _db_get(app, "AUTH_USER::" + str(uid_to_update))
+        user_dict = db.get(app, "AUTH_USER::" + str(uid_to_update))
         if isinstance(user_dict, dict):
 
             err = _apply_user_updates(user_dict, data)
             if err:
                 return Result.default_user_error(info=err)
 
-            _db_set(app, "AUTH_USER::" + str(uid_to_update), user_dict)
+            db.put(app, "AUTH_USER::" + str(uid_to_update), user_dict)
             try:
                 admin_uid = getattr(admin_user, 'user_id', None) or getattr(admin_user, 'uid', None) or getattr(admin_user, 'cloudm_user_id', None)
                 app.audit_logger.log_action(
@@ -2304,14 +2269,14 @@ async def update_user_admin(app: App, request: RequestData, data: dict=None, **k
 
     # 2. Try Clerk user (CLERK_USER::*) - legacy
     try:
-        user_dict = _db_get(app, "CLERK_USER::" + str(uid_to_update))
+        user_dict = db.get(app, "CLERK_USER::" + str(uid_to_update))
         if isinstance(user_dict, dict):
 
             err = _apply_user_updates(user_dict, data)
             if err:
                 return Result.default_user_error(info=err)
 
-            _db_set(app, "CLERK_USER::" + str(uid_to_update), user_dict)
+            db.put(app, "CLERK_USER::" + str(uid_to_update), user_dict)
             try:
                 admin_uid = getattr(admin_user, 'user_id', None) or getattr(admin_user, 'uid', None) or getattr(admin_user, 'cloudm_user_id', None)
                 app.audit_logger.log_action(
@@ -2379,23 +2344,23 @@ async def delete_user_admin(app: App, request: RequestData, data: dict=None, uid
 
     # 1. Try Custom Auth user (AUTH_USER::*)
     try:
-        user_dict = _db_get(app, "AUTH_USER::" + str(uid_to_delete))
-        if _db_delete(app, "AUTH_USER::" + str(uid_to_delete)):
+        user_dict = db.get(app, "AUTH_USER::" + str(uid_to_delete))
+        if db.remove(app, "AUTH_USER::" + str(uid_to_delete)):
             deleted = True
             app.print("Deleted Custom Auth user: " + str(uid_to_delete), "INFO")
             if isinstance(user_dict, dict):                 # provider and email indexes
                 for provider, pdata in user_dict.get("oauth_providers", {}).items():
                     if pdata.get("provider_id"):
-                        _db_delete(app, f"AUTH_USER_PROVIDER::{provider}::{pdata['provider_id']}")
+                        db.remove(app, f"AUTH_USER_PROVIDER::{provider}::{pdata['provider_id']}")
                 if user_dict.get("email"):
-                    _db_delete(app, f"AUTH_USER_EMAIL::{user_dict['email']}")
+                    db.remove(app, f"AUTH_USER_EMAIL::{user_dict['email']}")
     except Exception as e:
         app.print("Error deleting Custom Auth user: " + str(e), "DEBUG")
 
     # 2. Try Clerk user (CLERK_USER::*) - legacy
     if not deleted:
         try:
-            if _db_delete(app, "CLERK_USER::" + str(uid_to_delete)):
+            if db.remove(app, "CLERK_USER::" + str(uid_to_delete)):
                 deleted = True
                 app.print("Deleted Clerk user: " + str(uid_to_delete), "INFO")
         except Exception as e:
@@ -2414,9 +2379,7 @@ async def delete_user_admin(app: App, request: RequestData, data: dict=None, uid
             username_to_delete = user_to_delete_res.get().name
         else:
             # Try to find by UID pattern
-            ns = _ns(app, "USER::")
-            for k in ns.list("USER::"):
-                user_dict_raw = parse(ns.get_json(k))
+            for k, user_dict_raw in db.scan(app, "USER::"):
                 if k.endswith("::" + str(uid_to_delete)) and isinstance(user_dict_raw, dict):
                     username_to_delete = user_dict_raw.get("name")
                     break
@@ -2486,8 +2449,7 @@ async def remove_from_waiting_list_admin(app: App, request: RequestData, data: d
     if not admin_user: return Result.redirect("/web/core0/index.html")
     email_to_remove = email or data.get("email")
     if not email_to_remove: return Result.default_user_error(info="Email is required.")
-    _ns(app, "email_waiting_list").update_json(
-        "email_waiting_list", lambda old: [e for e in _waiting(old) if e != email_to_remove])
+    update_waiting_list(app, lambda emails: [e for e in emails if e != email_to_remove])
     return Result.ok(info="Email removed from waiting list.")
 
 
@@ -2589,7 +2551,7 @@ async def rotate_minio_credentials_admin(app: App, request: RequestData, data: d
 
     try:
         # Hole User
-        user_dict = _db_get(app, f"AUTH_USER::{user_id}")
+        user_dict = db.get(app, f"AUTH_USER::{user_id}")
         if not isinstance(user_dict, dict):
             return Result.default_user_error(info="User not found")
 
@@ -2622,7 +2584,7 @@ async def rotate_minio_credentials_admin(app: App, request: RequestData, data: d
 
         # Save updated user
         user_data.minio_credentials = creds
-        _db_set(app, f"AUTH_USER::{user_id}", user_data.to_dict())
+        db.put(app, f"AUTH_USER::{user_id}", user_data.to_dict())
 
         return Result.ok(
             data={
@@ -2656,7 +2618,7 @@ async def revoke_minio_credentials_admin(app: App, request: RequestData, data: d
 
     try:
         # Hole User
-        user_dict = _db_get(app, f"AUTH_USER::{user_id}")
+        user_dict = db.get(app, f"AUTH_USER::{user_id}")
         if not isinstance(user_dict, dict):
             return Result.default_user_error(info="User not found")
 
@@ -2670,7 +2632,7 @@ async def revoke_minio_credentials_admin(app: App, request: RequestData, data: d
         user_data.minio_credentials = MinIOCredentials(enabled=False)
 
         # Save updated user
-        _db_set(app, f"AUTH_USER::{user_id}", user_data.to_dict())
+        db.put(app, f"AUTH_USER::{user_id}", user_data.to_dict())
 
         return Result.ok(info="MinIO credentials revoked successfully")
 
@@ -2697,7 +2659,7 @@ async def ensure_minio_credentials_admin(app: App, request: RequestData, data: d
 
     try:
         # Hole User
-        user_dict = _db_get(app, f"AUTH_USER::{user_id}")
+        user_dict = db.get(app, f"AUTH_USER::{user_id}")
         if not isinstance(user_dict, dict):
             return Result.default_user_error(info="User not found")
 
@@ -2742,7 +2704,7 @@ async def ensure_minio_credentials_admin(app: App, request: RequestData, data: d
         )
 
         # Save updated user
-        _db_set(app, f"AUTH_USER::{user_id}", user_data.to_dict())
+        db.put(app, f"AUTH_USER::{user_id}", user_data.to_dict())
 
         return Result.ok(
             data={

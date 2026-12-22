@@ -11,10 +11,12 @@ import json
 from dataclasses import asdict
 from typing import Dict, Any
 
-from toolboxv2 import App, RequestData, Result, get_app, TBEF
+from toolboxv2 import App, RequestData, Result, get_app
 
 # Imports für User/Auth Management
+from toolboxv2.mods.CloudM.auth import db_helpers as db
 from toolboxv2.mods.CloudM.auth.AuthHelpers import db_helper_save_user
+from toolboxv2.mods.CloudM.email_services import update_waiting_list, waiting_list
 from toolboxv2.mods.CloudM.UserAccountManager import get_current_user_from_request
 
 Name = "CloudM.DashboardAPI"
@@ -88,9 +90,7 @@ async def logout(app: App, request: RequestData):
 
             if session_id:
                 # Session in DB als ungültig markieren
-                await app.a_run_any(
-                    TBEF.DB.DELETE, query=f"Session::{session_id}", get_results=True
-                )
+                db.remove(app, f"Session::{session_id}")
                 app.logger.debug(f"[Logout] Server session invalidated: {session_id}")
         except Exception as e:
             app.logger.warning(f"[Logout] Could not invalidate server session: {e}")
@@ -484,6 +484,7 @@ async def _handle_save_module(app: App, user, payload: dict):
     try:
         from toolboxv2.mods.CloudM.UserInstances import (
             get_user_instance as get_instance,
+            save_instance_saves,
             save_user_instances,
         )
 
@@ -501,13 +502,7 @@ async def _handle_save_module(app: App, user, payload: dict):
             instance["save"]["mods"].append(module_name)
             save_user_instances(instance)
 
-            # In DB speichern
-            app.run_any(
-                "DB",
-                "set",
-                query=f"User::Instance::{uid}",
-                data=json.dumps({"saves": instance["save"]}),
-            )
+            save_instance_saves(uid, instance["save"])
 
         return Result.ok(info=f"Modul '{module_name}' gespeichert")
 
@@ -526,6 +521,7 @@ async def _handle_remove_saved_module(app: App, user, payload: dict):
     try:
         from toolboxv2.mods.CloudM.UserInstances import (
             get_user_instance as get_instance,
+            save_instance_saves,
             save_user_instances,
         )
 
@@ -536,12 +532,7 @@ async def _handle_remove_saved_module(app: App, user, payload: dict):
                 instance["save"]["mods"].remove(module_name)
                 save_user_instances(instance)
 
-                app.run_any(
-                    "DB",
-                    "set",
-                    query=f"User::Instance::{uid}",
-                    data=json.dumps({"saves": instance["save"]}),
-                )
+                save_instance_saves(uid, instance["save"])
 
                 return Result.ok(info=f"Modul '{module_name}' entfernt")
 
@@ -682,29 +673,7 @@ async def _handle_remove_from_waiting(app: App, payload: dict):
         return Result.default_user_error(info="E-Mail erforderlich")
 
     try:
-        waiting_result = await app.a_run_any(
-            TBEF.DB.GET, query="email_waiting_list", get_results=True
-        )
-        current_list = []
-
-        if not waiting_result.is_error() and waiting_result.get():
-            raw = waiting_result.get()
-            if isinstance(raw, list) and len(raw) > 0:
-                raw = raw[0]
-            if isinstance(raw, bytes):
-                raw = raw.decode()
-            if isinstance(raw, str):
-                data = json.loads(raw.replace("'", '"'))
-                current_list = data.get("set", []) if isinstance(data, dict) else data
-
-        updated_list = [e for e in current_list if e != email]
-
-        await app.a_run_any(
-            TBEF.DB.SET,
-            query="email_waiting_list",
-            data=json.dumps({"set": updated_list}),
-            get_results=True,
-        )
+        update_waiting_list(app, lambda emails: [e for e in emails if e != email])
 
         return Result.ok(info=f"'{email}' von Warteliste entfernt")
 
@@ -770,33 +739,18 @@ async def _load_all_users(app: App) -> list:
     users = []
 
     try:
-        result = await app.a_run_any(TBEF.DB.GET, query="USER::*", get_results=True)
-
-        if result.is_error() or not result.get():
-            return users
-
-        raw_data = result.get()
-        if not isinstance(raw_data, list):
-            raw_data = [raw_data]
-
-        for item in raw_data:
-            try:
-                if isinstance(item, bytes):
-                    item = item.decode()
-
-                user_dict = json.loads(item) if isinstance(item, str) else item
-
-                users.append(
-                    {
-                        "uid": user_dict.get("uid", "N/A"),
-                        "name": user_dict.get("name", "N/A"),
-                        "email": user_dict.get("email"),
-                        "level": user_dict.get("level", -1),
-                        "settings": user_dict.get("settings", {}),
-                    }
-                )
-            except Exception as e:
-                app.logger.warning(f"Could not parse user data: {e}")
+        for _key, user_dict in db.scan(app, "USER::"):
+            if not isinstance(user_dict, dict):
+                continue
+            users.append(
+                {
+                    "uid": user_dict.get("uid", "N/A"),
+                    "name": user_dict.get("name", "N/A"),
+                    "email": user_dict.get("email"),
+                    "level": user_dict.get("level", -1),
+                    "settings": user_dict.get("settings", {}),
+                }
+            )
 
     except Exception as e:
         app.logger.error(f"Error loading users: {e}")
@@ -806,29 +760,7 @@ async def _load_all_users(app: App) -> list:
 
 async def _load_waiting_list(app: App) -> list:
     """Lädt die Warteliste"""
-    waiting = []
-
-    try:
-        result = await app.a_run_any(
-            TBEF.DB.GET, query="email_waiting_list", get_results=True
-        )
-
-        if result.is_error() or not result.get():
-            return waiting
-
-        raw = result.get()
-        if isinstance(raw, list) and len(raw) > 0:
-            raw = raw[0]
-        if isinstance(raw, bytes):
-            raw = raw.decode()
-        if isinstance(raw, str):
-            data = json.loads(raw.replace("'", '"'))
-            waiting = data.get("set", []) if isinstance(data, dict) else data
-
-    except Exception as e:
-        app.logger.error(f"Error loading waiting list: {e}")
-
-    return waiting
+    return waiting_list(app)
 
 
 def _load_spps(app: App) -> list:

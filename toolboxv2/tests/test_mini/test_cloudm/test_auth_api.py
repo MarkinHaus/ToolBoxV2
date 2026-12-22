@@ -24,38 +24,12 @@ from toolboxv2.mods.CloudM.auth.state import _store_oauth_state, _store_challeng
 from toolboxv2.mods.CloudM.auth.models import UserData
 
 # Importiere die FakeApp aus test_auth_core (oder dupliziere sie kurz, um Isolation zu wahren)
-from toolboxv2 import TBEF
+from toolboxv2.tests.test_data_umstellung.store_app import StoreApp
 from unittest.mock import MagicMock
 
 
-class FakeApp:
-    def __init__(self):
-        self.db = {}
-        self.audit_logger = AuditLogger(logging.getLogger("toolboxV2.tests.auth"))
-
-    async def a_run_any(self, cmd, query=None, data=None, **kwargs):
-        mock_result = MagicMock()
-        if cmd == TBEF.DB.SET:
-            self.db[query] = data
-            mock_result.is_error.return_value = False
-            return mock_result
-        elif cmd == TBEF.DB.GET:
-            if query in self.db:
-                mock_result.is_error.return_value = False
-                mock_result.get.return_value = self.db[query]
-            else:
-                mock_result.is_error.return_value = True
-            return mock_result
-        elif cmd == TBEF.DB.DELETE:
-            if query in self.db: del self.db[query]
-            mock_result.is_error.return_value = False
-            return mock_result
-        elif cmd == TBEF.DB.IF_EXIST:
-            mock_result.is_error.return_value = False
-            mock_result.get.return_value = 1 if query in self.db else 0
-            return mock_result
-        mock_result.is_error.return_value = True
-        return mock_result
+class FakeApp(StoreApp):
+    """App über einen echten tb_data-Store (P9: TBEF.DB-Fake entfällt)."""
 
 
 class TestSessionAPI(unittest.IsolatedAsyncioTestCase):

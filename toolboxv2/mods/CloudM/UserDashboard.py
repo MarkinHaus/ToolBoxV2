@@ -8,7 +8,6 @@ Benutzerfreundliches Dashboard für:
 - Appearance/Theme-Customization
 """
 
-import json
 from dataclasses import asdict
 
 from toolboxv2 import App, RequestData, Result, get_app
@@ -2971,13 +2970,9 @@ async def add_module_to_saved(app: App, request: RequestData, data: dict=None, m
         if module_name not in instance['save']['mods']:
             instance['save']['mods'].append(module_name)
 
-            from .UserInstances import save_user_instances
+            from .UserInstances import save_instance_saves, save_user_instances
             save_user_instances(instance)
-
-            # In DB speichern
-            app.run_any('DB', 'set',
-                        query=f"User::Instance::{uid}",
-                        data=json.dumps({"saves": instance['save']}))
+            save_instance_saves(uid, instance['save'])
 
             return Result.ok(info=f"Modul '{module_name}' gespeichert")
         else:
@@ -3008,13 +3003,9 @@ async def remove_module_from_saved(app: App, request: RequestData, data: dict):
             if module_name in instance['save']['mods']:
                 instance['save']['mods'].remove(module_name)
 
-                from .UserInstances import save_user_instances
+                from .UserInstances import save_instance_saves, save_user_instances
                 save_user_instances(instance)
-
-                # In DB speichern
-                app.run_any('DB', 'set',
-                            query=f"User::Instance::{uid}",
-                            data=json.dumps({"saves": instance['save']}))
+                save_instance_saves(uid, instance['save'])
 
                 return Result.ok(info=f"Modul '{module_name}' entfernt")
 
@@ -3395,23 +3386,13 @@ async def get_minio_credentials(app: App, request: RequestData):
         return Result.default_user_error(info="Benutzer-ID nicht gefunden")
 
     try:
-        from toolboxv2 import TBEF
         from toolboxv2.utils.security.cryp import Code
         from toolboxv2.mods.CloudM.auth.models import UserData
-        import json
+        from toolboxv2.mods.CloudM.auth.db_helpers import _db_get
 
-        user_result = await app.a_run_any(TBEF.DB.GET, query=f"AUTH_USER::{user_id}", get_results=True)
-
-        if user_result.is_error() or not user_result.get():
+        user_dict = await _db_get(app, f"AUTH_USER::{user_id}")
+        if not user_dict:
             return Result.default_user_error(info="Benutzer nicht gefunden")
-
-        raw_data = user_result.get()
-        if isinstance(raw_data, list):
-            raw_data = raw_data[0]
-        if isinstance(raw_data, bytes):
-            raw_data = raw_data.decode()
-
-        user_dict = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
         user_data = UserData.from_dict(user_dict)
 
         creds = user_data.minio_credentials

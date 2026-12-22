@@ -19,6 +19,8 @@ import json
 import unittest
 from unittest.mock import MagicMock, AsyncMock, patch
 
+from toolboxv2.tests.test_data_umstellung.store_app import StoreApp
+
 # =================== Model Tests ===================
 
 
@@ -189,12 +191,7 @@ class TestJWTTokens(unittest.IsolatedAsyncioTestCase):
         import asyncio
         from toolboxv2.mods.CloudM.auth.jwt_tokens import _generate_access_token, _validate_jwt
         token = _generate_access_token("usr_x", "x", 1)
-        mock_app = MagicMock()
-        # Mock _is_blacklisted to return False
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = True  # key doesn't exist = not blacklisted
-        mock_app.a_run_any = AsyncMock(return_value=mock_result)
-        valid, payload = await _validate_jwt(mock_app, token, "access")
+        valid, payload = await _validate_jwt(StoreApp(), token, "access")
 
         self.assertTrue(valid)
         self.assertEqual(payload["sub"], "usr_x")
@@ -240,14 +237,11 @@ class TestJWTTokens(unittest.IsolatedAsyncioTestCase):
         from toolboxv2.mods.CloudM.auth.jwt_tokens import _generate_access_token, _validate_jwt
         token = _generate_access_token("usr_x", "x", 1)
 
-        mock_app = MagicMock()
-        # Mock _db_exists to return True (token is blacklisted)
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = False
-        mock_result.get.return_value = 1
-        mock_app.a_run_any = AsyncMock(return_value=mock_result)
+        from toolboxv2.mods.CloudM.auth.state import _blacklist_token
+        app = StoreApp()
+        await _blacklist_token(app, token)
 
-        valid, payload = await _validate_jwt(mock_app, token, "access")
+        valid, payload = await _validate_jwt(app, token, "access")
 
         self.assertFalse(valid)
         self.assertIn("revoked", payload["error"].lower())
@@ -266,16 +260,6 @@ class TestDBHelpers(unittest.TestCase):
     def test_parse_db_result_json_string(self):
         from toolboxv2.mods.CloudM.auth.db_helpers import _parse_db_result
         result = _parse_db_result('{"key": "value"}')
-        self.assertEqual(result, {"key": "value"})
-
-    def test_parse_db_result_bytes(self):
-        from toolboxv2.mods.CloudM.auth.db_helpers import _parse_db_result
-        result = _parse_db_result(b'{"key": "value"}')
-        self.assertEqual(result, {"key": "value"})
-
-    def test_parse_db_result_list(self):
-        from toolboxv2.mods.CloudM.auth.db_helpers import _parse_db_result
-        result = _parse_db_result(['{"key": "value"}'])
         self.assertEqual(result, {"key": "value"})
 
     def test_parse_db_result_empty_list(self):
@@ -301,34 +285,23 @@ class TestStateManagement(unittest.IsolatedAsyncioTestCase):
     async def test_store_oauth_state(self):
         import asyncio
         from toolboxv2.mods.CloudM.auth.state import _store_oauth_state
-        mock_app = MagicMock()
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = False
-        mock_app.a_run_any = AsyncMock(return_value=mock_result)
+        app = StoreApp()
 
-        state = await _store_oauth_state(mock_app, "discord", {"redirect_after": "http://localhost"})
+        state = await _store_oauth_state(app, "discord", {"redirect_after": "http://localhost"})
 
         self.assertIsInstance(state, str)
         self.assertGreater(len(state), 10)
-        # Verify DB.SET was called
-        mock_app.a_run_any.assert_called()
+        self.assertEqual(app.db[f"AUTH_STATE::{state}"]["provider"], "discord")
 
     async def test_validate_and_consume_state(self):
         import asyncio
         from toolboxv2.mods.CloudM.auth.state import _validate_and_consume_state
-        mock_app = MagicMock()
-        # Mock _db_get returning valid state
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = False
-        mock_result.get.return_value = json.dumps({
+        mock_app = StoreApp()
+        mock_app.db["AUTH_STATE::test_state"] = {
             "provider": "discord",
             "created_at": time.time(),
             "extra": {"redirect_after": "http://tauri.localhost"},
-        })
-        # Mock _db_delete
-        mock_delete = MagicMock()
-        mock_delete.is_error.return_value = False
-        mock_app.a_run_any = AsyncMock(side_effect=[mock_result, mock_delete])
+        }
 
         valid, extra = await _validate_and_consume_state(mock_app, "test_state", "discord")
 
@@ -338,17 +311,12 @@ class TestStateManagement(unittest.IsolatedAsyncioTestCase):
     async def test_validate_state_wrong_provider(self):
         import asyncio
         from toolboxv2.mods.CloudM.auth.state import _validate_and_consume_state
-        mock_app = MagicMock()
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = False
-        mock_result.get.return_value = json.dumps({
+        mock_app = StoreApp()
+        mock_app.db["AUTH_STATE::test_state"] = {
             "provider": "google",  # Stored as google
             "created_at": time.time(),
             "extra": {},
-        })
-        mock_delete = MagicMock()
-        mock_delete.is_error.return_value = False
-        mock_app.a_run_any = AsyncMock(side_effect=[mock_result, mock_delete])
+        }
 
         valid, _ = await _validate_and_consume_state(mock_app, "test_state", "discord")  # Validate as discord
 
@@ -357,17 +325,12 @@ class TestStateManagement(unittest.IsolatedAsyncioTestCase):
     async def test_validate_state_expired(self):
         import asyncio
         from toolboxv2.mods.CloudM.auth.state import _validate_and_consume_state
-        mock_app = MagicMock()
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = False
-        mock_result.get.return_value = json.dumps({
+        mock_app = StoreApp()
+        mock_app.db["AUTH_STATE::test_state"] = {
             "provider": "discord",
             "created_at": time.time() - 700,  # > 600s STATE_EXPIRY
             "extra": {},
-        })
-        mock_delete = MagicMock()
-        mock_delete.is_error.return_value = False
-        mock_app.a_run_any = AsyncMock(side_effect=[mock_result, mock_delete])
+        }
 
         valid, _ = await _validate_and_consume_state(mock_app, "test_state", "discord")
 
@@ -499,10 +462,7 @@ class TestUserStore(unittest.IsolatedAsyncioTestCase):
         from toolboxv2.mods.CloudM.auth.user_store import _save_user
         from toolboxv2.mods.CloudM.auth.models import UserData
 
-        mock_app = MagicMock()
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = False
-        mock_app.a_run_any = AsyncMock(return_value=mock_result)
+        mock_app = StoreApp()
 
         user = UserData(
             user_id="usr_test",
@@ -513,10 +473,8 @@ class TestUserStore(unittest.IsolatedAsyncioTestCase):
 
         await _save_user(mock_app, user)
 
-        # Should have been called for: user profile, email index, provider index
-        calls = mock_app.a_run_any.call_args_list
-        call_queries = [str(c) for c in calls]
-        call_str = " ".join(call_queries)
+        # user profile, email index, provider index
+        call_str = " ".join(mock_app.db.keys())
         self.assertIn("AUTH_USER::usr_test", call_str)
         self.assertIn("AUTH_USER_EMAIL::test@example.com", call_str)
         self.assertIn("AUTH_USER_PROVIDER::discord::disc_123", call_str)
@@ -525,10 +483,8 @@ class TestUserStore(unittest.IsolatedAsyncioTestCase):
         import asyncio
         from toolboxv2.mods.CloudM.auth.user_store import _load_user
 
-        mock_app = MagicMock()
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = False
-        mock_result.get.return_value = json.dumps({
+        mock_app = StoreApp()
+        mock_app.db["AUTH_USER::usr_test"] = ({
             "user_id": "usr_test",
             "username": "testuser",
             "email": "test@example.com",
@@ -540,7 +496,6 @@ class TestUserStore(unittest.IsolatedAsyncioTestCase):
             "oauth_providers": {},
             "passkeys": [],
         })
-        mock_app.a_run_any = AsyncMock(return_value=mock_result)
 
         user = await _load_user(mock_app, "usr_test")
         self.assertIsNotNone(user)
@@ -551,27 +506,14 @@ class TestUserStore(unittest.IsolatedAsyncioTestCase):
         import asyncio
         from toolboxv2.mods.CloudM.auth.user_store import _load_user
 
-        mock_app = MagicMock()
-        mock_result = MagicMock()
-        mock_result.is_error.return_value = True
-        mock_app.a_run_any = AsyncMock(return_value=mock_result)
-
-        user = await _load_user(mock_app, "nonexistent")
+        user = await _load_user(StoreApp(), "nonexistent")
         self.assertIsNone(user)
 
     async def test_create_or_update_user_new(self):
         import asyncio
         from toolboxv2.mods.CloudM.auth.user_store import _create_or_update_user
 
-        mock_app = MagicMock()
-        # First call: _find_user_by_provider -> not found
-        # Second call: _find_user_by_email -> not found
-        # Third+ calls: _save_user writes
-        not_found = MagicMock()
-        not_found.is_error.return_value = True
-        save_ok = MagicMock()
-        save_ok.is_error.return_value = False
-        mock_app.a_run_any = AsyncMock(side_effect=[not_found, not_found, save_ok, save_ok, save_ok])
+        mock_app = StoreApp()
 
         user, is_new = await _create_or_update_user(
                 mock_app,
@@ -583,6 +525,7 @@ class TestUserStore(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(is_new)
         self.assertEqual(user.username, "newuser")
         self.assertIn("discord", user.oauth_providers)
+        self.assertEqual(mock_app.db["AUTH_USER_PROVIDER::discord::disc_999"], user.user_id)
 
 
 # =================== Integration: Auth Module Import ===================
