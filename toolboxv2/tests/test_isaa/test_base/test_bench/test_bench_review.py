@@ -39,9 +39,9 @@ class ReviewTest(unittest.TestCase):
 
     def test_laden_und_speichern_verliert_nichts(self):
         """Handpruefung OODA 1 (B11): Score 1.0 war nach dem Laden 0.0."""
-        vorher = json.loads(self.pfade[1].read_text(encoding="utf-8"))
+        for p in self.pfade:                      # offen, bewertet, technischer Fehler
+            self.assertEqual(json.loads(p.read_text(encoding="utf-8")), Report.load(p).to_dict())
         nachher = Report.load(self.pfade[1]).to_dict()
-        self.assertEqual(vorher, nachher)
         self.assertEqual(100.0, nachher["total"])
         self.assertGreater(len(nachher["results"][0]["response"]), 3000)
 

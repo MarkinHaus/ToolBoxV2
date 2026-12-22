@@ -147,7 +147,9 @@ class HarnessTest(_Lauf):
             k = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
             open({str(pidf)!r}, "w").write(str(k.pid)); time.sleep(60)
             """)
+        t0 = time.time()
         self.run_cli("openai/gut", "--adapter", "hermes", "--timeout", "2", env=self.env)
+        self.assertLess(time.time() - t0, 40, "der Bench wartet auf den Kindprozess statt ihn zu beenden")
         self.assertIn("timeout", lies(self.out)["results"][0]["error"].lower())
         import psutil
         pid = int(pidf.read_text())
