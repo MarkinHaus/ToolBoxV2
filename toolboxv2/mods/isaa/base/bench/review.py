@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import nullcontext
 from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench.core import CheckResult, Report
+from toolboxv2.mods.isaa.base.bench.judge import Judge, build_prompt
 
 
 def token(report: Report, task_id: str, idx: int) -> str:
@@ -36,7 +38,8 @@ def review_items(reports, alle: bool = False) -> list[dict]:
             "ground_truth": res.ground_truth, "answers": [], "_open": False})
         human = c.judged_by == "human"
         g["_open"] |= c.skipped
-        g["answers"].append({"token": tok, "response": res.response, "verdict": c.passed if human else None})
+        g["answers"].append({"token": tok, "response": res.response, "verdict": c.passed if human else None,
+                             "open": c.skipped})
     out = []
     for g in groups.values():
         done = [a["verdict"] is not None for a in g["answers"]]
@@ -76,6 +79,40 @@ def apply_verdicts(report_paths, verdicts: dict[str, bool | None]) -> int:
     for ri in changed:
         reports[ri].save(report_paths[ri])
     return len(verdicts)
+
+
+async def judge_open(report_paths, tokens=None, state: dict | None = None, lock=None) -> dict:
+    """Den Judge auf offene Checks ansetzen: alle oder nur `tokens`. Urteile von Hand bleiben.
+    Jedes Urteil wird sofort gespeichert. `state` ist der Fortschritt; `stop` darin beendet."""
+    report_paths = [Path(p) for p in report_paths]
+    state = {} if state is None else state
+    todo = [(tok, pos, res, c) for tok, pos, res, c in _judge_checks(_load(report_paths))
+            if c.skipped and (tokens is None or tok in tokens)]
+    state.update(done=0, total=len(todo), error="", model="")
+    if not todo:
+        return state
+    judge = Judge()
+    info = await judge.preflight()
+    if not info["ok"]:
+        state["error"] = info["detail"]
+        return state
+    for tok, (ri, ti, ci), res, c in todo:
+        if state.get("stop"):
+            break
+        truth = c.truth or (res.ground_truth if c.validator_name == "judge_compare" else "")
+        v = await judge.ask(build_prompt(res.prompt, res.response, c.question, truth))
+        if v.answer is None:
+            state["error"] = v.detail
+            continue
+        with lock or nullcontext():
+            rep = Report.load(report_paths[ri])
+            now = rep.results[ti].checks[ci]
+            if now.skipped:  # inzwischen von Hand entschieden geht vor
+                now.passed, now.skipped, now.judged_by = v.answer, False, f"judge:{v.model}"
+                now.detail = "ja" if v.answer else "nein"
+                rep.save(report_paths[ri])
+        state.update(done=state["done"] + 1, model=v.model)
+    return state
 
 
 def positions(reports: list[Report]) -> dict[str, list[int]]:

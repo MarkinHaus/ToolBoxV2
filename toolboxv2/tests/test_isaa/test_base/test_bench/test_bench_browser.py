@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from bench_betrieb import dashboard_datei  # noqa: E402
+from bench_betrieb import dashboard_datei, judge_kann  # noqa: E402
 from test_bench_web import WebTest as _Web  # noqa: E402
 
 
@@ -84,6 +84,26 @@ class WebOberflaecheTest(_Browser):
             karte.locator("[data-answer]").nth(i).get_by_role("button", name="Bestanden", exact=True).click()
         page.locator("[data-job=meins]").get_by_text("50,0 %").wait_for()
         self.assertEqual(0, page.locator("[data-job=meins] .vorl").count())
+
+    def test_judge_per_klick_nachholen(self):
+        self.u.task("b", "Hauptstadt?", [{"type": "judge", "question": "Richtig?"}])
+        for m in ("speed", "fast", "complex"):
+            self.u.llm.models[m] = lambda p, b: (429, "Please retry in 3600s")
+        page = self.browser()
+        page.goto(f"http://127.0.0.1:{self.port}/")
+        page.get_by_label("Modelle").fill("openai/gut\nopenai/schlecht")
+        page.get_by_label("Aufgaben").select_option("eigene")
+        page.get_by_role("button", name="Lauf starten").click()
+        page.get_by_role("button", name="Judge auf alle offenen (4)").wait_for(timeout=60000)
+        self.u.llm.models["speed"] = judge_kann
+        page.locator("[data-review=b]").get_by_role("button", name="Judge fragen").click()
+        page.locator("[data-review=b]").wait_for(state="detached")
+        page.get_by_role("button", name="Judge auf alle offenen (2)").click()
+        page.get_by_text("Nichts offen.").wait_for()
+        for m in ("gut", "schlecht"):
+            page.locator(f"[data-job={m}] .vorl").wait_for(state="detached")
+        self.assertEqual("100,0 %", page.locator("[data-job=gut] td").nth(4).inner_text())
+        self.assertEqual("0,0 %", page.locator("[data-job=schlecht] td").nth(4).inner_text())
 
 
 del _Web

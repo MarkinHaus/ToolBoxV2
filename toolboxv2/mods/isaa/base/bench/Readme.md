@@ -26,6 +26,7 @@ python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemin
 |---|---|
 | `run`, `multirun` | messen; `multirun` schreibt `reports/*.json` und `dashboard.html` |
 | `calibrate` | Judge-Modell prüfen |
+| `judge` | Judge auf die offenen Checks in Berichten ansetzen |
 | `dashboard`, `review` | HTML-Bericht bauen; Urteile aus `reviews.json` übernehmen |
 | `validate`, `list` | Aufgaben prüfen; Aufgaben, Checks und Adapter anzeigen |
 | `prompt 1`, `prompt 2` | die Prompts zum Bauen neuer Fragen |
@@ -55,9 +56,13 @@ Die Aufrufe von `pi` und `hermes` folgen deren Doku und sind nicht gegen die ech
 
 ## Judge
 
-Reihenfolge: `BENCH_JUDGE_MODEL` → `BLITZMODEL` (Speed) → `FASTMODEL` → `COMPLEXMODEL`. Vor jedem Lauf wird er geprüft.
-Fallen alle aus, bleiben seine Checks **offen** und der Score **vorläufig**. Bewerte dann in der Web-UI oder im Dashboard von Hand:
-blind und je Frage für alle Modelle.
+Reihenfolge: `BENCH_JUDGE_MODEL` → `BLITZMODEL` (Speed) → `FASTMODEL` → `COMPLEXMODEL` → Fallbacks, die isaa für diese Modelle kennt
+(aus icli oder mitgeliefert). `BENCH_JUDGE_MODEL` nimmt mehrere Modelle mit Komma.
+
+- Ist ein Modell im Rate-Limit, urteilt sofort das nächste. Jedes muss vorher zeigen, dass es richtig und falsch trennt.
+- Fallen alle aus, bleiben seine Checks **offen** und der Score **vorläufig**.
+- Offene Checks nachholen: in der Web-UI „Judge auf alle offenen“ oder „Judge fragen“ an der Frage, sonst `bench judge <berichte.json>`.
+- Oder von Hand bewerten: blind und je Frage für alle Modelle.
 
 ```bash
 python -m toolboxv2.mods.isaa.base.bench calibrate

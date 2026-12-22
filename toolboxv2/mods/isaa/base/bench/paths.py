@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench.core import JudgeProfile
@@ -34,6 +35,20 @@ def judge_profile_file() -> Path:
 def load_judge_profile() -> JudgeProfile | None:
     f = judge_profile_file()
     return JudgeProfile.from_dict(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else None
+
+
+def icli_fallback_chains() -> dict[str, list[str]]:
+    """Fallback-Ketten, die der Nutzer in icli eingestellt hat. Ordner wie `App.appdata`."""
+    root = os.getenv("APPDATA") if os.name == "nt" else os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config"
+    f = Path(root or Path.home()) / "ToolBoxV2" / "icli" / "rate_limiter_config.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")).get("fallback_chains") or {}
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError, AttributeError) as e:  # icli legt die Datei anfangs leer an
+        if f.stat().st_size:
+            print(f"  Fallback-Ketten aus {f} nicht lesbar: {e}", flush=True)
+        return {}
 
 
 def save_judge_profile(profile: JudgeProfile, path: Path | None = None) -> Path:

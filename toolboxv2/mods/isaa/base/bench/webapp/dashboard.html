@@ -103,7 +103,7 @@ function draw() {
       h("button", {type: "button", class: "main", disabled: !Object.keys(verdicts).length, onclick: exportVerdicts}, "Urteile speichern"),
       h("label", {}, h("input", {type: "checkbox", ...(alle ? {checked: true} : {}), onchange: e => { alle = e.target.checked; draw(); }}),
         "auch vom Judge bewertete Fragen zeigen")),
-    h("p", {class: "muted small"}, "In der Web-UI wird jedes Urteil sofort gespeichert. Hier speicherst du sie als reviews.json und übernimmst sie mit: python -m toolboxv2.mods.isaa.base.bench review reviews.json <berichte.json>")),
+    h("p", {class: "muted small"}, "In der Web-UI wird jedes Urteil sofort gespeichert. Hier speicherst du sie als reviews.json und übernimmst sie mit: python -m toolboxv2.mods.isaa.base.bench review reviews.json <berichte.json>. Den Judge auf offene Fragen ansetzen: … judge <berichte.json>")),
     ...reviewCards(items, setVerdict)] : []));
 
   const tags = [...new Set(R.flatMap(r => r.results.flatMap(x => x.tags)))].sort();

@@ -29,6 +29,7 @@ from toolboxv2.mods.isaa.base.bench.adapters import (
     AGENT_ADAPTERS, adapter_reports_tools, check_target, create_adapter, select_tasks)
 from toolboxv2.mods.isaa.base.bench.core import JudgeProfile, Report, write_atomic
 from toolboxv2.mods.isaa.base.bench.harness import kill_tree
+from toolboxv2.mods.isaa.base.bench.judge import judge_models
 
 WAITING, RUNNING, DONE, FAILED, CANCELLED = "wartet", "läuft", "fertig", "fehlgeschlagen", "abgebrochen"
 MODULE = "toolboxv2.mods.isaa.base.bench"
@@ -143,6 +144,8 @@ class RunManager:
                        time_s=rep["cost"]["total_time_s"], aborted=bool(rep["metadata"].get("aborted")),
                        skipped=len(rep["metadata"].get("skipped_tasks", [])),
                        judge_detail=(rep.get("judge") or {}).get("detail", ""))
+            if rep.get("judge"):
+                out["judge_ok"] = rep["judge"]["ok"]
         if alive:  # auch mit Bericht: erst nach dem Prozessende ist der Agent-Ordner frei
             out["status"] = RUNNING
         elif rep:
@@ -207,6 +210,7 @@ class RunManager:
         src = str(Path(toolboxv2.__file__).resolve().parents[1])
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
                "PYTHONPATH": os.pathsep.join(p for p in (os.environ.get("PYTHONPATH", ""), src) if p)}
+        env["BENCH_JUDGE_MODEL"] = ",".join(judge_models())  # samt Fallbacks aus icli, die nur hier lesbar sind
         if job["adapter"] in AGENT_ADAPTERS:  # der Agent des Nutzers bleibt unberuehrt (Specs S3)
             env["TB_HOME"] = str(d / "home")
             (d / "home").mkdir(exist_ok=True)

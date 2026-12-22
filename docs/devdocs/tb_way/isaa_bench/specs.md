@@ -40,6 +40,16 @@
 | S16 | Kalibrierung: über alle Stufen, mit richtigen **und** falschen Antworten, über das Speed-Modell. Nicht erreichbar ≠ disqualifiziert |
 | S17 | Ein disqualifiziertes Modell wird in der Kette übersprungen |
 
+**Rückfall bei Rate-Limit und Ausfall** (Owner-Auftrag nach OODA 5)
+
+| # | Regel |
+|---|---|
+| S28 | Der Wechsel zum nächsten Judge läuft über das Fallback-System von isaa (`IntelligentRateLimiter`), eingeschaltet nur für den Judge. Gemessene Modelle wechseln nie (S2) |
+| S29 | Ans Ende der Kette (S11) kommen die Fallbacks, die isaa für diese Modelle kennt: aus icli, sonst die mitgelieferten. `BENCH_JUDGE_MODEL` nimmt mehrere Modelle mit Komma |
+| S30 | Ein Modell im Limit wird nicht wieder gefragt, solange ein freies da ist. Sind alle gesperrt, wartet der Judge höchstens 60 s, sonst bleibt der Check offen |
+| S31 | Jedes Ersatz-Modell besteht S15, bevor es zum ersten Mal urteilt |
+| S32 | Offene Checks lassen sich nach dem Lauf vom Judge nachholen: je Frage oder alle, in der Web-UI und mit `bench judge`. Urteile von Hand bleiben |
+
 ## 4. Bewertung von Hand
 
 | # | Regel |

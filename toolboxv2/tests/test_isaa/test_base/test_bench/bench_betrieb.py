@@ -4,7 +4,7 @@ Einziges Double: der LLM-Anbieter, als OpenAI-kompatibler HTTP-Server (Prozessgr
 Router, Adapter, Judge, Runner, CLI und Web-UI laufen echt. Daten nur im Temp-Ordner (Regel 6).
 
 Je Modellname ein Verhalten: `llm.models["gut"] = lambda prompt, body: "Antwort"`.
-Rueckgabe: str = Text, int = HTTP-Fehlercode, ("CALL", name, args) = Tool-Aufruf.
+Rueckgabe: str = Text, int = HTTP-Fehlercode, (int, text) = Fehler mit Meldung, ("CALL", name, args) = Tool-Aufruf.
 """
 from __future__ import annotations
 
@@ -45,6 +45,8 @@ class FakeAnbieter:
                 out = fn(prompt, body) if fn else 404
                 if isinstance(out, int):
                     return self._json(out, {"error": {"message": f"fake {out}"}})
+                if isinstance(out, tuple) and isinstance(out[0], int):
+                    return self._json(out[0], {"error": {"message": out[1]}})
                 msg = {"role": "assistant", "content": out if isinstance(out, str) else None}
                 fin = "stop"
                 if not isinstance(out, str):
@@ -113,6 +115,7 @@ class Umgebung:
     def env(self) -> dict:
         return dict(OPENAI_API_BASE=self.llm.base, OPENAI_API_KEY="x",
                     NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
+                    XDG_CONFIG_HOME=str(self.root / "appdata"), APPDATA=str(self.root / "appdata"),
                     TB_HOME=str(self.home), BENCH_JUDGE_MODEL="", BLITZMODEL="openai/speed", FASTMODEL="openai/fast",
                     COMPLEXMODEL="openai/complex", SUMMARYMODEL="openai/fast", ISAA_AUTO_PACK="0",
                     TB_EMBED_LOCAL="0", TB_EMBED_AUTOINSTALL="0", ISAA_LLM_RETRIES="1",

@@ -1,6 +1,7 @@
 """Web-UI des Bench: Laeufe starten, live zusehen, von Hand bewerten, Berichte laden. Nur dieser Rechner."""
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -11,10 +12,10 @@ from pathlib import Path
 from toolboxv2.mods.isaa.base.bench import llm, paths
 from toolboxv2.mods.isaa.base.bench.adapters import BUILTIN, adapter_names, check_target
 from toolboxv2.mods.isaa.base.bench.dashboard import Dashboard, render
-from toolboxv2.mods.isaa.base.bench.judge import judge_models
+from toolboxv2.mods.isaa.base.bench.judge import Judge
 from toolboxv2.mods.isaa.base.bench.loader import _load_yaml, is_suite, load_tasks_checked, task_files
-from toolboxv2.mods.isaa.base.bench.review import apply_verdicts, review_items
-from toolboxv2.mods.isaa.base.bench.runs import RunManager, safe_name
+from toolboxv2.mods.isaa.base.bench.review import apply_verdicts, judge_open, review_items
+from toolboxv2.mods.isaa.base.bench.runs import RUNNING, WAITING, RunManager, safe_name
 
 PORT = 8791
 
@@ -80,6 +81,7 @@ def build_app(manager: RunManager | None = None):
     app.hot_reload = False
     m = app.bench = manager or RunManager()
     review_lock = threading.Lock()
+    judging: dict[str, dict] = {}  # Lauf -> Fortschritt des Judge beim Nachholen
 
     @app.get("/")
     async def index():
@@ -92,7 +94,7 @@ def build_app(manager: RunManager | None = None):
         profile = paths.load_judge_profile()
         return {"adapters": _adapters(), "providers": llm.known_providers(),
                 "tasks": {k: _describe_tasks(d) for k, d in _task_sets().items()},
-                "judge": {"chain": judge_models(), "profile": profile.to_dict() if profile else None},
+                "judge": {"chain": Judge().models, "profile": profile.to_dict() if profile else None},
                 "models": list(dict.fromkeys(filter(None, (os.getenv(k) for k in (
                     "FASTMODEL", "COMPLEXMODEL", "BLITZMODEL", "SUMMARYMODEL")))))}
 
@@ -140,17 +142,48 @@ def build_app(manager: RunManager | None = None):
     @app.get("/api/runs/{run_id}/review")
     @_guarded
     async def review(run_id: str, alle: str = ""):
-        return {"items": review_items(m.report_paths(run_id), alle=alle == "1")}
+        return {"items": review_items(m.report_paths(run_id), alle=alle == "1"),
+                "judge": judging.get(run_id) or {"running": False, "done": 0, "total": 0, "error": "", "model": ""}}
 
     @app.post("/api/runs/{run_id}/review")
     @_guarded
-    async def judge(run_id: str, request):
+    async def verdict(run_id: str, request):
         d = request.json_data or {}
         if "passed" not in d:
             raise ValueError("passed fehlt")
         reports = m.report_paths(run_id)
         with review_lock:
             return {"saved": apply_verdicts(reports, {str(d.get("token")): d["passed"]})}
+
+    @app.post("/api/runs/{run_id}/judge")
+    @_guarded
+    async def judge(run_id: str, request):
+        """Judge auf offene Checks ansetzen: `tokens` oder alle. {"stop": true} beendet nach der laufenden Frage."""
+        d = request.json_data or {}
+        busy = (judging.get(run_id) or {}).get("running")
+        if d.get("stop"):
+            if busy:
+                judging[run_id]["stop"] = True
+            return {"ok": True}
+        if m.status(run_id)["status"] in (WAITING, RUNNING):
+            raise ValueError("Der Lauf ist noch nicht fertig")
+        reports, tokens = m.report_paths(run_id), d.get("tokens")
+        with review_lock:
+            if (judging.get(run_id) or {}).get("running"):
+                raise ValueError("Der Judge arbeitet schon an diesem Lauf")
+            state = judging[run_id] = {"running": True, "done": 0, "total": 0, "error": "", "model": ""}
+
+        def work():
+            try:
+                asyncio.run(judge_open(reports, tokens, state, review_lock))
+            except Exception as e:
+                from toolboxv2 import get_logger
+                get_logger().exception("isaa bench: Judge nachholen fehlgeschlagen")
+                state["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                state["running"] = False
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
 
     @app.get("/api/runs/{run_id}/log/{job_id}")
     @_guarded

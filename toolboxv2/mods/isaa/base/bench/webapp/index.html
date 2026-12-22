@@ -100,16 +100,23 @@ function drawRun(r) {
 }
 async function drawReview(r) {
   if (["läuft", "wartet"].includes(r.status)) return $("review").replaceChildren();
-  const all = $("alle")?.checked, {items} = await api(`/api/runs/${r.id}/review${all ? "?alle=1" : ""}`);
-  const key = JSON.stringify(items) + all;
+  const all = $("alle")?.checked, {items, judge} = await api(`/api/runs/${r.id}/review${all ? "?alle=1" : ""}`);
+  const key = JSON.stringify([items, judge]) + all;
   if (key === lastReview || current !== r.id) return;
   lastReview = key;
-  const y = scrollY;
+  const y = scrollY, open = items.flatMap(i => i.answers).filter(a => a.open).length;
+  const ask = async body => { try { await api(`/api/runs/${r.id}/judge`, body); } catch (e) { $("formerr").textContent = e.message; } await refresh(); };
   $("review").replaceChildren(h("section", {class: "card"}, h("h2", {}, "Von Hand bewerten"),
     h("p", {class: "muted"}, items.length ? "Die Antworten sind gemischt und ohne Modellnamen. Bewerte je Frage alle Antworten, sonst ist der Vergleich nicht fair. Jedes Urteil wird sofort gespeichert."
       : "Nichts offen."),
+    (open > 0 || judge.running) && h("div", {class: "row"},
+      h("button", {type: "button", class: "main", disabled: judge.running, onclick: () => ask({})}, `Judge auf alle offenen (${open})`),
+      judge.running && h("button", {type: "button", onclick: () => ask({stop: true})}, "Stopp"),
+      judge.running && h("span", {class: "muted", role: "status"}, `Judge arbeitet: ${judge.done}/${judge.total || "?"}`)),
+    !judge.running && judge.error && h("p", {class: "err small", role: "alert"}, `Judge: ${judge.done} von ${judge.total} entschieden. ${judge.error}`),
     h("label", {}, h("input", {id: "alle", type: "checkbox", ...(all ? {checked: true} : {}), onchange: () => { lastReview = ""; refresh(); }}), "auch entschiedene Fragen zeigen")),
-    ...reviewCards(items, async (token, passed) => { await api(`/api/runs/${r.id}/review`, {token, passed}); await refresh(); }));
+    ...reviewCards(items, async (token, passed) => { await api(`/api/runs/${r.id}/review`, {token, passed}); await refresh(); },
+      tokens => ask({tokens}), judge.running));
   scrollTo(0, y);
 }
 async function refresh() {

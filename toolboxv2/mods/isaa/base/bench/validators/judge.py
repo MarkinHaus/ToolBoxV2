@@ -10,8 +10,9 @@ from toolboxv2.mods.isaa.base.bench.validators import Validator, register
 async def _judge(name: str, ctx: TaskContext, question: str, truth: str, timeout) -> CheckResult:
     v = await current_judge().ask(build_prompt(ctx.prompt, ctx.response, question, truth), timeout)
     if v.answer is None:
-        return CheckResult(name, False, f"offen: {v.detail}", skipped=True, question=question)
-    return CheckResult(name, v.answer, "ja" if v.answer else "nein", question=question, judged_by=f"judge:{v.model}")
+        return CheckResult(name, False, f"offen: {v.detail}", skipped=True, question=question, truth=truth)
+    return CheckResult(name, v.answer, "ja" if v.answer else "nein", question=question, truth=truth,
+                       judged_by=f"judge:{v.model}")
 
 
 @register("judge")

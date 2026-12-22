@@ -12,8 +12,14 @@ from .stream_metrics import StreamMetrics
 
 class CompletionRouter:
 
-    def __init__(self, session=None, rate_limiter=None, strict_mode: bool = False):
+    # Fehler des Anbieters (Schluessel, Guthaben, Modell fehlt): Warten hilft nicht, ein Fallback schon
+    PROVIDER_DEAD = {401, 402, 403, 404}
+
+    def __init__(self, session=None, rate_limiter=None, strict_mode: bool = False,
+                 max_wait: float | None = None):
+        """max_wait: laenger als so viele Sekunden wird vor einer Wiederholung nicht gewartet."""
         self._session = session
+        self._max_wait = max_wait
         self._rate_limiter = rate_limiter
         self._adapters: dict[str, ProviderAdapter] = {}
         self._api_key_map: dict[str, str] = {}
@@ -116,33 +122,44 @@ class CompletionRouter:
         except ValueError:
             return 3
 
-    async def _pick(self, model: str, messages: list, api_key: str, adapter, actual_model: str):
+    async def _pick(self, model: str, messages: list, api_key: str, adapter, actual_model: str, prefix: str):
         """Modell und Key fuer den naechsten Versuch vom Rate-Limiter: acquire() wartet einen
         gesetzten Backoff ab und liefert ggf. das aktive Fallback-Modell und einen anderen Key."""
         if not self._rate_limiter:
             return model, api_key, adapter, actual_model
         used_model, limiter_key = await self._rate_limiter.acquire(
             model=model, estimated_input_tokens=sum(len(str(m)) for m in messages) // 4)
-        adapter, actual_model, _prefix = self.resolve(used_model)
+        adapter, actual_model, used_prefix = self.resolve(used_model)
+        if used_prefix != prefix:                        # anderer Anbieter: nie den Schluessel des ersten
+            api_key = self.quick_key(used_prefix, "")
         return used_model, limiter_key or api_key, adapter, actual_model
 
-    async def _retry(self, used_model: str, error: Exception, attempt: int) -> bool:
+    async def _retry(self, model: str, used_model: str, error: Exception, attempt: int) -> bool:
         """Wiederholen ueber den Rate-Limiter (IRL): Rate-Limit (429) und voruebergehende Fehler
         (Verbindungsabbruch, 5xx) meldet der Router an handle_rate_limit_error(); der IRL zaehlt sie,
         setzt den Backoff (Retry-After aus der Meldung bzw. exponentiell), sperrt ggf. den Key und
-        loest den Fallback aus. Das naechste _pick() wartet dann und waehlt neu. Andere Fehler
-        (400, 401, Schema) werden nicht wiederholt."""
-        if not self._rate_limiter or attempt >= self._max_retries():
+        loest den Fallback aus. Das naechste _pick() wartet dann und waehlt neu. PROVIDER_DEAD geht nur
+        an ein freies Modell der Fallback-Kette weiter. Andere Fehler (400, Schema) werden nicht wiederholt.
+        Jedes Modell der Kette kommt zusaetzlich zu den Wiederholungen einmal dran."""
+        if not self._rate_limiter:
+            return False
+        fallbacks = len(self._rate_limiter.candidates(model)) - 1
+        limit = self._max_retries() + fallbacks
+        if attempt >= limit:
             return False
         from toolboxv2.mods.isaa.base.IntelligentRateLimiter.intelligent_rate_limiter import classify_error
         kind = classify_error(error)
-        if kind is None:
+        dead = kind is None and fallbacks and getattr(error, "status_code", None) in self.PROVIDER_DEAD
+        if kind is None and not dead:
             return False
         await self._rate_limiter.handle_rate_limit_error(
             model=used_model, error=error, is_rate_limit=kind == "rate_limit")
+        wait = self._rate_limiter.next_free_in(model)
+        if (dead and wait) or (self._max_wait is not None and wait > self._max_wait):
+            return False
         self._get_logger().warning(
-            f"[llm_router] {used_model}: {kind} ({type(error).__name__}: {str(error)[:200]}) "
-            f"- Versuch {attempt + 1}/{self._max_retries()} ueber den Rate-Limiter")
+            f"[llm_router] {used_model}: {kind or 'Anbieterfehler'} ({type(error).__name__}: {str(error)[:200]}) "
+            f"- Versuch {attempt + 1}/{limit} ueber den Rate-Limiter")
         return True
 
     async def complete(self, model: str, messages: list,
@@ -163,13 +180,13 @@ class CompletionRouter:
         attempt = 0
         while True:
             used_model, api_key, adapter, actual_model = await self._pick(
-                model, messages, base_key, adapter, actual_model)
+                model, messages, base_key, adapter, actual_model, prefix)
             try:
                 result = await adapter.complete(self.session, api_key, actual_model,
                                                 messages, tools, **kw)
                 break
             except Exception as e:
-                if await self._retry(used_model, e, attempt):
+                if await self._retry(model, used_model, e, attempt):
                     attempt += 1
                     continue
                 if attempt:
@@ -208,7 +225,7 @@ class CompletionRouter:
         attempt = 0
         while True:
             used_model, api_key, adapter, actual_model = await self._pick(
-                model, messages, base_key, adapter, actual_model)
+                model, messages, base_key, adapter, actual_model, prefix)
             started = False
             try:
                 async for chunk in adapter.stream(self.session, api_key, actual_model,
@@ -221,7 +238,7 @@ class CompletionRouter:
             except Exception as e:
                 # Nur VOR dem ersten Chunk wiederholen (typisch: tote Keep-Alive-Verbindung, 429);
                 # danach hat der Aufrufer schon Teile der Antwort - doppelte Ausgabe waere schlimmer.
-                if not started and await self._retry(used_model, e, attempt):
+                if not started and await self._retry(model, used_model, e, attempt):
                     attempt += 1
                     continue
                 if attempt:

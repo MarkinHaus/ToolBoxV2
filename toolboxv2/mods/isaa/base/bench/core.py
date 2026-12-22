@@ -91,6 +91,7 @@ class CheckResult:
     detail: str = ""
     skipped: bool = False  # offen: Judge ausgefallen. Zaehlt nicht mit (3/3 -> 2/2), Bericht ist vorlaeufig
     question: str = ""  # nur Judge-Checks
+    truth: str = ""  # Musterloesung, die der Judge bekam (judge_compare): fuer das Nachholen
     judged_by: str = ""  # "judge:<modell>" | "human" | "" (Regel-Check oder offen)
     llm_verdict: dict | None = None  # Urteil des Judge, bevor ein Mensch entschieden hat
 
@@ -100,7 +101,7 @@ class CheckResult:
 
     def to_dict(self) -> dict:
         d = {"name": self.validator_name, "passed": self.passed, "detail": self.detail, "skipped": self.skipped}
-        for k in ("question", "judged_by", "llm_verdict"):
+        for k in ("question", "truth", "judged_by", "llm_verdict"):
             if getattr(self, k):
                 d[k] = getattr(self, k)
         return d
@@ -108,7 +109,8 @@ class CheckResult:
     @classmethod
     def from_dict(cls, d: dict) -> CheckResult:
         return cls(d.get("name") or d.get("validator", "?"), bool(d.get("passed")), d.get("detail", ""),
-                   bool(d.get("skipped")), d.get("question", ""), d.get("judged_by", ""), d.get("llm_verdict"))
+                   bool(d.get("skipped")), d.get("question", ""), d.get("truth", ""), d.get("judged_by", ""),
+                   d.get("llm_verdict"))
 
 
 @dataclass
@@ -240,6 +242,17 @@ class Report:
         return sum(r.open_checks for r in self.results)
 
     @property
+    def judge_state(self) -> dict | None:
+        """Vorpruefung, korrigiert um das, was der Judge danach geschafft hat oder nicht."""
+        if self.judge is None:
+            return None
+        checks = [c for r in self.results if not r.error for c in r.checks if c.is_judge]
+        if still_open := [c for c in checks if c.skipped]:
+            return {**self.judge, "ok": False, "detail": still_open[-1].detail.removeprefix("offen: ")}
+        by = [c.judged_by for c in checks if c.judged_by.startswith("judge:")]
+        return {**self.judge, "ok": True, "model": by[-1][6:]} if by else self.judge
+
+    @property
     def total_score(self) -> float:
         """Average of all task scores. Pure fact, no weighting."""
         if not self.results:
@@ -290,7 +303,7 @@ class Report:
                 "time_per_probe_s": self.total_time_s / n,
                 "tokens_per_probe": self.total_tokens / n,
             },
-            "judge": self.judge,
+            "judge": self.judge_state,
             "judge_profile": self.judge_profile.to_dict() if self.judge_profile else None,
             "metadata": self.metadata,
             "results": [r.to_dict() for r in self.results],

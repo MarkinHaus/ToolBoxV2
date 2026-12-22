@@ -1,7 +1,7 @@
 """
 Befehle des Bench. Ohne Unterbefehl: Menue.
 
-    python -m toolboxv2.mods.isaa.base.bench run|multirun|ui|calibrate|dashboard|review|validate|prompt|list
+    python -m toolboxv2.mods.isaa.base.bench run|multirun|ui|calibrate|dashboard|review|judge|validate|prompt|list
 """
 
 from __future__ import annotations
@@ -64,6 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("review", cmd_review, "Urteile aus dem Dashboard (reviews.json) in die Berichte uebernehmen")
     p.add_argument("reviews")
+    p.add_argument("files", nargs="+")
+
+    p = add("judge", cmd_judge, "Judge auf die offenen Checks in Berichten ansetzen, Exit 1 wenn etwas offen bleibt")
     p.add_argument("files", nargs="+")
 
     p = add("validate", cmd_validate, "Aufgaben pruefen, Exit 1 bei Fehlern")
@@ -154,6 +157,15 @@ async def cmd_review(a) -> int:
     verdicts = json.loads(Path(a.reviews).read_text(encoding="utf-8"))
     print(f"  {apply_verdicts(a.files, verdicts)} Urteile übernommen")
     return 0
+
+
+async def cmd_judge(a) -> int:
+    from toolboxv2.mods.isaa.base.bench.review import judge_open
+    s = await judge_open(a.files)
+    print(f"  {s['done']} von {s['total']} offenen Checks entschieden" + (f" ({s['model']})" if s["model"] else ""))
+    if s["error"]:
+        print(f"  ✗ {s['error']}")
+    return int(s["done"] < s["total"])
 
 
 async def cmd_validate(a) -> int:

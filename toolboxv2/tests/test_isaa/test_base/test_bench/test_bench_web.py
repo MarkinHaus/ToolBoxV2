@@ -113,6 +113,46 @@ class WebTest(unittest.TestCase):
             self.start()
             self.assertEqual("fertig", self.http(f"/api/runs/{rid}")["status"])
 
+    def test_judge_nachtraeglich_auf_offene_ansetzen(self):
+        """Judge war im Limit. Danach: erst eine Frage, dann alle offenen. Urteile von Hand bleiben."""
+        self.u.task("b", "Hauptstadt?", CHECKS)
+        for m in ("speed", "fast", "complex"):
+            self.u.llm.models[m] = lambda p, b: (429, "Please retry in 3600s")
+        rid = self.lauf("gut", "schlecht")
+        self.warte(rid)
+        pfad = f"/api/runs/{rid}/review"
+
+        def judge(**kw):
+            self.http(f"/api/runs/{rid}/judge", kw)
+            ende = time.time() + 30
+            while time.time() < ende:
+                d = self.http(pfad)
+                if not d["judge"]["running"]:
+                    return d
+                time.sleep(0.1)
+            self.fail(d)
+        with self.subTest("Judge immer noch im Limit: Grund statt Stille, nichts geaendert"):
+            d = judge()
+            self.assertIn("429", d["judge"]["error"])
+            self.assertEqual(2, len(d["items"]))
+        self.u.llm.models["fast"] = judge_kann
+        with self.subTest("eine Frage"):
+            x, y = d["items"]
+            d = judge(tokens=[a["token"] for a in x["answers"]])
+            self.assertEqual([y["task_id"]], [i["task_id"] for i in d["items"]])
+            self.assertEqual((2, 2, ""), (d["judge"]["done"], d["judge"]["total"], d["judge"]["error"]))
+        hand = next(a for a in y["answers"] if a["response"] == "Rom")
+        self.http(pfad, {"token": hand["token"], "passed": True})
+        with self.subTest("alle offenen, Hand-Urteil bleibt"):
+            d = judge()
+            self.assertEqual(1, d["judge"]["done"])
+            jobs = {j["model_id"]: j for j in self.http(f"/api/runs/{rid}")["jobs"]}
+            self.assertEqual((100.0, 25.0), (jobs["gut"]["score"], jobs["schlecht"]["score"]))
+            self.assertEqual((False, True), (jobs["gut"]["provisional"], jobs["gut"]["judge_ok"]))
+            self.assertEqual("judge:openai/fast", json.loads(next(
+                (self.u.home / ".data" / "isaa_bench" / "runs" / rid / "jobs").glob("*gut*/report.json")
+            ).read_text(encoding="utf-8"))["results"][0]["checks"][1]["judged_by"])
+
     def test_abbrechen(self):
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
         rid = self.lauf("gut")

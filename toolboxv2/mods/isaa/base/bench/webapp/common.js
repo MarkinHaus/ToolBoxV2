@@ -17,12 +17,14 @@ const mark = (cls, icon, text) => h("span", {class: "st " + cls}, h("b", {"aria-
 const bar = v => h("div", {class: "bar", title: pct(v)}, h("i", {style: `width:${Math.max(0, Math.min(100, v || 0))}%`}));
 
 // Blind bewerten. onVerdict(token, true|false|null) darf ein Promise liefern.
-function reviewCards(items, onVerdict) {
+// onJudge(tokens): nur mit Server. Setzt den Judge auf die offenen Antworten der Frage an.
+function reviewCards(items, onVerdict, onJudge, busy) {
   return items.map(it => {
-    const open = it.answers.filter(a => a.verdict == null).length;
+    const open = it.answers.filter(a => a.verdict == null).length, skipped = it.answers.filter(a => a.open).map(a => a.token);
     return h("section", {class: "card", "data-review": it.task_id},
       h("h3", {}, it.question || "Entspricht die Antwort der Musterlösung?"),
       h("p", {class: "muted small"}, `Aufgabe ${it.task_id} · ${it.answers.length} Antworten, ${open} noch zu bewerten`),
+      onJudge && skipped.length > 0 && h("button", {type: "button", disabled: busy, onclick: () => onJudge(skipped)}, "Judge fragen"),
       h("details", {open: true}, h("summary", {}, "Aufgabe"), h("pre", {}, it.prompt)),
       it.ground_truth && h("details", {}, h("summary", {}, "Musterlösung"), h("pre", {}, it.ground_truth)),
       h("div", {class: "answers"}, it.answers.map((a, i) => {

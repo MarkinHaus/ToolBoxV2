@@ -46,6 +46,21 @@ class RowTest(_Lauf):
         self.assertEqual((11, 7, 0.25), (d["cost"]["tokens_in"], d["cost"]["tokens_out"], d["cost"]["total_cost"]))
         self.assertEqual("Hauptstadt?", self.u.llm.asked("gut")[0]["messages"][-1]["content"])
 
+    def test_befehl_judge_holt_offene_checks_nach(self):
+        self.u.task("a", "Hauptstadt?", PARIS)
+        for m in ("speed", "fast", "complex"):
+            self.u.llm.models[m] = lambda p, b: (429, "Please retry in 3600s")
+        self.run_cli("openai/gut")
+        self.assertTrue(lies(self.out)["provisional"])
+        r = self.u.cli("judge", self.out)
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("429", r.stdout)
+        self.u.llm.models["complex"] = judge_kann
+        r = self.u.cli("judge", self.out)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        d = lies(self.out)
+        self.assertEqual((100.0, False, True), (d["total"], d["provisional"], d["judge"]["ok"]))
+
     def test_totes_modell_null_punkte_und_kein_modellwechsel(self):
         self.u.task("a", "p", [{"type": "not_contains", "value": "Banane"}])
         self.run_cli("openai/tot")
