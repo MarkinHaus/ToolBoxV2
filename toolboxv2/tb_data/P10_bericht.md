@@ -36,7 +36,7 @@ Der Code stimmt, aber es fehlen: Specs §17/§18 (Source of Truth, E41–E45), M
 |---|---|
 | `data` | 193 grün |
 | `manifest` | 147 grün |
-| Volllauf gegen Baseline Phase 8 | neu rot nur B4 (behoben) und ein flackernder Test (Q1) |
+| Volllauf gegen Baseline Phase 8 | neu rot nur B4 (behoben) und ein flackernder Test (Q1, behoben) |
 
 ## 5. Checkliste für die echte Instanz
 
@@ -50,14 +50,14 @@ Der Code stimmt, aber es fehlen: Specs §17/§18 (Source of Truth, E41–E45), M
 
 Im Container nicht prüfbar: OAuth/Passkey mit echten Anbietern, Docker, LiveSync, Tauri.
 
-## 6. Offene Entscheidungen
+## 6. Entscheidungen (Owner, 2026-12-22: alle Empfehlungen übernommen)
 
-| # | Frage | Empfehlung |
+| # | Frage | Entscheidung |
 |---|---|---|
-| Q1 | `test_poller_reports_latest_version_per_key` (eingefroren) flackert unter Last: Fällt eine Abfrage zwischen Set und Delete, sind zwei Events nach §8 richtig, der Test verlangt eins | Freigabe: letztes Event ist `delete`, kein Event doppelt |
-| Q2 | E-Mail steht als Key-Name lesbar in der DB (`AUTH_USER_EMAIL::…`, P9 F1) | Index-Key hashen, beim CloudM-Umbau |
-| Q3 | Specs-Nachtrag §19: `router.py`, `legacy_value`, neue Namensräume (P9 Q3), `running_app_id` | ja |
-| Q4 | Alte lokale UserDataAPI-Dateien (P9 Q2) | so lassen bis CloudM-Umbau |
+| Q1 | `test_poller_reports_latest_version_per_key` (eingefroren) flackert unter Last: Fällt eine Abfrage zwischen Set und Delete, sind zwei Events nach §8 richtig, der Test verlangt eins | umgesetzt: letztes Event ist `delete`, kein Event doppelt (specs §19 T7) |
+| Q2 | E-Mail steht als Key-Name lesbar in der DB (`AUTH_USER_EMAIL::…`, P9 F1) | Index-Key hashen, beim CloudM-Umbau (§19 C1) |
+| Q3 | Specs-Nachtrag §19: `router.py`, `legacy_value`, neue Namensräume (P9 Q3), `running_app_id` | umgesetzt |
+| Q4 | Alte lokale UserDataAPI-Dateien (P9 Q2) | so lassen bis CloudM-Umbau (§19 C2) |
 
 ## 7. Funde außerhalb (nicht behoben)
 

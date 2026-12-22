@@ -287,3 +287,36 @@ Die Werte und Key-Namen in `r/<seq>.json` bleiben lesbar wie bisher (Werte sind 
 | # | Festlegung |
 |---|---|
 | E45 | Mod `DB` wird in Phase 9 **nicht gelöscht**, sondern ein dünner Adapter: gleiche API (`TBEF.DB.*`, `get_mod("DB")`), Speicher nur noch tb_data, Namensraum `legacy.db` (dort liegen die migrierten Nutzerdaten, §17 P1). `MiniDictDB`, Redis-, MinIO-/CB-Code, `mobile_db.py` werden gelöscht. Mod `DB` verschwindet erst mit dem CloudM-Umbau (UserDataAPI auf tb_data). Präzisiert §14 Zeile „Mod `DB` … löschen“ |
+
+## 19. Nachtrag Phase 9/10 (Umstellung und Betrieb, freigegeben 2026-12-22)
+
+### 19.1 Festlegungen
+
+| # | Festlegung |
+|---|---|
+| U1 | `router.py` (ergänzt §2): `target_ns(key)` ist die **einzige** Zuordnung Präfix → Namensraum (§17 P1). Migration, Mod `DB` und CloudM (`auth/db_helpers.py`) nutzen sie. Präzisiert E45: der Adapter schreibt über den Router, nur der Rest liegt in `legacy.db` |
+| U2 | Umgestellter Code speichert natürliches JSON. Altwerte (JSON-String oder `str(dict)`) liest `utils/system/legacy_value.parse`: `json`, sonst `ast.literal_eval`, nie `eval` |
+| U3 | App-ID: Code mit `app` nimmt `app.id`. Speichercode ohne `app` nimmt `running_app_id()` (`utils/system/getting_and_closing_app.py`). `last-app-prefix.txt` gilt nur ohne laufende App (`tb data`, P4), denn eine zweite Instanz (`tb -n x`) schreibt sie um |
+| U4 | Einmal-Einträge (Magic-Link, Geräte-Code, OAuth-State, Passkey-Challenge) werden mit `db_helpers._db_take` eingelöst: gültig nur für den Aufrufer, dessen `delete` `True` liefert. Lesen und danach löschen ist nicht erlaubt |
+| U5 | Korrigiert V7: Mit einem alten strict-Manifest bricht jeder Datenzugriff mit der Meldung ab, bis `tb data migrate --manifest` gelaufen ist |
+| U6 | V6 erledigt: `database.mode/local/redis/minio` und `observability.sync` sind aus dem Schema entfernt, die Meldung für alte Keys bleibt (N4) |
+| T7 | Präzisiert P8: Set und Delete **zwischen zwei Abfragen** geben ein `delete`. Liegt eine Abfrage dazwischen, sind es `set`, dann `delete`. Kein Event kommt doppelt. `test_poller_reports_latest_version_per_key` prüft das so (Freigabe Owner) |
+
+### 19.2 Neue Namensräume (ergänzt §14)
+
+| Namensraum | Inhalt |
+|---|---|
+| `cli_sessions` | CLI-Sitzungen: `<nutzer>` (`session.py`), `login/<nutzer>` (`LogInSystem.py`) |
+| `passwordmanager` | Tresor-Einträge |
+| `filewidget` | `<uid>/<pfad>` |
+| `whatsapptb.docs` | `<id>/meta`, `<id>/data` |
+| `scoped_storage.private` | lokaler USER_PRIVATE-Speicher: `d/<pfad>` Bytes, `m/<pfad>` Metadaten |
+| `blob.o2_intel_reports` | `reports/<typ>/<zeit>.json` |
+
+### 19.3 Aufgaben für den CloudM-Umbau
+
+| # | Aufgabe |
+|---|---|
+| C1 | E-Mail-Index `AUTH_USER_EMAIL::<E-Mail>` auf einen Hash der E-Mail umstellen, vorhandene Einträge umschreiben. Bis dahin steht die E-Mail als Key-Name lesbar in der Datenbank |
+| C2 | Alte lokale UserDataAPI-Dateien (`~/.tb_user_files/<uid>.db`, `<data_dir>/user_data/<uid>.db`) importieren. Bis dahin bleiben sie liegen und werden nicht gelesen |
+| C3 | UserDataAPI und Nutzerdaten-Mods auf tb_data, danach Mod `DB` löschen (E45) |

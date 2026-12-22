@@ -128,15 +128,18 @@ class OtherProcessTest(DataCase):
         self.assertTrue(got.items[0].seq < got.items[1].seq)
 
     def test_poller_reports_latest_version_per_key(self):
-        """P: §8 liest `seq > last` aus kv → Zwischenstände eines Keys verschmelzen zur letzten Version."""
+        """P: §8 liest `seq > last` aus kv → Zwischenstände eines Keys verschmelzen zur letzten Version.
+        Fällt eine Abfrage zwischen Set und Delete, sind es zwei Events (§19 T7); nie eins doppelt."""
         ns = self.ns()
         got = Collect()
         ns.watch("USER::", got)
         proc = self.child(_WRITER, APP, "set:USER::k", "del:USER::k")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        wait_until(lambda: got.items, timeout=POLL_MS / 1000 + TOLERANCE_S, what="poller event")
+        wait_until(lambda: got.items and got.items[-1].op == "delete",
+                   timeout=POLL_MS / 1000 + TOLERANCE_S, what="poller event")
         time.sleep(3 * POLL_MS / 1000)
-        self.assertEqual(got.keys(), [("USER::k", "delete", "process")])
+        delete = ("USER::k", "delete", "process")
+        self.assertIn(got.keys(), ([delete], [("USER::k", "set", "process"), delete]))
 
     def test_other_process_prefix_filter(self):
         ns = self.ns()
