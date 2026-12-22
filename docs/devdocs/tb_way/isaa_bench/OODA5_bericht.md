@@ -41,3 +41,21 @@ Jetzt entscheidet `poll()`. Danach 90 Wiederholungen von `test_agent` und `test_
 - Die heruntergeladene Dashboard-Datei zeigt keine Modellnamen bei der Bewertung, enthält sie aber im Quelltext.
 - Fund außerhalb des Auftrags: F1–F3 in [`OODA1_analyse.md`](OODA1_analyse.md). F3 bewirkt, dass manche Anbieter bei `stream` und `page` 0 Tokens melden.
 - Keine Patch-Dateien: Jeder Schritt ist ein eigener Commit auf dem Branch.
+
+## Nachtrag: Judge im Rate-Limit
+
+Auftrag: Judge nachträglich ansetzen (je Frage oder alle), Rückfall über das vorhandene System. Regeln: S28–S32 in [`specs.md`](specs.md).
+
+**Ursache der Ausfälle:** Der Bench baute je Frage einen neuen Limiter. Der vergaß jedes Limit und fragte das gesperrte Modell immer wieder.
+
+**Fehler im Fallback-System von isaa** (gemessen, behoben, gilt auch für FlowAgent):
+
+| Fehler | Jetzt |
+|---|---|
+| Anderer Anbieter bekam nach 429 den Schlüssel des ersten | jeder Anbieter bekommt nur seinen |
+| Nach dem ersten Fallback ging es nicht weiter | die Kette läuft bis zum letzten Modell |
+| Fallback-Modelle wurden klein geschrieben | Schreibweise bleibt |
+| Schlüssel ungültig oder Guthaben leer beim Fallback beendete die Kette | das nächste freie Modell kommt dran |
+
+Gegenprobe: 11 Stellen gebrochen, alle erkannt (eine durch Hängen statt durch rot).
+Nicht geprüft: echte Anbieter. Ihre 429-Meldung kann anders aussehen; ohne lesbare Wartezeit gilt eine kurze, wachsende Sperre.
