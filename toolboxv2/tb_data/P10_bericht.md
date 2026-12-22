@@ -65,4 +65,4 @@ Im Container nicht prüfbar: OAuth/Passkey mit echten Anbietern, Docker, LiveSyn
 |---|---|
 | F1 | WidgetsProvider `remove_sto_name` löscht den Inhalt, scheitert dann am Namen (`get` liefert Liste in Liste). Schon vor P9 |
 | F2 | TruthSeeker speichert den Sitzungsstand (Guthaben) als Pickle; `get_db` ruft `edit_cli("LD")`, das schon im alten Code scheiterte. Speichern ging dort nie |
-| F3 | Der 6-stellige Geräte-Code (`verify_device_invite`) wird ohne eigene Begrenzung der Versuche geprüft; ob nginx begrenzt, ist nicht geprüft |
+| F3 | Der 6-stellige Geräte-Code (`verify_device_invite`) wird im Code ohne Begrenzung der Versuche geprüft. nginx begrenzt Anfragen je IP; ohne nginx gibt es keine Grenze |

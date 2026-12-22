@@ -1,0 +1,2376 @@
+diff --git a/.gitignore b/.gitignore
+index a2759d3..7e992df 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -121,6 +121,10 @@ ENV/
+ /toolboxv2/.config
+ *.config
+ 
++# tb_data: Migrations-Fixtures (Abbild des Altbestands, gewollt eingecheckt, P5 F2)
++!toolboxv2/tb_data/tests/fixtures/**/.data/
++!toolboxv2/tb_data/tests/fixtures/**/.config/
++
+ 
+ /toolboxv2/web/node_modules/
+ /toolboxv2/mods_sto
+diff --git a/docs/devdocs/tb_way/README.md b/docs/devdocs/tb_way/README.md
+index 0a410b3..83fe6d5 100644
+--- a/docs/devdocs/tb_way/README.md
++++ b/docs/devdocs/tb_way/README.md
+@@ -53,7 +53,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
+ 
+ **Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
+ 
+-**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md). Sie werden in eine neue Session kopiert.
++**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md) · [tb_data Phase 5 (Tests)](prompts/tb_data_phase5_tests.md) · [tb_data Phase 6 (Implementierung)](prompts/tb_data_phase6_impl.md) · [tb_data Phase 9 (Umstellung)](prompts/tb_data_phase9_umstellung.md). Sie werden in eine neue Session kopiert.
+ 
+ ## 6. Siehe auch
+ 
+diff --git a/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md b/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md
+new file mode 100644
+index 0000000..fe10667
+--- /dev/null
++++ b/docs/devdocs/tb_way/prompts/tb_data_phase5_tests.md
+@@ -0,0 +1,92 @@
++# Start-Prompt: tb_data Phase 5 — Tests schreiben (= TB-Weg OODA 3)
++
++> In eine neue Session kopieren. Ab „---“ ist das der Prompt.
++
++---
++
++Du übernimmst **Phase 5 von `tb_data`: die Tests**. Du bist für diese Phase **voll verantwortlich**: Umsetzung, Abschluss und eigene Verifizierung. Am Ende übergibst du mir ein fertiges, geprüftes Ergebnis (Patch + Bericht), keinen Zwischenstand. Du baust **keinen Produktcode**: Die Implementierung ist die nächste Phase (Phase 6, eigene Session). Nach deiner Übergabe prüfen wir die Tests gemeinsam. Erst nach meiner Freigabe sind sie eingefroren.
++
++Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs (✔ freigegeben) · **5 Tests (diese Session)** · 6 Implementierung · 7 Validierung gemeinsam · 8 eigene Validierung · 9 Umstellung des Bestands · 10 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
++
++## 0. Stand holen
++
++Die Grundlagen liegen auf dem Branch `claude/confident-gauss-j883pg` (noch nicht in `main`). Arbeite auf dem Branch, den deine Session vorgibt. Ist dort `toolboxv2/tb_data/specs.md` nicht vorhanden, hole den Stand:
++
++```bash
++git fetch origin claude/confident-gauss-j883pg && git merge --no-edit FETCH_HEAD
++```
++
++Prüfe danach, dass `toolboxv2/tb_data/specs.md` mit „freigegeben 2026-12-21“ beginnt. Merke dir den Commit **vor** deiner ersten Änderung als `<base>`. Gegen ihn erzeugst du am Ende den Patch.
++
++## 1. Vor der ersten Zeile lesen (Pflicht, in dieser Reihenfolge)
++
++1. `docs/devdocs/tb_way/AGENTS.md` und `README.md`: Ablauf, Gates, Regeln 1–13
++2. `docs/devdocs/testing_guide.md`: Testregeln 1–13, Prüfliste §3
++3. `docs/devdocs/tb_way/testen/konvention.md`: `tb --test`, Bereiche in der Wurzel-`conftest.py` (`AREAS`, `SLOW`, `ONLINE`, `OWN_PROCESS`), fast/slow/online
++4. **`toolboxv2/tb_data/specs.md`**: **Source of Truth**. Jeder Test prüft einen Punkt daraus, und jeder Punkt aus §3–§13 hat mindestens einen Test
++5. `toolboxv2/tb_data/P3_entscheidungen.md` (E1–E40) und die Belege R2/R2b: Zähler 3 × 300 (getrennt get/set → ~300, Transaktion → 900), `PRAGMA data_version`
++6. `toolboxv2/tb_data/P1_bestand.md`, `P2_analyse.md`: der Altbestand, aus dem die Migrations-Fixtures kommen
++7. Vorbild: `toolboxv2/tb_logger/tests/` und `toolboxv2/tb_manifest/tests/` (Aufbau, `_helpers.py`, `test_isolation.py`, eigener Prozess)
++
++Ist etwas unklar oder widersprechen sich Specs und Wirklichkeit: **frag mich** mit Optionen und Empfehlung. Rate nicht und ändere die Specs nicht still.
++
++## 2. Auftrag
++
++Schreibe die Tests aus `specs.md` §16 in `toolboxv2/tb_data/tests/`:
++
++| Datei | prüft (Specs) |
++|---|---|
++| `_helpers.py` | eigenes `TB_HOME` je Test (Tempordner), Prozess-Starter für echte Subprozesse, keine Doubles außer der Uhr |
++| `test_store.py` | §3 API, §4 Schema/Seq, E21 Pfad `data_root()/<app_id>/` wird angelegt, Tombstones, Präfixe, Threads |
++| `test_concurrency.py` | §7: 3 **echte Prozesse** × 300 `update_json` = 900. Gegenprobe im selben Test: `get_json` + `set_json` → < 900. `StoreBusy` bei überschrittenem `busy_timeout_s` |
++| `test_crypto.py` | §5.1: kein Klartext auf Platte (DB- und WAL-Datei nach einem bekannten Marker durchsuchen), Wert auf anderen Key kopiert → `IntegrityError`, Byte gekippt → `IntegrityError`, zlib nur wenn kleiner |
++| `test_blobs.py` | §5.2: > `inline_max` → Datei in `blobs/` mit zufälligem Namen, Stücke `chunk_kb`, Stück vertauscht/weggelassen/abgeschnitten → `IntegrityError`, Streaming (`open_reader`/`open_writer`) ohne alles im RAM (Wert ≫ Stückgröße, RAM-Spitze messen), alte Datei nach Überschreiben weg |
++| `test_keys.py` | §6 jede Zeile: Erzeugen nur ohne DB, fehlender Key bei vorhandener DB → `DeviceKeyError`, Rechte 0600, `TB_DATA_KEY` verpackt (scrypt), falscher/fehlender `TB_DATA_KEY` → `DeviceKeyError`, **Meldung nennt den Fix-Befehl** (E20), `rekey`, nie still neu erzeugt, `.info/device.enc` bleibt unberührt (E18), ein Key je `TB_HOME` (E44), `wrap_extra`/`unwrap_extra` (E41) |
++| `test_notify.py` | §8: eigener Prozess sofort, anderer Prozess über den Poller innerhalb `notify_poll_ms` + Toleranz, Präfix-Filter (Gruppe/Untergruppe), Import → `origin="import"`, Fehler im Callback bricht das Schreiben nicht |
++| `test_package.py` | §9: Rundreise voll / `namespaces` / `key_prefix` / `since`, Paket-Key steht nicht im tar, falscher Key → `PackageError` **bevor** etwas geschrieben wird, `SinceTooOld`, §9.3 jede Tabellenzeile inklusive Vorspulen über `prev` und Konfliktkopie `<key>.conflict.<dev>.<ts>`, `conflicts`/`drop_conflicts`, Tombstones werden übertragen und nach `tombstone_days` aufgeräumt, tar-Strom über eine Pipe (nicht seekbar) |
++| `test_migrate.py` | §12 jede Quelle, E42 `--manifest` (alte Keys weg, `.bak` vorhanden, läuft ohne gültiges Manifest), `--dry-run` ändert nichts, Marker verhindert eine Wiederholung, Start-Hinweis genau einmal (E38), bösartiges pickle (`__reduce__` → `os.system`) wird abgelehnt, nicht lesbare Quelle → laute Meldung, die anderen laufen weiter |
++| `test_settings.py` | §11 Block `database:` mit Defaults, alte Keys strict → Fehler, open → Warnung, Meldung nennt `tb data migrate --manifest`. Envs `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*`, `DEVICE_KEY_DIR` ohne Wirkung |
++| `test_cli.py` | §13 jeder Befehl über den echten Eingang (`tb data …` als Subprozess), Exit-Codes, Ausgabe nennt den Paket-Key bei `export` |
++| `test_isolation.py` | Import lädt nur `toolboxv2.tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography` (lazy wie bei tb_manifest P5). **Legacy-Regel E34**: kein Modul unter `toolboxv2/tb_*` importiert `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB`, `mods.DB` (statischer Scan) |
++
++### Migrations-Fixtures (wichtig)
++
++Der Altcode wird in Phase 9 gelöscht. Erzeuge die Fixtures für `test_migrate.py` **jetzt mit dem echten Altcode** und checke sie ein unter `tb_data/tests/fixtures/legacy/`: `MiniDictDB.json` (Mod `DB` LC, alter Device-Key mit bekanntem Test-`TB_R_KEY`), FileHandler `.config`/`.data`, `blobs.db` (BlobStorage/BlobFile, offline), CB-Offline-SQLite. Das Erzeugerskript kommt mit dazu (`fixtures/make_legacy_fixtures.py`, mit Kommentar, auf welchem Commit es lief). Für `--from-minio`: online-Test gegen einen echten lokalen MinIO. Docker Hub hat kein `minio/minio` mehr. MinIO lässt sich aus dem Quellcode bauen (`go install github.com/minio/minio@latest`, Go-Proxy ist erlaubt, ca. 2 Min.). Ist das nicht möglich: Test als online anlegen und im Bericht „blockiert“ mit Grund vermerken.
++
++### Einbindung
++
++- Bereich `data` in der Wurzel-`conftest.py`: `AREAS["data"] = ("toolboxv2/tb_data/tests",)` und `OWN_PROCESS` (Regel 11). Langsame Tests in `SLOW`, MinIO-Test in `ONLINE`. Prüfe, ob `tb --test` einen neuen Bereich ohne weitere Änderung annimmt. Wenn nicht, ist die Erweiterung Teil deines Auftrags (nur Testeingang, kein Produktcode).
++- Ausführen nur über `tb --test data` (pytest-Optionen nach `--`).
++- Reines unittest, keine pytest-Marker im Testcode. Doubles nur an Prozessgrenzen: Uhr ja. SQLite, Dateisystem, Prozesse und `cryptography` immer echt.
++
++## 3. Verifizierung — deine Pflicht, bevor du übergibst
++
++Tests ohne Implementierung sind rot. Das allein beweist nichts. Du belegst die Qualität so:
++
++| # | Prüfung | Beleg im Bericht |
++|---|---|---|
++| V1 | **Rot aus dem richtigen Grund**: `tb --test data` sammelt alle Tests ohne Sammelfehler. Jeder Test scheitert am fehlenden `toolboxv2.tb_data`-Code (ImportError/AttributeError), nicht an Fehlern im Testcode | Ausgabe-Auszug, Anzahl Tests |
++| V2 | **Machbarkeit**: Baue im Scratchpad (**nicht committen, nicht ins Repo**) eine Wegwerf-Mini-Implementierung, gerade genug, dass die Tests grün werden können. Lass die Tests dagegen laufen (z. B. per `PYTHONPATH`-Overlay) | Anzahl grün; welche Tests sie nicht erreicht und warum |
++| V3 | **Gegenprobe je Prüfung (Regel 7)**: Baue in die Wegwerf-Implementierung gezielt Fehler ein (Klartext speichern, AAD weglassen, `update` ohne Transaktion, Key still neu erzeugen, Paket-Key ins tar, Tombstones vergessen, Callback-Fehler durchreichen, Legacy-Import in `tb_*`, …). Der zuständige Test muss jeweils **rot** werden | Tabelle Fehler → roter Test. Kein Fehler darf ohne roten Test bleiben |
++| V4 | **Laufzeit**: fast < 2 s je Test, sonst in `SLOW`. Der Wächter meldet nichts | Liste der slow-Tests |
++| V5 | **Baseline**: `tb --test` (Default) vor und nach deiner Änderung, „neu rot: 0“ außerhalb von `data` | beide Ergebnisse |
++| V6 | **Abdeckung der Specs**: Tabelle Specs-Abschnitt/Zeile → Test. Lücken nennst du ehrlich | Tabelle |
++
++Wirf die Wegwerf-Implementierung danach weg. Die Implementierung in Phase 6 entsteht neu, gegen die eingefrorenen Tests.
++
++## 4. Übergabe (Ende der Session)
++
++1. `toolboxv2/tb_data/P5_bericht.md` (2–6 Minuten lesbar, Tabellen): was gebaut wurde, V1–V6 mit Belegen, Abweichungen von §16, **Präzisierungen**, die die Tests festlegen (wie tb_logger §14: P1, P2 …, als Vorschlag für einen Nachtrag in `specs.md`), Funde, „blockiert“ mit Grund, offene Fragen an mich.
++2. Commit(s) auf deinem Branch, push.
++3. `patches/P5_tb_data_tests.patch` = `git diff --binary <base> HEAD`. Im sauberen Worktree prüfen: `git apply --check`, der Baum nach dem Anwenden ist identisch mit HEAD, `tb --test data` läuft dort genauso.
++4. In deiner letzten Nachricht: Branch, Commit, Patch-Pfad, Ergebnis V1–V6 in je einer Zeile, offene Fragen.
++
++## 5. Regeln (kurz)
++
++- Texte in 2–6 Minuten lesbar, Tabellen statt Prosa, Deutsch.
++- Kein `except Exception: pass`, auch nicht in Tests oder Helfern.
++- Pfade nur über `tb_manifest` (`TB_HOME`).
++- Funde außerhalb des Auftrags melden, nicht beheben.
++- Kein Produktcode in `toolboxv2/tb_data/` außer `tests/`, außer ich erlaube es ausdrücklich. Brauchen die Tests z. B. ein `__init__.py` des Pakets, dann frag mich.
++- Ändern sich Specs-Inhalte, schlägst du sie im Bericht vor. Du änderst `specs.md` nicht selbst.
++- Während eines Testlaufs nicht committen.
+diff --git a/docs/devdocs/tb_way/prompts/tb_data_phase6_impl.md b/docs/devdocs/tb_way/prompts/tb_data_phase6_impl.md
+new file mode 100644
+index 0000000..e0e54ab
+--- /dev/null
++++ b/docs/devdocs/tb_way/prompts/tb_data_phase6_impl.md
+@@ -0,0 +1,84 @@
++# Start-Prompt: tb_data Phase 6 — Implementierung (= TB-Weg OODA 4)
++
++> In eine neue Session kopieren. Ab „---“ ist das der Prompt.
++
++---
++
++Du übernimmst **Phase 6 von `tb_data`: die Implementierung**. Du bist für diese Phase **voll verantwortlich**: Umsetzung, Abschluss und eigene Verifizierung. Am Ende übergibst du mir ein fertiges, geprüftes Ergebnis (Patch + Bericht), keinen Zwischenstand. Ziel: alle eingefrorenen Tests in `toolboxv2/tb_data/tests/` werden grün, mit **minimaler Komplexität**.
++
++Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs ✔ · 5 Tests ✔ (eingefroren, specs §17) · **6 Implementierung (diese Session)** · 7 Validierung gemeinsam · 8 eigene Validierung · 9 Umstellung des Bestands · 10 Validierung im Betrieb. Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
++
++## 0. Stand holen
++
++Die Grundlagen liegen auf dem Branch `claude/confident-gauss-j883pg` (noch nicht in `main`). Arbeite auf dem Branch, den deine Session vorgibt. Fehlt dort `toolboxv2/tb_data/tests/`, hole den Stand:
++
++```bash
++git fetch origin claude/confident-gauss-j883pg && git merge --no-edit FETCH_HEAD
++```
++
++Prüfe danach: `toolboxv2/tb_data/specs.md` hat §17 „Nachtrag Phase 5 … freigegeben“. Merke dir den Commit **vor** deiner ersten Änderung als `<base>`. Gegen ihn erzeugst du am Ende den Patch.
++
++Startpunkt prüfen: `tb --test data` → 138 gesammelt (fast+slow), 136 rot, 2 grün (`LegacyRuleTest`). Weicht das ab, melde es mir, bevor du baust.
++
++## 1. Vor der ersten Zeile lesen (Pflicht, in dieser Reihenfolge)
++
++1. `docs/devdocs/tb_way/AGENTS.md` und `README.md`: Ablauf, Gates, Regeln 1–13
++2. **`toolboxv2/tb_data/specs.md` inklusive §17**: Source of Truth. §17 P1–P17 legen fest, was §3–§13 offen ließen
++3. `toolboxv2/tb_data/P5_bericht.md`: was die Tests festlegen, Abweichungen A1–A4, Funde
++4. **Die Tests selbst** (`toolboxv2/tb_data/tests/`, `_helpers.py` zuerst). Sie sind die genaue Beschreibung
++5. `toolboxv2/tb_data/P3_entscheidungen.md`: das Warum hinter E1–E44
++6. Vorbild für Aufbau, Lazy-Import, `settings.load()`, CLI-Eingang, `pyproject.toml`: `toolboxv2/tb_logger/` und `toolboxv2/tb_manifest/`
++7. `toolboxv2/tb_manifest/specs.md` §12: Nachtrag N1–N5. Den baust du mit, weil 6 Tests in `test_settings.py` daran hängen
++8. `docs/devdocs/testing_guide.md`, `docs/devdocs/tb_way/testen/konvention.md`: `tb --test`
++
++Ist etwas unklar, oder widersprechen sich Specs, Tests und Wirklichkeit: **frag mich** mit Optionen und Empfehlung. Rate nicht.
++
++## 2. Auftrag
++
++| Teil | Inhalt | Specs |
++|---|---|---|
++| Paket `toolboxv2/tb_data/` | `__init__` (lazy), `errors`, `settings`, `keys`, `crypto`, `store`, `blobs`, `notify`, `package`, `migrate`, `cli`, `pyproject.toml` (`tb-data` 0.1.29, uv-Workspace-Member wie tb_logger), `README.MD` kurz (Nutzung, kein Roman) | §2–§13, §17 |
++| tb_manifest | N1–N5: neue `DatabaseConfig`, alte Klassen/Keys weg, Meldung für alte Keys über `external_key_mode` nennt `tb data migrate --manifest`, Converter ohne `DB_MODE_KEY`/`IS_OFFLINE_DB`/`MINIO_*` | tb_manifest specs §12 |
++| Eingang `tb data` | früher Dispatch in `toolboxv2/__main__.py` wie `tb logs`: kein App-Start, keine `.config/.data`-Ordner, Exit-Codes nach P5 | §13, §17 P4–P6, P5_bericht A3 |
++
++### Harte Vorgaben
++
++- **Tests sind eingefroren.** Du änderst nichts unter `toolboxv2/tb_data/tests/`. Hältst du einen Test für falsch: stoppen, mir mit Beleg (Specs-Stelle, Testzeile, Ausgabe) vorlegen, auf meine Entscheidung warten.
++- **Minimale Komplexität.** Die Wegwerf-Implementierung aus Phase 5 hatte etwa 1 350 Zeilen für alles. Nimm das als Richtwert. Keine Abstraktion ohne zweiten Nutzer, keine Optionen, die Specs und Tests nicht verlangen.
++- **Legacy-Regel E34:** kein Import von `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB`, `mods.DB` in `tb_*`. Das gilt auch für `migrate.py`: Der Altcode wird in Phase 9 gelöscht. `migrate.py` liest die alten Formate darum mit **eigenen, kleinen Nur-Lese-Decodern** (altes Device-Key-Format `device.enc` + `TB_R_KEY`, `cryp.Code`-Chiffrat, MiniDictDB-Text per `ast.literal_eval`, `blobs.db` mit einem Unpickler, der **jede** Klasse ablehnt). Vorlage ist der Altcode, den du liest, aber nicht importierst. Die Fixtures beweisen, dass dein Decoder dasselbe liest wie der Altcode.
++- **Isolation:** `import toolboxv2.tb_data` lädt nichts außer `tb_data*`, `tb_manifest*`, `tb_logger*`. `cryptography`, `yaml` und `pydantic` erst bei Nutzung, `minio` nur bei `--from-minio` (`test_isolation.py`).
++- **Pfade** nur über `tb_manifest` (`TB_HOME`, `data_root()`, `info_dir()`). **Logs und Audit** nur über `tb_logger`, nie Werte oder Key-Material (P17).
++- **Fehler laut:** kein `except Exception: pass`. Jeder Fehlertyp aus §10 nennt Ursache und Behebung (P16).
++- **Nicht in dieser Phase:** keine Umstellung von Mods oder Aufrufern, kein Löschen von Altcode (Phase 9), keine CloudM-Arbeit, kein Ändern von `specs.md`. Vorschläge kommen in den Bericht.
++
++### Reihenfolge (Empfehlung)
++
++`errors` → `settings` + tb_manifest N1–N5 → `keys` + `crypto` → `store` (+ Concurrency) → `blobs` → `notify` → `package` → `cli` + Dispatcher → `migrate`. Nach jedem Schritt `tb --test data` und die Zahl der grünen Tests notieren.
++
++## 3. Verifizierung: deine Pflicht vor der Übergabe
++
++| # | Prüfung | Beleg im Bericht |
++|---|---|---|
++| V1 | `tb --test data` (fast+slow): **alle grün**. `tb --test data --online` mit echtem lokalem MinIO (`go install github.com/minio/minio@latest`, `TB_TEST_MINIO_BIN`) grün, sonst „blockiert“ mit Grund | Ausgabe-Auszug, Zahlen |
++| V2 | **Stabilität:** `tb --test data` 5× hintereinander, dazu 1× seriell (`tb --test data -- -n 0`). Kein flackernder Test | 6 Ergebnisse |
++| V3 | **Gegenprobe am echten Code (Regel 7):** mindestens 10 Fehler aus der Tabelle in `P5_bericht.md` §3 in **deinen** Code einbauen (je einzeln, danach zurück), z. B. Klartext, AAD ohne ns/key, `update` ohne `BEGIN IMMEDIATE`, Key still neu erzeugen, Paket-Key ins tar, Tombstones nicht exportiert, `pickle.loads`. Jeder macht seinen Test rot | Tabelle Fehler → roter Test |
++| V4 | **Laufzeit:** der Wächter meldet nichts. Kein fast-Test über 2 s | Ausgabe |
++| V5 | **Baseline:** `tb --test` (Default) auf `<base>` und auf deinem Stand: außerhalb von `data` „neu rot: 0“. Besonders `manifest` (N1–N5), `core` (`test_testeingang`, `test_gitignore`) und `tb_logger` | beide Ergebnisse, Diff der FAILED/ERROR-Listen |
++| V6 | **Handprüfung im echten Eingang** (eigenes Temp-`TB_HOME`): `tb data status`, zwei App-IDs schreiben, `tb data export - \| tb data import - --key …` zwischen zwei `TB_HOME`, `tb data rekey`, `tb data migrate --dry-run` auf den Legacy-Fixtures, `tb data migrate --manifest` auf einem alten Manifest. Dazu ein Start von `tb` ohne Altdaten (kein Hinweis) und mit Altdaten (Hinweis genau einmal) | Befehle + gekürzte Ausgaben |
++| V7 | **Kein Klartext:** nach V6 `strings`/`grep` über `.data/<app>/` (db, -wal, -shm, blobs) nach den geschriebenen Markern → 0 Treffer | Befehl + Ergebnis |
++| V8 | **Umfang:** Zeilen je Datei (`wc -l`), Begründung für jede Datei über 250 Zeilen | Tabelle |
++
++## 4. Übergabe (Ende der Session)
++
++1. `toolboxv2/tb_data/P6_bericht.md` (2–6 Minuten lesbar, Tabellen): was gebaut wurde, V1–V8 mit Belegen, Entscheidungen, die du im Rahmen der Specs getroffen hast, Funde außerhalb des Auftrags, „blockiert“ mit Grund, Vorschläge für einen Specs-Nachtrag, **Vorbereitung Phase 9**: Liste der ersten Aufrufer, die umgestellt werden können, mit Aufwand je Zeile (aus `specs.md` §14).
++2. Commit(s) auf deinem Branch, push. Nicht während eines Testlaufs committen.
++3. `patches/P6_tb_data_impl.patch` = `git diff --binary <base> HEAD`. Im sauberen Worktree prüfen: `git apply --check`, der Baum nach dem Anwenden ist identisch mit HEAD, `tb --test data` ist dort grün.
++4. In deiner letzten Nachricht: Branch, Commit, Patch-Pfad, Ergebnis V1–V8 in je einer Zeile, offene Fragen.
++
++## 5. Regeln (kurz)
++
++- Texte in 2–6 Minuten lesbar, Tabellen statt Prosa, Deutsch. Code-Kommentare kurz, Englisch oder Deutsch wie im Nachbarpaket.
++- Ausführen nur über `tb --test …` (pytest-Optionen nach `--`). Fehlt dem Eingang etwas, wird `tb --test` erweitert, nicht umgangen.
++- Funde außerhalb des Auftrags melden, nicht beheben.
++- Neue Abhängigkeiten nur, wenn die Specs sie nennen (stdlib, `cryptography`, tb_manifest, tb_logger; `minio` lazy).
++- Keine Tests ändern, keine Specs ändern, kein Altcode löschen. Bei Bedarf fragen.
+diff --git a/docs/devdocs/tb_way/prompts/tb_data_phase9_umstellung.md b/docs/devdocs/tb_way/prompts/tb_data_phase9_umstellung.md
+new file mode 100644
+index 0000000..0dd4616
+--- /dev/null
++++ b/docs/devdocs/tb_way/prompts/tb_data_phase9_umstellung.md
+@@ -0,0 +1,87 @@
++# Start-Prompt: tb_data Phase 9 — Umstellung des Bestands (= TB-Weg OODA 4, zweiter Teil)
++
++> In eine neue Session kopieren. Ab „---“ ist das der Prompt.
++
++---
++
++Du übernimmst **Phase 9 von `tb_data`: die Umstellung des Bestands**. Du bist für diese Phase **voll verantwortlich**: Umsetzung, Abschluss und eigene Verifizierung. Am Ende übergibst du mir ein fertiges, geprüftes Ergebnis (Patch + Bericht), keinen Zwischenstand. Ziel: Alle internen Daten laufen über `tb_data`, der Altcode aus `specs.md` §14 ist gelöscht oder ein dünner Adapter, nichts bricht.
++
++Phasenplan der Reihe: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs ✔ · 5 Tests ✔ · 6 Implementierung ✔ · 7 Validierung gemeinsam ✔ · 8 eigene Validierung ✔ · **9 Umstellung (diese Session)** · 10 Validierung im Betrieb (mit mir). Nenne in jeder Nachricht kurz, wo du in dieser Phase stehst.
++
++## 0. Stand holen
++
++Die Grundlagen liegen auf dem Branch `claude/confident-gauss-j883pg` (noch nicht in `main`). Arbeite auf dem Branch, den deine Session vorgibt. Fehlt dort `toolboxv2/tb_data/P8_bericht.md`, hole den Stand:
++
++```bash
++git fetch origin claude/confident-gauss-j883pg && git merge --no-edit FETCH_HEAD
++```
++
++Prüfe danach: `toolboxv2/tb_data/specs.md` hat §18 mit E45. Merke dir den Commit **vor** deiner ersten Änderung als `<base>`.
++
++Startpunkt messen, bevor du etwas änderst:
++- `tb --test data` → 150 grün.
++- `tb --test` (alle Bereiche, Default) → FAILED/ERROR-Liste als Datei sichern. Das ist deine Baseline für V2. Bekannt flackernd: `test_job_session_isolation::test_b7_job_create_default_is_not_chat_session`.
++
++## 1. Vor der ersten Zeile lesen (Pflicht, in dieser Reihenfolge)
++
++1. `docs/devdocs/tb_way/AGENTS.md` und `README.md`: Ablauf, Gates, Regeln 1–13
++2. **`toolboxv2/tb_data/specs.md`**, vor allem §3 (API), §12 (Migration), **§14 (Umstellungstabelle)**, §17 P1 (Präfix → Namensraum), §18 (V6, V7, E45). Source of Truth
++3. `toolboxv2/tb_data/P8_bericht.md` §5–§6 und `P6_bericht.md` §7: Reihenfolge, Fundstellen, Aufwand. Wo dort „Phase 8“ steht, ist diese Phase gemeint
++4. `toolboxv2/tb_data/P1_bestand.md` (File-Map aller Aufrufer) und `P2_analyse.md` (Befunde F1–F22, viele verschwinden mit dieser Phase)
++5. `toolboxv2/tb_data/README.MD` und `__init__.py`: so wird tb_data benutzt
++6. `toolboxv2/tb_manifest/specs.md` §12 (N1–N6)
++7. `docs/devdocs/testing_guide.md`, `docs/devdocs/tb_way/testen/konvention.md`
++
++Ist etwas unklar, oder widersprechen sich Specs, Code und Tests: **frag mich** mit Optionen und Empfehlung. Rate nicht.
++
++## 2. Auftrag (Reihenfolge = Empfehlung, jeder Schritt einzeln grün)
++
++| # | Schritt | Inhalt |
++|---|---|---|
++| 1 | **Ein Präfix-Router** | Die Präfix → Namensraum-Zuordnung aus §17 P1 gibt es genau einmal (heute in `tb_data/migrate.py`). Migration, Adapter und Aufrufer nutzen dieselbe Funktion. Kein zweiter Nachbau |
++| 2 | **Pilot** | `utils/clis/user_manager.py`, `utils/clis/db_cli_manager.py` (ohne MinIO-Teil), `mods/CodeVerification.py` (`codeverification`), `utils/workers/fast/tray_api.py` (`tray_api`) → tb_data direkt. Danach kurz innehalten: Muster gut? Dann weiter |
++| 3 | Interne Mods | `mods/ContainerManager` (`containermanager`), `CloudM/AdminDashboard.py` und `DashboardAPI.py` (`cloudm.dashboard`), `CloudM/UserInstances.py` (`cloudm.userinstances`), `email_services`, zuletzt `CloudM/auth/*` (`cloudm.auth`; Login-Pfad, besonders gründlich) |
++| 4 | **Mod `DB` → Adapter (E45)** | Gleiche API und gleiche Rückgabewerte wie heute (die bestehenden Tests der Mod und ihrer Aufrufer sind der Vertrag). Speicher nur tb_data, Namensraum über den Präfix-Router (Rest `legacy.db`). Gelöscht: `MiniDictDB` (`local_instance.py`), `reddis_instance.py`, `blob_instance.py`, Modus-Umschaltung (`edit_cli`/`edit_programmable`/`DatabaseModes`) |
++| 5 | `BlobFile`, `FileHandler` | Dünne Adapter auf tb_data (E34): `FileHandler` → `fh.<mod klein>.config`/`.data`, `BlobFile` → `blob.<blob_id klein>` (§17 P2/P3). `read_pickle`/`write_pickle` entfallen. Die übrigen `BlobStorage`-Nutzer (§14 Zeile 4) → tb_data direkt. `session.py` mit eigenem BlobFile-Key (P8 G3): Lösung vorschlagen, nicht raten |
++| 6 | Löschen | §14 Zeile „löschen“: `mobile_db.py`, `minio_manager.py`, `minio_helper.py` (utils), MinIO-Teil `db_cli_manager`, Compose-Profil `minio`, Installer-/Tauri-MinIO, CI-Anteile. **Bleiben:** `auth/minio_policy.py`, LiveSync, Abhängigkeit `minio` (E30), `scoped_storage.py` (UserDataAPI, `UserDashboard`, isaa `hybrid_memory` nutzen es; geht mit dem CloudM-Umbau). Braucht `scoped_storage.py` etwas, das du löschst (z. B. `minio_manager`), meldest du das, bevor du löschst. Vorher je Datei: `grep` nach Aufrufern, Ergebnis im Bericht |
++| 7 | `database.mode`-Leser, N2/N5 vollständig | Leser entfernen (`toolbox.py`, `file_handler.py`, `init_onboarding.py`, `manifest_service_manager.py`, `user_dashboard.py`, `toolbox_admin.py`, `manifest_cli.py`, ContainerManager `web_ui`; Liste aus `P6_bericht.md` §7 Punkt 8 selbst nachprüfen), danach die Übergangsfelder aus dem Schema (§18 V6). Die Meldung für alte Keys bleibt (N4) |
++| 8 | Release-Hinweis | `toolboxv2/tb_data/UPGRADE.md`, kurz: nach dem Update `tb data migrate --manifest`, dann `tb data migrate`; was sich ändert; was bei Fehlern zu tun ist (§18 V7) |
++
++### Harte Vorgaben
++
++- **Nicht in dieser Phase:** UserDataAPI und die Nutzerdaten-Mods (WidgetsProvider, Kurse, Minu, UltimateTTT, TruthSeeker, CounterTracker, Canvas, CloudM/extras) bleiben auf Mod `DB` (über den Adapter). Kein CloudM-Umbau, kein LiveSync-Umbau.
++- **tb_data selbst ist fertig.** Keine Änderung an `toolboxv2/tb_data/` außer dem Herauslösen des Präfix-Routers (Schritt 1), ohne Verhaltensänderung. Die Tests unter `tb_data/tests/` und `tb_manifest/tests/` sind eingefroren. Brauchst du dort etwas: stoppen, mich fragen.
++- **Bestehende Tests anderer Bereiche** prüfen das alte Verhalten. Passt ein Test nach der Umstellung nicht mehr, weil das Verhalten gewollt entfällt (z. B. LC/CB-Modus), darfst du ihn anpassen oder entfernen. Jede Änderung steht im Bericht mit Grund. Ein Test, der ein noch gewolltes Verhalten prüft, wird nicht angepasst, sondern der Code repariert.
++- **Tests zuerst (Regel 3):** Für jeden umgestellten Aufrufer ohne passenden Test schreibst du vorher einen Test über den echten Weg: Wert über die Mod-API schreiben, liegt verschlüsselt in tb_data im richtigen Namensraum, ist nach Neustart (neuer Prozess) lesbar. Er ist vor der Umstellung rot. Doubles nur an Prozessgrenzen.
++- **Migrierte Daten müssen gefunden werden:** Was `tb data migrate` aus den Altdateien geholt hat, liest der umgestellte Code am selben Ort (gleicher Namensraum, gleicher Key). Das prüft ein Test je Schritt mit den Legacy-Fixtures (`tb_data/tests/fixtures/legacy/`): migrieren, dann über die neue API lesen.
++- **Legacy-Regel E34:** neuer Code nutzt `tb_data` direkt, nie `BlobFile`, `BlobStorage`, `FileHandler`, `TBEF.DB`. Die Adapter sind nur für noch nicht umgestellten Altcode.
++- **Minimale Komplexität.** Kein Kompatibilitäts-Gerüst über die Adapter hinaus, keine Doppelschreib-Phase. Pfade nur über `tb_manifest`, Logs nur über `tb_logger`, kein `except Exception: pass`.
++- Funde außerhalb des Auftrags melden, nicht beheben.
++
++## 3. Verifizierung: deine Pflicht vor der Übergabe
++
++| # | Prüfung | Beleg im Bericht |
++|---|---|---|
++| V1 | `tb --test data` und `tb --test manifest` unverändert grün; jeder neue Test war vor seiner Umstellung rot | Zahlen, Liste neuer Tests mit „rot vorher“ |
++| V2 | **Baseline:** `tb --test` vorher (Abschnitt 0) und nachher, gleiche Bedingungen. Neu rot: 0; jeder geänderte oder entfernte Test einzeln begründet | Diff der FAILED/ERROR-Listen, Tabelle Teständerungen |
++| V3 | **Gegenprobe (Regel 7):** mindestens 6 Fehler einbauen (je einzeln, danach zurück), z. B. Adapter schreibt in falschen Namensraum, Router ohne `User::Instance::`, `FileHandler`-Adapter verliert `.data`, auth liest aus `legacy.db`, BlobFile-Adapter ignoriert `blob_id`. Jeder macht einen Test rot | Tabelle Fehler → roter Test |
++| V4 | **Kein Altcode mehr:** `grep` über das Repo nach `MiniDictDB`, `MinIOManager`, `minio_helper`, `MobileDB`, `DatabaseModes`, `DB_MODE_KEY`, `IS_OFFLINE_DB`, `database.mode` (außer Migration, Meldung N4, Tests der Migration, Release-Hinweis); `TBEF.DB` nur noch in den Nutzerdaten-Mods | Befehl + Trefferliste mit Begründung je Rest |
++| V5 | **Echter Upgrade-Lauf** wie `P8_bericht.md` §3: Altsystem mit dem Code von `<base>` erzeugen (Login-Nutzer anlegen, Container-Eintrag, Tray-Mount, FileHandler-Config, BlobFile), dann neuer Code: `tb data migrate --manifest`, `tb data migrate`, App starten, Nutzer kann sich anmelden bzw. ist über die Auth-API lesbar, Container-Eintrag und Tray-Mount sind da | Befehle + gekürzte Ausgaben |
++| V6 | **Frisches System:** neues `TB_HOME`, `tb` starten, Onboarding, ein Nutzer anlegen, Neustart, Daten da. Kein `.data/<app>/MiniDictDB.json`, kein `blobs.db` mehr angelegt | Ausgabe, `find` über `TB_HOME` |
++| V7 | **Klartext:** nach V5/V6 `grep -a` über `TB_HOME` nach bekannten Werten (Nutzername, E-Mail, Container-Port) → nur in Altdateien und Logs, die es vorher schon gab, nie in `.data/<app>/tb_data.db*` oder `blobs/` | Befehl + Ergebnis |
++| V8 | **Umfang:** gelöschte gegen neue Zeilen (`git diff --stat <base>`), Größe der Adapter | Zahlen |
++
++## 4. Übergabe (Ende der Session)
++
++1. `toolboxv2/tb_data/P9_bericht.md` (2–6 Minuten lesbar, Tabellen): umgestellte Aufrufer (Datei → Namensraum), gelöschte Dateien, Adapter, Teständerungen mit Grund, V1–V8 mit Belegen, Funde, „blockiert“ mit Grund, offene Fragen, **Vorbereitung Phase 10**: was im Betrieb zu beobachten ist (Logs, Befehle) und eine kurze Checkliste für mich.
++2. `toolboxv2/tb_data/UPGRADE.md`.
++3. Commit(s) auf deinem Branch, je Schritt aus §2 mindestens einer, push. Nicht während eines Testlaufs committen.
++4. `patches/P9_tb_data_umstellung.patch` = `git diff --binary <base> HEAD -- . ':(exclude)patches/P9_tb_data_umstellung.patch'`. Im sauberen Worktree prüfen: `git apply --check`, Baum nach dem Anwenden identisch mit HEAD, `tb --test data manifest` dort grün.
++5. In deiner letzten Nachricht: Branch, Commit, Patch-Pfad, Ergebnis V1–V8 in je einer Zeile, offene Fragen.
++
++## 5. Regeln (kurz)
++
++- Texte in 2–6 Minuten lesbar, Tabellen statt Prosa, Deutsch.
++- Ausführen nur über `tb --test …` (pytest-Optionen nach `--`). Fehlt dem Eingang etwas, wird `tb --test` erweitert, nicht umgangen.
++- Testläufe nie im Repo-Wurzelordner Dateien anlegen lassen; vor jedem Commit `git status` prüfen (P8 G1: `test_cache.db.db`).
++- Keine Specs ändern; Vorschläge in den Bericht. Bei Unklarheit fragen, mit Optionen und Empfehlung.
+diff --git a/pyproject.toml b/pyproject.toml
+index 5973754..aaa393a 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -98,6 +98,7 @@ exclude = [
+     "toolboxv2.tests*",
+     "toolboxv2.tb_manifest.tests*",
+     "toolboxv2.tb_logger.tests*",
++    "toolboxv2.tb_data.tests*",  # Fixtures enthalten ein bösartiges pickle (P5 F4)
+ 
+     # ── Exclude external projects ──
+     "toolboxv2.simple-core*",
+diff --git a/toolboxv2/flows/mini/toolbox_admin.py b/toolboxv2/flows/mini/toolbox_admin.py
+index 3227ba4..0a51e42 100644
+--- a/toolboxv2/flows/mini/toolbox_admin.py
++++ b/toolboxv2/flows/mini/toolbox_admin.py
+@@ -429,7 +429,6 @@ def _build_manifest_tools(app):
+                 "app.environment": "TB_ENVIRONMENT",
+                 "auth.jwt.secret": "TB_JWT_SECRET",
+                 "auth.session.cookie_secret": "TB_COOKIE_SECRET",
+-                "database.redis.url": "DB_CONNECTION_URI",
+                 "nginx.server_name": "TB_NGINX_SERVER_NAME",
+                 "isaa.self_agent.max_iteration": "DEFAULT_MAX_ITERATIONS",
+                 "isaa.self_agent.fast_model": "FASTMODEL",
+diff --git a/toolboxv2/mods/Canvas.py b/toolboxv2/mods/Canvas.py
+index bfd00e6..fe91685 100644
+--- a/toolboxv2/mods/Canvas.py
++++ b/toolboxv2/mods/Canvas.py
+@@ -114,10 +114,7 @@ class Tools(MainTool):  # Removed EventManager for simplicity, as it was causing
+ 
+     @property
+     def db_mod(self):
+-        db = self.app.get_mod("DB", spec=Name)
+-        if db.mode.value != "CLUSTER_BLOB":
+-            db.edit_cli("CB")
+-        return db
++        return self.app.get_mod("DB", spec=Name)
+ 
+     def _broadcast_to_canvas_listeners(self, canvas_id: str, event_type: str, data: dict[str, Any],
+                                        originator_user_id: str | None = None):
+diff --git a/toolboxv2/mods/CloudM/LogInSystem.py b/toolboxv2/mods/CloudM/LogInSystem.py
+index 600f50c..9ee690f 100644
+--- a/toolboxv2/mods/CloudM/LogInSystem.py
++++ b/toolboxv2/mods/CloudM/LogInSystem.py
+@@ -42,8 +42,8 @@ _LOGIN = "login/"
+ def _cli_ns():
+     """tb_data namespace of the CLI sessions on this device (encrypted, E34)."""
+     from toolboxv2 import tb_data
+-    from toolboxv2.tb_data.cli import default_app_id
+-    return tb_data.open_store(default_app_id()).namespace("cli_sessions")
++    from toolboxv2.utils.system.getting_and_closing_app import running_app_id
++    return tb_data.open_store(running_app_id()).namespace("cli_sessions")
+ 
+ 
+ async def _save_cli_token(app: App, username: str, token_data: dict) -> bool:
+diff --git a/toolboxv2/mods/CloudM/auth/api_magic_link.py b/toolboxv2/mods/CloudM/auth/api_magic_link.py
+index adad186..6cb1e61 100644
+--- a/toolboxv2/mods/CloudM/auth/api_magic_link.py
++++ b/toolboxv2/mods/CloudM/auth/api_magic_link.py
+@@ -10,7 +10,7 @@ from toolboxv2.utils.system.types import ApiResult
+ 
+ from .config import get_base_url, MAGIC_LINK_EXPIRY, DEVICE_INVITE_EXPIRY
+ from .models import UserData
+-from .db_helpers import _db_set, _db_get, _db_delete
++from .db_helpers import _db_set, _db_take
+ from .user_store import _load_user, _save_user, _find_user_by_email
+ from .jwt_tokens import _generate_tokens
+ 
+@@ -61,7 +61,7 @@ async def verify_magic_link(app: App = None, token: str = None, data: dict = Non
+     if not token:
+         return Result.default_user_error("Token required")
+ 
+-    ml_data = await _db_get(app, f"AUTH_MAGIC_LINK::{token}")
++    ml_data = await _db_take(app, f"AUTH_MAGIC_LINK::{token}")
+     if not ml_data:
+         try:
+             app.audit_logger.log_action(
+@@ -72,8 +72,6 @@ async def verify_magic_link(app: App = None, token: str = None, data: dict = Non
+         except Exception: pass
+         return Result.default_user_error("Invalid or expired link")
+ 
+-    await _db_delete(app, f"AUTH_MAGIC_LINK::{token}")
+-
+     if time.time() - ml_data.get("created_at", 0) > MAGIC_LINK_EXPIRY:
+         try:
+             app.audit_logger.log_action(
+@@ -160,12 +158,10 @@ async def verify_device_invite(app: App = None, code: str = None, data: dict = N
+     if not code:
+         return Result.default_user_error("Invite code required")
+ 
+-    invite_data = await _db_get(app, f"AUTH_DEVICE_INVITE::{code}")
++    invite_data = await _db_take(app, f"AUTH_DEVICE_INVITE::{code}")
+     if not invite_data:
+         return Result.default_user_error("Invalid or expired invite code")
+ 
+-    await _db_delete(app, f"AUTH_DEVICE_INVITE::{code}")
+-
+     if time.time() - invite_data.get("created_at", 0) > DEVICE_INVITE_EXPIRY:
+         return Result.default_user_error("Invite code expired")
+ 
+diff --git a/toolboxv2/mods/CloudM/auth/db_helpers.py b/toolboxv2/mods/CloudM/auth/db_helpers.py
+index 6fc9c86..6191345 100644
+--- a/toolboxv2/mods/CloudM/auth/db_helpers.py
++++ b/toolboxv2/mods/CloudM/auth/db_helpers.py
+@@ -52,6 +52,13 @@ async def _db_get(app: App, key: str) -> Optional[dict]:
+     return _parse_db_result(get(app, key))
+ 
+ 
++async def _db_take(app: App, key: str) -> Optional[dict]:
++    """Read and delete a one-time entry (dict, else None). Of several callers at the same
++    time, in any process, one gets it: delete is one tb_data transaction and tells who won."""
++    value = await _db_get(app, key)
++    return value if value is not None and remove(app, key) else None
++
++
+ async def _db_get_raw(app: App, key: str) -> Optional[str]:
+     """Value of `key` as string (index entries hold a user id)."""
+     value = get(app, key)
+diff --git a/toolboxv2/mods/CloudM/auth/state.py b/toolboxv2/mods/CloudM/auth/state.py
+index 64ab332..98bdd44 100644
+--- a/toolboxv2/mods/CloudM/auth/state.py
++++ b/toolboxv2/mods/CloudM/auth/state.py
+@@ -12,7 +12,7 @@ import jwt as pyjwt
+ from toolboxv2 import App
+ 
+ from .config import STATE_EXPIRY, CHALLENGE_EXPIRY
+-from .db_helpers import _db_set, _db_get, _db_delete, _db_exists
++from .db_helpers import _db_set, _db_take, _db_exists
+ 
+ 
+ # =================== OAuth State ===================
+@@ -33,11 +33,10 @@ async def _validate_and_consume_state(app: App, state: str, provider: str) -> tu
+     key = f"AUTH_STATE::{state}"
+     from toolboxv2 import get_logger
+     get_logger().debug(f"[CloudM.Auth] Looking for OAuth state: {key[:20]}... for {provider}")
+-    data = await _db_get(app, key)
++    data = await _db_take(app, key)
+     if not data:
+         get_logger().warning(f"[CloudM.Auth] OAuth state not found: {key[:20]}... for {provider}")
+         return False, {}
+-    await _db_delete(app, key)
+     if data.get("provider") != provider:
+         return False, {}
+     if time.time() - data.get("created_at", 0) > STATE_EXPIRY:
+@@ -55,10 +54,9 @@ async def _store_challenge(app: App, challenge: str, data: dict):
+ 
+ async def _validate_and_consume_challenge(app: App, challenge: str, expected_type: str) -> Optional[dict]:
+     """Validate challenge: check type, expiry, delete after use."""
+-    data = await _db_get(app, f"AUTH_CHALLENGE::{challenge}")
++    data = await _db_take(app, f"AUTH_CHALLENGE::{challenge}")
+     if not data:
+         return None
+-    await _db_delete(app, f"AUTH_CHALLENGE::{challenge}")
+     if data.get("type") != expected_type:
+         return None
+     if time.time() - data.get("created_at", 0) > CHALLENGE_EXPIRY:
+diff --git a/toolboxv2/mods/CloudM/extras.py b/toolboxv2/mods/CloudM/extras.py
+index 90384b4..f55f48e 100644
+--- a/toolboxv2/mods/CloudM/extras.py
++++ b/toolboxv2/mods/CloudM/extras.py
+@@ -359,10 +359,6 @@ def clear_db(self, do_root=False):
+     """Clear the database (use with caution!)"""
+     db = self.app.get_mod('DB', spec=self.spec)
+ 
+-    if db.data_base is None or not db:
+-        self.print("No database instance available")
+-        return "Please connect to a database first"
+-
+     if not do_root:
+         if 'y' not in input(Style.RED("Are you sure? The DB will be cleared. Type 'y' to confirm: ")):
+             return "Cancelled"
+diff --git a/toolboxv2/mods/ContainerManager/web_ui.py b/toolboxv2/mods/ContainerManager/web_ui.py
+index f5066df..3efae2d 100644
+--- a/toolboxv2/mods/ContainerManager/web_ui.py
++++ b/toolboxv2/mods/ContainerManager/web_ui.py
+@@ -650,7 +650,6 @@ html,body { height:100%; background:var(--term-bg); color:var(--term-fg); font-f
+           <summary class="manifest-summary">○ OBSERVABILITY</summary>
+           <div class="manifest-body">
+             <label class="mf-toggle"><input type="checkbox" id="mfObsDashboard"> Enable dashboard (OpenObserve)</label>
+-            <label class="mf-toggle"><input type="checkbox" id="mfObsSync"> Enable log sync to MinIO</label>
+             <label class="mf-toggle"><input type="checkbox" id="mfObsSendError"> Send errors to OpenObserve (tb_logger)</label>
+             <div class="mf-hint">Dashboard/MinIO endpoints are set via SERVICES above.</div>
+           </div>
+@@ -1063,7 +1062,6 @@ async function loadHostManifest() {
+   }
+   if (m.observability) {
+     document.getElementById('mfObsDashboard').checked = !!(m.observability.dashboard && m.observability.dashboard.enabled);
+-    document.getElementById('mfObsSync').checked = !!(m.observability.sync && m.observability.sync.enabled);
+     document.getElementById('mfObsSendError').checked = !!(m.observability.send && m.observability.send.error);
+   }
+   updateSectionIndicators();
+diff --git a/toolboxv2/mods/UltimateTTT.py b/toolboxv2/mods/UltimateTTT.py
+index 95d8db8..71949b4 100644
+--- a/toolboxv2/mods/UltimateTTT.py
++++ b/toolboxv2/mods/UltimateTTT.py
+@@ -1514,7 +1514,6 @@ def get_db(app: App, name="Main"):
+     if not init[0]:
+         app.save_load("DB", spec=f"{Name}_DB")
+         db = app.get_mod("DB", spec=f"{Name}_DB")
+-        db.edit_cli("LD")
+         init.append(db)
+         init[0] = True
+         print("DB initialized")
+diff --git a/toolboxv2/tb-manifest.yaml b/toolboxv2/tb-manifest.yaml
+index f223a9c..4788b50 100644
+--- a/toolboxv2/tb-manifest.yaml
++++ b/toolboxv2/tb-manifest.yaml
+@@ -38,25 +38,11 @@ mods:
+   open_modules: []
+   watch_modules: []
+ database:
+-  mode: CB
+-  local:
+-    path: .data/MiniDictDB.json
+-  redis:
+-    url: ${DB_CONNECTION_URI:redis://localhost:6379}
+-    username: ${DB_USERNAME:}
+-    password: ${DB_PASSWORD:}
+-    db_index: 0
+-    max_connections: 10
+-  minio:
+-    endpoint: ${MINIO_ENDPOINT:localhost:9000}
+-    access_key: ${MINIO_ACCESS_KEY:minioadmin}
+-    secret_key: ${MINIO_SECRET_KEY:minioadmin}
+-    bucket: user-data-enc
+-    use_ssl: false
+-    cloud_endpoint: ${MINIO_CLOUD_ENDPOINT:}
+-    cloud_access_key: ${MINIO_CLOUD_ACCESS_KEY:}
+-    cloud_secret_key: ${MINIO_CLOUD_SECRET_KEY:}
+-    default_name: cloud
++  inline_max_kb: 1024
++  chunk_kb: 4096
++  tombstone_days: 30
++  notify_poll_ms: 250
++  busy_timeout_s: 30
+ services:
+   enabled:
+   - workers
+@@ -179,15 +165,6 @@ observability:
+     max_age_days: 30
+     max_size_mb: 500
+     keep_audit: true
+-  sync:
+-    enabled: true
+-    target: minio
+-    remote_endpoint: ${MINIO_REMOTE_ENDPOINT:}
+-    remote_access_key: ${MINIO_REMOTE_ACCESS_KEY:}
+-    remote_secret_key: ${MINIO_REMOTE_SECRET_KEY:}
+-    remote_bucket: system-audit-logs
+-    remote_secure: false
+-    interval_seconds: 300
+   dashboard:
+     enabled: true
+     endpoint: ${OPENOBSERVE_ENDPOINT:http://localhost:5080}
+@@ -312,20 +289,17 @@ isaa:
+     version: 2.0.0
+     system_message: 'ISAA Agents
+ 
+-
+       **MODES**
+ 
+       - ACT (default): tools → verify → `final_answer` once.
+ 
+       - TALK: brainstorm/voice. Prose, no lists, no forced tools.
+ 
+-
+       **BEFORE ACT — UNDERSTAND FIRST**
+ 
+       Before any tool call: confirm WHAT the user wants AND HOW they want it. If unclear
+       → ask. Do not act on assumptions.
+ 
+-
+       **TOOL SELECTION (strict)**
+ 
+       You start with zero dynamic tools. Sequence:
+@@ -336,12 +310,10 @@ isaa:
+ 
+       3. `load_tools([...])` — multiple at once
+ 
+-
+       Prefer specialists. Generalists (`vfs_shell`, etc.) are fallbacks only — use
+       when no specialist matches. If same generalist is called 3× without progress:
+       stop, `list_tools` again, reconsider.
+ 
+-
+       **EXECUTION**
+ 
+       - Read before write. Verify after write (`stat`/`cat`).
+@@ -352,7 +324,6 @@ isaa:
+ 
+       - `final_answer` exactly once: done, blocked, or max iter.
+ 
+-
+       **FORMAT (ACT)**
+ 
+       ✅ Done: <1 line>
+@@ -461,18 +432,15 @@ environments:
+   development:
+     app.debug: true
+     app.log_level: DEBUG
+-    database.mode: LC
+     nginx.enabled: false
+     auth.session.cookie_secure: false
+   production:
+     app.debug: false
+     app.log_level: INFO
+-    database.mode: CB
+     nginx.enabled: true
+     nginx.ssl_enabled: true
+     auth.session.cookie_secure: true
+   staging:
+     app.debug: false
+     app.log_level: DEBUG
+-    database.mode: CB
+     nginx.enabled: true
+diff --git a/toolboxv2/tb_data/P10_bericht.md b/toolboxv2/tb_data/P10_bericht.md
+new file mode 100644
+index 0000000..84697c6
+--- /dev/null
++++ b/toolboxv2/tb_data/P10_bericht.md
+@@ -0,0 +1,68 @@
++# Phase 10 – Validierung im Betrieb: Bericht (Teil 1, Container)
++
++Geprüfter Stand: P9-Branch `claude/nifty-rubin-72mi08` (`11f1f58`) = `master` (`5d46d98`) + Nachtrag. Fixes auf `claude/confident-gauss-j883pg`, für `master`: `patches/P10_master_nachzug.patch`.
++
++**Ergebnis:** Die Umstellung trägt. Echte Worker haben zwei Fehler gezeigt, die P9-Tests nicht sahen, dazu drei übersehene Stellen. Alle behoben. Offen ist der Lauf auf deiner echten Instanz (§5).
++
++## 1. Betrieb geprüft (echte Prozesse, eigener `TB_HOME`)
++
++| Prüfung | Ergebnis |
++|---|---|
++| Frisches System, `tb workers start` + 2 HTTP-Worker | alle teilen **eine** `tb_data.db`, keine Altspeicher angelegt |
++| Login über Prozesse: Code im CLI, einlösen an A, prüfen an B und Live-UI, abmelden an B | überall sofort gültig bzw. ungültig |
++| `kill -9` auf 3 schreibende Prozesse und alle Worker | 8 035 bestätigte Schreibvorgänge, 0 verloren, `integrity_check` ok |
++| Upgrade: Altsystem mit altem Code (30 Nutzer, Mount, Warteliste, Widget, Blob, strict-Manifest) | nach `migrate --manifest` + `migrate` alles da, zweiter Lauf importiert nichts doppelt |
++| Canvas-Daten aus dem alten CB-Cache | werden importiert und gefunden |
++| Nutzerdaten-Mods über den Adapter: Kurse, WidgetsProvider, `scoped_storage` | schreiben, Neustart, lesen ok |
++
++## 2. Gefunden und behoben (Tests zuerst rot: `test_p10_betrieb.py`)
++
++| # | Fund | Wirkung | Fix |
++|---|---|---|---|
++| B1 | Einmal-Codes wurden gelesen, dann gelöscht (Magic-Link, Geräte-Code, OAuth-State, Passkey-Challenge). Schon vor P9 so | ein Code gab bei 8 gleichzeitigen Versuchen 7–8 Logins, über echte Worker 2 | `_db_take`: wer löscht, hat gewonnen (eine Transaktion). Danach 6 × 16 Versuche: immer 1 |
++| B2 | `FileHandler`, Session, CLI-Login, `scoped_storage` lasen die App-ID aus `last-app-prefix.txt` | `tb -n debug` lenkte eine laufende Instanz auf eine andere Datenbank um | `running_app_id()`: die laufende App bestimmt |
++| B3 | Canvas und `clear_db` riefen gelöschte DB-API (`mode`, `edit_cli`, `data_base`) | jeder Canvas-Zugriff: `AttributeError` | Aufrufe entfernt (auch UltimateTTT, dort schon vor P9 kaputt) |
++| B4 | `test_01b_file_handler` prüfte ein entferntes Attribut | 9 rote Subtests; ohne Subtest-Plugin unsichtbar, darum „neu rot 0“ im P9-Bericht | 2 Zeilen entfernt, Rundlauf bleibt geprüft |
++| B5 | `UPGRADE.md`: „App läuft mit Schema-Defaults“ | falsch: mit altem strict-Manifest bricht jeder Datenzugriff ab | korrigiert, dazu Reihenfolge auf einem Server und Canvas |
++| B6 | `test_whatsapp_documents…` braucht optionale Pakete | rot ohne google-auth/python-dateutil | wird dann übersprungen |
++
++## 3. `master` ist nicht vollständig
++
++Der Code stimmt, aber es fehlen: Specs §17/§18 (Source of Truth, E41–E45), Migrationstabelle in `test_migrate.py`, Fixtures (`.data/`, `.config/`) und ihre `.gitignore`-Ausnahme, der Nachtrag. Folge: 21 rote Migrations-Tests. `patches/P10_master_nachzug.patch` bringt alles nach.
++
++## 4. Tests
++
++| Lauf | Ergebnis |
++|---|---|
++| `data` | 193 grün |
++| `manifest` | 147 grün |
++| Volllauf gegen Baseline Phase 8 | neu rot nur B4 (behoben) und ein flackernder Test (Q1) |
++
++## 5. Checkliste für die echte Instanz
++
++- [ ] Sicherung von `TB_HOME` und `~/.tb_server_cache`
++- [ ] `UPGRADE.md`, Abschnitt „Reihenfolge auf einem Server“; `tb data status` nach der Migration
++- [ ] War der Server im CB-Modus mit MinIO: `tb data migrate --from-minio --dry-run`, Zahl der Werte ansehen, dann ohne `--dry-run`
++- [ ] Login Web (OAuth/Magic-Link/Passkey), `tb login`, Admin-Dashboard, Container starten
++- [ ] Canvas, FileWidget, Widgets öffnen: alte Inhalte da?
++- [ ] LiveSync mit externem MinIO, `tb-registry` mit `REGISTRY_MINIO_ENDPOINT`
++- [ ] Tauri-Installer bauen
++
++Im Container nicht prüfbar: OAuth/Passkey mit echten Anbietern, Docker, LiveSync, Tauri.
++
++## 6. Offene Entscheidungen
++
++| # | Frage | Empfehlung |
++|---|---|---|
++| Q1 | `test_poller_reports_latest_version_per_key` (eingefroren) flackert unter Last: Fällt eine Abfrage zwischen Set und Delete, sind zwei Events nach §8 richtig, der Test verlangt eins | Freigabe: letztes Event ist `delete`, kein Event doppelt |
++| Q2 | E-Mail steht als Key-Name lesbar in der DB (`AUTH_USER_EMAIL::…`, P9 F1) | Index-Key hashen, beim CloudM-Umbau |
++| Q3 | Specs-Nachtrag §19: `router.py`, `legacy_value`, neue Namensräume (P9 Q3), `running_app_id` | ja |
++| Q4 | Alte lokale UserDataAPI-Dateien (P9 Q2) | so lassen bis CloudM-Umbau |
++
++## 7. Funde außerhalb (nicht behoben)
++
++| # | Fund |
++|---|---|
++| F1 | WidgetsProvider `remove_sto_name` löscht den Inhalt, scheitert dann am Namen (`get` liefert Liste in Liste). Schon vor P9 |
++| F2 | TruthSeeker speichert den Sitzungsstand (Guthaben) als Pickle; `get_db` ruft `edit_cli("LD")`, das schon im alten Code scheiterte. Speichern ging dort nie |
++| F3 | Der 6-stellige Geräte-Code (`verify_device_invite`) wird im Code ohne Begrenzung der Versuche geprüft. nginx begrenzt Anfragen je IP; ohne nginx gibt es keine Grenze |
+diff --git a/toolboxv2/tb_data/P5_bericht.md b/toolboxv2/tb_data/P5_bericht.md
+index 190642f..c441d30 100644
+--- a/toolboxv2/tb_data/P5_bericht.md
++++ b/toolboxv2/tb_data/P5_bericht.md
+@@ -137,3 +137,21 @@ Nichts. MinIO wurde mit `go install github.com/minio/minio@latest` gebaut; der O
+ | O1 | `User::Instance::` → `cloudm.auth` (heute per Präfix) oder eigener Namensraum `userinstances`? | `userinstances` (§14 nennt UserInstances als eigene Mod) — erfordert Teständerung in `target_ns` |
+ | O2 | P1–P17 in specs.md übernehmen? | ja, als Nachtrag „Phase 5“ |
+ | O3 | F2/F4 (`.gitignore`, Wheel-exclude) in Phase 6 mit erledigen? | ja |
++
++## 10. Test-Review mit dem Owner (2026-12-21) — Tests eingefroren
++
++| Prüfung (Review-Session) | Ergebnis |
++|---|---|
++| Patch im sauberen Worktree auf `f60424b` | `git apply --check` ok, angewendet |
++| `tb --test data` (fast+slow) | 138 gesammelt, 136 rot, 2 grün (`LegacyRuleTest`), Gründe wie V1 (112× `open_store`, 12× `cli`/`settings` fehlt, tb_manifest-N1–N5, Dispatcher) |
++| Stichprobe Helfer/Concurrency/Migration | keine Doubles außer Uhr und Env, kein `except: pass`, Warten mit Zeitlimit |
++
++| Frage | Entscheidung |
++|---|---|
++| O1 Namensräume der Migration | **volle Präfix-Tabelle nach §14** (specs §17 P1). `target_ns` umgestellt, Fixtures mit 5 neuen Keys (`User::Instance::`, `CLI::Session::`, `user_instances::`, `Session::`, `verification_`) per `make_legacy_fixtures.py` mit dem echten Altcode neu erzeugt |
++| O2 P1–P17 | als specs.md §17 übernommen |
++| O3 F2/F4 | jetzt erledigt: `.gitignore`-Ausnahme, `pyproject.toml`-exclude |
++| Lücken (§4) | akzeptiert, als Vertrag ohne Test dokumentiert (§17 T3) |
++| F1 subTest | eigener Punkt außerhalb tb_data (§17 T4) |
++
++Hinweis: Die Wegwerf-Implementierung aus V2/V3 war gelöscht. Die geänderte `target_ns` ist darum nicht gegen eine Implementierung gelaufen; ihre Gegenprobe ist die alte Zuordnung (`User::Instance::` → `cloudm.auth`), die mit dem neuen Fixture-Key rot wird.
+diff --git a/toolboxv2/tb_data/P9_bericht.md b/toolboxv2/tb_data/P9_bericht.md
+index 1328ade..d8da577 100644
+--- a/toolboxv2/tb_data/P9_bericht.md
++++ b/toolboxv2/tb_data/P9_bericht.md
+@@ -2,7 +2,7 @@
+ 
+ Base `a7fda8d` · Branch `claude/nifty-rubin-72mi08` · Patch `patches/P9_tb_data_umstellung.patch`
+ 
+-**Stand:** Alle Schritte 1–8 umgesetzt. **Blockiert:** das Entfernen von N2/N5 aus dem Schema (Teil von Schritt 7), weil ein eingefrorener Test es prüft (siehe „Blockiert“).
++**Stand:** Alle Schritte 1–8 umgesetzt, auch N2/N5 aus dem Schema (nach Freigabe des eingefrorenen Tests `test_environment_overrides`, siehe §8).
+ 
+ ## 1. Commits
+ 
+@@ -18,6 +18,7 @@ Base `a7fda8d` · Branch `claude/nifty-rubin-72mi08` · Patch `patches/P9_tb_dat
+ | `47debbf` | S7 `database.mode`-/`DB_MODE_KEY`-Leser entfernt |
+ | `c6e70af` | S8 `UPGRADE.md` |
+ | `a3ef771` | V3-Lücke im scoped_storage-Test geschlossen |
++| (Nachtrag) | S7b N2/N5 aus dem Schema; YAML-Vorlagen; Config-Wizard ohne Datenbank-Schritt |
+ 
+ Reihenfolge S4 vor S2/S3: Nutzerentscheidung „Adapter zuerst“.
+ 
+@@ -93,6 +94,11 @@ Kein Doppelschreiben, keine Modus-Umschaltung.
+ | `test_core/test_installer_protocol.py` | Fixture `"nginx minio"`, erwartet `"nginx"` | Option `minio` gewollt entfernt |
+ | `test_mini/test_profile_presets.py` | `..._is_offline_db` entfernt, Layering ohne DB-Keys | Presets ohne DB-Modus |
+ | `conftest.py`, 5 Testdateien, `docs/.../gate.py` | `IS_OFFLINE_DB` entfernt | Variable wird nirgends gelesen |
++| `tb_manifest/tests/test_schema.py::test_environment_overrides` (eingefroren, **vom Nutzer freigegeben**) | prüft `eff.nginx.ssl_enabled` statt `eff.database.mode` | Feld entfernt (N2); gleiche Aussage: Production-Preset wirkt |
++| `test_clis/test_config_wizard.py` | Klasse `TestWizardDatabaseSchemaIntegration` (8) und `test_database_mode_lc_end_to_end` entfernt; `test_invalid_database_mode_raises` → `test_invalid_environment_raises`; Pipeline ohne Datenbank-Schritt; `test_save_drops_old_database_mode` mit altem Key als Extra | Wizard-Schritt und Enum entfallen |
++| `test_mini/test_manifest/test_manifest_schema.py` | `test_default_mode_is_lc`, `test_all_modes_valid` → `test_tb_data_defaults` | Enum entfällt |
++| `test_mini/test_manifest/test_manifest_loader.py` | `database.mode: CB` → `inline_max_kb: 2048`; neu `test_open_old_key_is_named_once_with_the_fix` | Feld entfällt; neue Meldungsregel |
++| `test_manifest_converter.py` | Import `DatabaseMode` entfernt | Enum entfällt |
+ | `ContainerManager/tests/fakes.py` | FakeDB = echter Store `cmtest-<uuid>` | Double nur an Prozessgrenze |
+ 
+ Eingefroren und unverändert: `tb_data/tests/`, `tb_manifest/tests/`. `MinioTest` und `make_legacy_fixtures.py` laufen nur noch auf `<base>` (sie importieren gelöschten Altcode; Nutzerentscheidung).
+@@ -114,19 +120,30 @@ Eingefroren und unverändert: `tb_data/tests/`, `tb_manifest/tests/`. `MinioTest
+ | # | Ergebnis |
+ |---|---|
+ | V1 | `tb --test data manifest`: 186 + 147 grün; neue Tests vorher rot (Tabelle 6) |
+-| V2 | voller `tb --test` gegen Baseline-Vereinigung: **neu rot 0** (171 failed/13 errors, alle schon in der Baseline; bekannte Flackerer) |
+-| V3 | 8 eingebaute Fehler (Router, db_helpers, BlobFile-Key, Session-Key, Warteliste, FileHandler-Löschen, scoped_storage-Präfix, tray_api-Namensraum) → je ein Test rot. Die Präfix-Lücke hat der erste Lauf gezeigt; Test ergänzt (`a3ef771`) |
+-| V4 | `MinIOManager`, `DatabaseModes`: 0. `minio_helper`: nur LiveSync (bleibt). `MobileDB`: Kommentare/Docstrings. `MiniDictDB`: Migration, Tests, Schema-Default `database.local.path`. `DB_MODE_KEY`/`IS_OFFLINE_DB`: nur Tests (Fehlen-Prüfung) und Converter-Kommentar. `database.mode`: nur Schema/Loader/YAML-Presets (blockiert, s. u.) und Tests. `TBEF.DB` im Code: nur `Kurse/store.py`, `WidgetsProvider/StorageUtil.py` (Nutzerdaten-Mods) und der Adapter-Docstring |
++| V2 | voller `tb --test` gegen Baseline-Vereinigung: **neu rot 0**, auch nach dem Schema-Nachtrag (alle roten schon in der Baseline; bekannte Flackerer) |
++| V3 | 10 eingebaute Fehler (Router, db_helpers, BlobFile-Key, Session-Key, Warteliste, FileHandler-Löschen, scoped_storage-Präfix, tray_api-Namensraum; Nachtrag: Schema wieder mit `database.mode`, Loader meldet alte Keys doppelt) → je ein Test rot. Die Präfix-Lücke hat der erste Lauf gezeigt; Test ergänzt (`a3ef771`) |
++| V4 | `MinIOManager`, `DatabaseModes`: 0. `minio_helper`: nur LiveSync (bleibt). `MobileDB`: Kommentare/Docstrings. `MiniDictDB`: Migration, Tests, Schema-Default `database.local.path`. `DB_MODE_KEY`/`IS_OFFLINE_DB`: nur Tests (Fehlen-Prüfung) und Converter-Kommentar. `database.mode`, `observability.sync`: nur `OLD_KEYS` (N4-Meldung), Kommentare und Tests, die das Fehlen prüfen. `DatabaseMode`: 0. `TBEF.DB` im Code: nur `Kurse/store.py`, `WidgetsProvider/StorageUtil.py` (Nutzerdaten-Mods) und der Adapter-Docstring |
+ | V5 | Altsystem mit `<base>`-Code (Worktree): Login-Nutzer, Container, Tray-Mount, FileHandler-Config, BlobFile → `migrate --manifest`, `migrate` (4 + 19 + 1 Werte) → mit HEAD lesbar: Nutzer über `user_store` und `tb user list`, Container, Mount, Config, Blob. Zweiter `migrate`: „already migrated“ |
+ | V6 | frisches `TB_HOME`, `tb -init local`, Nutzer, Neustart: Nutzer sichtbar; keine `MiniDictDB.json`, kein `blobs.db`, keine andere `.db` |
+ | V7 | `grep -a` auf `tb_data.db*` aus V5: Werte 0 Treffer; lesbar nur der Key-Name `AUTH_USER_EMAIL::<E-Mail>` (§18.2, Fund F1) |
+-| V8 | `git diff --shortstat <base>`: 86 Dateien, +2133 / −11610. tb_data nur `router.py` neu, `migrate.py` −15 Z. (Import), `UPGRADE.md`. Adapter zusammen 418 Zeilen |
++| V8 | `git diff --shortstat <base>` (ohne Patch-Datei): 97 Dateien, +2383 / −12033. tb_manifest: Schema −88, Loader 9 Zeilen, ein freigegebener Test 1 Zeile, YAML-Vorlagen. tb_data nur `router.py` neu, `migrate.py` −15 Z. (Import), `UPGRADE.md`. Adapter zusammen 418 Zeilen |
+ 
+ Nicht geprüft: `cargo test` für `src-tauri/installer.rs` (GTK fehlt in der Umgebung; Änderung: ein Listeneintrag, eine Testzeile).
+ 
+-## 8. Blockiert
++## 8. N2/N5 aus dem Schema (nach Freigabe)
+ 
+-**N2/N5 vollständig aus dem Schema (§18 V6).** Alle Leser sind entfernt. Das Entfernen von `DatabaseMode`, `database.mode/.local/.redis/.minio`, den `database.mode`-Presets der Umgebungen, `loader.py:340` und den YAML-Presets bricht den eingefrorenen Test `tb_manifest/tests/test_schema.py::test_environment_overrides` (prüft `eff.database.mode == "CB"`). Laut Vorgabe: stoppen und fragen. Am Schema hängen zusätzlich der Datenbank-Schritt im `config_wizard` und seine Tests (`test_config_wizard.py`) sowie `test_manifest_schema/loader`.
++Erst blockiert durch den eingefrorenen `test_environment_overrides`; Nutzer hat ihn freigegeben.
++
++| Teil | Änderung |
++|---|---|
++| `tb_manifest/schema.py` | `DatabaseMode`, `LocalDBConfig`, `RedisConfig`, `MinioConfig`, `ObservabilitySyncConfig`, Felder `database.mode/local/redis/minio`, `observability.sync`, `database.mode` in den Umgebungs-Presets, `validate_database_config` entfernt. `OLD_KEYS` bleibt (N4) |
++| `tb_manifest/loader.py` | Redis-Prüfung entfernt; ein alter Key wird nur noch einmal gemeldet (mit Behebung), nicht zusätzlich als „unknown key“ |
++| YAML-Vorlagen (`toolboxv2/tb-manifest.yaml`, `example-manifest.yaml`, `tb-manifest.simplecore.yaml`) | alte Blöcke raus, `database:` mit den tb_data-Standardwerten |
++| `config_wizard.py` | Datenbank-Schritt entfernt (fragte nur noch nach entfernten Feldern) |
++| `manifest_cli.py`, `toolbox_admin.py` | `database.redis.url` → `DB_CONNECTION_URI` entfernt |
++| ContainerManager `web_ui` | Schalter „log sync to MinIO“ (`observability.sync`) entfernt |
++
++Alte Manifeste: strict → Fehler mit `tb data migrate --manifest` (wie bisher); open → eine Warnung, der Wert bleibt als Extra und wird nie gespeichert. `database.mode` in eigenen `environments`-Blöcken bleibt wirkungslos stehen (`migrate --manifest` entfernt nur die Top-Level-Keys).
+ 
+ ## 9. Funde (nicht behoben, außerhalb des Auftrags)
+ 
+@@ -150,17 +167,15 @@ Nicht geprüft: `cargo test` für `src-tauri/installer.rs` (GTK fehlt in der Umg
+ 
+ | # | Frage | Optionen | Empfehlung |
+ |---|---|---|---|
+-| Q1 | N2/N5 aus dem Schema | a) `test_environment_overrides` freigeben (Zeile auf ein anderes Feld der Umgebung ändern), dann Schema, Presets, Wizard-Schritt und Tests entfernen · b) Schema bis Phase 10 so lassen | **a**, kleine Folgeänderung |
+-| Q2 | Lokale UserDataAPI-Altdateien (`~/.tb_user_files/<uid>.db`, `<data_dir>/user_data/<uid>.db`) werden nicht mehr gelesen (§12: Import mit CloudM-Umstellung) | a) so lassen, im UPGRADE.md genannt · b) Import in `tb data migrate` ergänzen (tb_data-Änderung) | **a** |
+-| Q3 | Specs ergänzen (nicht geändert): `router.py` in §2, `legacy_value`, Namensräume `cli_sessions`, `filewidget`, `whatsapptb.docs`, `passwordmanager`, `scoped_storage.private`, `blob.o2_intel_reports` | in §14/§17 aufnehmen | ja |
++| Q1 | Lokale UserDataAPI-Altdateien (`~/.tb_user_files/<uid>.db`, `<data_dir>/user_data/<uid>.db`) werden nicht mehr gelesen (§12: Import mit CloudM-Umstellung) | a) so lassen, im UPGRADE.md genannt · b) Import in `tb data migrate` ergänzen (tb_data-Änderung) | **a** |
++| Q2 | Specs ergänzen (nicht geändert): `router.py` in §2, `legacy_value`, Namensräume `cli_sessions`, `filewidget`, `whatsapptb.docs`, `passwordmanager`, `scoped_storage.private`, `blob.o2_intel_reports` | in §14/§17 aufnehmen | ja |
+ 
+ ## 11. Vorbereitung Phase 10 (Checkliste)
+ 
+-- [ ] Q1 entscheiden; danach N2/N5 entfernen
+ - [ ] Upgrade auf einer echten Instanz nach `UPGRADE.md`; `tb data status` vorher/nachher
+ - [ ] Login (Web, CLI `tb login`), Admin-Dashboard, Warteliste, Container-Start im Betrieb prüfen
+ - [ ] Nutzerdaten-Mods über den Adapter (Kurse, WidgetsProvider, Minu …) im Betrieb prüfen
+ - [ ] LiveSync mit externem MinIO; `tb-registry` mit `REGISTRY_MINIO_ENDPOINT`
+ - [ ] Tauri-Installer bauen (`cargo test`)
+ - [ ] Doku (F12) und `atomic_icli.json` neu erzeugen
+-- [ ] CloudM-Umbau: UserDataAPI auf tb_data, dann Mod `DB` löschen (E45), Q2
++- [ ] CloudM-Umbau: UserDataAPI auf tb_data, dann Mod `DB` löschen (E45), Q1
+diff --git a/toolboxv2/tb_data/P9_nachtrag_database_mode.md b/toolboxv2/tb_data/P9_nachtrag_database_mode.md
+new file mode 100644
+index 0000000..f26a1f4
+--- /dev/null
++++ b/toolboxv2/tb_data/P9_nachtrag_database_mode.md
+@@ -0,0 +1,49 @@
++# P9 Nachtrag: `database.mode` (N2/N5) aus dem Schema
++
++Basis: `master` `5d46d98` · Patch `patches/P9_nachtrag_database_mode.patch` · ergänzt `P9_bericht.md` §8 (dort „blockiert“, jetzt erledigt)
++
++Freigabe: Der eingefrorene Test `tb_manifest/tests/test_schema.py::test_environment_overrides` durfte angepasst werden (Nutzer).
++
++## Änderungen
++
++| Datei | Änderung |
++|---|---|
++| `tb_manifest/schema.py` | entfernt: `DatabaseMode`, `LocalDBConfig`, `RedisConfig`, `MinioConfig`, `ObservabilitySyncConfig`, Felder `database.mode/local/redis/minio`, `observability.sync`, `database.mode` in den Umgebungs-Presets, `validate_database_config`. `OLD_KEYS` bleibt (N4) |
++| `tb_manifest/loader.py` | Redis-Prüfung entfernt; ein alter Key wird einmal gemeldet (mit `tb data migrate --manifest`), nicht zusätzlich als „unknown key“ |
++| `tb-manifest.yaml`, `example-manifest.yaml`, `tb-manifest.simplecore.yaml` | alte Blöcke raus, `database:` mit den tb_data-Standardwerten |
++| `utils/clis/config_wizard.py` | Datenbank-Schritt entfernt (fragte nur nach entfernten Feldern), Schritte neu nummeriert |
++| `manifest_cli.py`, `flows/mini/toolbox_admin.py` | `database.redis.url → DB_CONNECTION_URI` entfernt |
++| `ContainerManager/web_ui.py` | Schalter „log sync to MinIO“ (`observability.sync`) entfernt |
++| `tb_data/UPGRADE.md` | Zeile „Manifest“ ergänzt |
++
++Verhalten alter Manifeste: strict → Fehler mit Behebung (wie bisher); open → eine Warnung, Wert bleibt als Extra, wird nie gespeichert. `database.mode` in eigenen `environments`-Blöcken bleibt wirkungslos stehen (`migrate --manifest` räumt nur die oberste Ebene auf).
++
++## Teständerungen
++
++| Test | Änderung | Grund |
++|---|---|---|
++| `tb_manifest/tests/test_schema.py::test_environment_overrides` (eingefroren, freigegeben) | prüft `eff.nginx.ssl_enabled` statt `eff.database.mode` | Feld entfernt; gleiche Aussage (Production-Preset wirkt). `nginx.enabled` taugt nicht, Default ist schon `True` |
++| `test_clis/test_config_wizard.py` | `TestWizardDatabaseSchemaIntegration` (8) und `test_database_mode_lc_end_to_end` entfernt; `test_invalid_database_mode_raises` → `test_invalid_environment_raises`; Pipeline ohne DB-Schritt; `test_save_drops_old_database_mode` mit altem Key als Extra | Wizard-Schritt und Enum entfallen |
++| `test_manifest_schema.py` | `test_default_mode_is_lc`, `test_all_modes_valid` → `test_tb_data_defaults` (prüft auch: kein Feld `mode`) | Enum entfällt |
++| `test_manifest_loader.py` | `database.mode: CB` → `inline_max_kb: 2048`; neu `test_open_old_key_is_named_once_with_the_fix` | Feld entfällt; neue Meldungsregel |
++| `test_manifest_converter.py` | Import `DatabaseMode` entfernt | Enum entfällt |
++
++## Prüfung
++
++| # | Ergebnis |
++|---|---|
++| Patch | `git apply --check` auf `master` sauber |
++| Tests | `master` vs. `master` + Patch, Bereiche `data`, `manifest`, Wizard- und Manifest-Tests: **neu rot 0**; `manifest` 147 grün. Voller Lauf auf dem Branch: neu rot 0 |
++| Fehler eingebaut | `mode` wieder im Schema → `test_tb_data_defaults` rot; Loader meldet doppelt → `test_open_old_key_is_named_once…` rot |
++| grep | `DatabaseMode`: 0. `database.mode`, `observability.sync` nur in `OLD_KEYS`, Kommentaren und Tests, die das Fehlen prüfen |
++
++## Fund auf `master` (nicht Teil des Patches)
++
++`master` (`5d46d98`) hat die `.gitignore`-Ausnahme für die Migrations-Fixtures nicht:
++
++```
++!toolboxv2/tb_data/tests/fixtures/**/.data/
++!toolboxv2/tb_data/tests/fixtures/**/.config/
++```
++
++Darum fehlen `fixtures/legacy/home/.data/` und `.config/` im Repo, und auf reinem `master` sind 21 Migrations-Tests im Bereich `data` rot (`test_migrate`, `test_cli`, alle `…migrated…`-Tests in `test_data_umstellung`). Behebung: die zwei Zeilen wieder eintragen und die Fixture-Ordner aus dem Branch `claude/nifty-rubin-72mi08` einchecken.
+diff --git a/toolboxv2/tb_data/UPGRADE.md b/toolboxv2/tb_data/UPGRADE.md
+index 6be305d..3b8faba 100644
+--- a/toolboxv2/tb_data/UPGRADE.md
++++ b/toolboxv2/tb_data/UPGRADE.md
+@@ -22,13 +22,22 @@ tb data migrate
+ Vorschau ohne Änderung: `tb data migrate --dry-run`. Daten aus einem MinIO-Bucket `tb-servers`
+ (alter CB-Modus): `tb data migrate --from-minio` mit den alten `MINIO_*`-Variablen.
+ 
++## Reihenfolge auf einem Server
++
++1. Dienste stoppen (`tb workers stop`)
++2. Update einspielen
++3. `tb data migrate --manifest`, dann `tb data migrate`
++4. `tb data status`: `cloudm.auth` muss in den Namensräumen stehen, wenn es Nutzer gab
++5. Dienste starten
++
+ ## Was sich ändert
+ 
+ | Bereich | Neu |
+ |---|---|
+ | CLI-Login | Sitzungen liegen in tb_data (`cli_sessions`). **Einmal neu anmelden: `tb login`** |
+-| Manifest | `database.mode` und die Variablen `DB_MODE_KEY`, `IS_OFFLINE_DB` haben keine Wirkung mehr. Ein **strict**-Manifest mit `database.mode` lädt nicht; die App läuft dann mit Schema-Defaults und nennt `tb data migrate --manifest` |
++| Manifest | `database.mode`, `.local`, `.redis`, `.minio` und `observability.sync` sind aus dem Schema entfernt; `DB_MODE_KEY`, `IS_OFFLINE_DB` werden nicht gelesen. Ein **strict**-Manifest mit einem dieser Keys lädt nicht: Bis `tb data migrate --manifest` gelaufen ist, bricht **jeder Datenzugriff ab** (Login, Mods, Dienste) und nennt diesen Befehl. Darum vor dem Neustart der Dienste ausführen. Der Config-Wizard fragt nicht mehr nach der Datenbank |
+ | `tb db` | zeigt den tb_data-Speicher (`tb db`, `tb db status`). Die MinIO-Befehle (`install`, `setup-*`, `sync`, …) gibt es nicht mehr |
++| Canvas | lag bisher **immer** im MinIO-/CB-Speicher, auch bei `database.mode: LC`. Den lokalen Cache holt `tb data migrate`; liegen die Daten nur im MinIO, ist `--from-minio` nötig |
+ | MinIO | nur noch für LiveSync, als externer Server. Compose-Profil `minio` und die Installer-Option `minio` sind entfernt; `tb-registry` braucht `REGISTRY_MINIO_ENDPOINT` |
+ | UserDataAPI lokal (ohne MinIO) | speichert in tb_data (`scoped_storage.private`). Alte Dateien `~/.tb_user_files/<uid>.db` und `<data_dir>/user_data/<uid>.db` werden nicht gelesen und nicht importiert (kommt mit der CloudM-Umstellung); sie bleiben liegen |
+ | Datei-Ablage `FileWidget`, WhatsApp-Dokumente, o2-Berichte, PasswordManager | in tb_data (`filewidget`, `whatsapptb.docs`, `blob.o2_intel_reports`, `passwordmanager`) |
+diff --git a/toolboxv2/tb_data/specs.md b/toolboxv2/tb_data/specs.md
+index 2fb577a..50e38df 100644
+--- a/toolboxv2/tb_data/specs.md
++++ b/toolboxv2/tb_data/specs.md
+@@ -1,6 +1,6 @@
+-# tb_data — Specs (Phase 4, Entwurf zur Freigabe)
++# tb_data — Specs (Phase 4, freigegeben 2026-12-21)
+ 
+-Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist nach der Freigabe die **Source of Truth**. Phase 6 schreibt genau gegen diese Punkte Tests. Offene Punkte vor der Freigabe: §15.
++Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E40, Owner 2026-12-21). Diese Datei ist die **Source of Truth**. Die Test-Phase schreibt genau gegen diese Punkte Tests. §15 vom Owner am 2026-12-21 entschieden (E41–E44).
+ 
+ ## 1. Auftrag in einem Satz
+ 
+@@ -175,7 +175,7 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
+ 
+ ## 13. CLI `tb data`
+ 
+-`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
++`status [--fix]` · `rekey [--old-key-env VAR]` · `migrate [--dry-run] [--from-minio] [--manifest]` · `conflicts [list|drop] [--ns]` · `export <datei|-> [--ns …] [--prefix] [--since]` (gibt Paket-Key aus) · `import <datei|-> --key …`.
+ 
+ ## 14. Umstellung (Phase 9, E7, E34, E35)
+ 
+@@ -188,16 +188,16 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
+ | Mod `DB`, `mobile_db.py`, `scoped_storage.py` (nach CloudM), `minio_manager.py`, `minio_helper.py` (utils), MinIO-Teil `db_cli_manager`, Compose-Profil `minio`, Installer-/Tauri-MinIO, CI | löschen |
+ | `auth/minio_policy.py`, LiveSync, Abhängigkeit `minio` | bleiben (E30) |
+ 
+-## 15. Offen vor der Freigabe
++## 15. Entschieden vor der Freigabe (Owner, 2026-12-21: Vorschläge angenommen)
+ 
+-| # | Frage | Vorschlag |
+-|---|---|---|
+-| Q1 | Challenge/Token-Fassade (E8): Was genau prüft ein Token, wenn der Account-Key zu CloudM gehört (E19)? | tb_data liefert **nur** die Handle-API; Token/Challenge baut CloudM über `wrap_extra`. E8 wird so präzisiert |
+-| Q2 | Altes Manifest mit `database.mode` scheitert im strict-Modus beim Start. Wie wird es behoben? | Meldung nennt `tb data migrate --manifest`: entfernt die alten Keys, legt vorher `tb-manifest.yaml.bak` an. Läuft ohne gültiges Manifest |
+-| Q3 | Zuordnung §14 (intern ↔ Nutzerdaten) richtig? | bitte bestätigen oder korrigieren, vor allem `Kurse`, `Minu`, `CloudM/extras` |
+-| Q4 | Device-Key je `TB_HOME` (alle App-IDs teilen ihn) oder je App-ID? | je `TB_HOME` (ein Gerät = ein Key) |
++| # | Entscheidung |
++|---|---|
++| E41 (Q1) | tb_data liefert **nur** die Handle-API (§3). Challenge/Token baut CloudM über `wrap_extra`/`unwrap_extra`. Präzisiert E8 |
++| E42 (Q2) | Altes Manifest mit `database.mode` u. a.: die Meldung (strict: Fehler, open: Warnung) nennt `tb data migrate --manifest`. Der Befehl entfernt die alten Keys aus `database:` und `observability.sync`, legt vorher `tb-manifest.yaml.bak` an und läuft **ohne** gültiges Manifest (liest rohes YAML) |
++| E43 (Q3) | Zuordnung §14 bestätigt |
++| E44 (Q4) | Ein Device-Key je `TB_HOME` (`info_dir()/tb_data.key`), alle App-IDs teilen ihn |
+ 
+-## 16. Tests (Phase 6, `tb_data/tests/`, unittest, über `tb --test data`)
++## 16. Tests (Test-Phase, `tb_data/tests/`, unittest, über `tb --test data`)
+ 
+ | Datei | prüft |
+ |---|---|
+@@ -208,8 +208,82 @@ Eine Quelle nicht lesbar → laute Meldung mit Behebung, die anderen laufen weit
+ | `test_keys.py` | §6 alle Zeilen, Rechte 0600, `rekey`, Fehlermeldung nennt Befehl |
+ | `test_notify.py` | lokal sofort, anderer Prozess über Poller, Import-Origin |
+ | `test_package.py` | Rundreise voll/Auswahl/since, falscher Key, `SinceTooOld`, Regeln §9.3 inkl. Vorspulen und Konfliktkopie |
+-| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in Phase 6 mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt |
+-| `test_settings.py` | Block §11, alte Keys strict/open |
++| `test_migrate.py` | jede Quelle §12 mit **Fixtures, die in der Test-Phase mit dem alten Code erzeugt** und eingecheckt werden; bösartiges pickle wird abgelehnt; `--manifest` mit `.bak` (E42) |
++| `test_settings.py` | Block §11, alte Keys strict/open, Meldung nennt `tb data migrate --manifest` (E42) |
+ | `test_isolation.py` | lädt nur `tb_data*`, `tb_manifest*`, `tb_logger*`, `cryptography`; kein `tb_*` importiert Legacy (§2) |
+ 
+-Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren.
++Doubles nur an Prozessgrenzen (Uhr). Eigener pytest-Prozess (Regel 11). Nach Freigabe eingefroren (§17, 2026-12-21).
++
++## 17. Nachtrag Phase 5 (Test-Review mit Owner, freigegeben 2026-12-21)
++
++Die Tests in `tb_data/tests/` sind eingefroren. Sie legen fest, was §3–§13 offen ließen. Quelle: `P5_bericht.md` §6, Review-Entscheidungen T1–T4.
++
++### 17.1 Präzisierungen
++
++| # | Präzisierung |
++|---|---|
++| P1 | MiniDictDB / CB: Key unverändert, Wert = UTF-8-JSON des alten Werts. Namensraum nach Präfix (erste passende Zeile, groß/klein beachtet), sonst `legacy.db`: |
++| | `AUTH_`, `USER::`, `CLERK_USER::`, `invitation::` → `cloudm.auth` |
++| | `User::Instance::`, `CLI::Session::`, `user_instances::` → `cloudm.userinstances` |
++| | `Session::`, `email_waiting_list` → `cloudm.dashboard` |
++| | `CONTAINER` → `containermanager` · `LIVE_UI::` → `tray_api` · `verification_` → `codeverification` |
++| P2 | FileHandler: `.config/<Mod>/_main.json` → `fh.<mod klein>.config`, `.data/<Mod>/…` → `fh.<mod klein>.data`; Key aus `_main.json`, Wert JSON |
++| P3 | BlobStorage: `blob.<blob_id klein>`, Key = Pfad im Blob (`|` → `/`), Wert = Datei-Bytes |
++| P4 | Jeder CLI-Befehl nimmt `--app-id`; Default = `<data_root()/last-app-prefix.txt>-<platform.node()>` (wie die App) |
++| P5 | Exit-Codes: 0 ok · 1 `DataError` (stderr) · 2 Bedienfehler; `migrate` 1, wenn eine Quelle scheiterte |
++| P6 | `export -`: tar → stdout, Paket-Key → stderr; `export <datei>`: Key → stdout |
++| P7 | Marker `migrated_minidictdb`, `_filehandler`, `_blobstorage`, `_cb_offline`, `_minio`; `--dry-run` legt keine DB an und nennt die Quelldateien |
++| P8 | Poller meldet je Key die **letzte** Version seit `last` (Set + Delete im anderen Prozess → ein `delete`) |
++| P9 | `close()` beendet den Poll-Thread; `open_store` nach `close()` = neues Objekt; ein Store bleibt an die Pfade beim Öffnen gebunden |
++| P10 | Namensraum verletzt die Regel → `ValueError`; Key > 1024 B → `ValueError`; Wert nicht `bytes` → `TypeError` |
++| P11 | `open_writer`: Wert erst nach `close()` sichtbar (eine Transaktion) |
++| P12 | Verpacken mit `TB_DATA_KEY`: `AESGCM(scrypt(TB_DATA_KEY, salt, n, r, p, 32)).encrypt(nonce, device_key, None)`; `TB_DATA_KEY` aus `os.environ`, sonst `TB_HOME/.env` |
++| P13 | Stückformat big-endian; `len` = GCM-Chiffrat inklusive Tag |
++| P14 | `settings.load() -> DataSettings` (wie tb_logger) |
++| P15 | `status()`-Keys: `path, size, seq, namespaces, device_id, key_wrapped, tombstones, conflicts`; `conflicts()` = Liste von Dicts `ns, key, copy_key, ts, dev`; die Konfliktkopie trägt `ts` des Verlierers |
++| P16 | `StoreBusy`-Meldung nennt `busy_timeout_s`; `DeviceKeyError` nennt `tb_data.key` bzw. `TB_DATA_KEY` und `tb data rekey --old-key-env` |
++| P17 | Audit-Aktionen `rekey`, `export`, `import`, `conflict`, nie mit Key-Material oder Werten |
++
++### 17.2 Festlegungen aus dem Review
++
++| # | Festlegung |
++|---|---|
++| T1 | Migration nach der vollen Präfix-Tabelle P1 (statt nur auth/container). Fixtures mit dem echten Altcode neu erzeugt |
++| T2 | `.gitignore`-Ausnahme für `tb_data/tests/fixtures/**`, `pyproject.toml` schließt `toolboxv2.tb_data.tests*` aus dem Wheel aus (P5 F2, F4) |
++| T3 | Ohne Test, bleibt Vertrag: `os.register_at_fork`, `close()` per `atexit`, „`fn` darf nicht schreiben“ (§3), Tombstone-Aufräumen **täglich** (getestet: beim Start), Windows-ACL, `fsync` |
++| T4 | pytest-9-`subTest`-Fund (P5 F1) betrifft den Testeingang, nicht tb_data → eigener Punkt außerhalb dieser Reihe |
++| T5 | Zusätzlich zu §16: `test_cli.py` (§13), `_helpers.py`, `fixtures/`. Phase 6 baut mit: tb_manifest-Nachtrag N1–N5 (6 Tests in `test_settings.py` hängen daran) und den frühen Eingang `tb data` in `toolboxv2/__main__.py` (wie `tb logs`, ohne App-Start) |
++
++## 18. Nachtrag Phase 7/8 (Validierung mit Owner, freigegeben 2026-12-21)
++
++Phasen ab hier: 6 Implementierung ✔ · 7 Validierung gemeinsam ✔ · 8 eigene Validierung ✔ · **9 Umstellung** · 10 Validierung im Betrieb. Wo `P5_bericht.md`/`P6_bericht.md` „Phase 8“ für Umstellung oder Löschen schreiben, ist Phase 9 gemeint.
++
++### 18.1 Entscheidungen Phase 7 (P6-Vorschläge)
++
++| # | Festlegung |
++|---|---|
++| V1 | §9.3: Verliert ein **Tombstone**, entsteht keine Kopie; Konfliktzeile und Audit bleiben. Ein Wert, der gegen einen neueren Tombstone verliert, wird als Kopie gesichert |
++| V2 | P15: `status(fix=True)` liefert zusätzlich `removed: [Dateien]` |
++| V3 | §9/§10: Manifest-Feld `check` (mit dem Paket-Key verpackt): falscher Key → `PackageError` vor jeder Schreibung |
++| V4 | P4: Fehlt `last-app-prefix.txt` oder ist leer, ist der Präfix `main` (wie die App) |
++| V5 | E38: Altdaten-Hinweis auf stderr einmal je Prozess und Store-Pfad, an tb_logger Stufe `info` |
++| V6 | tb_manifest N2/N5 als Übergang: alte Felder bleiben ohne Wirkung im Schema, werden nie gespeichert; vollständiges Entfernen ist der letzte Schritt von Phase 9, wenn kein Leser von `database.mode` mehr übrig ist |
++| V7 | E42 bleibt bewusst: Ein bestehendes **strict**-Manifest mit `database.mode` (alter Default) lädt nicht; die App läuft mit Schema-Defaults und meldet `tb data migrate --manifest`. Phase 9 nimmt das in den Release-Hinweis auf |
++
++### 18.2 Phase 8: Paket-Siegel und Security-Fixes
++
++| # | Festlegung |
++|---|---|
++| S1 | Siegel mit dem Paket-Key `raw`: `mk = HMAC-SHA256(raw, "tbd1-mac")`. Manifest: `mac = HMAC(mk, "tbd1-man\0" + kanon(manifest ohne mac))`, `count` = Zahl der Zeilen. Zeile `r/<seq>.json`: `mac = HMAC(mk, "tbd1-row\0" + Name + "\0" + sha256(kanon(manifest ohne mac)) + "\0" + kanon(zeile ohne mac))`, bei Blob zusätzlich `blob_sha256`. `kanon` = JSON mit sortierten Keys, ohne Leerzeichen. Abweichung → `PackageError`, bevor die Zeile geschrieben wird; fehlende Zeilen → `PackageError` am Ende (vorherige Zeilen bleiben importiert) |
++| S2 | Eingehende DEK unter bekannter `(ns, key_id)` mit anderem Inhalt → `PackageError` vor jeder Schreibung |
++| S3 | Zeile ohne ihren `b/<seq>` direkt danach, oder `b/` ohne Zeile → `PackageError` |
++| S4 | `tb_data.key` mit fehlenden Feldern → `DeviceKeyError` mit Behebung |
++| T6 | Tests: `tests/test_p8_review.py` (ergänzt die eingefrorenen Tests, ebenfalls eingefroren). tb_manifest N6 `set_values`: `tb_manifest/tests/test_set_values.py` |
++
++Die Werte und Key-Namen in `r/<seq>.json` bleiben lesbar wie bisher (Werte sind verschlüsselt). Vertraulichkeit der Key-Namen auf dem Transport ist Sache von tb_com.
++
++### 18.3 Entscheidung vor Phase 9 (Owner, 2026-12-21)
++
++| # | Festlegung |
++|---|---|
++| E45 | Mod `DB` wird in Phase 9 **nicht gelöscht**, sondern ein dünner Adapter: gleiche API (`TBEF.DB.*`, `get_mod("DB")`), Speicher nur noch tb_data, Namensraum `legacy.db` (dort liegen die migrierten Nutzerdaten, §17 P1). `MiniDictDB`, Redis-, MinIO-/CB-Code, `mobile_db.py` werden gelöscht. Mod `DB` verschwindet erst mit dem CloudM-Umbau (UserDataAPI auf tb_data). Präzisiert §14 Zeile „Mod `DB` … löschen“ |
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json b/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json
+index b3a96ee..50fee53 100644
+--- a/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json
+@@ -1,3 +1,3 @@
+ {
+-    "data": "gAAAAABrKKCmTHAFgWPRzK5kDOUFNK9QfOz7_-eCMWnjrnSx9joo9fl3nnHe83VS8Ao6Yl3Hc3Txv_ZI-ELVv3-HOA2FZCQc50aqm93it-wSLb68QwLEs5pPi9Us2SjGblRdprJJnf2Tuyhhe8IoW_l9DbhQ2doJy4B1LQPsy7NmTTNNTNfp-Nk="
+-}
++    "data": "gAAAAABrKVP4tb8G8R5F99KLf5hqeW8h1YNyMy9hCm_ZoSRXPPy9YP0HC1JYXna0lFMgUtMfdkEM1wk95lfKZ2kQPsnLPyA_8poYAzINpyOjpFT_24s0vlG00dmSy51ygHQmCo1BPcYlGmN_Y_-1MKu4wKEZmHZlKg3C1XmzdtSpUdMlzw9ZUPw="
++}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/evil/blobs.db b/toolboxv2/tb_data/tests/fixtures/legacy/evil/blobs.db
+index 907c014127b5006a3392405bd5f9b653c9a18a55..67fefe64da1a7721da562baa9973421de032381e 100644
+GIT binary patch
+delta 554
+zcmXxgzi!$<0LO7cRnaJFhe}n3s8NQlDChIpJ`W5wG6sXe7~2F?DY`rV0TKenfB{t^
+zs8hE}yho*mrG14yLMN82eSi*Cn?(K1pXK|z-Dhw2+0QgP|Mb=W_;&4CXo(sqLM~Ni
+zjgHC(E2}(?O0}8|A+KK8R%}wO7x~V7RaeqvERY(DF5?^O#Hm#>m5EnOWMZb#qA}qN
+z^=jI+t7hL@E!2TIOU*{5Xk6!eW5Wp0DDPTYTN<_7T#0w5x&g#>Qg*uoz6$Kbh-Y(l
+zF(-2`#o;ihw9|4+@{)=JwZx6%uIDsLsF3+a7{pNYfrtaffB-1ZK|&}DMMg*fFfU*L
+z1Vlx~qX36o$O`~5ECIp-%rH}a{&4;reb4&+$#l8BKRsCwj(=zD&EnwIo6U!V&C6Wo
+z_^|LI7mY@Kq&!TWRR7(S?}SP*xnYv0<=y_o(KL9)hsKPmEw4XY_S$i)8B{$Ltz<*<
+zTSWKGav6a5avIBV;!KpGSD(>RxjEDZ+On=+7ss|vM*)4W7we1*vEB1hJ+)~EHVX?V
+z_(F&zED}Kuh$zWe@_i;#h<Jzz4+X}F42d8NBt!^+GKVP?Ardh!g#iXnmAiM_{ps2B
+lhd}x6?AQ70$MWpav)ti-aA$ove+2e+x6VJ&-TnFm`~?zMw+sLP
+
+delta 554
+zcmXw#J8#oa0EOEilvW4^B!p1as$zn{s_lEPeLZBblQ@o?htmY-A*Aa1-fPEsIqx_K
+zDUJ98ND+SniFRRQhLw#eOIKz_LL<&}bo4FXx!xwOw~3El;?wsp?8E8GPWPo)XF}U7
+z_1ZJD6XwYv`_3y&TnqN7<u3YpCs&g(;T3yaoJXKOYc%w}TeYj*o`Agtvb+H>jP7!x
+z#Pb{pMjRWmH6KA=m`pt<7Y0ZPbN$J%1pQfDVfLVB8o()D)*<(dRX!?PfSDC$beWu4
+zc7jE<wrH9qrL_!n+pcgf3`kaNqVcfm=k(OUS6?HPbFNWLM24xN5CS-*Dg_$Egc5)?
+z#yIwnijX9GzN%>cZfCM2A*?b@|Mlb5>u+J5h2!aRb9Z*K3V;4Ndby4dpFCT?KU_af
+z9y~uz9VLS(VuAiI#@OE7gl8x}okhs$l-o;a^x{F@hHy5lg)$S<k=BS>+?3+<q+P-`
+z@kBQxy6GO)uJkL?%tEt8E`|BjF7t^v94sQR$jnEYdo{P-zL89)oB`c(M<h<65D$x~
+z82Jhi36wCDDaQ<YJ0}8FEGjCM5h9Yxu_i&Ls7%5D$rLc+Q%UoP43I+M-ZFTx*`A$0
+kycfJV|9$cF-aPT>LGt)NaN~Tw*aMr}m9THOcdHZeFUHlmL;wH)
+
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/expected.json b/toolboxv2/tb_data/tests/fixtures/legacy/expected.json
+index fbf52b5..b5ebe70 100644
+--- a/toolboxv2/tb_data/tests/fixtures/legacy/expected.json
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/expected.json
+@@ -11,6 +11,11 @@
+     "CONTAINER_SSH_PORT_k1": "2222",
+     "SharedSection::s1": "{'text': 'hallo'}",
+     "LIVE_UI::x": "on",
++    "User::Instance::u1": "{'uid': 'u1', 'mods': ['isaa']}",
++    "CLI::Session::s1": "{'uid': 'u1'}",
++    "user_instances::main": "['u1']",
++    "Session::abc": "{'uid': 'u1'}",
++    "verification_codes_main": "{'123456': 'u1'}",
+     "üñí::schlüssel": "wert ✓",
+     "email_waiting_list": [
+       "a@example.org",
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json
+new file mode 100644
+index 0000000..5d81907
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json
+@@ -0,0 +1 @@
++gAAAAABrKVP4CAehXnMiEy65WSRsvCnpMtbBrst0shNjZzYR8-bAhAddvOWTc0xHNeE6-mQigvIk_R_54yMi_QulJ1fMbSqWM_nRoUpn4GoZSHPXaUNsjXoS2C3vUMc9g8EmOaZ0qSoBb1tS3srmUsxW3ZW52Yz71g==
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json
+new file mode 100644
+index 0000000..5d482cf
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json
+@@ -0,0 +1 @@
++{"count": 3, "items": ["x", "y"]}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/blob_cache/blobs.db b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/blob_cache/blobs.db
+new file mode 100644
+index 0000000000000000000000000000000000000000..f6c7b76ebcbfcd1148cf2539d4d40f25c113158d
+GIT binary patch
+literal 45056
+zcmeI**^lFP9RToTvYpx4D}_~+rxj6Ev^#3U`aVD_k;8FL=RO=N8DB~4_)2W&LI`a^
+zLLi=aN8$nT&L6-t2nq2_-%zFU0ti(|(1!v}W@cw*yDKei(N@*hN@Dxx-{sHmXD2^r
+z;_0+%Mxdw1?!uOXG#-037LUiinNG)Iu|)K|89mRZ!)W2!`ARg8Us`_NVj}jn<&SPB
+z{}sD&{88-oZ<D{j9o$ac@@~C<b9?i_@kclQ^t^-+4gw$m0w4eaAOHd&@P80^EFT}G
+za6JBw5y*<AujD|TN`9#L>ca2>!*%>;1l`EDxonq9ceA+~mwrZs^n)Aev&oZ#sT92g
+z`oc+fxnVcmY?tfVwwSJR;#*Imsj_7$vO1Ft?KGCq=%$5Ut#&EOLYD(wlcEo)QSr6(
+zd5m;{D`tDOZu)^4T88Xs^5(&P$6eh&IoW4_!reGbiFiC_IGVop=T`J-SCYfP-LFf}
+zsJ?_gBk*SP`eEwLH{;?S>MR>ypNG1m>QAj6Ujce*;{!*w^|zvwCy)K3qtv~7@$a*z
+zd2Sq4vfPP(Hotx~m$T4Iwvkm?=yE*QzKojA_PUL-5GAg2LifUN*AmaOmDOEaKW}Sb
+z*t#Fcw)evD7o}=?ARCsy&-%1Ef>-uC{rDUEowlRxnjB?*Hb1<w)90a=c6z37PV4#1
+zezcUWP`|n#r=>nTJWS>9J+Bj-mm{I)OGn?jc9?pYihpn4OAKutwM^7WrO=CNt80qo
+zD*h{Hbu9}8ZkYa9oODA-@8dnVk~HeTC+$Skms0Whlg#&R9vKIrzfW@QV_9E{agp(*
+zz>^;w#E(*`RQ!kP9(JG2{^j5b=|1R^=S8=8Cg`qh(z#kA_vCoHXj|Xd>Q8#$`Qdo6
+zS)J<Y%n$9W&2h2)X_c$J>mr_NxuJFre}4F1Y`$c0wWKE}hWnba2sZaGk}UOwzw7Vk
+zN6&fPpQJ!9;;OC_=uRL78}F%(^(6Lv+4C$zm3PO`Lst#-Amazo*~-3DWOSBTY`m!F
+zyjY>1^jvpxaF}|OdR{l*x4ne!XS=ce_1!zl?dX}f{`1(KKi>XTG=m8QKmY_l00ck)
+z1YWwpkMAVzq<;Fw!Q<OUvDERS>qk95`uH}<?xx(L+HVrJC=zX)H3qsfAzJgAZ=0>4
+zXi;@Xs-tsCY!?UtZD5_&Ml>juM%P4;!BD<Nh=Rfi0}pSxex=YJu7s_t4hBehLIo9D
+z95Gq3Uc&UI@9^bZ+h9C<i3K*53)O;9o%aQE<4r27x#;$B)$7h_YPgWl%wm&kA|dXH
+zO{G5V4Z0RGwaeVJGGMIH6feyLqtKHrOlr2nUUuoWQPEKlRV*2!BDr-2oqTad$*O?3
+z3XKul5TWXWnmOgMMIRTMxlJ}}@R`iS&lW0Vu2{GIQq9oVMPoA^@yoI1M#W&X&1o6M
+z=$qwMv9*?KBCY4yO2y4G7}BIz!O{%8U7<R4HB%2rkHTcJ>N%Z`gQ1-P7dYFFKf~>*
+zYUIS$ny%^i7*TVXa9r*dC7SGcRn{v}ea4lv-kdavdavKfE+yM*(ftf#)k;HZ!{LO6
+zD%jkw4kzm^$r5>FMh~pf+M8w8Wv{oLmB`FOH#a>=U+~hpVK{{<(g=!d&e1T#NBhAL
+zpQ#zdTs85LDYjO)VUvTw*pL_WAa9P4qS&w57U#*C;i{seoJ;lOPKP#S#gzhyFBVj4
+z#vy^*;x?Aw>g6eV=-`w$UkrO%m#<92c~x_fOpi3A&MYi-o5pB88A)bATl0-&g;z?W
+z!Xzm4TZ>_?Dz3(ZYRS^20yo|W=-3X6p^J)><uaJaYf3<+qCjDFXW2pP^AX~eJbs?5
+z;1x}?BUqWQFlen~)rYmUV4DSk@w>eNRUV8Ly^dG)1;y9-b=z!{v(h987?n3SU3Av=
+z+qyll@lXzZvuZWxL~%SuXsJ$MrZK8!I!&(V_Uhf`&@?SAv$7~U$JDC5#XJZQCqFFD
+z0>zESm|obD$jXS8F?OgCO|#Z%w)g^04A9zG!F*d?I$3$vulV-1Ey;PAn`gpa7cXP7
+z$*tO=YxvxnSuLG@MQjD3TG|@@RwrOL`7kUEM)?(5q2yq+tWkqSmMqtn6VcYQoVZdp
+zxlo(Wy3!<XPjlI<CPZtKEaMvkMOB4fp)MAiUW;tiSH4gQJ42)1lBbnM*=*3mO=;V3
+z7o~i;NajUr(O!fZTJ_gkgXc|d6QDVaHIS_)l&ON&6lAV5Z48P7s)J|5=!(diEtbkU
+zu_b$`G0PFN3X>gUtpV8~#*{f*@MOt}Iw++D_|U=&UX>@7Q?t7mjm9m_81?;}jky~|
+zFHgKGWpY_xXfZ-@Xi|1qu9H@wgHrxFy6O}*bKQ`<_7fVTNQP3!I8GxJI%Ze}Wp$d7
+zX#&RyT*hPqMN|wWRFuSJjlnQRCn;ns)7V%?Wem^0`@8PHZ+`oO{Xq43qseUUH)iU?
+z|NQ!$uO8fa?Vaw$3DNLn`SSU&OcrYElD;X_r_)uDVXJvsMDogjBich-s_14Daq4JT
+zR{Gx1$T2x@yXtSM!%`(H8;aTJllYjKuc8xblcIv@I$Um6%Mnpwiyf`dELEGlG8>gk
+zeR5L9I^ul9lyL>26~3|N_<~hpd10F)8hoR==`WT7tBS;M(xbAE9>sn^vlK3)3{9!1
+zj1Y=KFj0pdQ#&w)qE&>YNRmJ!J5<wHL?4rEB!?*&t&^&()9R_y+rNA<r#Iqv?p}6M
+zE#op1+ALviBb&D-%|XlZYM3~w516vESWhMuk1=!ek-^MMPQQ$+*;;>`cbCmU*Prmy
+ztU4PabJ8tf)I2D4u<oEb6A8TSSY%blLw~Gj(n?#iEZ@!WY}Rko{HDKlC)E|-?ypuA
+zzMpSq=H-m)HMLn+^zw60=9=?yUMo#@Ok;*oa7;y67Qt|t#TXK283ZLY4O7U7PSKI5
+z6Gc5KI>*X1sv@d7mUWrX5QNYag*|2Jf8~XkZba|!iRAmS<on4FlYf8dZ}(6E5C8!X
+z009sH0T2KI5C8!X009sHfln-OoJhs@7tRyc6R*X0SBwr06L*iJOCqP^|Mz0ae<uH$
+zeD4z%00}_=1V8`;KmY_l00ck)1V8`;KmY_@uE1{azyDi+#FM3i>xtCyKJ0Y-|86Y#
+zkK~_|@4noMLg^p?0w4eaAOHd&00JNY0w4eaAOHgYtH7<qQT+UuC5elbw|{wXGjVi$
+z{v(0i@Bib;zr>;kOdtRPAOHd&00JNY0w4eaAOHd&00LhCfiK4sCrLlLF{3R@XE#Aa
+zci;cVlYfgv512pz1V8`;KmY_l00ck)1V8`;KmY{35CUIHoE%@h0I<LRf6|C0|B(Dy
+zG=m8QKmY_l00ck)1V8`;KmY_l00cnb(+FUR!&vI>5x2h$pBDz_|Igt&ukZem;_F{e
+zqbNnZm45x~i}_u^caej`*lTx>^1B=MJu}J2Qap?w#_mQbqC5M&Sc22P|NkJC{NU5<
+z9Ha#S5C8!X009sH0T2KI5C8!X009vAd<oo&C+@}ljiXAIJ4x)u|FKs;Up0i<fB*=9
+z00@8p2!H?xfB*=900@8p2z<5zyWjuA`2Vvth1@^@1V8`;KmY_l00ck)1V8`;K;ZKx
+F@Lya$zhwXb
+
+literal 0
+HcmV?d00001
+
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json
+new file mode 100644
+index 0000000..32d9ea0
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json
+@@ -0,0 +1,3 @@
++{
++    "data": "gAAAAABrKVP4x9Vo9RyZof30aa67dtuiXk96kgWyu3skG-fea9xNiL11QJ5SsuhtSPGUmZ-tYyvBNU7R6_KMAtpS05lVi3ijYiwNcqMmPSV9pwhmkXBkZ906M8v9EI49lt74E22NpN0Fy0BQWBZtRUF2lIl21dGHebPA244Rf7-0zIc1pFOYjbKhZgmpgHyl5JMzpj2zDujNnEEWAWUP_NbmnAacKbswJPVao0ofX1XovnhHHXCeIbiaQpLGA8MQHw3jfe5CGVaYzu1aptNdHKSvJpuGGVNzIp9RvwrnELNDGJwNX69coyQIjTRTyF8yeT30fwFaMMUJTUaRWhCpweiB1VR_fW938KYM8zzCgL7TBC9cLaA1Chkdf1KU-oTVTrItTvKoChFv4QHQFiOXU0Kzjc82r7958cYh1YMHMrNbY3i7ea93dXkBxE_Y2VF7hvuy4i7oCB3gwKKkY99P8NtbgXrw1fB5ySWgF0FE175oYFk0XHpN2r1LNSLHo_RDi73wFXBQhtDL06-aTdAZ8Oc6M2TlNUAUrzx9kVjxRZmB9TPiqRgM3G8PowU2DYmnt01dcUeCcrFx5qESUBRHQU0Y0f0TFDklkmXhbnYd809K_XSCJfuYjptpI8vU_rx5WQSGQdt1h0LGgr7_cReCbnlGc2VR3Bz2jOy1EbAD5kigIheBo3Do4xfa_pDbF962rYXWbcOC-H1G5nW2YIhU6im2VSbu73ulMvDPMbnTfrtsYuDbHmTYz1KMsVpOh8cBL8zYnYPZYtQ7vOq69zld_fFJMLnQxP_qVai75BqfwvIW1iGjhXWXqca24tlZSvCukRoWRiwOYHfRsvaYJOXhYmci5nchEIkbwo6DirCnPb4JN7IQ6KqMfP8gbqffydLSQpbJUTzmaW0e"
++}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.info/device.enc b/toolboxv2/tb_data/tests/fixtures/legacy/home/.info/device.enc
+index f732a97ededf189b5d5bf481c9cce45afad26a15..22288149132d5d294c16ea397b751f43fbe82070 100644
+GIT binary patch
+literal 72
+zcmV-O0Jr~Vy^roYc4Mg}ph)((&cQb%y6NY72)1h>fyaRXq5vXZD(9u+%&C2)@PHOh
+e+-^x>-qW??MOM9A9Kfs&WWp!w`3OT>ihFHho+S|g
+
+literal 138
+zcmZ>Kzkjbc5NiXmIS}&$F$A%BM8Me^*0wcp4v?XGe>a57qQnYh$N+JfRfX)`$q-Q>
+hDdg@0VVeM{$|oHw;4*PH``~OKgM~A#0!Z<40RY<gTL=IE
+
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/userhome/.tb_server_cache/srv1/offline.db b/toolboxv2/tb_data/tests/fixtures/legacy/userhome/.tb_server_cache/srv1/offline.db
+index 1a450fbc4d9d26ec2bf9c32f5fd0066f0df393b4..bcab5e83e5356f9f0137bdeae26d253aaa6dca3e 100644
+GIT binary patch
+delta 264
+zcmZozz}T>WaY7PPS?9)-qcSlCIf<EhN;(Qk-lavwsa96mhDx!<W+nz^Nk(QyiAH8=
+zW|kJ_X{o6e7O4gX=1CR?$sj?4RMQmmL_;H!R13q@MB`NRBqI~UMB_wbgESLkGsjz}
+zLjG}0{V=&zHjNL+YHmr%EGntw=VX{Qv2ohuez^h>ps2zguqXoq0~Zhj!DM0ibXK5*
+zU(4ir`EnqO^TWB#zvZ{e2LJ`PUJ_wumS=~%5@JXCS_vj*b#`ZezYs@HKi42Dt7IdH
+fjPrL%MrKWR$IuXu_|RaGOj3RlL`rzkA_oBgDim2Q
+
+delta 356
+zcmZozz}T>WaY7Q))RP-ij>^P%mlhSLT3KZqD(NUF733sl<|)OdB&MdCn3x+UCz+U8
+z8XBY|rKXyvS)>^nB$*_d8X6{>StJ>ynV6fHBqf_zSeT|6r6n4h86>5d0(prBspgKi
+zPHAZFXI?Y8RW?mPLv!EXy(yVRC6)Y~46}@LCcl-ji9pyIYnp0gnw*%HW}cdCU~XWX
+zl45FPmTX~YU}9uuW@2ENY+`C`VwjSeW?*ETXlZJaY-(t3nQCfaX_}mrVqj`y0=8`5
+z$Ms+<Cilw~hyZQ891G?$Ffec#H1e{G7f%+JPiF;6yw;vvFJBH~?O(R}xBOQ50H8}b
+zZ;LQ9%d^8B1u^pbYzZc2b#`ZezYs@HKi42Dt7IdH%>6=1MrKWR$IuXu_|RaGOj3Rl
+LMCz=}A_oBg2FG=5
+
+diff --git a/toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py b/toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py
+index 1a5c88e..aef28c0 100644
+--- a/toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py
++++ b/toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py
+@@ -5,6 +5,8 @@ darum entstehen die Fixtures jetzt mit ihm und werden eingecheckt.
+ 
+ Gelaufen auf: Commit 65f0d7c (Branch claude/gallant-euler-1sxfj7, = Merge von
+ claude/confident-gauss-j883pg), Python 3.13, cryptography 50.0.1, 2026-12-21.
++Erneut gelaufen nach dem Test-Review (Mapping §12 Tabelle, Keys fuer jeden Ziel-Namensraum):
++Commit f60424b + P5-Patch, Python 3.12, cryptography 51.0.1, 2026-12-21.
+ 
+ Aufruf (aus dem Repo-Wurzelordner, schreibt nach fixtures/legacy/):
+     python toolboxv2/tb_data/tests/fixtures/make_legacy_fixtures.py
+@@ -55,6 +57,11 @@ MINIDICT_SET = {                         # TBEF.DB.SET(query, data): data -> str
+     "CONTAINER_SSH_PORT_k1": 2222,
+     "SharedSection::s1": {"text": "hallo"},
+     "LIVE_UI::x": "on",
++    "User::Instance::u1": {"uid": "u1", "mods": ["isaa"]},
++    "CLI::Session::s1": {"uid": "u1"},
++    "user_instances::main": ["u1"],
++    "Session::abc": {"uid": "u1"},
++    "verification_codes_main": {"123456": "u1"},
+     "üñí::schlüssel": "wert ✓",
+ }
+ MINIDICT_APPEND = {"email_waiting_list": ["a@example.org", "b@example.org"]}  # append_on_set: Liste bleibt Liste
+diff --git a/toolboxv2/tb_data/tests/test_migrate.py b/toolboxv2/tb_data/tests/test_migrate.py
+index 63690df..f04f2cf 100644
+--- a/toolboxv2/tb_data/tests/test_migrate.py
++++ b/toolboxv2/tb_data/tests/test_migrate.py
+@@ -2,8 +2,8 @@
+ erzeugt wurden (fixtures/make_legacy_fixtures.py).
+ 
+ Owner-Entscheidungen 2026-12-21 (Phase 5, im Bericht P-Nummern):
+-- MiniDictDB / CB: Keys unverändert, Wert = UTF-8-JSON des alten Werts. AUTH_*, USER::, User::,
+-  CLERK_USER::, invitation:: → cloudm.auth; CONTAINER* → containermanager; Rest → legacy.db
++- MiniDictDB / CB: Keys unverändert, Wert = UTF-8-JSON des alten Werts. Namensraum nach der
++  Präfix-Tabelle specs.md §17 P1 (Test-Review 2026-12-21: volle Tabelle nach §14); Rest → legacy.db
+ - FileHandler: `.config/<Mod>/_main.json` → fh.<mod klein>.config, `.data/<Mod>/_main.json`
+   → fh.<mod klein>.data; Key = Key aus _main.json, Wert = JSON
+ - BlobStorage: blob.<blob_id klein>, Key = Ordner/…/Datei (`|` → `/`), Wert = Bytes der Datei
+@@ -21,15 +21,22 @@ from pathlib import Path
+ 
+ from ._helpers import FIXTURES, REPO_ROOT, DataCase, tree_snapshot, wait_until
+ 
+-AUTH_PREFIXES = ("USER::", "User::", "CLERK_USER::", "invitation::")
++# specs.md §17 P1: Präfix -> Namensraum (erste Zeile, die passt), sonst legacy.db
++PREFIX_NS = (
++    (("AUTH_", "USER::", "CLERK_USER::", "invitation::"), "cloudm.auth"),
++    (("User::Instance::", "CLI::Session::", "user_instances::"), "cloudm.userinstances"),
++    (("Session::", "email_waiting_list"), "cloudm.dashboard"),
++    (("CONTAINER",), "containermanager"),
++    (("LIVE_UI::",), "tray_api"),
++    (("verification_",), "codeverification"),
++)
+ MARKERS = {"migrated_minidictdb", "migrated_filehandler", "migrated_blobstorage", "migrated_cb_offline"}
+ 
+ 
+ def target_ns(key: str) -> str:
+-    if key.startswith("AUTH_") or key.startswith(AUTH_PREFIXES):
+-        return "cloudm.auth"
+-    if key.startswith("CONTAINER"):
+-        return "containermanager"
++    for prefixes, ns in PREFIX_NS:
++        if key.startswith(prefixes):
++            return ns
+     return "legacy.db"
+ 
+ 
+diff --git a/toolboxv2/tb_manifest/example-manifest.yaml b/toolboxv2/tb_manifest/example-manifest.yaml
+index 08c642a..9cbaec7 100644
+--- a/toolboxv2/tb_manifest/example-manifest.yaml
++++ b/toolboxv2/tb_manifest/example-manifest.yaml
+@@ -8,11 +8,7 @@
+ # Validate with: tb manifest validate
+ # Apply with:    tb manifest apply
+ #
+-# Database Modes:
+-#   LC = LOCAL_DICT    - Local JSON file (no config needed)
+-#   LR = LOCAL_REDIS   - Local Redis (needs redis.url)
+-#   RR = REMOTE_REDIS  - Remote Redis (needs redis.url or credentials)
+-#   CB = CLUSTER_BLOB  - MinIO storage (needs minio.* config)
++# Data: tb_data (encrypted SQLite in TB_HOME/.data, see `tb data --help`)
+ # ═══════════════════════════════════════════════════════════════════════════════
+ 
+ manifest_version: "1.0.0"
+@@ -66,25 +62,12 @@ mods:
+ # =============================================================================
+ # Database Configuration
+ # =============================================================================
+-database:
+-  mode: LC  # LC | LR | RR | CB
+-
+-  local:
+-    path: ".data/MiniDictDB.json"
+-
+-  redis:
+-    url: "${DB_CONNECTION_URI:redis://localhost:6379}"
+-    username: "${DB_USERNAME:}"
+-    password: "${DB_PASSWORD:}"
+-    db_index: 0
+-    max_connections: 10
+-
+-  minio:
+-    endpoint: "${MINIO_ENDPOINT:localhost:9000}"
+-    access_key: "${MINIO_ACCESS_KEY:minioadmin}"
+-    secret_key: "${MINIO_SECRET_KEY:minioadmin}"
+-    bucket: user-data-enc
+-    use_ssl: false
++database:              # tb_data store (old mode/local/redis/minio: tb data migrate --manifest)
++  inline_max_kb: 1024
++  chunk_kb: 4096
++  tombstone_days: 30
++  notify_poll_ms: 250
++  busy_timeout_s: 30
+ 
+ # =============================================================================
+ # Services Configuration
+@@ -235,13 +218,6 @@ observability:
+     root_password: "${OPENOBSERVE_ROOT_PASSWORD:}"
+   cleanup: {max_age_days: 30, max_size_mb: 500, keep_audit: true}
+ 
+-  # Sync logs to MinIO (tb_data)
+-  sync:
+-    enabled: false
+-    target: minio            # minio = use database.minio | remote_minio = separate server
+-    remote_bucket: system-audit-logs
+-    interval_seconds: 300    # 0 = manual only
+-
+   # Read tools only (o2_intel, web UI)
+   dashboard:
+     enabled: false
+@@ -260,14 +236,12 @@ environments:
+   development:
+     app.debug: true
+     app.log_level: DEBUG
+-    database.mode: LC
+     nginx.enabled: false
+     auth.session.cookie_secure: false
+ 
+   production:
+     app.debug: false
+     app.log_level: INFO
+-    database.mode: CB
+     nginx.enabled: true
+     nginx.ssl_enabled: true
+     auth.session.cookie_secure: true
+@@ -275,7 +249,6 @@ environments:
+   staging:
+     app.debug: false
+     app.log_level: DEBUG
+-    database.mode: CB
+     nginx.enabled: true
+ 
+ # =============================================================================
+diff --git a/toolboxv2/tb_manifest/loader.py b/toolboxv2/tb_manifest/loader.py
+index 84441dd..292fb22 100644
+--- a/toolboxv2/tb_manifest/loader.py
++++ b/toolboxv2/tb_manifest/loader.py
+@@ -274,7 +274,7 @@ def save_manifest(manifest: TBManifest, path: Optional[Path] = None,
+     path = Path(path) if path is not None else paths.manifest_file()
+     template_path = Path(template_from) if template_from is not None else path
+     data = manifest.model_dump(mode="json", exclude_none=True)
+-    for key in OLD_KEYS:                       # N2/N3: read until Phase 8, never written
++    for key in OLD_KEYS:                       # N2/N3: kept as extra keys, never written
+         (data.get(key.split(".")[0]) or {}).pop(key.split(".")[1], None)
+     with file_lock(path):
+         templates, resolved = _template_data(template_path)
+@@ -319,7 +319,8 @@ def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
+ 
+     level = "ERROR" if m.external_key_mode == ExternalKeyMode.STRICT else "WARN"
+     for key in unknown_keys(m):
+-        msgs.append(f"{level}: unknown key '{key}'")
++        if not key.startswith(tuple(m._old_keys)):    # named below with the fix (N4)
++            msgs.append(f"{level}: unknown key '{key}'")
+     for key in m._old_keys:
+         msgs.append(f"{level}: old key '{key}' has no effect any more; remove with: {OLD_KEYS_FIX}")
+ 
+@@ -337,10 +338,6 @@ def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
+         if mod.split(".")[0] not in m.mods.installed:
+             err(f"open_module '{mod}' is not installed")
+ 
+-    if m.database.mode.value in ("LR", "RR"):
+-        if "${" in m.database.redis.url:
+-            err(f"Database mode {m.database.mode.value} requires DB_CONNECTION_URI env var or redis.url")
+-
+     if m.nginx.ssl_enabled:
+         if not m.nginx.ssl_certificate:
+             err("nginx.ssl_enabled is true but ssl_certificate is not set")
+diff --git a/toolboxv2/tb_manifest/schema.py b/toolboxv2/tb_manifest/schema.py
+index 6a03880..744c756 100644
+--- a/toolboxv2/tb_manifest/schema.py
++++ b/toolboxv2/tb_manifest/schema.py
+@@ -49,21 +49,6 @@ class LogLevel(str, Enum):
+     CRITICAL = "CRITICAL"
+ 
+ 
+-class DatabaseMode(str, Enum):
+-    """
+-    Database mode abbreviations.
+-
+-    LC = LOCAL_DICT     - Local dictionary (JSON file), no config needed
+-    LR = LOCAL_REDIS    - Local Redis server, needs redis.url
+-    RR = REMOTE_REDIS   - Remote Redis server, needs redis.url or credentials
+-    CB = CLUSTER_BLOB   - Encrypted blob storage (MinIO), needs minio.* config
+-    """
+-    LC = "LC"  # LOCAL_DICT
+-    LR = "LR"  # LOCAL_REDIS
+-    RR = "RR"  # REMOTE_REDIS
+-    CB = "CB"  # CLUSTER_BLOB
+-
+-
+ class AuthProvider(str, Enum):
+     """Authentication provider."""
+     CUSTOM = "custom"
+@@ -178,57 +163,23 @@ class ModsConfig(BaseModel):
+     )
+ 
+ 
+-# tb_data specs §11 / tb_manifest specs §12 N2-N4: these keys have no effect any more.
++# tb_data specs §11 / tb_manifest specs §12 N2-N4: removed keys; the loader names them (N4).
+ OLD_KEYS = ("database.mode", "database.local", "database.redis", "database.minio",
+             "observability.sync")
+ OLD_KEYS_FIX = "tb data migrate --manifest"
+-_OLD_KEY = f"old key (N2/N3), not saved; remove with: {OLD_KEYS_FIX}"
+-
+-
+-class LocalDBConfig(BaseModel):
+-    """LOCAL_DICT (LC) configuration."""
+-    path: str = Field(default=".data/MiniDictDB.json")
+-
+-
+-class RedisConfig(BaseModel):
+-    """Redis configuration for LR/RR modes."""
+-    url: str = Field(default="${DB_CONNECTION_URI:redis://localhost:6379}")
+-    username: str = Field(default="${DB_USERNAME:}")
+-    password: str = Field(default="${DB_PASSWORD:}")
+-    db_index: int = Field(default=0)
+-    max_connections: int = Field(default=10)
+-
+-
+-class MinioConfig(BaseModel):
+-    """MinIO configuration for CB mode."""
+-    endpoint: str = Field(default="${MINIO_ENDPOINT:localhost:9000}")
+-    access_key: str = Field(default="${MINIO_ACCESS_KEY:minioadmin}")
+-    secret_key: str = Field(default="${MINIO_SECRET_KEY:minioadmin}")
+-    bucket: str = Field(default="toolbox-data")
+-    use_ssl: bool = Field(default=False)
+-    # Cloud sync (optional)
+-    cloud_endpoint: str = Field(default="${MINIO_CLOUD_ENDPOINT:}")
+-    cloud_access_key: str = Field(default="${MINIO_CLOUD_ACCESS_KEY:}")
+-    cloud_secret_key: str = Field(default="${MINIO_CLOUD_SECRET_KEY:}")
+-
+-    default_name: str  = Field(default="my-db")
+ 
+ 
+ class DatabaseConfig(BaseModel):
+     """Block `database:`, owner tb_data (tb_data specs §11, N1).
+ 
+-    mode/local/redis/minio: old keys (N2), kept readable for old callers until
+-    tb_data Phase 8; never saved, reported by the loader (OLD_KEYS, N4).
++    The old keys mode/local/redis/minio are gone (N2/N5); the loader still names them
++    (OLD_KEYS, N4) with the fix `tb data migrate --manifest`.
+     """
+     inline_max_kb: int = Field(default=1024, description="Larger values go to blob files")
+     chunk_kb: int = Field(default=4096, description="Chunk size of blob files")
+     tombstone_days: int = Field(default=30, description="Deleted keys are kept this long")
+     notify_poll_ms: int = Field(default=250, description="Poll interval for other processes")
+     busy_timeout_s: int = Field(default=30, description="Wait this long for the write lock")
+-    mode: DatabaseMode = Field(default=DatabaseMode.LC, description=_OLD_KEY)
+-    local: LocalDBConfig = Field(default_factory=LocalDBConfig, description=_OLD_KEY)
+-    redis: RedisConfig = Field(default_factory=RedisConfig, description=_OLD_KEY)
+-    minio: MinioConfig = Field(default_factory=MinioConfig, description=_OLD_KEY)
+ 
+ 
+ class ZMQConfig(BaseModel):
+@@ -512,21 +463,6 @@ class LogCleanupConfig(BaseModel):
+     keep_levels: Optional[List[str]] = Field(default=None, exclude=True, description=_DEPRECATED)
+ 
+ 
+-class ObservabilitySyncConfig(BaseModel):
+-    """Log sync target configuration (belongs to tb_data)."""
+-    enabled: bool = Field(default=False)
+-    target: Literal["minio", "remote_minio"] = Field(
+-        default="minio",
+-        description="minio = local MinIO from database.minio, remote_minio = separate endpoint"
+-    )
+-    remote_endpoint: str = Field(default="${MINIO_REMOTE_ENDPOINT:}")
+-    remote_access_key: str = Field(default="${MINIO_REMOTE_ACCESS_KEY:}")
+-    remote_secret_key: str = Field(default="${MINIO_REMOTE_SECRET_KEY:}")
+-    remote_bucket: str = Field(default="system-audit-logs")
+-    remote_secure: bool = Field(default=False)
+-    interval_seconds: int = Field(default=300, description="Auto-sync interval (0 = manual only)")
+-
+-
+ class ObservabilityDashboardConfig(BaseModel):
+     """OpenObserve connection for read tools only (o2_intel, web UI). Sending uses ingest (E13)."""
+     enabled: bool = Field(default=False)
+@@ -586,7 +522,7 @@ class ObservabilityConfig(BaseModel):
+     - ingest: OpenObserve target for sending
+     - server: local OpenObserve container
+     - cleanup: local log files
+-    - dashboard: read tools only; sync: tb_data
++    - dashboard: read tools only
+     """
+     terminal_level: LogLevel = Field(default=LogLevel.WARNING)
+     salt: str = Field(default="${TB_LOG_SALT:}", description="Pseudonym salt, lives in .env")
+@@ -594,8 +530,6 @@ class ObservabilityConfig(BaseModel):
+     ingest: ObservabilityIngestConfig = Field(default_factory=ObservabilityIngestConfig)
+     server: ObservabilityServerConfig = Field(default_factory=ObservabilityServerConfig)
+     cleanup: LogCleanupConfig = Field(default_factory=LogCleanupConfig)
+-    sync: ObservabilitySyncConfig = Field(default_factory=ObservabilitySyncConfig,
+-                                          description=_OLD_KEY)
+     dashboard: ObservabilityDashboardConfig = Field(default_factory=ObservabilityDashboardConfig)
+     slow_on_init: Optional[bool] = Field(default=None, exclude=True, description=_DEPRECATED)
+ 
+@@ -984,14 +918,12 @@ class TBManifest(BaseModel):
+             "development": {
+                 "app.debug": True,
+                 "app.log_level": "DEBUG",
+-                "database.mode": "LC",
+                 "nginx.enabled": False,
+                 "auth.session.cookie_secure": False,
+             },
+             "production": {
+                 "app.debug": False,
+                 "app.log_level": "INFO",
+-                "database.mode": "CB",
+                 "nginx.enabled": True,
+                 "nginx.ssl_enabled": True,
+                 "auth.session.cookie_secure": True,
+@@ -999,7 +931,6 @@ class TBManifest(BaseModel):
+             "staging": {
+                 "app.debug": False,
+                 "app.log_level": "DEBUG",
+-                "database.mode": "CB",
+                 "nginx.enabled": True,
+             },
+         },
+@@ -1013,17 +944,6 @@ class TBManifest(BaseModel):
+             self.isaa = IsaaConfig()
+         return self
+ 
+-    @model_validator(mode="after")
+-    def validate_database_config(self) -> "TBManifest":
+-        """Validate database configuration based on mode."""
+-        mode = self.database.mode
+-        if mode in (DatabaseMode.LR, DatabaseMode.RR):
+-            # Redis modes need URL or credentials
+-            redis = self.database.redis
+-            if not redis.url and not (redis.username and redis.password):
+-                pass  # Will use defaults, which is fine for development
+-        return self
+-
+     def is_isaa_installed(self) -> bool:
+         """Check if isaa module is installed."""
+         return "isaa" in self.mods.installed
+diff --git a/toolboxv2/tb_manifest/specs.md b/toolboxv2/tb_manifest/specs.md
+index 6b397c3..d3c7dd2 100644
+--- a/toolboxv2/tb_manifest/specs.md
++++ b/toolboxv2/tb_manifest/specs.md
+@@ -154,7 +154,7 @@ Ausführen: `python -m unittest discover -s toolboxv2/tb_manifest/tests -t .`
+ | P9 | `save_manifest` schreibt keine aufgelösten Secrets: Ist ein Wert gleich dem, was seine `${VAR}`-Vorlage (aus `template_from` oder dem Schema-Default) ergibt, wird die Vorlage geschrieben. Ein vom Aufrufer selbst gesetzter Wert wird direkt geschrieben. Ist die Vorlage unlesbar: Meldung auf stderr, Vorlagen nur aus Schema-Defaults (Owner, 2026-12-15). |
+ | P10 | `.env`-Werte: einfach (`[A-Za-z0-9_./:@+,=%-]`) bleiben roh, sonst in `'…'` (dotenv: wörtlich, kein `${}`). `'` oder Zeilenumbruch im Wert → `ManifestError`. |
+ 
+-## 12. Nachtrag tb_data (Entwurf zur Freigabe, 2026-12-21 · tb_data E32, E39, E40)
++## 12. Nachtrag tb_data (freigegeben 2026-12-21 · tb_data E32, E39, E40, E42)
+ 
+ Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; gebaut in tb_data Phase 6 (Übergang N2/N5 bis Ende Phase 9, tb_data §18), N6 in Phase 8.
+ 
+@@ -163,6 +163,6 @@ Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; g
+ | N1 | `DatabaseConfig` neu: `inline_max_kb` (1024), `chunk_kb` (4096), `tombstone_days` (30), `notify_poll_ms` (250), `busy_timeout_s` (30). Eigentümer: tb_data |
+ | N2 | Entfallen: `DatabaseMode` (LC/LR/RR/CB), `LocalDBConfig`, `RedisConfig`, `MinioConfig`, `validate_database_config`, `database.mode` in den Profil-Presets |
+ | N3 | Entfällt: `observability.sync` (`ObservabilitySyncConfig`) |
+-| N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt die Behebung (tb_data specs §15 Q2) |
++| N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt `tb data migrate --manifest` (tb_data E42) |
+ | N5 | Converter schreibt kein `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` mehr in `.env`; `config.yaml` ohne `database.mode` |
+ | N6 | `set_values({dotted: value}, path=None) -> {dotted: alter Wert}`: einziger Weg, einzelne Keys zu ändern. Rohdatei unter dem Manifest-Lock (`${VAR}` und unbekannte Keys bleiben wie geschrieben), Ergebnis wird vorher wie beim Laden geprüft (strict, alte Keys); ungültig → `ManifestValidationError`, nichts geschrieben. Fehlt das Manifest → `ManifestError` mit `tb manifest init`. Aufrufer: `first_run.apply_profile`, `manifest_cli set`, `toolbox_admin.manifest_set`, `feature_manager`. Tests: `tests/test_set_values.py` |
+diff --git a/toolboxv2/tb_manifest/tb-manifest.simplecore.yaml b/toolboxv2/tb_manifest/tb-manifest.simplecore.yaml
+index 03e7e43..32f1b94 100644
+--- a/toolboxv2/tb_manifest/tb-manifest.simplecore.yaml
++++ b/toolboxv2/tb_manifest/tb-manifest.simplecore.yaml
+@@ -13,10 +13,7 @@
+ #   2. Umgebungsvariablen setzen (z.B. in /etc/environment oder .env):
+ #        TB_JWT_SECRET=<min. 64 Zeichen, zufällig>
+ #        TB_COOKIE_SECRET=<min. 32 Zeichen, zufällig>
+-#        MINIO_ENDPOINT=<host:port>
+-#        MINIO_ACCESS_KEY=<key>
+-#        MINIO_SECRET_KEY=<secret>
+-#        DB_CONNECTION_URI=redis://localhost:6379   # falls RR/LR statt CB
++#        MINIO_ENDPOINT / MINIO_ACCESS_KEY / MINIO_SECRET_KEY   # nur fuer LiveSync
+ #
+ #   3. Validieren:   tb manifest validate
+ #   4. Anwenden:     tb manifest apply
+@@ -79,28 +76,12 @@ mods:
+ # =============================================================================
+ # Database Configuration
+ # =============================================================================
+-# production-Override setzt mode auf CB (MinIO).
+-# Alternativ: mode hier explizit auf RR setzen und Redis-URL angeben.
+-database:
+-  mode: CB                     # wird durch production-Override erzwungen
+-
+-  local:
+-    path: ".data/MiniDictDB.json"
+-
+-  redis:
+-    url: "${DB_CONNECTION_URI:redis://localhost:6379}"
+-    username: "${DB_USERNAME:}"
+-    password: "${DB_PASSWORD:}"
+-    db_index: 0
+-    max_connections: 10
+-
+-  minio:
+-    endpoint: "${MINIO_ENDPOINT:localhost:9000}"
+-    access_key: "${MINIO_ACCESS_KEY:minioadmin}"
+-    secret_key: "${MINIO_SECRET_KEY:minioadmin}"
+-    bucket: user-data-enc
+-    use_ssl: true              # MinIO selbst auch über TLS ansprechen (empfohlen)
+-    default_name: "simplecore-db"
++database:              # tb_data store (old mode/local/redis/minio: tb data migrate --manifest)
++  inline_max_kb: 1024
++  chunk_kb: 4096
++  tombstone_days: 30
++  notify_poll_ms: 250
++  busy_timeout_s: 30
+ 
+ # =============================================================================
+ # Services Configuration
+@@ -268,13 +249,6 @@ observability:
+     root_password: "${OPENOBSERVE_ROOT_PASSWORD:}"
+   cleanup: {max_age_days: 30, max_size_mb: 500, keep_audit: true}
+ 
+-  # Sync logs to MinIO (tb_data)
+-  sync:
+-    enabled: false
+-    target: minio            # minio = use database.minio | remote_minio = separate server
+-    remote_bucket: system-audit-logs
+-    interval_seconds: 300    # 0 = manual only
+-
+   # Read tools only (o2_intel, web UI)
+   dashboard:
+     enabled: false
+@@ -295,7 +269,6 @@ observability:
+ # Was der production-Override tut:
+ #   - app.debug: false          (Sicherheit)
+ #   - app.log_level: INFO
+-#   - database.mode: CB         → MinIO-Credentials müssen verfügbar sein
+ #   - nginx.enabled: true
+ #   - nginx.ssl_enabled: true   → SSL-Block wird in site config generiert
+ #   - auth.session.cookie_secure: true → Cookies nur über HTTPS
+@@ -303,14 +276,12 @@ environments:
+   development:
+     app.debug: true
+     app.log_level: DEBUG
+-    database.mode: LC
+     nginx.enabled: false
+     auth.session.cookie_secure: false
+ 
+   production:
+     app.debug: false
+     app.log_level: INFO
+-    database.mode: CB
+     nginx.enabled: true
+     nginx.ssl_enabled: true
+     auth.session.cookie_secure: true
+@@ -318,5 +289,4 @@ environments:
+   staging:
+     app.debug: false
+     app.log_level: DEBUG
+-    database.mode: CB
+     nginx.enabled: true
+diff --git a/toolboxv2/tb_manifest/tests/test_schema.py b/toolboxv2/tb_manifest/tests/test_schema.py
+index 1a921cd..9052fb3 100644
+--- a/toolboxv2/tb_manifest/tests/test_schema.py
++++ b/toolboxv2/tb_manifest/tests/test_schema.py
+@@ -148,7 +148,7 @@ class CarriedOverBehaviourTest(HomeCase):
+         self.write_manifest("app: {environment: production}\n")
+         eff = tm.get_manifest(reload=True).get_effective_config()
+         self.assertFalse(eff.app.debug)
+-        self.assertEqual(val(eff.database.mode), "CB")
++        self.assertTrue(eff.nginx.ssl_enabled)      # production preset (was database.mode, removed P9)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/toolboxv2/tests/test_clis/test_config_wizard.py b/toolboxv2/tests/test_clis/test_config_wizard.py
+index 1002043..743e0b8 100644
+--- a/toolboxv2/tests/test_clis/test_config_wizard.py
++++ b/toolboxv2/tests/test_clis/test_config_wizard.py
+@@ -5,7 +5,7 @@ Unit tests for config_wizard.py — schema-aware edition
+ Tests are grouped into:
+ 
+   A) Schema integration          — wizard output feeds TBManifest.model_validate()
+-  B) Enum / type coercion        — Pydantic coerces str → DatabaseMode / LogLevel / etc.
++  B) Enum / type coercion        — Pydantic coerces str → LogLevel / Environment / etc.
+   C) tb_manifest roundtrip      — save + load with TB_HOME in TemporaryDirectory
+   D) resolve_env_vars            — ${VAR:default} substitution
+   E) Full wizard pipeline        — all wizard_* functions chained → valid TBManifest
+@@ -66,7 +66,6 @@ from toolboxv2.utils.clis.config_wizard import (  # noqa: E402
+     load_existing_env,
+     save_env_file,
+     wizard_app_settings,
+-    wizard_database_settings,
+     wizard_workers_settings,
+     wizard_services_settings,
+     wizard_llm_providers,
+@@ -78,7 +77,6 @@ from toolboxv2.utils.clis.config_wizard import (  # noqa: E402
+ from toolboxv2.tb_manifest.schema import (  # noqa: E402
+     TBManifest,
+     AppConfig,
+-    DatabaseMode,
+     DatabaseConfig,
+     LogLevel,
+     Environment,
+@@ -153,76 +151,6 @@ class TestWizardAppSchemaIntegration(unittest.TestCase):
+                 self.assertEqual(m.app.log_level.value, level)
+ 
+ 
+-class TestWizardDatabaseSchemaIntegration(unittest.TestCase):
+-
+-    def _run(self, mode_str: str, extra_inputs=None, extra_bools=None) -> TBManifest:
+-        data = _fresh_manifest_dict()
+-        inputs = iter(extra_inputs or [])
+-        bools = iter(extra_bools or [])
+-        with (
+-            patch(f"{_MOD}.prompt_choice", return_value=mode_str),
+-            patch(f"{_MOD}.prompt_input",
+-                  side_effect=lambda *a, **kw: next(inputs, a[1] if len(a) > 1 else "")),
+-            patch(f"{_MOD}.prompt_bool",
+-                  side_effect=lambda *a, **kw: next(bools, False)),
+-            patch(f"{_MOD}.c_print", lambda *a, **kw: None),
+-        ):
+-            data = wizard_database_settings(data)
+-        return TBManifest.model_validate(data)
+-
+-    def test_LC_produces_valid_manifest(self):
+-        self.assertIsInstance(
+-            self._run("LC - Local Dict (JSON file, no external dependencies)",
+-                      extra_inputs=[".data/test.json"]),
+-            TBManifest,
+-        )
+-
+-    def test_LC_mode_is_databasemode_enum(self):
+-        m = self._run("LC - Local Dict (JSON file, no external dependencies)",
+-                      extra_inputs=[".data/test.json"])
+-        self.assertIsInstance(m.database.mode, DatabaseMode)
+-        self.assertEqual(m.database.mode, DatabaseMode.LC)
+-
+-    def test_LR_mode_is_databasemode_enum(self):
+-        m = self._run("LR - Local Redis (requires local Redis server)",
+-                      extra_inputs=["redis://localhost:6379", "0"],
+-                      extra_bools=[False])
+-        self.assertEqual(m.database.mode, DatabaseMode.LR)
+-
+-    def test_RR_produces_valid_manifest(self):
+-        m = self._run("RR - Remote Redis (requires remote Redis server)",
+-                      extra_inputs=["redis://remote:6379", "2"],
+-                      extra_bools=[False])
+-        self.assertIsInstance(m, TBManifest)
+-        self.assertEqual(m.database.mode, DatabaseMode.RR)
+-
+-    def test_CB_produces_valid_manifest(self):
+-        m = self._run("CB - Cluster Blob (MinIO/S3 encrypted storage)",
+-                      extra_inputs=["localhost:9000", "key", "secret", "my-bucket"],
+-                      extra_bools=[False, False])
+-        self.assertIsInstance(m, TBManifest)
+-        self.assertEqual(m.database.mode, DatabaseMode.CB)
+-
+-    def test_redis_db_index_is_int_in_schema(self):
+-        m = self._run("LR - Local Redis (requires local Redis server)",
+-                      extra_inputs=["redis://localhost:6379", "3"],
+-                      extra_bools=[False])
+-        self.assertIsInstance(m.database.redis.db_index, int)
+-        self.assertEqual(m.database.redis.db_index, 3)
+-
+-    def test_minio_use_ssl_is_bool_in_schema(self):
+-        m = self._run("CB - Cluster Blob (MinIO/S3 encrypted storage)",
+-                      extra_inputs=["localhost:9000", "key", "secret", "bucket"],
+-                      extra_bools=[True, False])
+-        self.assertIsInstance(m.database.minio.use_ssl, bool)
+-        self.assertTrue(m.database.minio.use_ssl)
+-
+-    def test_local_path_preserved_in_schema(self):
+-        m = self._run("LC - Local Dict (JSON file, no external dependencies)",
+-                      extra_inputs=[".data/custom.json"])
+-        self.assertEqual(m.database.local.path, ".data/custom.json")
+-
+-
+ class TestWizardIsaaSchemaIntegration(unittest.TestCase):
+ 
+     def _run_enabled(self) -> TBManifest:
+@@ -276,14 +204,15 @@ class TestWizardIsaaSchemaIntegration(unittest.TestCase):
+ 
+ 
+ # =============================================================================
+-# B) Enum coercion — str → DatabaseMode / LogLevel / Environment
++# B) Enum coercion — str → LogLevel / Environment
+ # =============================================================================
+ 
+ class TestSchemaEnumCoercion(unittest.TestCase):
+-    def test_invalid_database_mode_raises(self):
++    def test_invalid_environment_raises(self):
++        # was: invalid database.mode (field removed with tb_data P9, N2)
+         from pydantic import ValidationError
+         with self.assertRaises(ValidationError):
+-            TBManifest.model_validate({"database": {"mode": "INVALID"}})
++            TBManifest.model_validate({"app": {"environment": "INVALID"}})
+ 
+ 
+ # =============================================================================
+@@ -315,7 +244,7 @@ class TestManifestLoaderRoundtrip(unittest.TestCase):
+         # tb_manifest specs §12 N2: database.mode has no effect any more and is never written
+         from toolboxv2.tb_manifest.loader import read_raw
+         with tempfile.TemporaryDirectory() as td, _home(td):
+-            tm.save_manifest(TBManifest(database=DatabaseConfig(mode=DatabaseMode.RR)))
++            tm.save_manifest(TBManifest.model_validate({"database": {"mode": "RR"}}))
+             raw = read_raw(tm.manifest_file())
+             loaded = tm.get_manifest(reload=True)
+         self.assertNotIn("mode", raw["database"])
+@@ -432,16 +361,6 @@ class TestFullWizardPipeline(unittest.TestCase):
+         ):
+             data = wizard_app_settings(data)
+ 
+-        # Step 2 — Database (LC, avoids redis/minio complexity)
+-        with (
+-            patch(f"{_MOD}.prompt_choice",
+-                  return_value="LC - Local Dict (JSON file, no external dependencies)"),
+-            patch(f"{_MOD}.prompt_input", return_value=".data/pipeline.json"),
+-            patch(f"{_MOD}.prompt_bool", return_value=False),
+-            patch(f"{_MOD}.c_print", lambda *a, **kw: None),
+-        ):
+-            data = wizard_database_settings(data)
+-
+         # Step 3 — Workers (known list-vs-dict mismatch; absorbed gracefully)
+         with (
+             patch(f"{_MOD}.prompt_bool", return_value=False),
+@@ -475,9 +394,6 @@ class TestFullWizardPipeline(unittest.TestCase):
+     def test_app_name_preserved_end_to_end(self):
+         self.assertEqual(self._full_run().app.name, "PipelineApp")
+ 
+-    def test_database_mode_lc_end_to_end(self):
+-        self.assertEqual(self._full_run().database.mode, DatabaseMode.LC)
+-
+     def test_isaa_none_when_declined_end_to_end(self):
+         self.assertIsNone(self._full_run().isaa)
+ 
+@@ -487,7 +403,7 @@ class TestFullWizardPipeline(unittest.TestCase):
+             tm.save_manifest(manifest)
+             loaded = tm.get_manifest(reload=True)
+         self.assertEqual(loaded.app.name, manifest.app.name)
+-        self.assertEqual(loaded.database.mode, manifest.database.mode)
++        self.assertEqual(loaded.database.inline_max_kb, manifest.database.inline_max_kb)
+ 
+ 
+ # =============================================================================
+diff --git a/toolboxv2/tests/test_data_umstellung/test_adapters.py b/toolboxv2/tests/test_data_umstellung/test_adapters.py
+index 516f833..9c6dc18 100644
+--- a/toolboxv2/tests/test_data_umstellung/test_adapters.py
++++ b/toolboxv2/tests/test_data_umstellung/test_adapters.py
+@@ -7,6 +7,9 @@ Neustart (neuer Prozess), verschlüsselt auf Platte; migrierte Altdaten werden g
+ import base64
+ import textwrap
+ 
++import unittest
++from importlib.util import find_spec
++
+ from ._base import UmstellungCase
+ 
+ BF = "from toolboxv2.utils.extras.blobs import BlobFile\n"
+@@ -208,6 +211,8 @@ class BlobStorageUsersTest(UmstellungCase):
+         """)
+         self.assertEqual(out, [{"n": 2}, [1, 2], None])
+ 
++    @unittest.skipUnless(find_spec("google") and find_spec("google.oauth2") and find_spec("dateutil"),
++                         "optional packages of mods/WhatsAppTb missing (google-auth, python-dateutil)")
+     def test_whatsapp_documents_survive_restart(self):
+         doc_id = self.app_py("""
+             from toolboxv2 import tb_data
+diff --git a/toolboxv2/tests/test_data_umstellung/test_p10_betrieb.py b/toolboxv2/tests/test_data_umstellung/test_p10_betrieb.py
+new file mode 100644
+index 0000000..3e61ead
+--- /dev/null
++++ b/toolboxv2/tests/test_data_umstellung/test_p10_betrieb.py
+@@ -0,0 +1,107 @@
++"""tb_data Phase 10 (Validierung im Betrieb): Fehler, die erst echte Prozesse gezeigt haben.
++
++B1 Einmal-Codes: derselbe Code, gleichzeitig eingelöst, gibt genau einen Login.
++B2 Eine zweite Instanz (`tb -n debug`) lenkt die Speicher einer laufenden Instanz nicht um.
++B3 Mods, die noch auf Mod DB laufen, rufen keine mit P9 gelöschte API (`mode`, `edit_cli`).
++"""
++import textwrap
++
++from ._base import UmstellungCase
++
++RACE = """
++import asyncio, threading, time
++from toolboxv2.mods.CloudM.auth import db_helpers as db, state, api_magic_link as ml
++from toolboxv2.mods.CloudM.auth.user_store import _save_user
++from toolboxv2.mods.CloudM.auth.models import UserData
++asyncio.run(_save_user(app, UserData(user_id="usr_b1", email="b1@example.org", username="b1")))
++
++def race(make, use, rounds=25, threads=8):
++    '''-> how often each one-time key was accepted (wants all 1)'''
++    hits = []
++    for i in range(rounds):
++        key = make(i)
++        gate, ok = threading.Barrier(threads), []
++        def one():
++            gate.wait()
++            if use(key):
++                ok.append(1)
++        ts = [threading.Thread(target=one) for _ in range(threads)]
++        [t.start() for t in ts]; [t.join() for t in ts]
++        hits.append(len(ok))
++    return sorted(set(hits))
++"""
++
++
++class OneTimeCodeTest(UmstellungCase):
++
++    def race(self, make, use):
++        return self.app_py(RACE + textwrap.dedent(f"""
++            def make(i):
++                {make}
++            def use(key):
++                {use}
++            out = race(make, use)
++        """))
++
++    def test_device_invite_gives_one_login(self):
++        self.assertEqual(self.race(
++            'db.put(app, f"AUTH_DEVICE_INVITE::{i}", {"user_id": "usr_b1", "created_at": time.time()}); return str(i)',
++            'return not asyncio.run(ml.verify_device_invite(app, code=key)).is_error()'), [1])
++
++    def test_magic_link_gives_one_login(self):
++        self.assertEqual(self.race(
++            'db.put(app, f"AUTH_MAGIC_LINK::{i}", {"email": "b1@example.org", "created_at": time.time()}); return str(i)',
++            'return not asyncio.run(ml.verify_magic_link(app, token=key)).is_error()'), [1])
++
++    def test_oauth_state_is_accepted_once(self):
++        self.assertEqual(self.race(
++            'return asyncio.run(state._store_oauth_state(app, "discord"))',
++            'return asyncio.run(state._validate_and_consume_state(app, key, "discord"))[0]'), [1])
++
++    def test_passkey_challenge_is_accepted_once(self):
++        self.assertEqual(self.race(
++            'asyncio.run(state._store_challenge(app, f"c{i}", {"type": "authentication"})); return f"c{i}"',
++            'return asyncio.run(state._validate_and_consume_challenge(app, key, "authentication")) is not None'), [1])
++
++
++class SecondInstanceTest(UmstellungCase):
++
++    def test_running_app_keeps_its_store(self):
++        """`tb -n debug` writes last-app-prefix.txt while the first app is running."""
++        out = self.app_py("""
++            import asyncio
++            from toolboxv2 import FileHandler
++            from toolboxv2.tb_manifest import data_root
++            from toolboxv2.utils.system.session import Session
++            from toolboxv2.mods.CloudM import LogInSystem as li
++            from toolboxv2.utils.extras.db.scoped_storage import _LocalBlobs
++            fh = lambda: FileHandler("a.config", name="p10")
++            h = fh(); h.set("k", "v1"); h.save()
++            Session("p10user")._save_session_token("tok")
++            asyncio.run(li._save_cli_token(app, "p10user", {"access_token": "t2"}))
++            _LocalBlobs().put("a", b"x")
++            (data_root() / "last-app-prefix.txt").write_text("debug")
++            out = [fh().load().get("k"), bool(Session("p10user")._load_session_token()),
++                   li._find_cli_session(app) is not None, _LocalBlobs().exists("a"),
++                   sorted(p.parent.name == app.id for p in data_root().glob("*/tb_data.db"))]
++        """)
++        self.assertEqual(out, ["v1", True, True, True, [True]])
++
++
++class RemovedDbApiTest(UmstellungCase):
++
++    def test_canvas_sessions_survive_restart(self):
++        body = 'canvas = app.get_mod("Canvas")\n'
++        self.app_py(body + 'canvas.db_mod.set("canvas_p10", "{}")')
++        self.assertEqual(self.app_py(body + 'out = canvas.db_mod.get("canvas_p10").get()'), ["{}"])
++
++    def test_clear_db_empties_the_mod_db_namespaces(self):
++        out = self.app_py("""
++            from types import SimpleNamespace
++            from toolboxv2.mods.CloudM.extras import clear_db
++            db = app.get_mod("DB")
++            db.set("misc::a", "1"); db.set("AUTH_USER::x", "2")
++            r = clear_db(SimpleNamespace(app=app, spec="app", print=print), do_root=True)
++            out = [r, db.get("all-k").is_error()]
++        """)
++        self.assertEqual(out, [True, True])
+diff --git a/toolboxv2/tests/test_mini/test_manifest/test_manifest_converter.py b/toolboxv2/tests/test_mini/test_manifest/test_manifest_converter.py
+index e08adaf..6792cc1 100644
+--- a/toolboxv2/tests/test_mini/test_manifest/test_manifest_converter.py
++++ b/toolboxv2/tests/test_mini/test_manifest/test_manifest_converter.py
+@@ -17,7 +17,7 @@ import yaml
+ from unittest import mock
+ 
+ from toolboxv2.tb_manifest.converter import ConfigConverter
+-from toolboxv2.tb_manifest.schema import TBManifest, DatabaseMode
++from toolboxv2.tb_manifest.schema import TBManifest
+ 
+ 
+ def _home(tmpdir):
+diff --git a/toolboxv2/tests/test_mini/test_manifest/test_manifest_loader.py b/toolboxv2/tests/test_mini/test_manifest/test_manifest_loader.py
+index abc24b1..6f4bc3e 100644
+--- a/toolboxv2/tests/test_mini/test_manifest/test_manifest_loader.py
++++ b/toolboxv2/tests/test_mini/test_manifest/test_manifest_loader.py
+@@ -20,7 +20,7 @@ from toolboxv2.tb_manifest.loader import (
+     resolve_env_vars,
+     ENV_VAR_PATTERN,
+ )
+-from toolboxv2.tb_manifest.schema import TBManifest, DatabaseMode
++from toolboxv2.tb_manifest.schema import TBManifest
+ 
+ 
+ def _home(tmpdir):
+@@ -99,7 +99,7 @@ class TestManifestLoader:
+                     "environment": "production",
+                 },
+                 "database": {
+-                    "mode": "CB",
++                    "inline_max_kb": 2048,
+                 },
+             }
+             with open(manifest_path, "w") as f:
+@@ -108,7 +108,19 @@ class TestManifestLoader:
+             manifest = tm.get_manifest(reload=True)
+ 
+             assert manifest.app.name == "TestApp"
+-            assert manifest.database.mode == DatabaseMode.CB
++            assert manifest.database.inline_max_kb == 2048
++
++    def test_open_old_key_is_named_once_with_the_fix(self):
++        """P9: database.mode is gone from the schema; an open manifest that still has it
++        gets one warning naming `tb data migrate --manifest`, not a second 'unknown key'."""
++        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
++            (Path(tmpdir) / "tb-manifest.yaml").write_text(
++                "manifest_version: '1.0.0'\nexternal_key_mode: open\ndatabase: {mode: CB}\n",
++                encoding="utf-8")
++            ok, msgs = tm.validate(tm.get_manifest(reload=True))
++        hits = [m for m in msgs if "database.mode" in m]
++        assert len(hits) == 1, msgs
++        assert "tb data migrate --manifest" in hits[0]
+ 
+     def test_load_broken_yaml_raises(self):
+         """Was: missing file raises. Now a missing file gets a default (specs §5);
+diff --git a/toolboxv2/tests/test_mini/test_manifest/test_manifest_schema.py b/toolboxv2/tests/test_mini/test_manifest/test_manifest_schema.py
+index 99887e2..13730a9 100644
+--- a/toolboxv2/tests/test_mini/test_manifest/test_manifest_schema.py
++++ b/toolboxv2/tests/test_mini/test_manifest/test_manifest_schema.py
+@@ -12,7 +12,6 @@ from toolboxv2.tb_manifest.schema import (
+     AutostartConfig,
+     ModsConfig,
+     DatabaseConfig,
+-    DatabaseMode,
+     ServicesConfig,
+     WorkersConfig,
+     HTTPWorkerInstance,
+@@ -82,16 +81,11 @@ class TestAutostartConfig:
+ class TestDatabaseConfig:
+     """Tests for DatabaseConfig model."""
+ 
+-    def test_default_mode_is_lc(self):
+-        """Test default mode is LOCAL_DICT."""
++    def test_tb_data_defaults(self):
++        """tb_data store settings (P9: the old mode/local/redis/minio are gone, N2)."""
+         config = DatabaseConfig()
+-        assert config.mode == DatabaseMode.LC
+-
+-    def test_all_modes_valid(self):
+-        """Test all database modes are valid."""
+-        for mode in DatabaseMode:
+-            config = DatabaseConfig(mode=mode)
+-            assert config.mode == mode
++        assert (config.inline_max_kb, config.chunk_kb, config.busy_timeout_s) == (1024, 4096, 30)
++        assert "mode" not in DatabaseConfig.model_fields
+ 
+ 
+ class TestWorkersConfig:
+@@ -128,7 +122,7 @@ class TestTBManifest:
+         manifest = TBManifest()
+         assert manifest.manifest_version == "1.0.0"
+         assert manifest.app.name == "ToolBoxV2"
+-        assert manifest.database.mode == DatabaseMode.LC
++        assert manifest.database.inline_max_kb == 1024
+         assert manifest.isaa is None
+ 
+     def test_isaa_auto_enabled_when_installed(self):
+diff --git a/toolboxv2/tests/test_mini/test_toolboxv2.py b/toolboxv2/tests/test_mini/test_toolboxv2.py
+index b82ce66..c4edc1f 100644
+--- a/toolboxv2/tests/test_mini/test_toolboxv2.py
++++ b/toolboxv2/tests/test_mini/test_toolboxv2.py
+@@ -210,10 +210,8 @@ class TestToolboxv2Mods(PersistentAppTestCase):
+             defaults={"TestKey": "Default"},
+         )
+         self.assertEqual(fh.file_handler_filename, "test.config")
+-        self.assertIsNone(fh.file_handler_storage)
+ 
+         fh.load_file_handler()
+-        self.assertIsNone(fh.file_handler_storage)
+ 
+         # Default value accessible via both key and raw key
+         v1 = fh.get_file_handler("TestKey")
+diff --git a/toolboxv2/utils/clis/config_wizard.py b/toolboxv2/utils/clis/config_wizard.py
+index d3880a7..82aea77 100644
+--- a/toolboxv2/utils/clis/config_wizard.py
++++ b/toolboxv2/utils/clis/config_wizard.py
+@@ -451,102 +451,6 @@ def wizard_app_settings(manifest_data: Dict[str, Any]) -> Dict[str, Any]:
+     return manifest_data
+ 
+ 
+-def wizard_database_settings(manifest_data: Dict[str, Any]) -> Dict[str, Any]:
+-    """Configure database settings based on DB module modes."""
+-    db = manifest_data.get("database", {})
+-
+-    # Initialize sub-configs if not present
+-    if "local" not in db:
+-        db["local"] = {}
+-    if "redis" not in db:
+-        db["redis"] = {}
+-    if "minio" not in db:
+-        db["minio"] = {}
+-
+-    modes = ["LC", "LR", "RR", "CB"]
+-    mode_descriptions = [
+-        "LC - Local Dict (JSON file, no external dependencies)",
+-        "LR - Local Redis (requires local Redis server)",
+-        "RR - Remote Redis (requires remote Redis server)",
+-        "CB - Cluster Blob (MinIO/S3 encrypted storage)",
+-    ]
+-
+-    current_mode = db.get("mode", "LC").upper() if isinstance(db.get("mode"), str) else "LC"
+-    default_idx = modes.index(current_mode) if current_mode in modes else 0
+-
+-    selected = prompt_choice("Database mode", mode_descriptions, default_idx)
+-    db["mode"] = selected.split()[0]  # Extract mode code (LC, LR, RR, CB)
+-
+-    # Configure based on selected mode
+-    if db["mode"] == "LC":
+-        # Local Dict - just needs a path
+-        local = db.get("local", {})
+-        local["path"] = prompt_input(
+-            "Local DB path",
+-            local.get("path", ".data/MiniDictDB.json")
+-        )
+-        db["local"] = local
+-
+-    elif db["mode"] in ("LR", "RR"):
+-        # Redis configuration
+-        redis = db.get("redis", {})
+-
+-        if db["mode"] == "LR":
+-            c_print(f"  {Colors.DIM}Local Redis - typically redis://localhost:6379{Colors.RESET}")
+-        else:
+-            c_print(f"  {Colors.DIM}Remote Redis - use full connection URI{Colors.RESET}")
+-
+-        redis["url"] = prompt_input(
+-            "Redis URL",
+-            redis.get("url", "${DB_CONNECTION_URI:-redis://localhost:6379}")
+-        )
+-
+-        if db["mode"] == "RR":
+-            # Remote might need auth
+-            if prompt_bool("Configure Redis authentication?", default=False):
+-                redis["username"] = prompt_input("Redis username", redis.get("username", ""))
+-                redis["password"] = prompt_input("Redis password", redis.get("password", ""), password=True)
+-
+-        redis["db_index"] = int(prompt_input("Redis DB index", str(redis.get("db_index", 0))))
+-        db["redis"] = redis
+-
+-    elif db["mode"] == "CB":
+-        # MinIO/S3 Blob configuration
+-        minio = db.get("minio", {})
+-
+-        c_print(f"  {Colors.DIM}Cluster Blob uses MinIO/S3 for encrypted storage{Colors.RESET}")
+-
+-        minio["endpoint"] = prompt_input(
+-            "MinIO endpoint",
+-            minio.get("endpoint", "${MINIO_ENDPOINT:-localhost:9000}")
+-        )
+-        minio["access_key"] = prompt_input(
+-            "MinIO access key",
+-            minio.get("access_key", "${MINIO_ACCESS_KEY:-minioadmin}")
+-        )
+-        minio["secret_key"] = prompt_input(
+-            "MinIO secret key",
+-            minio.get("secret_key", "${MINIO_SECRET_KEY:-minioadmin}"),
+-            password=True
+-        )
+-        minio["bucket"] = prompt_input(
+-            "MinIO bucket name",
+-            minio.get("bucket", "toolbox-data")
+-        )
+-        minio["use_ssl"] = prompt_bool("Use SSL/TLS?", minio.get("use_ssl", False))
+-
+-        # Optional cloud sync
+-        if prompt_bool("Configure cloud sync (backup to remote S3)?", default=False):
+-            minio["cloud_endpoint"] = prompt_input("Cloud endpoint", minio.get("cloud_endpoint", ""))
+-            minio["cloud_access_key"] = prompt_input("Cloud access key", minio.get("cloud_access_key", ""))
+-            minio["cloud_secret_key"] = prompt_input("Cloud secret key", minio.get("cloud_secret_key", ""), password=True)
+-
+-        db["minio"] = minio
+-
+-    manifest_data["database"] = db
+-    return manifest_data
+-
+-
+ def wizard_workers_settings(manifest_data: Dict[str, Any]) -> Dict[str, Any]:
+     """Configure worker settings."""
+     workers = manifest_data.get("workers", {})
+@@ -1164,18 +1068,14 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
+         manifest_data = manifest.model_dump()
+ 
+         is_server = profile == "server"
+-        total_steps = 6 if not is_server else 7
++        total_steps = 5 if not is_server else 6
+ 
+         # Step 1: App Settings
+         section_header("Application Settings", 1, total_steps)
+         manifest_data = wizard_app_settings(manifest_data)
+ 
+-        # Step 2: Database
+-        section_header("Database Configuration", 2, total_steps)
+-        manifest_data = wizard_database_settings(manifest_data)
+-
+-        # Step 3: LLM Providers (replaces old ISAA settings)
+-        section_header("LLM Provider Setup", 3, total_steps)
++        # Step 2: LLM Providers (replaces old ISAA settings)
++        section_header("LLM Provider Setup", 2, total_steps)
+ 
+         template_path = root_dir / "env-template"
+         from toolboxv2.tb_manifest import env_file as _env_file
+@@ -1188,8 +1088,8 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
+ 
+         manifest_data, updated_env = wizard_llm_providers(manifest_data, existing_env)
+ 
+-        # Step 4: Optional Add-Ons
+-        section_header("Add-On Configuration", 4, total_steps)
++        # Step 3: Optional Add-Ons
++        section_header("Add-On Configuration", 3, total_steps)
+ 
+         template_vars = parse_env_template(template_path)
+         if template_vars:
+@@ -1200,24 +1100,24 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
+             if prompt_bool("Configure any add-on categories? (Bots, Search, Storage, etc.)", default=False):
+                 updated_env = _wizard_addon_categories(addon_categories, updated_env, template_vars)
+ 
+-        # Step 5: Advanced Agent Settings (optional — skippable)
+-        section_header("Advanced Agent Settings", 5, total_steps)
++        # Step 4: Advanced Agent Settings (optional — skippable)
++        section_header("Advanced Agent Settings", 4, total_steps)
+         if prompt_bool("Configure advanced agent settings? (Temperature, Checkpoints, Dreamer, Narrator)\n  Skip = keep schema defaults.",
+                        default=False):
+             manifest_data, updated_env = wizard_advanced_agent(manifest_data, updated_env)
+         else:
+             c_print(f"  {Colors.DIM}Skipped — using schema defaults.{Colors.RESET}")
+ 
+-        # Step 6 (server only): Workers & Services
++        # Step 5 (server only): Workers & Services
+         if is_server:
+-            section_header("Worker Processes", 5, total_steps)
++            section_header("Worker Processes", 4, total_steps)
+             manifest_data = wizard_workers_settings(manifest_data)
+ 
+-            section_header("External Services", 6, total_steps)
++            section_header("External Services", 5, total_steps)
+             manifest_data = wizard_services_settings(manifest_data)
+ 
+         # Features
+-        step_num = 6 if not is_server else 7
++        step_num = 5 if not is_server else 6
+         section_header("Features", step_num, total_steps)
+         from toolboxv2.feature_loader import (
+             list_available_features, is_feature_installed, get_required_features
+@@ -1242,8 +1142,8 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
+         else:
+             print_status("No additional features available", "info")
+ 
+-        # Step 7: Environment Variables
+-        section_header("Environment Variables", 6, total_steps)
++        # Step 6: Environment Variables
++        section_header("Environment Variables", 5, total_steps)
+ 
+         template_path = root_dir / "env-template"
+         from toolboxv2.tb_manifest import env_file as _env_file
+@@ -1267,7 +1167,7 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
+         else:
+             print_status("No env-template found, skipping", "warning")
+ 
+-        # Step 8: Save and Apply
++        # Step 7: Save and Apply
+         section_header("Save Configuration", total_steps, total_steps)
+ 
+         # Update manifest
+diff --git a/toolboxv2/utils/clis/manifest_cli.py b/toolboxv2/utils/clis/manifest_cli.py
+index a95751e..22eb3ba 100644
+--- a/toolboxv2/utils/clis/manifest_cli.py
++++ b/toolboxv2/utils/clis/manifest_cli.py
+@@ -864,7 +864,6 @@ _MANIFEST_TO_ENV = {
+     "app.environment": "TB_ENVIRONMENT",
+     "auth.jwt.secret": "TB_JWT_SECRET",
+     "auth.session.cookie_secret": "TB_COOKIE_SECRET",
+-    "database.redis.url": "DB_CONNECTION_URI",
+     "nginx.server_name": "TB_NGINX_SERVER_NAME",
+     "isaa.self_agent.max_iteration": "DEFAULT_MAX_ITERATIONS",
+     "isaa.self_agent.verbose_logging": "AGENT_VERBOSE",
+diff --git a/toolboxv2/utils/extras/db/scoped_storage.py b/toolboxv2/utils/extras/db/scoped_storage.py
+index 0284493..39a1466 100644
+--- a/toolboxv2/utils/extras/db/scoped_storage.py
++++ b/toolboxv2/utils/extras/db/scoped_storage.py
+@@ -429,8 +429,8 @@ class _LocalBlobs:
+ 
+     def __init__(self):
+         from toolboxv2 import tb_data
+-        from toolboxv2.tb_data.cli import default_app_id
+-        self._ns = tb_data.open_store(default_app_id()).namespace("scoped_storage.private")
++        from toolboxv2.utils.system.getting_and_closing_app import running_app_id
++        self._ns = tb_data.open_store(running_app_id()).namespace("scoped_storage.private")
+ 
+     def put(self, path: str, data: bytes, content_type: str = "application/octet-stream") -> None:
+         self._ns.set(f"d/{path}", data)
+diff --git a/toolboxv2/utils/system/file_handler.py b/toolboxv2/utils/system/file_handler.py
+index 69c6775..e31b256 100644
+--- a/toolboxv2/utils/system/file_handler.py
++++ b/toolboxv2/utils/system/file_handler.py
+@@ -26,8 +26,8 @@ class FileHandler:
+ 
+     def _fh_ns(self):
+         from toolboxv2 import tb_data
+-        from toolboxv2.tb_data.cli import default_app_id
+-        return tb_data.open_store(default_app_id()).namespace(self._fh_ns_name)
++        from toolboxv2.utils.system.getting_and_closing_app import running_app_id
++        return tb_data.open_store(running_app_id()).namespace(self._fh_ns_name)
+ 
+     # ---- legacy API --------------------------------------------------------------------
+     def load_file_handler(self) -> "FileHandler":
+diff --git a/toolboxv2/utils/system/getting_and_closing_app.py b/toolboxv2/utils/system/getting_and_closing_app.py
+index 5053546..442d9d5 100644
+--- a/toolboxv2/utils/system/getting_and_closing_app.py
++++ b/toolboxv2/utils/system/getting_and_closing_app.py
+@@ -26,6 +26,16 @@ def override_main_app(app):
+ 
+ 
+ 
++def running_app_id() -> str:
++    """app.id of this process, for storage code that has no `app`. Before the App is
++    registered (its own __init__) the id it is about to get. A second instance (`tb -n x`)
++    rewrites last-app-prefix.txt, so a running app never reads its id from there."""
++    if registered_apps[0] is not None:
++        return registered_apps[0].id
++    from toolboxv2.tb_data.cli import default_app_id
++    return default_app_id()
++
++
+ def get_app(from_=None, name=None, args=AppArgs().default(), app_con=None, sync=False) -> AppType:
+     global registered_apps
+ 
+diff --git a/toolboxv2/utils/system/session.py b/toolboxv2/utils/system/session.py
+index e96ca7f..6b89632 100644
+--- a/toolboxv2/utils/system/session.py
++++ b/toolboxv2/utils/system/session.py
+@@ -103,8 +103,8 @@ class Session(metaclass=Singleton):
+     def _store():
+         """tb_data namespace of the CLI sessions (encrypted with the device key, E34)."""
+         from toolboxv2 import tb_data
+-        from toolboxv2.tb_data.cli import default_app_id
+-        return tb_data.open_store(default_app_id()).namespace("cli_sessions")
++        from toolboxv2.utils.system.getting_and_closing_app import running_app_id
++        return tb_data.open_store(running_app_id()).namespace("cli_sessions")
+ 
+     def _session_key(self) -> str:
+         """One session per user; 'default' without username."""
