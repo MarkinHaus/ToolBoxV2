@@ -1,16 +1,21 @@
-import json
 import secrets
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from toolboxv2 import Result, get_app
+from toolboxv2.utils.system.legacy_value import parse
 
 Name = 'CodeVerification'
 version = '0.0.1'
 export = get_app(f"{Name}.Export").tb
 closed_api_export = export(mod_name=Name, version=version, level=1, test=False)
 open_api_export = export(mod_name=Name, version=version, level=0, api=True, test=False)
+
+
+def _namespace(app):
+    from toolboxv2 import tb_data
+    return tb_data.open_store(app.id).namespace("codeverification")
 
 
 @dataclass
@@ -24,232 +29,102 @@ class ConfigTemplate:
 
 
 class VerificationSystem:
-    def __init__(self, tools_db, scope="main"):
-        """
-        Initialize VerificationSystem with DB Tools integration
+    """Templates and codes of one scope in tb_data, namespace `codeverification` (§17 P1)."""
 
-        Args:
-            tools_db (Tools): Database tools from toolboxv2.mods.DB
-            scope (str, optional): Scope for templates and codes. Defaults to "main".
-        """
-        self.tools_db = tools_db
+    def __init__(self, ns, scope="main"):
+        """ns: tb_data Namespace (`codeverification`); scope: templates/codes group."""
+        self.ns = ns
         self.scope = scope
         self.tidmp = {}
-        self._ensure_scope_templates()
+        self.templates_key = f"verification_templates_{scope}"
+        self.codes_key = f"verification_codes_{scope}"
+        for k, v in self.get_all_templates().items():
+            if isinstance(v, dict) and 'name' in v:
+                self.tidmp[v['name']] = k
 
     def get(self):
         return self
 
+    def _load(self, key: str) -> dict:
+        value = parse(self.ns.get_json(key))
+        return value if isinstance(value, dict) else {}
+
     def reset_scope_templates(self):
-        """
-        Ensure a templates dictionary exists for the current scope in the database
-        """
-        templates_key = f"verification_templates_{self.scope}"
-
-        self.tools_db.set(templates_key, json.dumps({}))
-
-    def _ensure_scope_templates(self):
-        """
-        Ensure a templates dictionary exists for the current scope in the database
-        """
-        templates_key = f"verification_templates_{self.scope}"
-
-        # Check if templates exist for this scope
-        templates_exist = self.tools_db.if_exist(templates_key)
-
-        if templates_exist.is_error() and not templates_exist.is_data():
-            # Initialize empty templates dictionary if not exists
-            self.tools_db.set(templates_key, json.dumps({}))
-        else:
-            allt = self.get_all_templates()
-
-            for k, v in allt.items():
-                if 'name' not in v:
-                    continue
-                self.tidmp[v['name']] = k
+        self.ns.set_json(self.templates_key, {})
 
     def add_config_template(self, template: ConfigTemplate) -> str:
-        """
-        Add a new configuration template to the database
-
-        Args:
-            template (ConfigTemplate): The configuration template
-
-        Returns:
-            str: Unique identifier of the template
-        """
-        # Ensure template has the current scope
+        """Add a template to this scope -> its unique id."""
         template.scope = self.scope
-
-        # Generate a unique template ID
         template_id = secrets.token_urlsafe(8)
-
-        # Get existing templates for this scope
-        templates = self.get_all_templates()
-
-        # Add new template
         self.tidmp[template.name] = template_id
-        templates[template_id] = asdict(template)
 
-        # Save updated templates back to database
-        templates_key = f"verification_templates_{self.scope}"
-        save_result = self.tools_db.set(templates_key, json.dumps(templates))
-
-        if save_result.is_error():
-            raise ValueError("Could not save template")
-
+        def add(old):
+            templates = parse(old) if isinstance(parse(old), dict) else {}
+            templates[template_id] = asdict(template)
+            return templates
+        self.ns.update_json(self.templates_key, add)
         return template_id
 
     def get_all_templates(self):
-        templates_key = f"verification_templates_{self.scope}"
-        templates_result = self.tools_db.get(templates_key)
-
-        if not templates_result.is_error() and templates_result.is_data():
-            try:
-                templates_result.result.data = json.loads(templates_result.get())
-            except Exception as e:
-                templates_result.print()
-                print(f"Errro loding template data curupted : {str(e)}")
-                templates_result.result.data = {}
-        else:
-            templates_result.result.data = {}
-        if not isinstance(templates_result, dict):
-            templates_result = templates_result.result.data
-        return templates_result
+        return self._load(self.templates_key)
 
     def generate_code(self, template_id: str) -> str:
-        """
-        Generate a code based on the configuration template
-
-        Args:
-            template_id (str): ID of the configuration template
-
-        Returns:
-            str: Generated verification code
-        """
-        # Get templates for this scope
+        """New code (max 16 characters) for a template of this scope."""
         templates = self.get_all_templates()
-        print(templates, self.tidmp, template_id)
         if template_id not in templates:
             template_id = self.tidmp.get(template_id, template_id)
         if template_id not in templates:
             raise ValueError("Invalid configuration template")
-
-        template_dict = templates[template_id]
-        ConfigTemplate(**template_dict)
-
-        # Generate a random code with max 16 characters
+        ConfigTemplate(**templates[template_id])
         code = secrets.token_urlsafe(10)[:16]
+        code_info = {'template_id': template_id, 'created_at': time.time(), 'uses_count': 0,
+                     'scope': self.scope}
 
-        # Prepare code information
-        code_info = {
-            'template_id': template_id,
-            'created_at': time.time(),
-            'uses_count': 0,
-            'scope': self.scope
-        }
-
-        # Store code information in database
-        codes_key = f"verification_codes_{self.scope}"
-        existing_codes_result = self.tools_db.get(codes_key)
-
-        existing_codes = {}
-        if not existing_codes_result.is_error() and existing_codes_result.is_data():
-            d = existing_codes_result.get()
-            if isinstance(d, list):
-                d = d[0]
-            existing_codes = json.loads(d)
-
-        existing_codes[code] = code_info
-
-        save_result = self.tools_db.set(codes_key, json.dumps(existing_codes))
-
-        if save_result.is_error():
-            raise ValueError("Could not save generated code")
-
+        def add(old):
+            codes = parse(old) if isinstance(parse(old), dict) else {}
+            codes[code] = code_info
+            return codes
+        self.ns.update_json(self.codes_key, add)
         return code
 
     def validate_code(self, code: str) -> dict[str, Any] | None:
-        """
-        Validate a code and return template information
-
-        Args:
-            code (str): Code to validate
-
-        Returns:
-            Optional[Dict[str, Any]]: Template information for valid code, else None
-        """
-        # Get codes for this scope
-        codes_key = f"verification_codes_{self.scope}"
-        codes_result = self.tools_db.get(codes_key)
-
-        if codes_result.is_error() or not codes_result.is_data():
-            return None
-
-        d = codes_result.get()
-        if isinstance(d, list):
-            d = d[0]
-        existing_codes = json.loads(d)
-
-        if code not in existing_codes:
-            return None
-
-        code_info = existing_codes[code]
-
-        # Check if code is from the same scope
-        if code_info.get('scope') != self.scope:
-            return None
-
-        # Get templates for this scope
+        """Template info for a valid code (counts one use, atomic over processes), else None."""
         templates = self.get_all_templates()
-        template_id = code_info['template_id']
+        result = {}
 
-        if template_id not in templates:
-            return templates
-
-        template_dict = templates[template_id]
-        template = ConfigTemplate(**template_dict)
-
-        # Check usage count
-        if code_info['uses_count'] >= template.max_uses:
-            del existing_codes[code]
-            self.tools_db.set(codes_key, json.dumps(existing_codes))
-            return None
-
-        # Check time validity for timed codes
-        if template.usage_type == 'timed':
-            current_time = time.time()
-            if template.valid_duration and (current_time - code_info['created_at']) > template.valid_duration:
-                del existing_codes[code]
-                self.tools_db.set(codes_key, json.dumps(existing_codes))
-                return None
-
-        # Update uses count
-        existing_codes[code]['uses_count'] += 1
-        uses_count = existing_codes[code].get('uses_count', 1)
-        # Remove code if it's a one-time use
-        if template.usage_type == 'one_time':
-            del existing_codes[code]
-
-        # Save updated codes
-        self.tools_db.set(codes_key, json.dumps(existing_codes))
-
-        return {
-            'template_name': template.name,
-            'usage_type': template.usage_type,
-            'uses_count': uses_count
-        }
+        def use(old):
+            codes = parse(old) if isinstance(parse(old), dict) else {}
+            info = codes.get(code)
+            if not isinstance(info, dict) or info.get('scope') != self.scope:
+                return codes
+            tid = info.get('template_id')
+            if tid not in templates:
+                result["value"] = templates
+                return codes
+            template = ConfigTemplate(**templates[tid])
+            expired = (template.usage_type == 'timed' and template.valid_duration
+                       and time.time() - info['created_at'] > template.valid_duration)
+            if info['uses_count'] >= template.max_uses or expired:
+                del codes[code]
+                return codes
+            info['uses_count'] += 1
+            result["value"] = {'template_name': template.name, 'usage_type': template.usage_type,
+                               'uses_count': info['uses_count']}
+            if template.usage_type == 'one_time':
+                del codes[code]
+            return codes
+        self.ns.update_json(self.codes_key, use)
+        return result.get("value")
 
 
 # Example usage function
 @export(mod_name=Name, version=version, level=0, test_only=True)
 def example_usage(app=None):
     # Create verification systems with different scopes
-    tools_db = app.get_mod("DB")
-    tools_db.edit_cli("LC")
-    vs_main = VerificationSystem(tools_db, scope="test-main")
-    vs_secondary = VerificationSystem(tools_db, scope="test-main")
-    vs_secondary2 = VerificationSystem(tools_db, scope="test-main2")
+    ns = _namespace(app)
+    vs_main = VerificationSystem(ns, scope="test-main")
+    vs_secondary = VerificationSystem(ns, scope="test-main")
+    vs_secondary2 = VerificationSystem(ns, scope="test-main2")
 
     # Create templates
     one_time_template = ConfigTemplate(
@@ -295,7 +170,6 @@ def example_usage(app=None):
     assert len(vs_main.get_all_templates().keys()) == 2
 
 
-# Note: This requires a tools_db instance from toolboxv2.mods.DB to be passed in
 
 
 if __name__ == "__main__":
@@ -310,10 +184,7 @@ def init_scope(app=None, scope="Main"):
         app = get_app(Name)
     if scope in VS:
         return VS[scope]
-    tools = app.get_mod("DB", spec=scope)
-    if tools.mode.value != "RR":
-        tools.edit_cli("RR")
-    vs = VerificationSystem(tools_db=tools, scope=scope)
+    vs = VerificationSystem(_namespace(app), scope=scope)
     VS[scope] = vs
     return Result.ok(vs)
 
@@ -396,10 +267,6 @@ async def pannel(app=None, request=None, scope="Main"):
     return Result.html(html_template)
 
 
-"""if __name__ == "__main__":
-
-    get_app().get_mod("DB").edit_cli("LC")
-    example_usage(get_app().get_mod("DB"))"""
 
 html_template = """<!DOCTYPE html>
 <html lang="en">

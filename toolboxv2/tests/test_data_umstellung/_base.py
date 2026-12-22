@@ -99,12 +99,22 @@ class UmstellungCase(unittest.TestCase):
     def expected_legacy(self) -> dict:
         return json.loads((FIXTURES / "expected.json").read_text(encoding="utf-8"))
 
-    def install_legacy_and_migrate(self) -> dict:
+    def install_legacy_and_migrate(self, extra_minidict: dict = None) -> dict:
+        """Fixtures (old code) into TB_HOME/HOME; `extra_minidict` is added to MiniDictDB.json
+        in the old format (Fernet(old device key) of str(dict), as MiniDictDB.exit wrote it)."""
         exp = self.expected_legacy()
         shutil.copytree(FIXTURES / "home", self.home, dirs_exist_ok=True)
         shutil.copytree(FIXTURES / "userhome", self.userhome, dirs_exist_ok=True)
         os.rename(self.home / ".data" / exp["app_id"], self.home / ".data" / self.app_id)
         os.environ["TB_R_KEY"] = exp["TB_R_KEY"]
+        if extra_minidict:
+            import ast
+            from toolboxv2.tb_data.migrate import _OldKey
+            path = self.home / ".data" / self.app_id / "MiniDictDB.json"
+            old = _OldKey()
+            data = ast.literal_eval(old.decrypt(json.loads(path.read_text())["data"].encode()).decode())
+            data.update(extra_minidict)
+            path.write_text(json.dumps({"data": old.fernet.encrypt(str(data).encode()).decode()}))
         p = self.tb("data", "migrate", "--app-id", self.app_id)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return exp

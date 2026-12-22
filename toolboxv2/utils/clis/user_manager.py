@@ -26,11 +26,12 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from toolboxv2.utils.clis.db_cli_manager import DEFAULT_BASE_DIR
 from toolboxv2.utils.extras.db.scoped_storage import Scope
+from toolboxv2.utils.system.legacy_value import parse
 
 # ToolBoxV2 imports
 try:
     from toolboxv2.utils.security.cryp import Code
-    from toolboxv2 import App, get_app, TBEF
+    from toolboxv2 import App, get_app
     TOOLBOX_AVAILABLE = True
 except ImportError:
     TOOLBOX_AVAILABLE = False
@@ -339,47 +340,14 @@ class UnifiedUserManager:
         if not self.app:
             raise RuntimeError("App not available")
 
-        users = []
-        try:
-            # Hole alle AUTH_USER::* Keys
-            from toolboxv2.mods.CloudM.auth.db_helpers import _db_get_raw
-            result = await self.app.a_run_any(TBEF.DB.GET, query="AUTH_USER::*", get_results=True)
-            if not result.is_error() and result.get():
-                raw_data = result.get()
-                if isinstance(raw_data, list):
-                    for item in raw_data:
-                        try:
-                            if isinstance(item, bytes):
-                                item = item.decode()
-                            if isinstance(item, str):
-                                data = json.loads(item)
-                                users.append(data)
-                        except:
-                            pass
-                elif isinstance(raw_data, dict):
-                    for _key, item in raw_data.items():
-                        try:
-                            if isinstance(item, bytes):
-                                item = item.decode()
-                            if isinstance(item, str):
-                                data = json.loads(item)
-                                users.append(data)
-                            elif isinstance(item, dict):
-                                users.append(item)
-                        except:
-                            pass
-                elif isinstance(raw_data, (bytes, str)):
-                    try:
-                        if isinstance(raw_data, bytes):
-                            raw_data = raw_data.decode()
-                        data = json.loads(raw_data)
-                        users.append(data)
-                    except:
-                        pass
-        except Exception as e:
-            print(f"⚠ Error listing users: {e}")
+        users = [parse(self._auth_ns().get_json(k)) for k in self._auth_ns().list("AUTH_USER::")]
+        return [u for u in users if isinstance(u, dict)]
 
-        return users
+    def _auth_ns(self):
+        """User records: tb_data, namespace cloudm.auth (tb_data specs §17 P1)."""
+        from toolboxv2 import tb_data
+        return tb_data.open_store(self.app.id).namespace("cloudm.auth")
+
 
     # =================== Public API ===================
 
@@ -749,10 +717,7 @@ async def cmd_delete(args):
         from toolboxv2.mods.CloudM.auth.user_store import _load_user
         from toolboxv2.mods.CloudM.auth.db_helpers import _db_delete
 
-        # Check via DB
-        result = await app.a_run_any(TBEF.DB.GET, query=f"AUTH_USER::{user_id}", get_results=True)
-
-        if result.is_error() or not result.get():
+        if not manager._auth_ns().exists(f"AUTH_USER::{user_id}"):
             print(f"❌ User {user_id} not found")
             return 1
 
@@ -773,8 +738,7 @@ async def cmd_delete(args):
                 if cid:
                     await _db_delete(app, f"AUTH_USER_PROVIDER::passkey::{cid}")
 
-        # Delete user
-        await app.a_run_any(TBEF.DB.DELETE, query=f"AUTH_USER::{user_id}")
+        manager._auth_ns().delete(f"AUTH_USER::{user_id}")
 
         print(f"✅ Deleted user {user_id}")
         return 0

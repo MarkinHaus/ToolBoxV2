@@ -1291,64 +1291,46 @@ async def cli_db_runner():
 # ── Interactive DB Shell ──────────────────────────────────────────────
 
 def _get_db(app):
-    """Get DB Tools instance via proper mod loading. Returns Tools or None."""
-    try:
-        return app.get_mod("DB")
-    except Exception:
-        return None
+    """The app's tb_data store (`tb db` shows tb_data; key = <namespace>/<key>)."""
+    from toolboxv2 import tb_data
+    return tb_data.open_store(app.id)
+
+
+def _split(key: str):
+    ns, _, k = key.partition("/")
+    return ns, k
 
 
 def _db_get_all_keys(db) -> list:
-    """Fetch all DB keys via db.get('all-k')."""
-    try:
-        result = db.get('*')
-        if result is None:
-            return []
-        data = result.get() if hasattr(result, 'get') else result
-        if isinstance(data, str):
-            import json as _json
-            try:
-                data = _json.loads(data)
-            except Exception:
-                data = [data]
-        if isinstance(data, dict):
-            data = list(data.keys())
-        return sorted(data) if isinstance(data, list) else []
-    except Exception:
-        return []
+    """Every key of every namespace as '<namespace>/<key>', sorted."""
+    return sorted(f"{n}/{k}" for n in db.status()["namespaces"] for k in db.namespace(n).list())
 
 
 def _db_get_value(db, key: str):
-    """Fetch single value."""
-    try:
-        result = db.get(key)
-        if result is None:
-            return None
-        return result.get() if hasattr(result, 'get') else result
-    except Exception:
+    """JSON value; a value that is no JSON (bytes) is shown as bytes; None if missing."""
+    ns, k = _split(key)
+    raw = db.namespace(ns).get(k)
+    if raw is None:
         return None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return raw
 
 
 def _db_set_value(db, key: str, value) -> bool:
-    """Set a value."""
+    ns, k = _split(key)
     try:
-        result = db.set(key, value)
-        if result is None:
-            return False
-        return not (hasattr(result, 'is_error') and result.is_error())
-    except Exception:
+        db.namespace(ns).set_json(k, value)
+    except ValueError as e:            # namespace [a-z0-9_.-]+ or key too long (tb_data §17 P10)
+        print(f"   {e} (key format: <namespace>/<key>)")
         return False
+    return True
 
 
 def _db_delete_key(db, key: str) -> bool:
-    """Delete a key."""
-    try:
-        result = db.delete(key)
-        if result is None:
-            return False
-        return not (hasattr(result, 'is_error') and result.is_error())
-    except Exception:
-        return False
+    ns, k = _split(key)
+    return db.namespace(ns).delete(k)
 
 
 def _format_value(val, max_len=80) -> str:
@@ -1369,12 +1351,10 @@ def _format_value(val, max_len=80) -> str:
 
 
 def _group_keys_by_namespace(keys: list) -> dict:
-    """Group keys by first segment before '::'."""
-    from collections import OrderedDict
-    groups = OrderedDict()
+    """Group '<namespace>/<key>' by tb_data namespace."""
+    groups = {}
     for k in keys:
-        ns = k.split('::')[0] if '::' in k else '(root)'
-        groups.setdefault(ns, []).append(k)
+        groups.setdefault(_split(k)[0], []).append(k)
     return groups
 
 
@@ -1409,19 +1389,13 @@ async def interactive_db_shell():
 
     # ── Init ──
     app = get_app("db-shell")
-    db = _get_db(app)  # app.get_mod("DB") — lazy loads the mod
-    if db is None:
-        print(Style.RED("✗ DB mod not available. Run 'tb -c DB edit_cli --mode LC' first."))
-        return
-
-    db_mode = getattr(db, 'mode', '?')
-    db_mode_val = db_mode.value if hasattr(db_mode, 'value') else str(db_mode)
+    db = _get_db(app)
 
     def header():
         _os.system('cls' if _os.name == 'nt' else 'clear')
         n = len(_all_keys)
         print(Style.BOLD(Style.UNDERLINE(f"🗄️  DB Explorer")))
-        print(Style.GREY(f"   mode={db_mode_val}  keys={n}"))
+        print(Style.GREY(f"   tb_data {db.path}  keys={n}"))
         print()
 
     def refresh_keys():
@@ -1455,7 +1429,7 @@ async def interactive_db_shell():
         print()
         for ns, ks in _groups.items():
             color = Style.GREEN if ns == 'user' else (Style.CYAN if ns == 'mod' else Style.BLUE)
-            print(f"    [{Style.BOLD(str(idx))}] {color(ns)}::{Style.GREY(' (' + str(len(ks)) + ' entries)')}")
+            print(f"    [{Style.BOLD(str(idx))}] {color(ns)}{Style.GREY(' (' + str(len(ks)) + ' entries)')}")
             ns_map[idx] = ns
             idx += 1
         print()
@@ -1607,7 +1581,7 @@ def _do_set(db, key=None):
             def BOLD(t): return t
 
     if key is None:
-        key = input(Style.CYAN("   Key: ")).strip()
+        key = input(Style.CYAN("   Key (<namespace>/<key>): ")).strip()
         if not key:
             return
     old = _db_get_value(db, key)
