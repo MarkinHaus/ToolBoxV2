@@ -148,7 +148,7 @@ class CarriedOverBehaviourTest(HomeCase):
         self.write_manifest("app: {environment: production}\n")
         eff = tm.get_manifest(reload=True).get_effective_config()
         self.assertFalse(eff.app.debug)
-        self.assertEqual(val(eff.database.mode), "CB")
+        self.assertTrue(eff.nginx.ssl_enabled)      # production preset (was database.mode, removed P9)
 
 
 if __name__ == "__main__":

@@ -451,102 +451,6 @@ def wizard_app_settings(manifest_data: Dict[str, Any]) -> Dict[str, Any]:
     return manifest_data
 
 
-def wizard_database_settings(manifest_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Configure database settings based on DB module modes."""
-    db = manifest_data.get("database", {})
-
-    # Initialize sub-configs if not present
-    if "local" not in db:
-        db["local"] = {}
-    if "redis" not in db:
-        db["redis"] = {}
-    if "minio" not in db:
-        db["minio"] = {}
-
-    modes = ["LC", "LR", "RR", "CB"]
-    mode_descriptions = [
-        "LC - Local Dict (JSON file, no external dependencies)",
-        "LR - Local Redis (requires local Redis server)",
-        "RR - Remote Redis (requires remote Redis server)",
-        "CB - Cluster Blob (MinIO/S3 encrypted storage)",
-    ]
-
-    current_mode = db.get("mode", "LC").upper() if isinstance(db.get("mode"), str) else "LC"
-    default_idx = modes.index(current_mode) if current_mode in modes else 0
-
-    selected = prompt_choice("Database mode", mode_descriptions, default_idx)
-    db["mode"] = selected.split()[0]  # Extract mode code (LC, LR, RR, CB)
-
-    # Configure based on selected mode
-    if db["mode"] == "LC":
-        # Local Dict - just needs a path
-        local = db.get("local", {})
-        local["path"] = prompt_input(
-            "Local DB path",
-            local.get("path", ".data/MiniDictDB.json")
-        )
-        db["local"] = local
-
-    elif db["mode"] in ("LR", "RR"):
-        # Redis configuration
-        redis = db.get("redis", {})
-
-        if db["mode"] == "LR":
-            c_print(f"  {Colors.DIM}Local Redis - typically redis://localhost:6379{Colors.RESET}")
-        else:
-            c_print(f"  {Colors.DIM}Remote Redis - use full connection URI{Colors.RESET}")
-
-        redis["url"] = prompt_input(
-            "Redis URL",
-            redis.get("url", "${DB_CONNECTION_URI:-redis://localhost:6379}")
-        )
-
-        if db["mode"] == "RR":
-            # Remote might need auth
-            if prompt_bool("Configure Redis authentication?", default=False):
-                redis["username"] = prompt_input("Redis username", redis.get("username", ""))
-                redis["password"] = prompt_input("Redis password", redis.get("password", ""), password=True)
-
-        redis["db_index"] = int(prompt_input("Redis DB index", str(redis.get("db_index", 0))))
-        db["redis"] = redis
-
-    elif db["mode"] == "CB":
-        # MinIO/S3 Blob configuration
-        minio = db.get("minio", {})
-
-        c_print(f"  {Colors.DIM}Cluster Blob uses MinIO/S3 for encrypted storage{Colors.RESET}")
-
-        minio["endpoint"] = prompt_input(
-            "MinIO endpoint",
-            minio.get("endpoint", "${MINIO_ENDPOINT:-localhost:9000}")
-        )
-        minio["access_key"] = prompt_input(
-            "MinIO access key",
-            minio.get("access_key", "${MINIO_ACCESS_KEY:-minioadmin}")
-        )
-        minio["secret_key"] = prompt_input(
-            "MinIO secret key",
-            minio.get("secret_key", "${MINIO_SECRET_KEY:-minioadmin}"),
-            password=True
-        )
-        minio["bucket"] = prompt_input(
-            "MinIO bucket name",
-            minio.get("bucket", "toolbox-data")
-        )
-        minio["use_ssl"] = prompt_bool("Use SSL/TLS?", minio.get("use_ssl", False))
-
-        # Optional cloud sync
-        if prompt_bool("Configure cloud sync (backup to remote S3)?", default=False):
-            minio["cloud_endpoint"] = prompt_input("Cloud endpoint", minio.get("cloud_endpoint", ""))
-            minio["cloud_access_key"] = prompt_input("Cloud access key", minio.get("cloud_access_key", ""))
-            minio["cloud_secret_key"] = prompt_input("Cloud secret key", minio.get("cloud_secret_key", ""), password=True)
-
-        db["minio"] = minio
-
-    manifest_data["database"] = db
-    return manifest_data
-
-
 def wizard_workers_settings(manifest_data: Dict[str, Any]) -> Dict[str, Any]:
     """Configure worker settings."""
     workers = manifest_data.get("workers", {})
@@ -1164,18 +1068,14 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
         manifest_data = manifest.model_dump()
 
         is_server = profile == "server"
-        total_steps = 6 if not is_server else 7
+        total_steps = 5 if not is_server else 6
 
         # Step 1: App Settings
         section_header("Application Settings", 1, total_steps)
         manifest_data = wizard_app_settings(manifest_data)
 
-        # Step 2: Database
-        section_header("Database Configuration", 2, total_steps)
-        manifest_data = wizard_database_settings(manifest_data)
-
-        # Step 3: LLM Providers (replaces old ISAA settings)
-        section_header("LLM Provider Setup", 3, total_steps)
+        # Step 2: LLM Providers (replaces old ISAA settings)
+        section_header("LLM Provider Setup", 2, total_steps)
 
         template_path = root_dir / "env-template"
         from toolboxv2.tb_manifest import env_file as _env_file
@@ -1188,8 +1088,8 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
 
         manifest_data, updated_env = wizard_llm_providers(manifest_data, existing_env)
 
-        # Step 4: Optional Add-Ons
-        section_header("Add-On Configuration", 4, total_steps)
+        # Step 3: Optional Add-Ons
+        section_header("Add-On Configuration", 3, total_steps)
 
         template_vars = parse_env_template(template_path)
         if template_vars:
@@ -1200,24 +1100,24 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
             if prompt_bool("Configure any add-on categories? (Bots, Search, Storage, etc.)", default=False):
                 updated_env = _wizard_addon_categories(addon_categories, updated_env, template_vars)
 
-        # Step 5: Advanced Agent Settings (optional — skippable)
-        section_header("Advanced Agent Settings", 5, total_steps)
+        # Step 4: Advanced Agent Settings (optional — skippable)
+        section_header("Advanced Agent Settings", 4, total_steps)
         if prompt_bool("Configure advanced agent settings? (Temperature, Checkpoints, Dreamer, Narrator)\n  Skip = keep schema defaults.",
                        default=False):
             manifest_data, updated_env = wizard_advanced_agent(manifest_data, updated_env)
         else:
             c_print(f"  {Colors.DIM}Skipped — using schema defaults.{Colors.RESET}")
 
-        # Step 6 (server only): Workers & Services
+        # Step 5 (server only): Workers & Services
         if is_server:
-            section_header("Worker Processes", 5, total_steps)
+            section_header("Worker Processes", 4, total_steps)
             manifest_data = wizard_workers_settings(manifest_data)
 
-            section_header("External Services", 6, total_steps)
+            section_header("External Services", 5, total_steps)
             manifest_data = wizard_services_settings(manifest_data)
 
         # Features
-        step_num = 6 if not is_server else 7
+        step_num = 5 if not is_server else 6
         section_header("Features", step_num, total_steps)
         from toolboxv2.feature_loader import (
             list_available_features, is_feature_installed, get_required_features
@@ -1242,8 +1142,8 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
         else:
             print_status("No additional features available", "info")
 
-        # Step 7: Environment Variables
-        section_header("Environment Variables", 6, total_steps)
+        # Step 6: Environment Variables
+        section_header("Environment Variables", 5, total_steps)
 
         template_path = root_dir / "env-template"
         from toolboxv2.tb_manifest import env_file as _env_file
@@ -1267,7 +1167,7 @@ def run_config_wizard(root_dir: Optional[Path] = None) -> int:
         else:
             print_status("No env-template found, skipping", "warning")
 
-        # Step 8: Save and Apply
+        # Step 7: Save and Apply
         section_header("Save Configuration", total_steps, total_steps)
 
         # Update manifest

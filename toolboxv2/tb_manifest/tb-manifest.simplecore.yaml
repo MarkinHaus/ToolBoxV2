@@ -13,10 +13,7 @@
 #   2. Umgebungsvariablen setzen (z.B. in /etc/environment oder .env):
 #        TB_JWT_SECRET=<min. 64 Zeichen, zufällig>
 #        TB_COOKIE_SECRET=<min. 32 Zeichen, zufällig>
-#        MINIO_ENDPOINT=<host:port>
-#        MINIO_ACCESS_KEY=<key>
-#        MINIO_SECRET_KEY=<secret>
-#        DB_CONNECTION_URI=redis://localhost:6379   # falls RR/LR statt CB
+#        MINIO_ENDPOINT / MINIO_ACCESS_KEY / MINIO_SECRET_KEY   # nur fuer LiveSync
 #
 #   3. Validieren:   tb manifest validate
 #   4. Anwenden:     tb manifest apply
@@ -79,28 +76,12 @@ mods:
 # =============================================================================
 # Database Configuration
 # =============================================================================
-# production-Override setzt mode auf CB (MinIO).
-# Alternativ: mode hier explizit auf RR setzen und Redis-URL angeben.
-database:
-  mode: CB                     # wird durch production-Override erzwungen
-
-  local:
-    path: ".data/MiniDictDB.json"
-
-  redis:
-    url: "${DB_CONNECTION_URI:redis://localhost:6379}"
-    username: "${DB_USERNAME:}"
-    password: "${DB_PASSWORD:}"
-    db_index: 0
-    max_connections: 10
-
-  minio:
-    endpoint: "${MINIO_ENDPOINT:localhost:9000}"
-    access_key: "${MINIO_ACCESS_KEY:minioadmin}"
-    secret_key: "${MINIO_SECRET_KEY:minioadmin}"
-    bucket: user-data-enc
-    use_ssl: true              # MinIO selbst auch über TLS ansprechen (empfohlen)
-    default_name: "simplecore-db"
+database:              # tb_data store (old mode/local/redis/minio: tb data migrate --manifest)
+  inline_max_kb: 1024
+  chunk_kb: 4096
+  tombstone_days: 30
+  notify_poll_ms: 250
+  busy_timeout_s: 30
 
 # =============================================================================
 # Services Configuration
@@ -268,13 +249,6 @@ observability:
     root_password: "${OPENOBSERVE_ROOT_PASSWORD:}"
   cleanup: {max_age_days: 30, max_size_mb: 500, keep_audit: true}
 
-  # Sync logs to MinIO (tb_data)
-  sync:
-    enabled: false
-    target: minio            # minio = use database.minio | remote_minio = separate server
-    remote_bucket: system-audit-logs
-    interval_seconds: 300    # 0 = manual only
-
   # Read tools only (o2_intel, web UI)
   dashboard:
     enabled: false
@@ -295,7 +269,6 @@ observability:
 # Was der production-Override tut:
 #   - app.debug: false          (Sicherheit)
 #   - app.log_level: INFO
-#   - database.mode: CB         → MinIO-Credentials müssen verfügbar sein
 #   - nginx.enabled: true
 #   - nginx.ssl_enabled: true   → SSL-Block wird in site config generiert
 #   - auth.session.cookie_secure: true → Cookies nur über HTTPS
@@ -303,14 +276,12 @@ environments:
   development:
     app.debug: true
     app.log_level: DEBUG
-    database.mode: LC
     nginx.enabled: false
     auth.session.cookie_secure: false
 
   production:
     app.debug: false
     app.log_level: INFO
-    database.mode: CB
     nginx.enabled: true
     nginx.ssl_enabled: true
     auth.session.cookie_secure: true
@@ -318,5 +289,4 @@ environments:
   staging:
     app.debug: false
     app.log_level: DEBUG
-    database.mode: CB
     nginx.enabled: true

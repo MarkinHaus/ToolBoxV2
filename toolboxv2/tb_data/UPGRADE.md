@@ -27,7 +27,7 @@ Vorschau ohne Änderung: `tb data migrate --dry-run`. Daten aus einem MinIO-Buck
 | Bereich | Neu |
 |---|---|
 | CLI-Login | Sitzungen liegen in tb_data (`cli_sessions`). **Einmal neu anmelden: `tb login`** |
-| Manifest | `database.mode` und die Variablen `DB_MODE_KEY`, `IS_OFFLINE_DB` haben keine Wirkung mehr. Ein **strict**-Manifest mit `database.mode` lädt nicht; die App läuft dann mit Schema-Defaults und nennt `tb data migrate --manifest` |
+| Manifest | `database.mode`, `.local`, `.redis`, `.minio` und `observability.sync` sind aus dem Schema entfernt; `DB_MODE_KEY`, `IS_OFFLINE_DB` werden nicht gelesen. Ein **strict**-Manifest mit einem dieser Keys lädt nicht; die App läuft dann mit Schema-Defaults und nennt `tb data migrate --manifest`. Der Config-Wizard fragt nicht mehr nach der Datenbank |
 | `tb db` | zeigt den tb_data-Speicher (`tb db`, `tb db status`). Die MinIO-Befehle (`install`, `setup-*`, `sync`, …) gibt es nicht mehr |
 | MinIO | nur noch für LiveSync, als externer Server. Compose-Profil `minio` und die Installer-Option `minio` sind entfernt; `tb-registry` braucht `REGISTRY_MINIO_ENDPOINT` |
 | UserDataAPI lokal (ohne MinIO) | speichert in tb_data (`scoped_storage.private`). Alte Dateien `~/.tb_user_files/<uid>.db` und `<data_dir>/user_data/<uid>.db` werden nicht gelesen und nicht importiert (kommt mit der CloudM-Umstellung); sie bleiben liegen |

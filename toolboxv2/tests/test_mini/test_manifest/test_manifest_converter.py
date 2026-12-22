@@ -17,7 +17,7 @@ import yaml
 from unittest import mock
 
 from toolboxv2.tb_manifest.converter import ConfigConverter
-from toolboxv2.tb_manifest.schema import TBManifest, DatabaseMode
+from toolboxv2.tb_manifest.schema import TBManifest
 
 
 def _home(tmpdir):

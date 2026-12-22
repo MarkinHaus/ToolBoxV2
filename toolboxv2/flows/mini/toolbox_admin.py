@@ -429,7 +429,6 @@ def _build_manifest_tools(app):
                 "app.environment": "TB_ENVIRONMENT",
                 "auth.jwt.secret": "TB_JWT_SECRET",
                 "auth.session.cookie_secret": "TB_COOKIE_SECRET",
-                "database.redis.url": "DB_CONNECTION_URI",
                 "nginx.server_name": "TB_NGINX_SERVER_NAME",
                 "isaa.self_agent.max_iteration": "DEFAULT_MAX_ITERATIONS",
                 "isaa.self_agent.fast_model": "FASTMODEL",

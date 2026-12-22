@@ -38,25 +38,11 @@ mods:
   open_modules: []
   watch_modules: []
 database:
-  mode: CB
-  local:
-    path: .data/MiniDictDB.json
-  redis:
-    url: ${DB_CONNECTION_URI:redis://localhost:6379}
-    username: ${DB_USERNAME:}
-    password: ${DB_PASSWORD:}
-    db_index: 0
-    max_connections: 10
-  minio:
-    endpoint: ${MINIO_ENDPOINT:localhost:9000}
-    access_key: ${MINIO_ACCESS_KEY:minioadmin}
-    secret_key: ${MINIO_SECRET_KEY:minioadmin}
-    bucket: user-data-enc
-    use_ssl: false
-    cloud_endpoint: ${MINIO_CLOUD_ENDPOINT:}
-    cloud_access_key: ${MINIO_CLOUD_ACCESS_KEY:}
-    cloud_secret_key: ${MINIO_CLOUD_SECRET_KEY:}
-    default_name: cloud
+  inline_max_kb: 1024
+  chunk_kb: 4096
+  tombstone_days: 30
+  notify_poll_ms: 250
+  busy_timeout_s: 30
 services:
   enabled:
   - workers
@@ -179,15 +165,6 @@ observability:
     max_age_days: 30
     max_size_mb: 500
     keep_audit: true
-  sync:
-    enabled: true
-    target: minio
-    remote_endpoint: ${MINIO_REMOTE_ENDPOINT:}
-    remote_access_key: ${MINIO_REMOTE_ACCESS_KEY:}
-    remote_secret_key: ${MINIO_REMOTE_SECRET_KEY:}
-    remote_bucket: system-audit-logs
-    remote_secure: false
-    interval_seconds: 300
   dashboard:
     enabled: true
     endpoint: ${OPENOBSERVE_ENDPOINT:http://localhost:5080}
@@ -312,19 +289,16 @@ isaa:
     version: 2.0.0
     system_message: 'ISAA Agents
 
-
       **MODES**
 
       - ACT (default): tools → verify → `final_answer` once.
 
       - TALK: brainstorm/voice. Prose, no lists, no forced tools.
 
-
       **BEFORE ACT — UNDERSTAND FIRST**
 
       Before any tool call: confirm WHAT the user wants AND HOW they want it. If unclear
       → ask. Do not act on assumptions.
-
 
       **TOOL SELECTION (strict)**
 
@@ -336,11 +310,9 @@ isaa:
 
       3. `load_tools([...])` — multiple at once
 
-
       Prefer specialists. Generalists (`vfs_shell`, etc.) are fallbacks only — use
       when no specialist matches. If same generalist is called 3× without progress:
       stop, `list_tools` again, reconsider.
-
 
       **EXECUTION**
 
@@ -351,7 +323,6 @@ isaa:
       - Reference code as `path:line`.
 
       - `final_answer` exactly once: done, blocked, or max iter.
-
 
       **FORMAT (ACT)**
 
@@ -461,18 +432,15 @@ environments:
   development:
     app.debug: true
     app.log_level: DEBUG
-    database.mode: LC
     nginx.enabled: false
     auth.session.cookie_secure: false
   production:
     app.debug: false
     app.log_level: INFO
-    database.mode: CB
     nginx.enabled: true
     nginx.ssl_enabled: true
     auth.session.cookie_secure: true
   staging:
     app.debug: false
     app.log_level: DEBUG
-    database.mode: CB
     nginx.enabled: true

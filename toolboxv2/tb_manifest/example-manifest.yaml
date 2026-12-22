@@ -8,11 +8,7 @@
 # Validate with: tb manifest validate
 # Apply with:    tb manifest apply
 #
-# Database Modes:
-#   LC = LOCAL_DICT    - Local JSON file (no config needed)
-#   LR = LOCAL_REDIS   - Local Redis (needs redis.url)
-#   RR = REMOTE_REDIS  - Remote Redis (needs redis.url or credentials)
-#   CB = CLUSTER_BLOB  - MinIO storage (needs minio.* config)
+# Data: tb_data (encrypted SQLite in TB_HOME/.data, see `tb data --help`)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 manifest_version: "1.0.0"
@@ -66,25 +62,12 @@ mods:
 # =============================================================================
 # Database Configuration
 # =============================================================================
-database:
-  mode: LC  # LC | LR | RR | CB
-
-  local:
-    path: ".data/MiniDictDB.json"
-
-  redis:
-    url: "${DB_CONNECTION_URI:redis://localhost:6379}"
-    username: "${DB_USERNAME:}"
-    password: "${DB_PASSWORD:}"
-    db_index: 0
-    max_connections: 10
-
-  minio:
-    endpoint: "${MINIO_ENDPOINT:localhost:9000}"
-    access_key: "${MINIO_ACCESS_KEY:minioadmin}"
-    secret_key: "${MINIO_SECRET_KEY:minioadmin}"
-    bucket: user-data-enc
-    use_ssl: false
+database:              # tb_data store (old mode/local/redis/minio: tb data migrate --manifest)
+  inline_max_kb: 1024
+  chunk_kb: 4096
+  tombstone_days: 30
+  notify_poll_ms: 250
+  busy_timeout_s: 30
 
 # =============================================================================
 # Services Configuration
@@ -235,13 +218,6 @@ observability:
     root_password: "${OPENOBSERVE_ROOT_PASSWORD:}"
   cleanup: {max_age_days: 30, max_size_mb: 500, keep_audit: true}
 
-  # Sync logs to MinIO (tb_data)
-  sync:
-    enabled: false
-    target: minio            # minio = use database.minio | remote_minio = separate server
-    remote_bucket: system-audit-logs
-    interval_seconds: 300    # 0 = manual only
-
   # Read tools only (o2_intel, web UI)
   dashboard:
     enabled: false
@@ -260,14 +236,12 @@ environments:
   development:
     app.debug: true
     app.log_level: DEBUG
-    database.mode: LC
     nginx.enabled: false
     auth.session.cookie_secure: false
 
   production:
     app.debug: false
     app.log_level: INFO
-    database.mode: CB
     nginx.enabled: true
     nginx.ssl_enabled: true
     auth.session.cookie_secure: true
@@ -275,7 +249,6 @@ environments:
   staging:
     app.debug: false
     app.log_level: DEBUG
-    database.mode: CB
     nginx.enabled: true
 
 # =============================================================================

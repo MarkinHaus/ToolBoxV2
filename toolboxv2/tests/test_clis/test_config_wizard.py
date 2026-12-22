@@ -5,7 +5,7 @@ Unit tests for config_wizard.py — schema-aware edition
 Tests are grouped into:
 
   A) Schema integration          — wizard output feeds TBManifest.model_validate()
-  B) Enum / type coercion        — Pydantic coerces str → DatabaseMode / LogLevel / etc.
+  B) Enum / type coercion        — Pydantic coerces str → LogLevel / Environment / etc.
   C) tb_manifest roundtrip      — save + load with TB_HOME in TemporaryDirectory
   D) resolve_env_vars            — ${VAR:default} substitution
   E) Full wizard pipeline        — all wizard_* functions chained → valid TBManifest
@@ -66,7 +66,6 @@ from toolboxv2.utils.clis.config_wizard import (  # noqa: E402
     load_existing_env,
     save_env_file,
     wizard_app_settings,
-    wizard_database_settings,
     wizard_workers_settings,
     wizard_services_settings,
     wizard_llm_providers,
@@ -78,7 +77,6 @@ from toolboxv2.utils.clis.config_wizard import (  # noqa: E402
 from toolboxv2.tb_manifest.schema import (  # noqa: E402
     TBManifest,
     AppConfig,
-    DatabaseMode,
     DatabaseConfig,
     LogLevel,
     Environment,
@@ -153,76 +151,6 @@ class TestWizardAppSchemaIntegration(unittest.TestCase):
                 self.assertEqual(m.app.log_level.value, level)
 
 
-class TestWizardDatabaseSchemaIntegration(unittest.TestCase):
-
-    def _run(self, mode_str: str, extra_inputs=None, extra_bools=None) -> TBManifest:
-        data = _fresh_manifest_dict()
-        inputs = iter(extra_inputs or [])
-        bools = iter(extra_bools or [])
-        with (
-            patch(f"{_MOD}.prompt_choice", return_value=mode_str),
-            patch(f"{_MOD}.prompt_input",
-                  side_effect=lambda *a, **kw: next(inputs, a[1] if len(a) > 1 else "")),
-            patch(f"{_MOD}.prompt_bool",
-                  side_effect=lambda *a, **kw: next(bools, False)),
-            patch(f"{_MOD}.c_print", lambda *a, **kw: None),
-        ):
-            data = wizard_database_settings(data)
-        return TBManifest.model_validate(data)
-
-    def test_LC_produces_valid_manifest(self):
-        self.assertIsInstance(
-            self._run("LC - Local Dict (JSON file, no external dependencies)",
-                      extra_inputs=[".data/test.json"]),
-            TBManifest,
-        )
-
-    def test_LC_mode_is_databasemode_enum(self):
-        m = self._run("LC - Local Dict (JSON file, no external dependencies)",
-                      extra_inputs=[".data/test.json"])
-        self.assertIsInstance(m.database.mode, DatabaseMode)
-        self.assertEqual(m.database.mode, DatabaseMode.LC)
-
-    def test_LR_mode_is_databasemode_enum(self):
-        m = self._run("LR - Local Redis (requires local Redis server)",
-                      extra_inputs=["redis://localhost:6379", "0"],
-                      extra_bools=[False])
-        self.assertEqual(m.database.mode, DatabaseMode.LR)
-
-    def test_RR_produces_valid_manifest(self):
-        m = self._run("RR - Remote Redis (requires remote Redis server)",
-                      extra_inputs=["redis://remote:6379", "2"],
-                      extra_bools=[False])
-        self.assertIsInstance(m, TBManifest)
-        self.assertEqual(m.database.mode, DatabaseMode.RR)
-
-    def test_CB_produces_valid_manifest(self):
-        m = self._run("CB - Cluster Blob (MinIO/S3 encrypted storage)",
-                      extra_inputs=["localhost:9000", "key", "secret", "my-bucket"],
-                      extra_bools=[False, False])
-        self.assertIsInstance(m, TBManifest)
-        self.assertEqual(m.database.mode, DatabaseMode.CB)
-
-    def test_redis_db_index_is_int_in_schema(self):
-        m = self._run("LR - Local Redis (requires local Redis server)",
-                      extra_inputs=["redis://localhost:6379", "3"],
-                      extra_bools=[False])
-        self.assertIsInstance(m.database.redis.db_index, int)
-        self.assertEqual(m.database.redis.db_index, 3)
-
-    def test_minio_use_ssl_is_bool_in_schema(self):
-        m = self._run("CB - Cluster Blob (MinIO/S3 encrypted storage)",
-                      extra_inputs=["localhost:9000", "key", "secret", "bucket"],
-                      extra_bools=[True, False])
-        self.assertIsInstance(m.database.minio.use_ssl, bool)
-        self.assertTrue(m.database.minio.use_ssl)
-
-    def test_local_path_preserved_in_schema(self):
-        m = self._run("LC - Local Dict (JSON file, no external dependencies)",
-                      extra_inputs=[".data/custom.json"])
-        self.assertEqual(m.database.local.path, ".data/custom.json")
-
-
 class TestWizardIsaaSchemaIntegration(unittest.TestCase):
 
     def _run_enabled(self) -> TBManifest:
@@ -276,14 +204,15 @@ class TestWizardIsaaSchemaIntegration(unittest.TestCase):
 
 
 # =============================================================================
-# B) Enum coercion — str → DatabaseMode / LogLevel / Environment
+# B) Enum coercion — str → LogLevel / Environment
 # =============================================================================
 
 class TestSchemaEnumCoercion(unittest.TestCase):
-    def test_invalid_database_mode_raises(self):
+    def test_invalid_environment_raises(self):
+        # was: invalid database.mode (field removed with tb_data P9, N2)
         from pydantic import ValidationError
         with self.assertRaises(ValidationError):
-            TBManifest.model_validate({"database": {"mode": "INVALID"}})
+            TBManifest.model_validate({"app": {"environment": "INVALID"}})
 
 
 # =============================================================================
@@ -315,7 +244,7 @@ class TestManifestLoaderRoundtrip(unittest.TestCase):
         # tb_manifest specs §12 N2: database.mode has no effect any more and is never written
         from toolboxv2.tb_manifest.loader import read_raw
         with tempfile.TemporaryDirectory() as td, _home(td):
-            tm.save_manifest(TBManifest(database=DatabaseConfig(mode=DatabaseMode.RR)))
+            tm.save_manifest(TBManifest.model_validate({"database": {"mode": "RR"}}))
             raw = read_raw(tm.manifest_file())
             loaded = tm.get_manifest(reload=True)
         self.assertNotIn("mode", raw["database"])
@@ -432,16 +361,6 @@ class TestFullWizardPipeline(unittest.TestCase):
         ):
             data = wizard_app_settings(data)
 
-        # Step 2 — Database (LC, avoids redis/minio complexity)
-        with (
-            patch(f"{_MOD}.prompt_choice",
-                  return_value="LC - Local Dict (JSON file, no external dependencies)"),
-            patch(f"{_MOD}.prompt_input", return_value=".data/pipeline.json"),
-            patch(f"{_MOD}.prompt_bool", return_value=False),
-            patch(f"{_MOD}.c_print", lambda *a, **kw: None),
-        ):
-            data = wizard_database_settings(data)
-
         # Step 3 — Workers (known list-vs-dict mismatch; absorbed gracefully)
         with (
             patch(f"{_MOD}.prompt_bool", return_value=False),
@@ -475,9 +394,6 @@ class TestFullWizardPipeline(unittest.TestCase):
     def test_app_name_preserved_end_to_end(self):
         self.assertEqual(self._full_run().app.name, "PipelineApp")
 
-    def test_database_mode_lc_end_to_end(self):
-        self.assertEqual(self._full_run().database.mode, DatabaseMode.LC)
-
     def test_isaa_none_when_declined_end_to_end(self):
         self.assertIsNone(self._full_run().isaa)
 
@@ -487,7 +403,7 @@ class TestFullWizardPipeline(unittest.TestCase):
             tm.save_manifest(manifest)
             loaded = tm.get_manifest(reload=True)
         self.assertEqual(loaded.app.name, manifest.app.name)
-        self.assertEqual(loaded.database.mode, manifest.database.mode)
+        self.assertEqual(loaded.database.inline_max_kb, manifest.database.inline_max_kb)
 
 
 # =============================================================================
