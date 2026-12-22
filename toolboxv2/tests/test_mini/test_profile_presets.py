@@ -48,13 +48,6 @@ class TestProfileEnvOverridesApplied(unittest.TestCase):
             preset = _init._resolve_preset(name)
             self.assertNotIn("TOOLBOX_LOGGING_LEVEL", preset.get("env_overrides", {}), name)
 
-    def test_env_overrides_override_base_is_offline_db(self):
-        """env_overrides can override IS_OFFLINE_DB set by preset."""
-        preset = _init._resolve_preset("mini")
-        # mini sets offline=True → IS_OFFLINE_DB=true
-        # But env_overrides could override it
-        self.assertTrue(preset["offline"])
-
 
 class TestEnvOverridesLayeringOrder(unittest.TestCase):
     """E3: Layering order — env_overrides applied after base, before caller env."""
@@ -64,12 +57,10 @@ class TestEnvOverridesLayeringOrder(unittest.TestCase):
         preset = _init._resolve_preset("mini")
         layered = {}
         layered.update({"BASE_VAR": "base"})
-        layered["IS_OFFLINE_DB"] = "true" if preset["offline"] else "false"
-        layered["DB_MODE_KEY"] = preset["db"]
         # This is the line we added:
         layered.update(preset.get("env_overrides", {}))
 
-        self.assertEqual(layered["DB_MODE_KEY"], preset["db"])
+        self.assertEqual(layered["BASE_VAR"], "base")
         self.assertNotIn("TOOLBOX_LOGGING_LEVEL", layered)          # tb_logger E15
 
     def test_caller_env_overrides_preset_overrides(self):

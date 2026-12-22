@@ -28,7 +28,6 @@ from pydantic import BaseModel
 from toolboxv2.tb_manifest.schema import TBManifest
 from toolboxv2.tb_logger import AuditLogger
 from ..extras import generate_test_cases
-from ..extras.blobs import BlobStorage
 from ..extras.Style import Spinner
 from .all_functions_enums import *
 from .file_handler import FileHandler
@@ -1812,7 +1811,6 @@ class AppType:
         "develop-mode": bool,
     }
 
-    root_blob_storage: BlobStorage
     config_fh: FileHandler
     _debug: bool
     flows: dict[str, Callable]

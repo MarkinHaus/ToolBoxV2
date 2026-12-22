@@ -94,7 +94,6 @@ FEATURES="core cli"
 OPT_NGINX=false
 OPT_DOCKER=false
 OPT_OLLAMA=false
-OPT_MINIO=false
 OPT_REGISTRY=false
 REGISTRY_URL="${REGISTRY_API%/api/v1}"
 RUNTIME=""      # uv | venv | none
@@ -337,7 +336,6 @@ phase_config() {
     OPT_NGINX=$(yaml_get "$CONFIG_FILE" "optional.nginx" "false")
     OPT_DOCKER=$(yaml_get "$CONFIG_FILE" "optional.docker_runtime" "false")
     OPT_OLLAMA=$(yaml_get "$CONFIG_FILE" "optional.ollama" "false")
-    OPT_MINIO=$(yaml_get "$CONFIG_FILE" "optional.minio" "false")
     OPT_REGISTRY=$(yaml_get "$CONFIG_FILE" "optional.registry" "false")
     [ -n "$ASSUME_YES" ]      || ASSUME_YES=$(yaml_get "$CONFIG_FILE" "assume" "")     # yes|no|""(ask)
     [ "$ACTION" = "install" ] && ACTION=$(yaml_get "$CONFIG_FILE" "action" "$ACTION")
@@ -899,7 +897,6 @@ optional_installed: "$(
   $OPT_NGINX && opts="$opts nginx"
   $OPT_DOCKER && opts="$opts docker"
   $OPT_OLLAMA && opts="$opts ollama"
-  $OPT_MINIO && opts="$opts minio"
   $OPT_REGISTRY && opts="$opts registry"
   echo $opts
 )"
@@ -977,7 +974,6 @@ action_update() {
         case "$opt_installed" in *" nginx "*)    OPT_NGINX=true ;; esac
         case "$opt_installed" in *" docker "*)   OPT_DOCKER=true ;; esac
         case "$opt_installed" in *" ollama "*)   OPT_OLLAMA=true ;; esac
-        case "$opt_installed" in *" minio "*)    OPT_MINIO=true ;; esac
         case "$opt_installed" in *" registry "*) OPT_REGISTRY=true ;; esac
         local new_ver
         new_ver=$(_install_uv)

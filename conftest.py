@@ -60,7 +60,7 @@ AREAS = {
                   "toolboxv2/tests/test_core/test_tb_logger_token_name.py",
                   "toolboxv2/tests/test_core/test_tb_logger_unwritable_home.py"),
     # tb_data (specs §16): eigener Prozess (Regel 11), App startet tb_data mit
-    "data": ("toolboxv2/tb_data/tests",),
+    "data": ("toolboxv2/tb_data/tests", "toolboxv2/tests/test_data_umstellung"),
     "container": ("toolboxv2/mods/ContainerManager/tests",),
     "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
     "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
@@ -561,7 +561,6 @@ def mock_external_services(monkeypatch):
         yield
         return
 
-    monkeypatch.setenv("IS_OFFLINE_DB", "true")
     monkeypatch.setenv("MOCK_EXTERNAL_SERVICES", "true")
 
     try:

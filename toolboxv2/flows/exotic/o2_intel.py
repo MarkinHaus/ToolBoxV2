@@ -5,7 +5,7 @@ TB Flow that gives FlowAgent SQL-level access to OpenObserve data.
 Provides tools for: stream discovery, error reports, usage intel,
 performance metrics, anomaly detection.
 
-All results are persisted via BlobFile for cross-session access.
+All results are persisted in tb_data for cross-session access.
 
 Usage (CLI):
     tb -m o2_intel                          # auto-config from manifest
@@ -24,7 +24,6 @@ import json
 import logging
 import os
 import time
-import pickle
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from urllib.request import Request, urlopen
@@ -175,88 +174,38 @@ class O2QueryClient:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Persistent Report Storage (BlobFile)
+# Persistent Report Storage (tb_data ns blob.o2_intel_reports, keys reports/<type>/<ts>.json)
 # ═══════════════════════════════════════════════════════════════════════════
 
 BLOB_ID = "o2_intel_reports"
 
 
 def _get_storage(app=None):
-    """Get or create BlobStorage instance."""
-    try:
-        if app:
-            # Try to get from app's blob storage
-            from toolboxv2 import get_app
-            a = app or get_app()
-            if hasattr(a, 'blob_storage'):
-                return a.blob_storage
-    except Exception:
-        pass
-
-    # Fallback: create standalone offline storage
-    from toolboxv2.utils.extras.blobs import BlobStorage, StorageMode
-    return BlobStorage(mode=StorageMode.OFFLINE)
+    """tb_data namespace of the reports (the layout `tb data migrate` gives old BlobFile data)."""
+    from toolboxv2 import get_app, tb_data
+    return tb_data.open_store((app or get_app()).id).namespace(f"blob.{BLOB_ID}")
 
 
 def save_report(storage, report_type: str, data: dict) -> str:
-    """Save a report to BlobFile. Returns the blob path."""
-    from toolboxv2.utils.extras.blobs import BlobFile
-
+    """Save a report. Returns its path."""
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S")
-    path = f"{BLOB_ID}/reports/{report_type}/{ts}.json"
+    key = f"reports/{report_type}/{ts}.json"
+    storage.set(key, json.dumps(data).encode())
+    return f"{BLOB_ID}/{key}"
 
-    with BlobFile(path, "w", storage=storage) as f:
-        f.write_json(data)
 
-    return path
+def load_report_history(storage, report_type: str, limit: int = 10) -> list[dict]:
+    """Load last N reports (oldest first) for trend comparison."""
+    prefix = f"reports/{report_type}/"
+    keys = sorted(storage.list(prefix))[-limit:]
+    return [{"timestamp": k[len(prefix):].replace(".json", ""), "data": json.loads(storage.get(k))}
+            for k in keys]
 
 
 def load_latest_report(storage, report_type: str) -> Optional[dict]:
     """Load the most recent report of a given type."""
-    from toolboxv2.utils.extras.blobs import BlobFile
-
-    # Read the blob's folder structure
-    try:
-        raw = storage.read_blob(BLOB_ID)
-        if not raw:
-            return None
-        content = pickle.loads(raw)
-
-        reports_folder = content.get("reports", {}).get(report_type, {})
-        if not reports_folder:
-            return None
-
-        # Get latest by filename (ISO timestamp → lexicographic sort)
-        latest_key = sorted(reports_folder.keys())[-1]
-        data = reports_folder[latest_key]
-        if isinstance(data, bytes):
-            return json.loads(data.decode())
-        return data
-    except Exception:
-        return None
-
-
-def load_report_history(storage, report_type: str, limit: int = 10) -> list[dict]:
-    """Load last N reports for trend comparison."""
-    try:
-        raw = storage.read_blob(BLOB_ID)
-        if not raw:
-            return []
-        content = pickle.loads(raw)
-        reports_folder = content.get("reports", {}).get(report_type, {})
-        if not reports_folder:
-            return []
-
-        keys = sorted(reports_folder.keys())[-limit:]
-        results = []
-        for k in keys:
-            data = reports_folder[k]
-            if isinstance(data, bytes):
-                data = json.loads(data.decode())
-            results.append({"timestamp": k.replace(".json", ""), "data": data})
-        return results
-    except Exception:
-        return []
+    history = load_report_history(storage, report_type, limit=1)
+    return history[0]["data"] if history else None
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -971,4 +920,4 @@ async def run(app, _, report="full", hours = 24.0, stream_type="logs", help=Fals
 
     data = json.loads(result)
     app.print(json.dumps(data, indent=2))
-    app.print(f"\n[o2_intel] Report saved to BlobStorage ({BLOB_ID})")
+    app.print(f"\n[o2_intel] Report saved to tb_data (blob.{BLOB_ID})")

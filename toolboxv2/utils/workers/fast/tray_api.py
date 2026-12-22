@@ -385,33 +385,39 @@ def _cmd_unmount_app(source: str, **_) -> dict:
     return {"unmounted": ok, "source": source}
 
 
-# --- Mount persistence (TBEF.DB) — survives owner failover / restart ----------
+# --- Mount persistence (tb_data, ns tray_api) — survives owner failover / restart ----
 _MOUNTS_KEY = "LIVE_UI::mounted_apps"
+
+
+def _mounts_ns():
+    from toolboxv2 import get_app, tb_data
+    return tb_data.open_store(get_app("tray_api.mounts").id).namespace("tray_api")
+
+
+def _mounts_error(what: str, e) -> None:
+    """A storage error never breaks starting an app (one extra click); it is logged."""
+    from toolboxv2.tb_logger import get_logger
+    get_logger().warning(f"tray_api: {what} mounted apps failed: {e}")
 
 
 def load_mounted_apps() -> list:
     """Registry names of apps that were started on this live-UI port."""
+    from toolboxv2.tb_data import DataError
+    from toolboxv2.utils.system.legacy_value import parse
     try:
-        from toolboxv2 import TBEF, get_app
-        res = get_app("tray_api.mounts").run_any(TBEF.DB.GET, query=_MOUNTS_KEY, get_results=True)
-        raw = None if res.is_error() else res.get()
-        if isinstance(raw, list):
-            raw = raw[0] if raw else None
-        if isinstance(raw, bytes):
-            raw = raw.decode()
-        names = json.loads(raw) if isinstance(raw, str) else raw
-        return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
-    except Exception:
+        names = parse(_mounts_ns().get_json(_MOUNTS_KEY))
+    except DataError as e:
+        _mounts_error("loading", e)
         return []
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
 
 
 def _save_mounted_apps(names) -> None:
+    from toolboxv2.tb_data import DataError
     try:
-        from toolboxv2 import TBEF, get_app
-        get_app("tray_api.mounts").run_any(TBEF.DB.SET, query=_MOUNTS_KEY,
-                                           data=json.dumps(sorted(set(names))))
-    except Exception:
-        pass  # best effort: a lost entry only means one extra click
+        _mounts_ns().set_json(_MOUNTS_KEY, sorted(set(names)))
+    except DataError as e:
+        _mounts_error("saving", e)
 
 
 def restore_mounted_apps() -> dict:

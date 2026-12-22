@@ -233,12 +233,14 @@ production = [
 isaa = { workspace = true }
 tb-manifest = { workspace = true }
 tb-logger = { workspace = true }
+tb-data = { workspace = true }
 
 [tool.uv.workspace]
 members = [
     "llm-gateway",
     "toolboxv2/tb_manifest",
     "toolboxv2/tb_logger",
+    "toolboxv2/tb_data",
 ]
 
 

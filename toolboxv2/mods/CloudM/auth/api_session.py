@@ -8,9 +8,8 @@ from toolboxv2.utils.system.types import ApiResult, ToolBoxInterfaces
 from .jwt_tokens import _validate_jwt, _generate_tokens
 from .state import _blacklist_token
 from .user_store import _load_user, _save_user
-from .db_helpers import _parse_db_result
+from .db_helpers import scan
 
-from toolboxv2 import TBEF
 
 Name = "CloudM.Auth"
 version = "2.0.0"
@@ -241,33 +240,16 @@ def list_users(app: App = None) -> Result:
     if app is None:
         app = get_app(f"{Name}.list_users")
     try:
-        result = app.run_any(TBEF.DB.GET, query="AUTH_USER::*", get_results=True)
-        if result.is_error():
-            return Result.ok(data=[])
-        raw = result.get()
         users = []
-        if isinstance(raw, list):
-            for entry in raw:
-                parsed = _parse_db_result(entry)
-                if parsed:
-                    users.append({
-                        "user_id": parsed.get("user_id"),
-                        "username": parsed.get("username"),
-                        "email": parsed.get("email"),
-                        "level": parsed.get("level"),
-                        "created_at": parsed.get("created_at"),
-                    })
-        elif isinstance(raw, dict):
-            for _key, val in raw.items():
-                parsed = _parse_db_result(val)
-                if parsed:
-                    users.append({
-                        "user_id": parsed.get("user_id"),
-                        "username": parsed.get("username"),
-                        "email": parsed.get("email"),
-                        "level": parsed.get("level"),
-                        "created_at": parsed.get("created_at"),
-                    })
+        for _key, parsed in scan(app, "AUTH_USER::"):
+            if isinstance(parsed, dict):
+                users.append({
+                    "user_id": parsed.get("user_id"),
+                    "username": parsed.get("username"),
+                    "email": parsed.get("email"),
+                    "level": parsed.get("level"),
+                    "created_at": parsed.get("created_at"),
+                })
         return Result.ok(data=users)
     except Exception as e:
         get_logger().error(f"[{Name}] Error listing users: {e}")

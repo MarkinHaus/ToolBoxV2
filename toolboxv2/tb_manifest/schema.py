@@ -19,7 +19,7 @@ from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel as _PydanticBaseModel
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 
 class BaseModel(_PydanticBaseModel):
@@ -97,11 +97,11 @@ PROFILE_ALIASES = {
 
 # Manifest defaults applied when a profile is chosen (dot-paths for manifest set).
 PROFILE_DEFAULTS = {
-    "local": {"database.mode": "LC", "nginx.enabled": False,
+    "local": {"nginx.enabled": False,
               "autostart.enabled": True, "autostart.services": ["daemon"]},
-    "server": {"database.mode": "CB", "nginx.enabled": True,
+    "server": {"nginx.enabled": True,
                "autostart.enabled": True, "autostart.services": ["daemon", "workers", "db"]},
-    "developer": {"database.mode": "LC", "nginx.enabled": False,
+    "developer": {"nginx.enabled": False,
                   "app.debug": True, "app.log_level": "DEBUG",
                   "autostart.enabled": True, "autostart.services": ["daemon", "workers"]},
 }
@@ -178,6 +178,13 @@ class ModsConfig(BaseModel):
     )
 
 
+# tb_data specs §11 / tb_manifest specs §12 N2-N4: these keys have no effect any more.
+OLD_KEYS = ("database.mode", "database.local", "database.redis", "database.minio",
+            "observability.sync")
+OLD_KEYS_FIX = "tb data migrate --manifest"
+_OLD_KEY = f"old key (N2/N3), not saved; remove with: {OLD_KEYS_FIX}"
+
+
 class LocalDBConfig(BaseModel):
     """LOCAL_DICT (LC) configuration."""
     path: str = Field(default=".data/MiniDictDB.json")
@@ -208,19 +215,20 @@ class MinioConfig(BaseModel):
 
 
 class DatabaseConfig(BaseModel):
-    """
-    Database configuration.
+    """Block `database:`, owner tb_data (tb_data specs §11, N1).
 
-    Modes:
-    - LC (LOCAL_DICT): Local JSON file storage
-    - LR (LOCAL_REDIS): Local Redis server
-    - RR (REMOTE_REDIS): Remote Redis server
-    - CB (CLUSTER_BLOB): MinIO blob storage
+    mode/local/redis/minio: old keys (N2), kept readable for old callers until
+    tb_data Phase 8; never saved, reported by the loader (OLD_KEYS, N4).
     """
-    mode: DatabaseMode = Field(default=DatabaseMode.LC)
-    local: LocalDBConfig = Field(default_factory=LocalDBConfig)
-    redis: RedisConfig = Field(default_factory=RedisConfig)
-    minio: MinioConfig = Field(default_factory=MinioConfig)
+    inline_max_kb: int = Field(default=1024, description="Larger values go to blob files")
+    chunk_kb: int = Field(default=4096, description="Chunk size of blob files")
+    tombstone_days: int = Field(default=30, description="Deleted keys are kept this long")
+    notify_poll_ms: int = Field(default=250, description="Poll interval for other processes")
+    busy_timeout_s: int = Field(default=30, description="Wait this long for the write lock")
+    mode: DatabaseMode = Field(default=DatabaseMode.LC, description=_OLD_KEY)
+    local: LocalDBConfig = Field(default_factory=LocalDBConfig, description=_OLD_KEY)
+    redis: RedisConfig = Field(default_factory=RedisConfig, description=_OLD_KEY)
+    minio: MinioConfig = Field(default_factory=MinioConfig, description=_OLD_KEY)
 
 
 class ZMQConfig(BaseModel):
@@ -586,7 +594,8 @@ class ObservabilityConfig(BaseModel):
     ingest: ObservabilityIngestConfig = Field(default_factory=ObservabilityIngestConfig)
     server: ObservabilityServerConfig = Field(default_factory=ObservabilityServerConfig)
     cleanup: LogCleanupConfig = Field(default_factory=LogCleanupConfig)
-    sync: ObservabilitySyncConfig = Field(default_factory=ObservabilitySyncConfig)
+    sync: ObservabilitySyncConfig = Field(default_factory=ObservabilitySyncConfig,
+                                          description=_OLD_KEY)
     dashboard: ObservabilityDashboardConfig = Field(default_factory=ObservabilityDashboardConfig)
     slow_on_init: Optional[bool] = Field(default=None, exclude=True, description=_DEPRECATED)
 
@@ -941,6 +950,7 @@ class TBManifest(BaseModel):
     """
     manifest_version: str = Field(default="1.0.0")
     external_key_mode: ExternalKeyMode = Field(default=ExternalKeyMode.OPEN)
+    _old_keys: List[str] = PrivateAttr(default_factory=list)   # OLD_KEYS found in the file
 
     # Remote master + Leader/Follower instances
     remote: RemoteConfig = Field(default_factory=RemoteConfig)

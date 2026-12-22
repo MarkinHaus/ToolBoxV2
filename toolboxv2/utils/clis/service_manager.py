@@ -89,7 +89,7 @@ class ServiceRegistry:
         ))
         self.register(ServiceDefinition(
             name="db",
-            description="MinIO Blob Storage Management",
+            description="tb_data store explorer",
             category="core",
             module="toolboxv2.utils.clis.db_cli_manager",
             entry_point="cli_db_runner",

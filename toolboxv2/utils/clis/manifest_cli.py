@@ -115,12 +115,12 @@ def create_parser() -> argparse.ArgumentParser:
 
     # set
     p_set = subparsers.add_parser("set", help="Set manifest value (also syncs .env)")
-    p_set.add_argument("key", help="Dotted key, e.g. database.mode")
+    p_set.add_argument("key", help="Dotted key, e.g. app.debug")
     p_set.add_argument("value", help="New value")
 
     # get
     p_get = subparsers.add_parser("get", help="Get manifest value")
-    p_get.add_argument("key", help="Dotted key, e.g. database.mode")
+    p_get.add_argument("key", help="Dotted key, e.g. app.debug")
 
     return parser
 
@@ -860,14 +860,10 @@ def cmd_packed(args) -> int:
 _MANIFEST_TO_ENV = {
     "app.profile": "TB_PROFILE",
     "app.profiling": "PROFILING",
-    "database.mode": "TB_DB_MODE",
     "app.debug": "TB_DEBUG",
     "app.environment": "TB_ENVIRONMENT",
     "auth.jwt.secret": "TB_JWT_SECRET",
     "auth.session.cookie_secret": "TB_COOKIE_SECRET",
-    "database.minio.endpoint": "MINIO_ENDPOINT",
-    "database.minio.access_key": "MINIO_ACCESS_KEY",
-    "database.minio.secret_key": "MINIO_SECRET_KEY",
     "database.redis.url": "DB_CONNECTION_URI",
     "nginx.server_name": "TB_NGINX_SERVER_NAME",
     "isaa.self_agent.max_iteration": "DEFAULT_MAX_ITERATIONS",
@@ -907,8 +903,6 @@ def cmd_set(args) -> int:
     result is validated before it is written; an invalid value writes nothing.
     """
     from toolboxv2 import tb_manifest as tm
-    from toolboxv2.tb_manifest._fileio import file_lock
-    from toolboxv2.tb_manifest.loader import build_manifest, read_raw, write_raw
 
     path = tm.manifest_file()
     if not path.exists():
@@ -916,22 +910,10 @@ def cmd_set(args) -> int:
         return 1
 
     try:
-        with file_lock(path):
-            data = read_raw(path)
-
-            keys = args.key.split(".")
-            node = data
-            for k in keys[:-1]:
-                if k not in node or not isinstance(node[k], dict):
-                    node[k] = {}
-                node = node[k]
-
-            old_val = node.get(keys[-1], "<unset>")
-            new_val = _coerce(args.value)
-            node[keys[-1]] = new_val
-
-            build_manifest(data, str(path))   # raises on invalid result
-            write_raw(path, data)
+        new_val = _coerce(args.value)
+        old_val = tm.set_values({args.key: new_val})[args.key]   # validated; invalid writes nothing
+        if old_val is None:
+            old_val = "<unset>"
 
         print_status(f"{args.key}: {old_val!r} → {new_val!r}", "success")
 

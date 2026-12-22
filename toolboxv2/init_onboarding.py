@@ -32,20 +32,20 @@ from toolboxv2 import tb_root_dir
 # would ripple through the runner map). Add a profile here, not in the runner.
 # Log levels come from the manifest (app.log_level), not from env (tb_logger E15).
 _PROFILE_PRESETS: dict[str, dict] = {
-    # headless, SQLite-only, no services -> Colab / CI / notebooks
-    "mini":    {"profile": "local",    "db": "LC", "offline": True,  "services": [],
+    # headless, no services -> Colab / CI / notebooks (data: tb_data)
+    "mini":    {"profile": "local",    "services": [],
                 "env_overrides": {}},
-    "colab":   {"profile": "local",    "db": "LC", "offline": True,  "services": [],
+    "colab":   {"profile": "local",    "services": [],
                 "env_overrides": {}},
-    # desktop / local: gui+cli+tray, local dict DB, workers available
-    "desktop": {"profile": "local",    "db": "LC", "offline": True,  "services": ["workers"],
+    # desktop / local: gui+cli+tray, workers available
+    "desktop": {"profile": "local",    "services": ["workers"],
                 "env_overrides": {}},
-    "local":   {"profile": "local",    "db": "LC", "offline": True,  "services": ["workers"],
+    "local":   {"profile": "local",    "services": ["workers"],
                 "env_overrides": {}},
-    "developer": {"profile": "developer", "db": "LC", "offline": True, "services": ["workers"],
+    "developer": {"profile": "developer", "services": ["workers"],
                 "env_overrides": {}},
     # server: full stack, services + autostart expected
-    "server":  {"profile": "server",   "db": "CB", "offline": False, "services": ["workers", "db"],
+    "server":  {"profile": "server",   "services": ["workers"],
                 "env_overrides": {}},
 }
 
@@ -54,8 +54,6 @@ _PROFILE_PRESETS: dict[str, dict] = {
 # env-template / the user. ponytail: minimal set, grow only when something breaks.
 _REQUIRED_DEFAULTS: dict[str, str] = {
     "TB_ENV": "development",
-    "IS_OFFLINE_DB": "true",
-    "DB_MODE_KEY": "LC",
     "APP_BASE_URL": "http://localhost:8467",
 
 }
@@ -154,7 +152,6 @@ def build_manifest(profile: str = "mini", save: bool = True, onboarded: bool = T
             "init_modules": ["CloudM", "DB"],
             "open_modules": ["CloudM.AuthHelper", "CloudM.Auth"],
         },
-        database={"mode": preset["db"]},
         services={"enabled": preset["services"]},
     )
     if save:
@@ -326,8 +323,6 @@ def init(profile: str = "mini",
     layered: dict[str, str] = {}
     layered.update(_template_defaults())
     layered.update(_REQUIRED_DEFAULTS)
-    layered["IS_OFFLINE_DB"] = "true" if preset["offline"] else "false"
-    layered["DB_MODE_KEY"] = preset["db"]
     layered.update(preset.get("env_overrides", {}))
     if env:
         layered.update({k: str(v) for k, v in env.items()})
@@ -378,7 +373,7 @@ def _demo() -> None:
         os.environ.pop(k, None)
 
     # presets resolve, unknown rejected
-    assert _resolve_preset("colab")["offline"] is True
+    assert _resolve_preset("colab")["profile"] == "local"
     try:
         _resolve_preset("nope"); assert False, "should reject unknown profile"
     except ValueError:
@@ -394,16 +389,14 @@ def _demo() -> None:
     s2 = ensure_secret(persist=True)
     assert s2 == s1, "secret must be stable across calls"
 
-    # env layering: profile offline flag applied, caller override wins
+    # env layering: caller override wins
     init(profile="colab", create_app=False, env={"APP_BASE_URL": "http://x:1"},
          persist_secret=False)
-    assert os.environ["IS_OFFLINE_DB"] == "true"
     assert os.environ["APP_BASE_URL"] == "http://x:1"
 
     # manifest builder produces a valid profile mapping
     m = build_manifest("server", save=False)
     assert m.app.profile.value == "server"
-    assert m.database.mode.value == "CB"
 
     print("ponytail init self-check: OK")
 

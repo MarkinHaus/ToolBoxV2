@@ -13,14 +13,13 @@ import os
 from dataclasses import asdict
 from urllib.parse import quote
 
-from toolboxv2 import Code, App, Result, get_logger, TBEF
-
-from toolboxv2 import TBEF, App, Result, get_app, get_logger
+from toolboxv2 import App, Result, get_app, get_logger
 from toolboxv2.utils.security.cryp import Code
 from toolboxv2.utils.system.types import ToolBoxInterfaces
 
 from toolboxv2.mods.CloudM.email_services import send_magic_link_email
 from toolboxv2.mods.CloudM.types import User, UserCreator
+from toolboxv2.mods.CloudM.auth import db_helpers as db
 
 version = "0.0.3"  # incremented for deprecation notice
 Name = 'CloudM.AuthHelper'
@@ -43,51 +42,49 @@ def _show_deprecation_warning():
 # app Helper functions interaction with the db
 
 def db_helper_test_exist(app: App, username: str):
-    c = app.run_any(TBEF.DB.IF_EXIST, query=f"USER::{username}::*", get_results=True)
-    if c.is_error(): return False
-    b = c.get() > 0
+    b = bool(db.scan(app, f"USER::{username}::"))
     get_logger().info(f"TEST IF USER EXIST : {username} {b}")
     return b
 
 
 def db_delete_invitation(app: App, invitation: str):
-    return app.run_any(TBEF.DB.DELETE, query=f"invitation::{invitation}", get_results=True)
+    return db.remove(app, f"invitation::{invitation}")
 
 
 def db_valid_invitation(app: App, invitation: str):
-    inv_key = app.run_any(TBEF.DB.GET, query=f"invitation::{invitation}", get_results=False)
-    if inv_key is None:
+    inv_key = db.get(app, f"invitation::{invitation}")
+    if not isinstance(inv_key, str):
         return False
-    inv_key = inv_key[0]
-    if isinstance(inv_key, bytes):
-        inv_key = inv_key.decode()
     return Code.decrypt_symmetric(inv_key, invitation) == invitation
 
 
 def db_crate_invitation(app: App):
     invitation = Code.generate_symmetric_key()
     inv_key = Code.encrypt_symmetric(invitation, invitation)
-    app.run_any(TBEF.DB.SET, query=f"invitation::{invitation}", data=inv_key, get_results=True)
+    db.put(app, f"invitation::{invitation}", inv_key)
     return invitation
 
 
 def db_helper_save_user(app: App, user_data: dict) -> Result:
-    # db_helper_delete_user(app, user_data['name'], user_data['uid'], matching=True)
-    print("SAVE USER", user_data)
-    return app.run_any(TBEF.DB.SET, query=f"USER::{user_data['name']}::{user_data['uid']}",
-                       data=user_data,
-                       get_results=True)
+    db.put(app, f"USER::{user_data['name']}::{user_data['uid']}", user_data)
+    return Result.ok()
 
 
 def db_helper_get_user(app: App, username: str, uid: str = '*'):
-    data =  app.run_any(TBEF.DB.GET, query=f"USER::{username}::{uid}",
-                       get_results=True)
-    return data
+    """Legacy user dict (first match for uid '*'), else None."""
+    if uid != '*':
+        return db._parse_db_result(db.get(app, f"USER::{username}::{uid}"))
+    found = db.scan(app, f"USER::{username}::")
+    return db._parse_db_result(found[0][1]) if found else None
 
 
 def db_helper_delete_user(app: App, username: str, uid: str, matching=False):
-    return app.run_any(TBEF.DB.DELETE, query=f"USER::{username}::{uid}", matching=matching,
-                       get_results=True)
+    key = f"USER::{username}::{uid}"
+    keys = [k for k, _ in db.scan(app, key.rstrip('*'))] if matching else [key]
+    deleted = [k for k in keys if db.remove(app, k)]
+    if not deleted:
+        return Result.default_user_error(info=f"{key} not in database")
+    return Result.ok(data=deleted)
 
 
 @export(mod_name=Name, state=True, interface=ToolBoxInterfaces.api, api=True, test=False)
@@ -145,98 +142,25 @@ def get_user_by_name(app: App, username: str, uid: str = '*') -> Result:
     except Exception as e:
         get_logger().debug(f"[{Name}] CloudM.Auth lookup failed: {e}, trying legacy...")
 
-    # Try Legacy user first
-    if db_helper_test_exist(app, username):
-        user_data = db_helper_get_user(app, username, uid)
-        if not isinstance(user_data, str) and not user_data.is_error():
-            if '*' in uid:
-                user_data = user_data.get(list(user_data.get().keys())[0])
-            else:
-                user_data = user_data.get()
+    # Legacy user (USER::<name>::<uid>)
+    user_data = db_helper_get_user(app, username, uid)
+    if user_data:
+        return Result.ok(data=User(**user_data))
 
-            if isinstance(user_data, str):
-                return Result.ok(data=User(**eval(user_data)))
-
-    # Try Clerk user - search by username in CLERK_USER entries
-    try:
-        # Scan all Clerk users
-        clerk_result = app.run_any(TBEF.DB.GET, query="CLERK_USER::*", get_results=True)
-        if not clerk_result.is_error():
-            clerk_data = clerk_result.get()
-            if isinstance(clerk_data, dict):
-                for clerk_id, user_info in clerk_data.items():
-                    if isinstance(user_info, bytes):
-                        user_info = user_info.decode()
-                    if isinstance(user_info, str):
-                        try:
-                            user_info = eval(user_info)
-                        except:
-                            continue
-                    if isinstance(user_info, dict):
-                        # Check if username matches
-                        if user_info.get('username') == username or user_info.get('name') == username:
-                            # Convert Clerk user to Legacy User format for compatibility
-                            legacy_user = User(
-                                name=user_info.get('username', username),
-                                email=user_info.get('email', ''),
-                                uid=user_info.get('cloudm_user_id', clerk_id.replace('CLERK_USER::', '')),
-                                user_pass_sync='',
-                                challenge='',
-                                level=user_info.get('level', 1)
-                            )
-                            return Result.ok(data=legacy_user)
-            elif isinstance(clerk_data, list):
-                for item in clerk_data:
-                    if isinstance(item, bytes):
-                        item = item.decode()
-                    if isinstance(item, str):
-                        try:
-                            user_info = eval(item)
-                        except:
-                            continue
-                    else:
-                        user_info = item
-                    if isinstance(user_info, dict):
-                        if user_info.get('username') == username or user_info.get('name') == username:
-                            legacy_user = User(
-                                name=user_info.get('username', username),
-                                email=user_info.get('email', ''),
-                                uid=user_info.get('cloudm_user_id', ''),
-                                user_pass_sync='',
-                                challenge='',
-                                level=user_info.get('level', 1)
-                            )
-                            return Result.ok(data=legacy_user)
-    except Exception as e:
-        get_logger().warning(f"[{Name}] Error searching Clerk users: {e}")
-
-    # Also try searching by UID if it looks like a Clerk user ID
-    if uid != '*' and uid.startswith('user_'):
-        try:
-            clerk_result = app.run_any(TBEF.DB.GET, query=f"CLERK_USER::{uid}", get_results=True)
-            if not clerk_result.is_error():
-                user_info = clerk_result.get()
-                if isinstance(user_info, list) and len(user_info) > 0:
-                    user_info = user_info[0]
-                if isinstance(user_info, bytes):
-                    user_info = user_info.decode()
-                if isinstance(user_info, str):
-                    try:
-                        user_info = eval(user_info)
-                    except:
-                        pass
-                if isinstance(user_info, dict):
-                    legacy_user = User(
-                        name=user_info.get('username', username),
-                        email=user_info.get('email', ''),
-                        uid=user_info.get('cloudm_user_id', uid),
-                        user_pass_sync='',
-                        challenge='',
-                        level=user_info.get('level', 1)
-                    )
-                    return Result.ok(data=legacy_user)
-        except Exception as e:
-            get_logger().warning(f"[{Name}] Error fetching Clerk user by ID: {e}")
+    # Clerk user (CLERK_USER::<id>): by username, else by id if uid looks like a Clerk id
+    clerk = [v for _, v in db.scan(app, "CLERK_USER::")
+             if isinstance(v, dict) and username in (v.get('username'), v.get('name'))]
+    if not clerk and uid != '*' and uid.startswith('user_'):
+        clerk = [v for v in [db.get(app, f"CLERK_USER::{uid}")] if isinstance(v, dict)]
+    if clerk:
+        return Result.ok(data=User(
+            name=clerk[0].get('username', username),
+            email=clerk[0].get('email', ''),
+            uid=clerk[0].get('cloudm_user_id', '' if uid == '*' else uid),
+            user_pass_sync='',
+            challenge='',
+            level=clerk[0].get('level', 1),
+        ))
 
     return Result.default_user_error(
         info=f"User {username} (UID: {uid}) not found. to use calrk and legay users loock up."

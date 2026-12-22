@@ -194,12 +194,13 @@ class SitePackagesCleanTest(unittest.TestCase):
 class NoStateInPackageDirTest(unittest.TestCase):
     """Writers of local state go through tb_manifest (TB_HOME), not through tb_root_dir."""
 
-    def test_file_handler_default_base_is_tb_home(self):
+    def test_file_handler_has_no_own_base_path(self):
+        # P9: FileHandler stores in tb_data (TB_HOME/.data/<app_id>), no own base path
+        import inspect
         import toolboxv2.utils.system.file_handler as fh
-        with tempfile.TemporaryDirectory() as d, \
-                mock.patch.dict(os.environ, {"TB_HOME": d}):
-            base = fh.FileHandlerV2._get_default_base_path(None)
-        self.assertEqual(Path(d), base)
+        src = inspect.getsource(fh)
+        self.assertIn("tb_data.open_store", src)
+        self.assertNotIn("tb_root_dir", src)
 
 
 if __name__ == "__main__":

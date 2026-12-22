@@ -65,19 +65,7 @@ class _Owner:
         return True
 
 
-class _FakeDBApp:
-    """Interface-level stand-in for app.run_any(TBEF.DB.GET/SET)."""
-    def __init__(self):
-        self.store = {}
-
-    def run_any(self, fn, query=None, data=None, get_results=False):
-        name = getattr(fn, "value", str(fn))
-        if name == "set":
-            self.store[query] = data
-            return SimpleNamespace(is_error=lambda: False, get=lambda: None)
-        if query in self.store:
-            return SimpleNamespace(is_error=lambda: False, get=lambda: [self.store[query]])
-        return SimpleNamespace(is_error=lambda: True, get=lambda: None)
+_APP_ID = "owner-test"   # mounts live in tb_data (ns tray_api) of this app id, own TB_HOME
 
 
 class TestOwnerMounts(unittest.TestCase):
@@ -91,10 +79,12 @@ class TestOwnerMounts(unittest.TestCase):
         (d / "feature.yaml").write_text(yaml.safe_dump({"name": "isaa", "user_facing": [
             {"name": "isaa", "mount": {"module": "m.ui", "attr": "app", "prefix": "isaa"}}]}))
         (d / ".installed").touch()
-        self.db = _FakeDBApp()
+        self.home = root / "tb_home"
         self.patches = [
             mock.patch.object(user_apps, "_features_dir", return_value=root),
-            mock.patch("toolboxv2.get_app", return_value=self.db),
+            mock.patch.dict("os.environ", {"TB_HOME": str(self.home)}),
+            # get_app only names the app id; the mounts go to the real tb_data store
+            mock.patch("toolboxv2.get_app", return_value=SimpleNamespace(id=_APP_ID)),
         ]
         for p in self.patches:
             p.start()
@@ -102,6 +92,8 @@ class TestOwnerMounts(unittest.TestCase):
         tray_api.set_owner_app(self.owner)
 
     def tearDown(self):
+        from toolboxv2 import tb_data
+        tb_data.open_store(_APP_ID).close()
         for p in self.patches:
             p.stop()
         self.tray.set_owner_app(None)
@@ -132,7 +124,9 @@ class TestOwnerMounts(unittest.TestCase):
             restored = self.tray.restore_mounted_apps()
         self.assertTrue(restored["isaa"]["merged"])
         self.assertIn("app:isaa", new_owner._mounted_sources)
-        self.assertEqual(json.loads(self.db.store[self.tray._MOUNTS_KEY]), ["isaa"])
+        from toolboxv2 import tb_data
+        self.assertEqual(tb_data.open_store(_APP_ID).namespace("tray_api")
+                         .get_json(self.tray._MOUNTS_KEY), ["isaa"])
 
     def test_unmount_removes_from_persisted_list(self):
         with mock.patch.object(self.tray, "reload_from_src", return_value=self._joiner()):
@@ -141,10 +135,16 @@ class TestOwnerMounts(unittest.TestCase):
         self.assertEqual(self.tray.load_mounted_apps(), [])
 
     def test_db_failure_never_breaks_start(self):
-        with mock.patch("toolboxv2.get_app", side_effect=RuntimeError("db down")), \
-             mock.patch.object(self.tray, "reload_from_src", return_value=self._joiner()):
-            self.assertTrue(self.tray._cmd_start_app("isaa")["merged"])
-            self.assertEqual(self.tray.load_mounted_apps(), [])
+        # broken device key file: tb_data raises DeviceKeyError (a real storage failure)
+        (self.home / ".info").mkdir(parents=True, exist_ok=True)
+        key = self.home / ".info" / "tb_data.key"
+        key.write_text("kaputt")
+        try:
+            with mock.patch.object(self.tray, "reload_from_src", return_value=self._joiner()):
+                self.assertTrue(self.tray._cmd_start_app("isaa")["merged"])
+                self.assertEqual(self.tray.load_mounted_apps(), [])
+        finally:
+            key.unlink()                         # tearDown opens the store again
 
 
 class TestWorkerManagerPolicy(unittest.TestCase):

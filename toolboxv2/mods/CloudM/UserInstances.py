@@ -4,12 +4,12 @@ User Instance Management with Clerk Integration
 Handles web and CLI sessions, user instances, and session lifecycle
 """
 
-import json
 import time
 from typing import Optional, Dict, List, Any
 
 from toolboxv2 import Style, get_app
 from toolboxv2.utils import Singleton
+from toolboxv2.mods.CloudM.auth import db_helpers as db
 from toolboxv2.utils.security.cryp import Code
 from toolboxv2.utils.system.types import Result
 
@@ -88,12 +88,7 @@ def close_user_instance(uid: str):
     instance = UserInstances().live_user_instances[si_id]
     UserInstances().user_instances[instance['SiID']] = instance['webSocketID']
 
-    # Save instance state to database
-    app.run_any(
-        'DB', 'set',
-        query=f"User::Instance::{uid}",
-        data=json.dumps({"saves": instance['save']})
-    )
+    save_instance_saves(uid, instance['save'])
 
     if not instance.get('live'):
         save_user_instances(instance)
@@ -118,14 +113,10 @@ def validate_ws_id(ws_id: str) -> tuple:
     logger.debug(f"Validating WebSocket ID: {ws_id}")
 
     if len(UserInstances().user_instances) == 0:
-        # Load from database
-        data = app.run_any('DB', 'get', query=f"user_instances::{app.id}")
-        if isinstance(data, str):
-            try:
-                UserInstances().user_instances = json.loads(data)
-                logger.info(Style.GREEN("Loaded user instances from DB"))
-            except Exception as e:
-                logger.error(Style.RED(f"Error loading instances: {e}"))
+        data = db.get(app, f"user_instances::{app.id}")
+        if isinstance(data, dict):
+            UserInstances().user_instances = data
+            logger.info(Style.GREEN("Loaded user instances from DB"))
 
     if not UserInstances().user_instances:
         return False, ""
@@ -153,7 +144,7 @@ def delete_user_instance(uid: str):
         del UserInstances().live_user_instances[si_id]
 
     del UserInstances().user_instances[si_id]
-    app.run_any('DB', 'delete', query=f"User::Instance::{uid}")
+    db.remove(app, f"User::Instance::{uid}")
 
     return "Instance deleted successfully"
 
@@ -168,11 +159,13 @@ def save_user_instances(instance: dict):
     UserInstances().user_instances[instance['SiID']] = instance['webSocketID']
     UserInstances().live_user_instances[instance['SiID']] = instance
 
-    app.run_any(
-        'DB', 'set',
-        query=f"user_instances::{app.id}",
-        data=json.dumps(UserInstances().user_instances)
-    )
+    db.put(app, f"user_instances::{app.id}", UserInstances().user_instances)
+
+
+@e
+def save_instance_saves(uid: str, saves: dict):
+    """Persist the saved part of a user instance (module list) across restarts."""
+    db.put(app, f"User::Instance::{uid}", {"saves": saves})
 
 
 @e
@@ -219,24 +212,10 @@ def get_user_instance(uid: str, hydrate: bool = True) -> Optional[dict]:
     if instance['SiID'] in UserInstances().user_instances:
         instance['webSocketID'] = UserInstances().user_instances[instance['SiID']]
     else:
-        # Load from database
-        cache_data = app.run_any('DB', 'get', query=f"User::Instance::{uid}", get_results=True)
-        if not cache_data.is_data():
-            cache = {"saves": instance['save']}
-        else:
-            cache = cache_data.get()
+        cache = db.get(app, f"User::Instance::{uid}")
 
-    # Process cached data
-    if cache:
-        if isinstance(cache, list):
-            cache = cache[0]
-        if isinstance(cache, dict):
-            instance['save'] = cache.get("saves", instance['save'])
-        else:
-            try:
-                instance['save'] = json.loads(cache).get("saves", instance['save'])
-            except Exception as e:
-                logger.error(Style.YELLOW(f"Error loading instance cache: {e}"))
+    if isinstance(cache, dict):
+        instance['save'] = cache.get("saves", instance['save'])
 
     logger.info(Style.BLUEBG(f"Init mods: {instance['save']['mods']}"))
 
@@ -267,6 +246,10 @@ def hydrate_instance(instance: dict) -> dict:
 
 
 # =================== CLI Session Management ===================
+
+def _save_cli_session(uid: str, cli_session_id: str, session_data: dict):
+    db.put(app, f"CLI::Session::{uid}::{cli_session_id}", session_data)
+
 
 @e
 def register_cli_session(
@@ -323,11 +306,7 @@ def register_cli_session(
         }
 
     # Save to persistent storage
-    app.run_any(
-        'DB', 'set',
-        query=f"CLI::Session::{uid}::{cli_session_id}",
-        data=json.dumps(session_data)
-    )
+    _save_cli_session(uid, cli_session_id, session_data)
 
     logger.info(f"CLI session registered for user {uid}")
     return Result.ok(info="CLI session registered", data=session_data)
@@ -343,11 +322,7 @@ def update_cli_session_activity(cli_session_id: str) -> bool:
     session_data = UserInstances().cli_sessions[cli_session_id]
 
     # Update persistent storage
-    app.run_any(
-        'DB', 'set',
-        query=f"CLI::Session::{session_data['uid']}::{cli_session_id}",
-        data=json.dumps(session_data)
-    )
+    _save_cli_session(session_data['uid'], cli_session_id, session_data)
 
     return True
 
@@ -373,11 +348,7 @@ def close_cli_session(cli_session_id: str) -> str:
     del UserInstances().cli_sessions[cli_session_id]
 
     # Update persistent storage to mark as closed
-    app.run_any(
-        'DB', 'set',
-        query=f"CLI::Session::{session_data['uid']}::{cli_session_id}",
-        data=json.dumps(session_data)
-    )
+    _save_cli_session(session_data['uid'], cli_session_id, session_data)
 
     logger.info(f"CLI session {cli_session_id} closed")
     return "CLI session closed successfully"
@@ -396,22 +367,11 @@ def get_user_cli_sessions(uid: str) -> List[dict]:
     }
 
     # DB fallback: sessions registered by other processes (CLI vs. web worker)
-    db_res = app.run_any('DB', 'get', query=f"CLI::Session::{uid}::*", get_results=True)
-    if not db_res.is_error() and db_res.is_data():
-        raw = db_res.get()
-        entries = raw if isinstance(raw, list) else [raw]
-        for entry in entries:
-            if isinstance(entry, bytes):
-                entry = entry.decode()
-            if isinstance(entry, str):
-                try:
-                    entry = json.loads(entry)
-                except Exception:
-                    continue
-            if isinstance(entry, dict) and entry.get('uid') == uid:
-                sid = entry.get('cli_session_id')
-                if sid and sid not in sessions:
-                    sessions[sid] = entry
+    for _key, entry in db.scan(app, f"CLI::Session::{uid}::"):
+        if isinstance(entry, dict) and entry.get('uid') == uid:
+            sid = entry.get('cli_session_id')
+            if sid and sid not in sessions:
+                sessions[sid] = entry
 
     return list(sessions.values())
 

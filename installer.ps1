@@ -98,7 +98,6 @@ $script:tbFeaturesCfg = ""   # R9-BUG1: StrictMode-Default, wird evtl. von Confi
 $OPT_NGINX        = $false
 $OPT_DOCKER       = $false
 $OPT_OLLAMA       = $false
-$OPT_MINIO        = $false
 $OPT_REGISTRY     = $false
 $REGISTRY_URL     = $REGISTRY_API -replace "/api/v1", ""
 $RUNTIME          = ""
@@ -282,7 +281,6 @@ function Phase-Config {
         $script:OPT_NGINX     = (Get-YamlField $Config "optional.nginx"           "false") -eq "true"
         $script:OPT_DOCKER    = (Get-YamlField $Config "optional.docker_runtime"  "false") -eq "true"
         $script:OPT_OLLAMA    = (Get-YamlField $Config "optional.ollama"          "false") -eq "true"
-        $script:OPT_MINIO     = (Get-YamlField $Config "optional.minio"           "false") -eq "true"
         $script:OPT_REGISTRY  = (Get-YamlField $Config "optional.registry"        "false") -eq "true"
         if (-not $AssumeYes)  { $script:AssumeYes = Get-YamlField $Config "assume" "" }   # yes|no|""(ask)
         if (-not $TbProfile)  { $script:TbProfile = Get-YamlField $Config "profile" "" }
@@ -715,7 +713,6 @@ function Phase-WriteManifests {
     if ($OPT_NGINX)    { $optInstalled += "nginx" }
     if ($OPT_DOCKER)   { $optInstalled += "docker" }
     if ($OPT_OLLAMA)   { $optInstalled += "ollama" }
-    if ($OPT_MINIO)    { $optInstalled += "minio" }
     if ($OPT_REGISTRY) { $optInstalled += "registry" }
 
     # Build id of the installed core (sha256 of the bundled wheel, handed in by
@@ -795,7 +792,6 @@ function Action-Update {
                 if ($optInstalled -contains "nginx")    { $script:OPT_NGINX    = $true }
                 if ($optInstalled -contains "docker")   { $script:OPT_DOCKER   = $true }
                 if ($optInstalled -contains "ollama")   { $script:OPT_OLLAMA   = $true }
-                if ($optInstalled -contains "minio")    { $script:OPT_MINIO    = $true }
                 if ($optInstalled -contains "registry") { $script:OPT_REGISTRY = $true }
                 $v = Install-Uv
                 Phase-WriteManifests $v

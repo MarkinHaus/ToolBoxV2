@@ -25,7 +25,7 @@ import yaml
 
 from . import paths
 from .errors import ManifestError
-from .schema import TBManifest, DatabaseMode
+from .schema import TBManifest
 
 
 class ConfigConverter:
@@ -229,9 +229,6 @@ class ConfigConverter:
                     for w in m.workers.websocket
                 ],
             },
-            "database": {
-                "mode": m.database.mode.value,
-            },
         }
 
         output_path = paths.info_dir() / "services.json"
@@ -352,16 +349,7 @@ class ConfigConverter:
         # Check required env vars based on config
         required_vars = []
 
-        # Database mode requirements
-        if m.database.mode in (DatabaseMode.LR, DatabaseMode.RR):
-            required_vars.append(("DB_CONNECTION_URI", "redis://localhost:6379"))
-
-        if m.database.mode == DatabaseMode.CB:
-            required_vars.extend([
-                ("MINIO_ENDPOINT", "localhost:9000"),
-                ("MINIO_ACCESS_KEY", "minioadmin"),
-                ("MINIO_SECRET_KEY", "minioadmin"),
-            ])
+        # database: tb_data needs no env vars (N5: no DB_MODE_KEY, MINIO_*)
 
         # Auth requirements
         if m.auth.provider.value in ("custom", "clerk"):

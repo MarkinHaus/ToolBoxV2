@@ -432,21 +432,11 @@ class FeatureManager(metaclass=Singleton):
         False when there is no manifest file.
         """
         from toolboxv2 import tb_manifest as tm
-        from toolboxv2.tb_manifest._fileio import file_lock
-        from toolboxv2.tb_manifest.loader import build_manifest, read_raw, write_raw
 
-        manifest_path = tm.manifest_file()
-        if not manifest_path.exists():
+        if not tm.manifest_file().exists():
             return False
-        with file_lock(manifest_path):
-            data = read_raw(manifest_path)
-            features = data.setdefault("features", {})
-            if not isinstance(features.get(feature_name), dict):
-                features[feature_name] = {}
-            features[feature_name].setdefault("name", feature_name)   # FeatureSpec.name is required
-            features[feature_name]["enabled"] = enabled
-            build_manifest(data, str(manifest_path))
-            write_raw(manifest_path, data)
+        tm.set_values({f"features.{feature_name}.name": feature_name,   # FeatureSpec.name is required
+                       f"features.{feature_name}.enabled": enabled})
         return True
 
     def save_to_manifest(self, feature_name: str):

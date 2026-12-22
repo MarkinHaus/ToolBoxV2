@@ -33,12 +33,6 @@ try:
 except ImportError:
     MINIO_AVAILABLE = False
 
-# Local imports
-try:
-    from toolboxv2.utils.extras.db.mobile_db import MobileDB
-    MOBILE_DB_AVAILABLE = True
-except ImportError:
-    MOBILE_DB_AVAILABLE = False
 
 # ToolBoxV2 imports
 try:
@@ -426,6 +420,48 @@ class ScopedCache:
 
 # =================== Main Scoped Storage ===================
 
+class _LocalBlobs:
+    """Local USER_PRIVATE store on tb_data (P9; replaces MobileDB).
+
+    Namespace scoped_storage.private: `d/<path>` holds the bytes, `m/<path>` the metadata
+    (size, checksum, content_type, local_updated_at, dirty = not yet synced to MinIO).
+    """
+
+    def __init__(self):
+        from toolboxv2 import tb_data
+        from toolboxv2.tb_data.cli import default_app_id
+        self._ns = tb_data.open_store(default_app_id()).namespace("scoped_storage.private")
+
+    def put(self, path: str, data: bytes, content_type: str = "application/octet-stream") -> None:
+        self._ns.set(f"d/{path}", data)
+        self._ns.set_json(f"m/{path}", {"size": len(data), "checksum": hashlib.sha256(data).hexdigest(),
+                                         "content_type": content_type,
+                                         "local_updated_at": time.time(), "dirty": True})
+
+    def get(self, path: str) -> Optional[bytes]:
+        return self._ns.get(f"d/{path}")
+
+    def exists(self, path: str) -> bool:
+        return self._ns.exists(f"d/{path}")
+
+    def delete(self, path: str) -> bool:
+        self._ns.delete(f"m/{path}")
+        return self._ns.delete(f"d/{path}")
+
+    def list(self, prefix: str = "") -> list:
+        from types import SimpleNamespace
+        return [SimpleNamespace(path=k[2:], **self._ns.get_json(k)) for k in self._ns.list(f"m/{prefix}")]
+
+    def get_dirty_blobs(self) -> list:
+        return [b for b in self.list() if b.dirty]
+
+    def mark_synced(self, path: str) -> None:
+        self._ns.update_json(f"m/{path}", lambda m: {**(m or {}), "dirty": False})
+
+    def close(self) -> None:
+        """tb_data stores stay open per process (open_store caches them)."""
+
+
 class ScopedBlobStorage:
     """
     Hauptklasse für Scope-basierten Blob Storage
@@ -433,7 +469,7 @@ class ScopedBlobStorage:
     Features:
     - Multi-Scope Support (PUBLIC_READ, PUBLIC_RW, USER_PUBLIC, USER_PRIVATE, SERVER, MOD)
     - Clerk Auth Integration
-    - Lokale SQLite für USER_PRIVATE
+    - Lokaler tb_data-Speicher für USER_PRIVATE (_LocalBlobs)
     - Cache für andere Scopes
     - Automatische Verschlüsselung für USER_PRIVATE
     """
@@ -468,10 +504,8 @@ class ScopedBlobStorage:
                     "MinIO authentication failed - using local storage only"
                 )
 
-        # Local DB für USER_PRIVATE
-        self._local_db: Optional[MobileDB] = None
-        if local_db_path and MOBILE_DB_AVAILABLE:
-            self._local_db = MobileDB(local_db_path)
+        # Local store for USER_PRIVATE (tb_data; local_db_path only switches it on, P9)
+        self._local_db: Optional[_LocalBlobs] = _LocalBlobs() if local_db_path else None
 
         self._lock = threading.Lock()
 
@@ -792,10 +826,8 @@ class ScopedBlobStorage:
         # Zuerst lokale DB prüfen (für USER_PRIVATE)
         if scope == Scope.USER_PRIVATE and self._local_db:
             try:
-                # MobileDB.list() gibt List[BlobMetadata] zurück (aus mobile_db)
                 local_blobs = self._local_db.list(full_prefix)
                 for local_blob in local_blobs:
-                    # Konvertiere mobile_db.BlobMetadata zu scoped_storage.BlobMetadata
                     results.append(BlobMetadata(
                         path=local_blob.path,
                         scope=scope,

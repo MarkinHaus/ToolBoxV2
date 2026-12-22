@@ -1,69 +1,68 @@
 """
-Low-level DB operations via TBEF.DB.
-All auth state is stored in TBEF.DB — no global dicts, no BlobFile.
+Low-level storage for CloudM (auth, dashboard, user instances): tb_data.
+The namespace of a key comes from tb_data.router (specs §17 P1); values are stored as
+natural JSON, values migrated from the old DB are read through legacy_value.parse.
 """
 
-import json
-from typing import Optional
+from typing import Any, Optional
 
-from toolboxv2 import App, Result, TBEF
+from toolboxv2 import App, Result, tb_data
+from toolboxv2.tb_data.router import target_ns
+from toolboxv2.utils.system.legacy_value import parse
+
+
+def ns(app: App, key: str):
+    """tb_data namespace that holds `key`."""
+    return tb_data.open_store(app.id).namespace(target_ns(key))
+
+
+def get(app: App, key: str) -> Any:
+    """Value of `key` (None if missing)."""
+    return parse(ns(app, key).get_json(key))
+
+
+def put(app: App, key: str, value) -> None:
+    ns(app, key).set_json(key, value)
+
+
+def remove(app: App, key: str) -> bool:
+    """Delete `key`; False if it did not exist."""
+    return ns(app, key).delete(key)
+
+
+def scan(app: App, prefix: str) -> list[tuple[str, Any]]:
+    """[(key, value)] of all keys starting with `prefix`, sorted by key."""
+    space = ns(app, prefix)
+    return [(k, parse(space.get_json(k))) for k in space.list(prefix)]
 
 
 def _parse_db_result(raw) -> Optional[dict]:
-    """Safely parse a DB result into a dict."""
-    if raw is None:
-        return None
-    if isinstance(raw, list):
-        raw = raw[0] if raw else None
-    if raw is None:
-        return None
-    if isinstance(raw, bytes):
-        raw = raw.decode()
-    if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except (json.JSONDecodeError, ValueError):
-            return None
+    """A stored value as dict, else None."""
+    raw = parse(raw)
     return raw if isinstance(raw, dict) else None
 
 
 async def _db_set(app: App, key: str, data) -> Result:
-    """Store data in TBEF.DB."""
-    payload = json.dumps(data) if not isinstance(data, str) else data
-    return await app.a_run_any(TBEF.DB.SET, query=key, data=payload, get_results=True)
+    put(app, key, parse(data))
+    return Result.ok()
 
 
 async def _db_get(app: App, key: str) -> Optional[dict]:
-    """Load data from TBEF.DB, returns parsed dict or None."""
-    result = await app.a_run_any(TBEF.DB.GET, query=key, get_results=True)
-    if result.is_error():
-        result.print(show_data=True)
-        return None
-    return _parse_db_result(result.get())
+    """Value of `key` if it is a dict, else None."""
+    return _parse_db_result(get(app, key))
 
 
 async def _db_get_raw(app: App, key: str) -> Optional[str]:
-    """Load raw string from TBEF.DB."""
-    result = await app.a_run_any(TBEF.DB.GET, query=key, get_results=True)
-    if result.is_error():
-        return None
-    raw = result.get()
-    if isinstance(raw, list):
-        raw = raw[0] if raw else None
-    if isinstance(raw, bytes):
-        raw = raw.decode()
-    return raw
+    """Value of `key` as string (index entries hold a user id)."""
+    value = get(app, key)
+    return None if value is None else str(value)
 
 
 async def _db_delete(app: App, key: str) -> Result:
-    """Delete data from TBEF.DB."""
-    return await app.a_run_any(TBEF.DB.DELETE, query=key, get_results=True)
+    if remove(app, key):
+        return Result.ok()
+    return Result.default_user_error(info=f"{key} not in database")
 
 
 async def _db_exists(app: App, key: str) -> bool:
-    """Check if key exists in TBEF.DB."""
-    result = await app.a_run_any(TBEF.DB.IF_EXIST, query=key, get_results=True)
-    if result.is_error():
-        return False
-    count = result.get()
-    return isinstance(count, int) and count > 0
+    return ns(app, key).exists(key)

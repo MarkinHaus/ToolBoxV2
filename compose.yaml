@@ -6,7 +6,6 @@
 #   docker compose up                                  # Worker + nginx only
 #   docker compose --profile host up                   # + Host-TB (Docker controller)
 #   docker compose --profile redis up                  # + Redis DB backend
-#   docker compose --profile minio up                  # + MinIO object storage
 #   docker compose --profile postgres up               # + PostgreSQL
 #   docker compose --profile monitoring up             # + OpenTelemetry Collector
 #   docker compose --profile llm up                    # + LLM Gateway
@@ -30,10 +29,10 @@ x-tb-common: &tb-common
   environment:
     - TB_ENV=${TB_ENV:-production}
     - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-    - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
-    - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-minioadmin}
-    - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-minioadmin}
-    - DB_MODE_KEY=${DB_MODE_KEY:-CB}
+    # MinIO only for LiveSync (external server; local data: tb_data)
+    - MINIO_ENDPOINT=${MINIO_ENDPOINT:-}
+    - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-}
+    - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-}
     - CONTAINER_ADMIN_KEY=${CONTAINER_ADMIN_KEY:-}
     - TB_COOKIE_SECRET=${TB_COOKIE_SECRET:-change-me-in-production}
     - TB_JWT_SECRET=${TB_JWT_SECRET:-change-me-in-production}
@@ -90,10 +89,10 @@ services:
     environment:
       - TB_ENV=${TB_ENV:-production}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
-      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-minioadmin}
-      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-minioadmin}
-      - DB_MODE_KEY=${DB_MODE_KEY:-CB}
+      # MinIO only for LiveSync (external server; local data: tb_data)
+      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-}
+      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-}
+      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-}
       - CONTAINER_ADMIN_KEY=${CONTAINER_ADMIN_KEY:-}
       - TB_COOKIE_SECRET=${TB_COOKIE_SECRET:-change-me-in-production}
       - TB_JWT_SECRET=${TB_JWT_SECRET:-change-me-in-production}
@@ -155,52 +154,6 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
-
-  # --------------------------------------------------------------------------
-  # minio — S3-compatible object storage (optional, profile: minio)
-  # --------------------------------------------------------------------------
-  minio:
-    image: minio/minio:latest
-    container_name: tb-minio
-    profiles: [minio]
-    command: server /data --console-address ":9001"
-    environment:
-      - MINIO_ROOT_USER=${MINIO_ACCESS_KEY:-minioadmin}
-      - MINIO_ROOT_PASSWORD=${MINIO_SECRET_KEY:-minioadmin}
-    volumes:
-      - minio-data:/data
-    networks:
-      - tb-internal
-    expose:
-      - "9000"
-      - "9001"
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-
-  minio-init:
-    image: minio/mc:latest
-    container_name: tb-minio-init
-    profiles: [minio]
-    depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set tb http://minio:9000 $${MINIO_ROOT_USER:-minioadmin} $${MINIO_ROOT_PASSWORD:-minioadmin};
-      mc mb tb/user-data-enc --ignore-existing;
-      mc mb tb/system-audit-logs --ignore-existing;
-      mc mb tb/packages --ignore-existing;
-      exit 0;
-      "
-    environment:
-      - MINIO_ROOT_USER=${MINIO_ACCESS_KEY:-minioadmin}
-      - MINIO_ROOT_PASSWORD=${MINIO_SECRET_KEY:-minioadmin}
-    networks:
-      - tb-internal
 
   # --------------------------------------------------------------------------
   # postgres — relational DB (optional, profile: postgres)
@@ -311,9 +264,10 @@ services:
       - HOST=0.0.0.0
       - PORT=4025
       - DATABASE_URL=sqlite:///./data/registry.db
-      - MINIO_PRIMARY_ENDPOINT=${REGISTRY_MINIO_ENDPOINT:-minio:9000}
-      - MINIO_PRIMARY_ACCESS_KEY=${MINIO_ACCESS_KEY:-minioadmin}
-      - MINIO_PRIMARY_SECRET_KEY=${MINIO_SECRET_KEY:-minioadmin}
+      # external MinIO for packages (the compose profile minio is gone with tb_data P9)
+      - MINIO_PRIMARY_ENDPOINT=${REGISTRY_MINIO_ENDPOINT:-}
+      - MINIO_PRIMARY_ACCESS_KEY=${MINIO_ACCESS_KEY:-}
+      - MINIO_PRIMARY_SECRET_KEY=${MINIO_SECRET_KEY:-}
       - MINIO_PRIMARY_BUCKET=packages
       - MINIO_PRIMARY_SECURE=false
       - CLERK_SECRET_KEY=${CLERK_SECRET_KEY:-}
@@ -351,7 +305,6 @@ volumes:
   tb-config:
   nginx-cache:
   redis-data:
-  minio-data:
   postgres-data:
   llm-gateway-data:
   ollama-data:

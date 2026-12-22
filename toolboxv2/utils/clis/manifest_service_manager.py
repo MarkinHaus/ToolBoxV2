@@ -251,11 +251,6 @@ class ManifestServiceManager:
             "commands": manifest.autostart.commands
         }
 
-        # Add database mode
-        config["database"] = {
-            "mode": manifest.database.mode.value
-        }
-
         self.service_manager.save_config(config)
         return self.service_manager.config_path
 
@@ -284,7 +279,6 @@ def run_manifest_startup() -> int:
 
     print_box_header("ToolBoxV2 Manifest Service Manager", "📋")
     print_status(f"Environment: {manifest.app.environment.value}", "info")
-    print_status(f"DB Mode: {manifest.database.mode.value}", "info")
     print()
 
     # Sync services

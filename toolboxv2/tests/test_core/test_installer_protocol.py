@@ -42,7 +42,7 @@ BASH = _find_native_bash()
 # Real Windows-path trap: installer.sh's banner print interprets backslash
 # escapes (echo -e style), so "\t" inside temp paths (...\Temp\tb_inst_x)
 # is emitted as a real TAB on stderr and breaks raw string assertions.
-_SUBENV_DROP = ("MOCK_EXTERNAL_SERVICES", "IS_OFFLINE_DB")
+_SUBENV_DROP = ("MOCK_EXTERNAL_SERVICES",)
 
 
 def _subenv(**over):
@@ -201,7 +201,7 @@ class TestCoreUpdateInPlace(unittest.TestCase):
             'python_path: ""\n'
             f'uv_path: "{uv}"\n'
             'features: "mini core cli web isaa desktop"\n'
-            'optional_installed: "minio"\n', encoding="utf-8")
+            'optional_installed: "nginx minio"\n', encoding="utf-8")
         cls.env_before = 'TB_ENV="production"\nTB_JWT_SECRET=abc\n'
         (cls.install / ".env").write_text(cls.env_before, encoding="utf-8")
         (cls.install / "tb-manifest.yaml").write_text("app:\n  profile: developer\n", encoding="utf-8")
@@ -237,7 +237,8 @@ class TestCoreUpdateInPlace(unittest.TestCase):
         self.assertIn('install_mode: "uv"', self.manifest)
         self.assertIn('features: "mini core cli web isaa desktop"', self.manifest,
                       "features must not grow on every update")
-        self.assertIn('optional_installed: "minio"', self.manifest)
+        # P9: MinIO is no installer option any more; an update drops the old entry
+        self.assertIn('optional_installed: "nginx"', self.manifest)
 
     def test_profile_and_env_untouched(self):
         self.assertEqual(self.env_before, (self.install / ".env").read_text(encoding="utf-8"))

@@ -609,22 +609,6 @@ html,body { height:100%; background:var(--term-bg); color:var(--term-fg); font-f
           </div>
         </details>
 
-        <!-- Database Mode -->
-        <details class="manifest-section">
-          <summary class="manifest-summary">○ DATABASE</summary>
-          <div class="manifest-body">
-            <div class="field"><label>DB Mode</label>
-              <select id="mfDbMode">
-                <option value="LC">LC — Local Dict (JSON file)</option>
-                <option value="LR">LR — Local Redis</option>
-                <option value="RR">RR — Remote Redis</option>
-                <option value="CB">CB — Cluster Blob (MinIO)</option>
-              </select>
-            </div>
-            <div class="mf-hint">URLs are set automatically from the SERVICES section above.</div>
-          </div>
-        </details>
-
         <!-- Features -->
         <details class="manifest-section">
           <summary class="manifest-summary">● FEATURES</summary>
@@ -1060,10 +1044,6 @@ async function loadHostManifest() {
   const m = d.manifest;
 
   // Populate form from host manifest
-  if (m.database && m.database.mode) {
-    const sel = document.getElementById('mfDbMode');
-    if (sel) sel.value = m.database.mode;
-  }
   if (m.app) {
     if (m.app.environment) {
       const sel = document.getElementById('mfAppEnv');

@@ -142,7 +142,7 @@ class TestA4Row2_WheelHasMultipart(unittest.TestCase):
         whl_dir = work / "whl"
         env = dict(os.environ, HOME=str(work / "home"),
                    USERPROFILE=str(work / "home"), TB_HOME=str(work / "data"),
-                   MOCK_EXTERNAL_SERVICES="true", IS_OFFLINE_DB="true")
+                   MOCK_EXTERNAL_SERVICES="true")
         # Der Checkout darf nicht ueber PYTHONPATH in die frische venv lecken
         # (pip wuerde "toolboxv2" dort schon als installiert sehen).
         env.pop("PYTHONPATH", None)

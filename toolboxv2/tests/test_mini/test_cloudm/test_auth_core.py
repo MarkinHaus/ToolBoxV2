@@ -23,41 +23,11 @@ from toolboxv2.mods.CloudM.auth.user_store import _save_user, _load_user, _creat
 from toolboxv2.mods.CloudM.auth.state import _store_oauth_state, _validate_and_consume_state, _blacklist_token, \
     _is_blacklisted
 from toolboxv2.mods.CloudM.auth.db_helpers import _parse_db_result
-from toolboxv2 import TBEF
+from toolboxv2.tests.test_data_umstellung.store_app import StoreApp
 
 
-class FakeApp:
-    """Fake App mit In-Memory DB für pfeilschnelle, isolierte Tests."""
-
-    def __init__(self):
-        self.db = {}
-        self.audit_logger = AuditLogger(logging.getLogger("toolboxV2.tests.auth"))
-
-    async def a_run_any(self, cmd, query=None, data=None, **kwargs):
-        mock_result = MagicMock()
-        if cmd == TBEF.DB.SET:
-            self.db[query] = data
-            mock_result.is_error.return_value = False
-            return mock_result
-        elif cmd == TBEF.DB.GET:
-            if query in self.db:
-                mock_result.is_error.return_value = False
-                mock_result.get.return_value = self.db[query]
-            else:
-                mock_result.is_error.return_value = True
-            return mock_result
-        elif cmd == TBEF.DB.DELETE:
-            if query in self.db:
-                del self.db[query]
-            mock_result.is_error.return_value = False
-            return mock_result
-        elif cmd == TBEF.DB.IF_EXIST:
-            mock_result.is_error.return_value = False
-            mock_result.get.return_value = 1 if query in self.db else 0
-            return mock_result
-
-        mock_result.is_error.return_value = True
-        return mock_result
+class FakeApp(StoreApp):
+    """App über einen echten tb_data-Store (P9: TBEF.DB-Fake entfällt)."""
 
 
 def make_user(user_id="usr_123", username="alice", **overrides):
@@ -128,16 +98,9 @@ class TestDBHelpers(unittest.TestCase):
     def test_parse_db_result_handles_valid_json_string(self):
         self.assertEqual(_parse_db_result('{"a": 1}'), {"a": 1})
 
-    def test_parse_db_result_handles_bytes(self):
-        self.assertEqual(_parse_db_result(b'{"a": 1}'), {"a": 1})
-
     def test_parse_db_result_returns_none_on_invalid_json(self):
         self.assertIsNone(_parse_db_result("{invalid-json"))
         self.assertIsNone(_parse_db_result(None))
-
-    def test_parse_db_result_extracts_first_item_from_list(self):
-        self.assertEqual(_parse_db_result(['{"a": 1}', '{"b": 2}']), {"a": 1})
-
 
 class TestJWTTokens(unittest.IsolatedAsyncioTestCase):
 
@@ -206,7 +169,7 @@ class TestStateManagement(unittest.IsolatedAsyncioTestCase):
 
         # Assert
         self.assertIn(f"AUTH_STATE::{state}", self.app.db)
-        stored = json.loads(self.app.db[f"AUTH_STATE::{state}"])
+        stored = self.app.db[f"AUTH_STATE::{state}"]  # P9: tb_data speichert JSON-Objekt, keinen String
         self.assertEqual(stored["provider"], "discord")
         self.assertEqual(stored["extra"]["redir"], "/home")
 

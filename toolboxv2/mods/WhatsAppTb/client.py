@@ -1,6 +1,7 @@
 import base64
 import os
 import time
+import uuid
 from email import encoders
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
@@ -41,7 +42,6 @@ from toolboxv2.mods.WhatsAppTb.utils import (
     emoji_set_thermometer,
     emoji_set_work_phases,
 )
-from toolboxv2.utils.extras.blobs import BlobFile, BlobStorage
 from toolboxv2.utils.system import FileCache
 
 
@@ -66,8 +66,10 @@ class AssistantState(Enum):
 
 
 class DocumentSystem:
-    def __init__(self, storage: BlobStorage):
-        self.storage = storage
+    """Documents in a tb_data namespace: <id>/meta (JSON) and <id>/data (bytes)."""
+
+    def __init__(self, ns):
+        self.ns = ns
         self.media_types = {
             'document': ['pdf', 'doc', 'docx', 'txt'],
             'image': ['jpg', 'jpeg', 'png', 'gif'],
@@ -77,25 +79,27 @@ class DocumentSystem:
     def list_documents(self, filter_type: str = None) -> list[dict]:
         """List all documents with metadata"""
         docs = []
-        for blob_id in self.storage._get_all_blob_ids():
-            with BlobFile(blob_id, 'r', self.storage) as f:
-                metadata = f.read_json()
-                if metadata:
-                    docs.append({
-                        'id': blob_id,
-                        'name': metadata.get('filename', blob_id),
-                        'type': metadata.get('type', 'document'),
-                        'size': metadata.get('size', 0),
-                        'modified': metadata.get('timestamp', ''),
-                        'preview': metadata.get('preview', '')
-                    })
+        for key in self.ns.list():
+            if not key.endswith("/meta"):
+                continue
+            blob_id = key[:-len("/meta")]
+            metadata = self.ns.get_json(key)
+            if metadata:
+                docs.append({
+                    'id': blob_id,
+                    'name': metadata.get('filename', blob_id),
+                    'type': metadata.get('type', 'document'),
+                    'size': metadata.get('size', 0),
+                    'modified': metadata.get('timestamp', ''),
+                    'preview': metadata.get('preview', '')
+                })
         if filter_type:
             return [d for d in docs if d['type'] == filter_type]
         return docs
 
     def save_document(self, file_data: bytes, filename: str, file_type: str) -> str:
         """Save a document with metadata"""
-        blob_id = self.storage._generate_blob_id()
+        blob_id = uuid.uuid4().hex
         metadata = {
             'filename': filename,
             'type': file_type,
@@ -104,19 +108,14 @@ class DocumentSystem:
             'preview': self._generate_preview(file_data, file_type)
         }
 
-        with BlobFile(blob_id, 'w', self.storage) as f:
-            f.write_json(metadata)
-            f.write(file_data)
+        self.ns.set(f"{blob_id}/data", file_data)
+        self.ns.set_json(f"{blob_id}/meta", metadata)
         return blob_id
 
     def delete_document(self, blob_id: str) -> bool:
         """Delete a document"""
-        try:
-            self.storage.delete_blob(blob_id)
-            return True
-        except Exception as e:
-            logging.error(f"Delete failed: {str(e)}")
-            return False
+        self.ns.delete(f"{blob_id}/data")
+        return self.ns.delete(f"{blob_id}/meta")
 
     def search_documents(self, query: str) -> list[dict]:
         """Search documents by filename or content"""
@@ -136,12 +135,8 @@ class DocumentSystem:
 
     def _search_in_content(self, blob_id: str, query: str) -> bool:
         """Search content within documents"""
-        try:
-            with BlobFile(blob_id, 'r', self.storage) as f:
-                content = f.read().decode('utf-8', errors='ignore')
-                return query.lower() in content.lower()
-        except:
-            return False
+        content = (self.ns.get(f"{blob_id}/data") or b"").decode('utf-8', errors='ignore')
+        return query.lower() in content.lower()
 
 @dataclass
 class WhatsAppAssistant:
@@ -174,7 +169,8 @@ class WhatsAppAssistant:
         self.processed_messages = set()
         self.message_lock = threading.Lock()
         self.audio_processor = None
-        self.blob_docs_system = DocumentSystem(BlobStorage())
+        from toolboxv2 import tb_data
+        self.blob_docs_system = DocumentSystem(tb_data.open_store(get_app().id).namespace("whatsapptb.docs"))
         self.stt = get_app().run_any(TBEF.AUDIO.STT_GENERATE,
                                      model="openai/whisper-small",
                                      row=False, device=1)

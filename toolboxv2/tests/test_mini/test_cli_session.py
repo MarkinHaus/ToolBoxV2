@@ -119,16 +119,12 @@ class TestSessionPathSafety(unittest.TestCase):
 
     def test_empty_username_uses_default(self):
         sess = self._make_session(None)
-        path = sess._get_blob_name()
-        self.assertIn("default", path)
+        self.assertEqual(sess._session_key(), "default")
 
     def test_long_username_truncated(self):
         sess = self._make_session("a" * 200)
-        path = sess._get_blob_name()
-        # Filename part (without extension) should be <= 32 + len("_session.json")
-        # path is "user/<name>_session.json" (BlobFile needs "<blob_id>/<file>")
-        name_part = path.rsplit("/", 1)[-1].replace("_session.json", "")
-        self.assertLessEqual(len(name_part), 32)
+        # key in tb_data ns cli_sessions (P9: replaces the BlobFile name "user/<name>_session.json")
+        self.assertLessEqual(len(sess._session_key()), 32)
 
 
 class TestSessionBaseURL(unittest.TestCase):

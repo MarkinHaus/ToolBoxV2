@@ -97,7 +97,7 @@ Jeder Runner wird via `tb <runner>` aufgerufen. `tb <runner> --help` zeigt Optio
 
 ### Manifest / Konfiguration
 - `manifest_show(section, as_json)` - Manifest anzeigen
-- `manifest_get(key)` - Einzelnen Wert lesen (dotted key: "database.mode")
+- `manifest_get(key)` - Einzelnen Wert lesen (dotted key: "app.debug")
 - `manifest_set(key, value)` - Wert setzen (synct .env automatisch)
 - `manifest_validate()` - Manifest validieren
 - `manifest_apply(dry_run)` - Sub-Configs generieren
@@ -378,7 +378,7 @@ def _build_manifest_tools(app):
             return f"Manifest show error: {e}"
 
     async def manifest_get(key: str) -> str:
-        """Get a single manifest value by dotted key (e.g. 'database.mode')."""
+        """Get a single manifest value by dotted key (e.g. 'app.debug')."""
         try:
             import yaml
             if not tm.manifest_file().exists():
@@ -397,12 +397,8 @@ def _build_manifest_tools(app):
     async def manifest_set(key: str, value: str) -> str:
         """Set a manifest value (auto-syncs to .env if mapping exists)."""
         try:
-            import yaml
             if not tm.manifest_file().exists():
                 return "No tb-manifest.yaml found."
-
-            with open(tm.manifest_file(), encoding="utf-8") as f:
-                data = yaml.safe_load(f)
 
             # Coerce value
             def _coerce(v):
@@ -418,19 +414,10 @@ def _build_manifest_tools(app):
                     pass
                 return v
 
-            keys = key.split(".")
-            node = data
-            for k in keys[:-1]:
-                if k not in node or not isinstance(node[k], dict):
-                    node[k] = {}
-                node = node[k]
-
-            old_val = node.get(keys[-1], "<unset>")
             new_val = _coerce(value)
-            node[keys[-1]] = new_val
-
-            with open(tm.manifest_file(), "w", encoding="utf-8") as f:
-                yaml.dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+            old_val = tm.set_values({key: new_val})[key]   # locked, validated, keeps ${VAR}
+            if old_val is None:
+                old_val = "<unset>"
 
             result = f"{key}: {old_val!r} -> {new_val!r}"
 
@@ -438,14 +425,10 @@ def _build_manifest_tools(app):
             _MANIFEST_TO_ENV = {
                 "app.profile": "TB_PROFILE",
                 "app.profiling": "PROFILING",
-                "database.mode": "TB_DB_MODE",
                 "app.debug": "TB_DEBUG",
                 "app.environment": "TB_ENVIRONMENT",
                 "auth.jwt.secret": "TB_JWT_SECRET",
                 "auth.session.cookie_secret": "TB_COOKIE_SECRET",
-                "database.minio.endpoint": "MINIO_ENDPOINT",
-                "database.minio.access_key": "MINIO_ACCESS_KEY",
-                "database.minio.secret_key": "MINIO_SECRET_KEY",
                 "database.redis.url": "DB_CONNECTION_URI",
                 "nginx.server_name": "TB_NGINX_SERVER_NAME",
                 "isaa.self_agent.max_iteration": "DEFAULT_MAX_ITERATIONS",
@@ -560,7 +543,7 @@ def _build_manifest_tools(app):
          "Manifest anzeigen (section, as_json). Sections: app, database, workers, nginx, auth, paths, isaa, features",
          ["manifest", "read"]),
         (manifest_get, "manifest_get",
-         "Einzelnen Manifest-Wert lesen (dotted key: 'database.mode', 'isaa.self_agent.fast_model')",
+         "Einzelnen Manifest-Wert lesen (dotted key: 'app.debug', 'isaa.self_agent.fast_model')",
          ["manifest", "read"]),
         (manifest_set, "manifest_set",
          "Manifest-Wert setzen und .env automatisch syncen (key, value)",
@@ -1217,7 +1200,7 @@ async def run(app: App, args=None):
             print()
             print("Agent examples (streaming):")
             print('  "Zeige alle CloudM Funktionen"')
-            print('  "Setze database.mode auf sqlite"')
+            print('  "Setze app.debug auf true"')
             print('  "Welche Features sind aktiviert?"')
             print('  "Erstelle einen neuen Flow fuer X"')
             print('  "Suche in den Docs nach LiveSync"')
