@@ -87,12 +87,13 @@ class UmstellungCase(unittest.TestCase):
                 (p.name.startswith("tb_data.db") or p.parent.name == "blobs")]
 
     def assert_not_plain(self, *values, app_id: str = None):
+        """Values never in plain text on disk (key names are readable by design, specs §18.2)."""
         files = self.data_files(app_id)
         self.assertTrue(files, "no tb_data files written")
         for p in files:
             raw = p.read_bytes()
             for v in values:
-                self.assertNotIn(v.encode() if isinstance(v, str) else v, raw,
+                self.assertFalse((v.encode() if isinstance(v, str) else v) in raw,
                                  f"{v!r} in plain text in {p}")
 
     # -- legacy system (fixtures made with the old code) ---------------------------------

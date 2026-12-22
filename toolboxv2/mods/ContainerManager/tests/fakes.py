@@ -2,13 +2,14 @@
 Shared test doubles for ContainerManager tests.
 
 FakeDockerOps — in-memory Docker replacement
-FakeDB        — in-memory TBEF.DB replacement
-FakeApp       — minimal App that routes a_run_any to FakeDB
+FakeDB        — real tb_data store under a fresh app id (seeding helper)
+FakeApp       — minimal App with that id (a_run_any for old TBEF.DB callers)
 Factories     — make_container_spec, make_container_info
 """
 
 import json
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Optional, Any
 from enum import Enum
@@ -297,26 +298,40 @@ class FakeDockerOps(DockerOps):
 # ============================================================================
 
 class FakeDB:
-    """In-memory TBEF.DB replacement with wildcard support."""
+    """Test store: the real tb_data under a fresh app id (TB_HOME of the test run, one
+    per xdist worker). Keys go to the namespace the app uses (tb_data.router), values are
+    stored as plain JSON like the app writes them. Seeding interface: JSON strings."""
 
     def __init__(self):
-        self._store: dict[str, str] = {}
+        self.app_id = f"cmtest-{uuid.uuid4().hex[:12]}"
+
+    def _store(self):
+        from toolboxv2 import tb_data
+        return tb_data.open_store(self.app_id)
+
+    def _ns(self, key: str):
+        from toolboxv2.tb_data.router import target_ns
+        return self._store().namespace(target_ns(key))
 
     def get(self, query: str):
         if "*" in query:
+            from toolboxv2.tb_data.router import NAMESPACES
             prefix = query.replace("*", "")
-            matches = [v for k, v in self._store.items() if k.startswith(prefix)]
-            return FakeResult.ok(data=matches)
-        if query in self._store:
-            return FakeResult.ok(data=self._store[query])
-        return FakeResult.default_user_error(info=f"'{query}' not found")
+            return FakeResult.ok(data=[json.dumps(self._store().namespace(n).get_json(k))
+                                       for n in NAMESPACES
+                                       for k in self._store().namespace(n).list(prefix)])
+        value = self._ns(query).get_json(query)
+        if value is None:
+            return FakeResult.default_user_error(info=f"'{query}' not found")
+        return FakeResult.ok(data=value if isinstance(value, str) else json.dumps(value))
 
     def set(self, query: str, data: str):
-        self._store[query] = data
+        from toolboxv2.utils.system.legacy_value import parse
+        self._ns(query).set_json(query, parse(data))
         return FakeResult.ok()
 
     def delete(self, query: str):
-        self._store.pop(query, None)
+        self._ns(query).delete(query)
         return FakeResult.ok()
 
 
@@ -325,10 +340,12 @@ class FakeDB:
 # ============================================================================
 
 class FakeApp:
-    """Minimal App mock that routes a_run_any to FakeDB."""
+    """Minimal App: `id` names the FakeDB store (code on tb_data opens it); a_run_any
+    still answers the old TBEF.DB calls of code that is not on tb_data."""
 
     def __init__(self, db: FakeDB = None):
         self._db = db or FakeDB()
+        self.id = self._db.app_id
         self.logger = _FakeLogger()
 
     async def a_run_any(self, action, query="", data=None, get_results=False):

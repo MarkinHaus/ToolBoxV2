@@ -3,7 +3,7 @@ ContainerManager - Docker Container Management via ToolBox REST API
 
 Features:
 - User-spezifische Container-Verwaltung
-- Persistente Speicherung in TBEF.DB
+- Persistente Speicherung in tb_data (Namensraum containermanager)
 - HTTP(S) Exposition via nginx
 - Auto-Restart & Absturz-Sicherheit
 - Integration mit CloudM Auth
@@ -19,7 +19,8 @@ from dataclasses import dataclass, field, asdict
 from typing import Optional, List, Dict
 from pathlib import Path
 
-from toolboxv2 import Result, get_app, TBEF
+from toolboxv2 import Result, get_app
+from toolboxv2.utils.system.legacy_value import parse
 from toolboxv2.utils.extras.base_widget import get_user_from_request
 from toolboxv2.utils.system.types import ToolBoxInterfaces
 
@@ -440,26 +441,30 @@ def _service_info_to_dict(svc) -> dict:
 
 
 # ============================================================================
-# TBEF.DB HELPER
+# STORAGE: tb_data, namespace containermanager (tb_data specs §14, §17 P1)
 # ============================================================================
 
+def _ns(app):
+    from toolboxv2 import tb_data
+    return tb_data.open_store(app.id).namespace("containermanager")
+
+
+def _list(value) -> list:
+    value = parse(value)
+    return value if isinstance(value, list) else []
+
+
+def db_all_containers(app) -> List[dict]:
+    """Every stored container spec (dict with container_id)."""
+    ns = _ns(app)
+    specs = [parse(ns.get_json(k)) for k in ns.list("CONTAINER::")]
+    return [d for d in specs if isinstance(d, dict) and "container_id" in d]
+
+
 async def db_get_container(app, container_id: str) -> Optional[ContainerSpec]:
-    """Lade Container aus TBEF.DB"""
-    result = await app.a_run_any(
-        TBEF.DB.GET,
-        query=f"CONTAINER::{container_id}",
-        get_results=True
-    )
-    if result.is_error() or not result.get():
-        return None
-    try:
-        data = result.get()
-        if isinstance(data, str):
-            import json
-            data = json.loads(data)
-        return ContainerSpec.from_dict(data)
-    except Exception:
-        return None
+    data = parse(_ns(app).get_json(f"CONTAINER::{container_id}"))
+    return ContainerSpec.from_dict(data) if isinstance(data, dict) else None
+
 
 async def db_resolve_container(app, container_id: str) -> tuple[Optional[ContainerSpec], str]:
     """Resolve a (possibly truncated) container_id to spec + full ID."""
@@ -467,159 +472,81 @@ async def db_resolve_container(app, container_id: str) -> tuple[Optional[Contain
     if spec:
         return spec, container_id
     if len(container_id) <= 12:
-        result = await app.a_run_any(TBEF.DB.GET, query="CONTAINER::*", get_results=True)
-        if not result.is_error() and result.get():
-            import json
-            for item in result.get():
-                try:
-                    data = json.loads(item) if isinstance(item, str) else item
-                    if isinstance(data, dict) and data.get("container_id", "").startswith(container_id):
-                        return ContainerSpec.from_dict(data), data["container_id"]
-                except (json.JSONDecodeError, TypeError):
-                    continue
+        for data in db_all_containers(app):
+            if data["container_id"].startswith(container_id):
+                return ContainerSpec.from_dict(data), data["container_id"]
     return None, container_id
 
+
 async def db_set_container(app, container: ContainerSpec) -> Result:
-    """Speichere Container in TBEF.DB"""
-    import json
-    return await app.a_run_any(
-        TBEF.DB.SET,
-        query=f"CONTAINER::{container.container_id}",
-        data=json.dumps(container.to_dict()),
-        get_results=True
-    )
+    _ns(app).set_json(f"CONTAINER::{container.container_id}", container.to_dict())
+    return Result.ok()
 
 
 async def db_delete_container(app, container_id: str) -> Result:
-    """Lösche Container aus TBEF.DB"""
-    return await app.a_run_any(
-        TBEF.DB.DELETE,
-        query=f"CONTAINER::{container_id}",
-        get_results=True
-    )
+    _ns(app).delete(f"CONTAINER::{container_id}")
+    return Result.ok()
 
 
 async def db_get_user_containers(app, user_id: str) -> List[str]:
-    """Lade Liste von Container-IDs für einen User"""
-    result = await app.a_run_any(
-        TBEF.DB.GET,
-        query=f"CONTAINER_USER::{user_id}",
-        get_results=True
-    )
-    if result.is_error() or not result.get():
-        return []
-    data = result.get()
-    if isinstance(data, str):
-        import json
-        data = json.loads(data)
-    return data if isinstance(data, list) else []
+    return _list(_ns(app).get_json(f"CONTAINER_USER::{user_id}"))
 
 
 async def db_add_user_container(app, user_id: str, container_id: str) -> Result:
-    """Füge Container-ID zur User-Liste hinzu"""
-    containers = await db_get_user_containers(app, user_id)
-    if container_id not in containers:
-        containers.append(container_id)
-    import json
-    return await app.a_run_any(
-        TBEF.DB.SET,
-        query=f"CONTAINER_USER::{user_id}",
-        data=json.dumps(containers),
-        get_results=True
-    )
+    _ns(app).update_json(f"CONTAINER_USER::{user_id}",
+                         lambda old: _list(old) + ([] if container_id in _list(old) else [container_id]))
+    return Result.ok()
 
 
 async def db_remove_user_container(app, user_id: str, container_id: str) -> Result:
-    """Entferne Container-ID aus User-Liste"""
-    containers = await db_get_user_containers(app, user_id)
-    if container_id in containers:
-        containers.remove(container_id)
-    import json
-    return await app.a_run_any(
-        TBEF.DB.SET,
-        query=f"CONTAINER_USER::{user_id}",
-        data=json.dumps(containers),
-        get_results=True
-    )
+    _ns(app).update_json(f"CONTAINER_USER::{user_id}",
+                         lambda old: [c for c in _list(old) if c != container_id])
+    return Result.ok()
 
 
 async def db_get_port_pool(app) -> List[int]:
-    """Lade belegte Ports aus TBEF.DB"""
-    result = await app.a_run_any(
-        TBEF.DB.GET,
-        query="CONTAINER_PORT_POOL",
-        get_results=True
-    )
-    if result.is_error() or not result.get():
-        return []
-    import json
-    try:
-        data = result.get()
-        if isinstance(data, str):
-            data = json.loads(data)
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    return _list(_ns(app).get_json("CONTAINER_PORT_POOL"))
 
 
 async def db_set_port_pool(app, ports: List[int]) -> Result:
-    """Speichere belegte Ports in TBEF.DB"""
-    import json
-    return await app.a_run_any(
-        TBEF.DB.SET,
-        query="CONTAINER_PORT_POOL",
-        data=json.dumps(ports),
-        get_results=True
-    )
+    _ns(app).set_json("CONTAINER_PORT_POOL", ports)
+    return Result.ok()
+
+
+def _allocate(app, key: str, first: int, last: int) -> Optional[int]:
+    """Take the first free port of [first, last) atomically (over processes, tb_data E9)."""
+    got = []
+
+    def take(old):
+        used = _list(old)
+        free = next((p for p in range(first, last) if p not in used), None)
+        if free is None:
+            return used
+        got.append(free)
+        return used + [free]
+    _ns(app).update_json(key, take)
+    return got[0] if got else None
+
+
+def _release(app, key: str, port: int) -> Result:
+    _ns(app).update_json(key, lambda old: [p for p in _list(old) if p != port])
+    return Result.ok()
 
 
 async def db_allocate_port(app) -> Optional[int]:
-    """Alloziere einen freien Port aus dem Pool"""
-    used_ports = await db_get_port_pool(app)
-    for port in range(PORT_POOL_START, PORT_POOL_END):
-        if port not in used_ports:
-            used_ports.append(port)
-            await db_set_port_pool(app, used_ports)
-            return port
-    return None
+    return _allocate(app, "CONTAINER_PORT_POOL", PORT_POOL_START, PORT_POOL_END)
+
 
 async def db_release_port(app, port: int) -> Result:
-    """Gebe einen Port an den Pool zurück"""
-    used_ports = await db_get_port_pool(app)
-    if port in used_ports:
-        used_ports.remove(port)
-        return await db_set_port_pool(app, used_ports)
-    return Result.ok()
+    return _release(app, "CONTAINER_PORT_POOL", port)
 
 
 async def db_allocate_ssh_port(app) -> Optional[int]:
-    result = await app.a_run_any(TBEF.DB.GET, query="CONTAINER_SSH_PORT_POOL", get_results=True)
-    used = []
-    if not result.is_error() and result.get():
-        import json
-        data = result.get()
-        used = json.loads(data) if isinstance(data, str) else (data if isinstance(data, list) else [])
-    for port in range(SSH_PORT_POOL_START, SSH_PORT_POOL_END):
-        if port not in used:
-            used.append(port)
-            import json
-            await app.a_run_any(TBEF.DB.SET, query="CONTAINER_SSH_PORT_POOL",
-                                data=json.dumps(used), get_results=True)
-            return port
-    return None
+    return _allocate(app, "CONTAINER_SSH_PORT_POOL", SSH_PORT_POOL_START, SSH_PORT_POOL_END)
+
 
 async def db_release_ssh_port(app, port: int) -> Result:
-    result = await app.a_run_any(TBEF.DB.GET, query="CONTAINER_SSH_PORT_POOL", get_results=True)
-    if result.is_error() or not result.get():
-        return Result.ok()
-    import json
-    data = result.get()
-    used = json.loads(data) if isinstance(data, str) else data
-    if port in used:
-        used.remove(port)
-        return await app.a_run_any(TBEF.DB.SET, query="CONTAINER_SSH_PORT_POOL",
-                                   data=json.dumps(used), get_results=True)
-    return Result.ok()
+    return _release(app, "CONTAINER_SSH_PORT_POOL", port)
 
 @export(mod_name=Name, version=version)
 async def start_ui(port=8123, host="localhost", **_):
@@ -928,21 +855,7 @@ async def list_containers(
 
     # User Container-IDs laden
     if all:
-        result = await app.a_run_any(
-            TBEF.DB.GET,
-            query="CONTAINER::*",
-            get_results=True
-        )
-        container_ids = []
-        if not result.is_error() and result.get():
-            import json
-            for item in result.get():
-                try:
-                    data = json.loads(item) if isinstance(item, str) else item
-                    if isinstance(data, dict) and "container_id" in data:
-                        container_ids.append(data["container_id"])
-                except (json.JSONDecodeError, TypeError):
-                    continue
+        container_ids = [d["container_id"] for d in db_all_containers(app)]
     else:
         container_ids = await db_get_user_containers(app, user_id)
 
@@ -1682,17 +1595,7 @@ async def export_container_config(
     )
 
     # Collect all TB-managed containers from DB
-    result = await app.a_run_any(TBEF.DB.GET, query="CONTAINER::*", get_results=True)
-    specs = []
-    if not result.is_error() and result.get():
-        import json as _json
-        for item in result.get():
-            try:
-                data = _json.loads(item) if isinstance(item, str) else item
-                if isinstance(data, dict) and "container_id" in data:
-                    specs.append(ContainerSpec.from_dict(data))
-            except Exception:
-                continue
+    specs = [ContainerSpec.from_dict(d) for d in db_all_containers(app)]
 
     container_create_specs = []
     for spec in specs:

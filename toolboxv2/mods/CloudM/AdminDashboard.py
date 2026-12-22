@@ -4,6 +4,7 @@ import json
 from dataclasses import asdict
 
 from toolboxv2 import TBEF, App, RequestData, Result, get_app
+from toolboxv2.utils.system.legacy_value import parse
 from toolboxv2.mods.CloudM import mini
 from toolboxv2.mods.CloudM.auth.AuthHelpers import (
     db_helper_delete_user,
@@ -18,6 +19,43 @@ from .types import User
 from .UserAccountManager import get_current_user_from_request
 
 Name = 'CloudM.AdminDashboard'
+
+
+# --- storage: tb_data, namespace per key via tb_data.router (specs §17 P1) -------------
+def _ns(app, key: str):
+    from toolboxv2 import tb_data
+    from toolboxv2.tb_data.router import target_ns
+    return tb_data.open_store(app.id).namespace(target_ns(key))
+
+
+def _db_get(app, key: str):
+    return parse(_ns(app, key).get_json(key))
+
+
+def _db_scan(app, prefix: str) -> list:
+    ns = _ns(app, prefix)
+    return [parse(ns.get_json(k)) for k in ns.list(prefix)]
+
+
+def _db_set(app, key: str, value) -> None:
+    _ns(app, key).set_json(key, value)
+
+
+def _db_delete(app, key: str) -> bool:
+    return _ns(app, key).delete(key)
+
+
+def _waiting(value) -> list:
+    """email_waiting_list: list of e-mails; old form {"set": [...]} (email_services fallback)."""
+    value = parse(value)
+    if isinstance(value, dict):
+        value = value.get("set", [])
+    return [e for e in value if isinstance(e, str)] if isinstance(value, list) else []
+
+
+def waiting_list(app) -> list:
+    return _waiting(_ns(app, "email_waiting_list").get_json("email_waiting_list"))
+
 export = get_app(Name + ".Export").tb
 version = '0.1.1'  # Incremented version
 
@@ -2136,107 +2174,71 @@ async def list_users_admin(app: App, request: RequestData):
     users_data = []
     seen_ids = set()
 
-    def _parse_db_entry(raw):
-        """Parse a DB entry (bytes/str/list) into a dict."""
-        try:
-            if isinstance(raw, list):
-                raw = raw[0] if raw else None
-            if raw is None:
-                return None
-            if isinstance(raw, bytes):
-                raw = raw.decode()
-            if isinstance(raw, str):
-                return json.loads(raw) if raw.startswith('{') else None
-            return raw if isinstance(raw, dict) else None
-        except Exception:
-            return None
-
     # 1. Custom Auth Users (AUTH_USER::*) - Primary source
     try:
-        auth_users_result = await app.a_run_any(TBEF.DB.GET, query="AUTH_USER::*", get_results=True)
-        if not auth_users_result.is_error():
-            auth_users_raw = auth_users_result.get()
-            if auth_users_raw:
-                if not isinstance(auth_users_raw, list):
-                    auth_users_raw = [auth_users_raw]
-                for user_bytes in auth_users_raw:
-                    user_dict = _parse_db_entry(user_bytes)
-                    if not user_dict:
-                        continue
-                    uid = user_dict.get("user_id", "N/A")
-                    if uid not in seen_ids:
-                        seen_ids.add(uid)
-                        providers = list(user_dict.get("oauth_providers", {}).keys())
-                        # MinIO Credentials Status
-                        minio_creds = user_dict.get("minio_credentials", {})
-                        has_minio = bool(minio_creds.get("access_key") and minio_creds.get("enabled", True))
-                        users_data.append({
-                            "uid": uid,
-                            "name": user_dict.get("username", user_dict.get("name", "N/A")),
-                            "email": user_dict.get("email"),
-                            "level": user_dict.get("level", 1),
-                            "is_persona": user_dict.get("is_persona", False),
-                            "settings": user_dict.get("settings", {}),
-                            "providers": providers,
-                            "has_passkey": bool(user_dict.get("passkeys")),
-                            "source": "custom_auth",
-                            "minio_credentials": minio_creds,
-                            "has_minio": has_minio
-                        })
+        for user_dict in _db_scan(app, "AUTH_USER::"):
+            if not isinstance(user_dict, dict):
+                continue
+            uid = user_dict.get("user_id", "N/A")
+            if uid not in seen_ids:
+                seen_ids.add(uid)
+                providers = list(user_dict.get("oauth_providers", {}).keys())
+                # MinIO Credentials Status
+                minio_creds = user_dict.get("minio_credentials", {})
+                has_minio = bool(minio_creds.get("access_key") and minio_creds.get("enabled", True))
+                users_data.append({
+                    "uid": uid,
+                    "name": user_dict.get("username", user_dict.get("name", "N/A")),
+                    "email": user_dict.get("email"),
+                    "level": user_dict.get("level", 1),
+                    "is_persona": user_dict.get("is_persona", False),
+                    "settings": user_dict.get("settings", {}),
+                    "providers": providers,
+                    "has_passkey": bool(user_dict.get("passkeys")),
+                    "source": "custom_auth",
+                    "minio_credentials": minio_creds,
+                    "has_minio": has_minio
+                })
     except Exception as e:
         app.print("Error fetching Custom Auth users: " + str(e), "WARNING")
 
     # 2. Clerk-Benutzer aus Datenbank (CLERK_USER::*) - Legacy/readonly
     try:
-        clerk_users_result = await app.a_run_any(TBEF.DB.GET, query="CLERK_USER::*", get_results=True)
-        if not clerk_users_result.is_error():
-            clerk_users_raw = clerk_users_result.get()
-            if clerk_users_raw:
-                if not isinstance(clerk_users_raw, list):
-                    clerk_users_raw = [clerk_users_raw]
-                for user_bytes in clerk_users_raw:
-                    user_dict = _parse_db_entry(user_bytes)
-                    if not user_dict:
-                        continue
-                    uid = user_dict.get("cloudm_user_id", user_dict.get("uid", "N/A"))
-                    if uid not in seen_ids:
-                        seen_ids.add(uid)
-                        users_data.append({
-                            "uid": uid,
-                            "name": user_dict.get("username", user_dict.get("name", "N/A")),
-                            "email": user_dict.get("email"),
-                            "level": user_dict.get("level", 1),
-                            "is_persona": user_dict.get("is_persona", False),
-                            "settings": user_dict.get("settings", {}),
-                            "source": "clerk_legacy"
-                        })
+        for user_dict in _db_scan(app, "CLERK_USER::"):
+            if not isinstance(user_dict, dict):
+                continue
+            uid = user_dict.get("cloudm_user_id", user_dict.get("uid", "N/A"))
+            if uid not in seen_ids:
+                seen_ids.add(uid)
+                users_data.append({
+                    "uid": uid,
+                    "name": user_dict.get("username", user_dict.get("name", "N/A")),
+                    "email": user_dict.get("email"),
+                    "level": user_dict.get("level", 1),
+                    "is_persona": user_dict.get("is_persona", False),
+                    "settings": user_dict.get("settings", {}),
+                    "source": "clerk_legacy"
+                })
     except Exception as e:
         app.print("Error fetching Clerk users: " + str(e), "WARNING")
 
     # 3. Legacy-Benutzer aus Datenbank (USER::*)
     try:
-        legacy_users_result = await app.a_run_any(TBEF.DB.GET, query="USER::*", get_results=True)
-        if not legacy_users_result.is_error():
-            legacy_users_raw = legacy_users_result.get()
-            if legacy_users_raw:
-                if not isinstance(legacy_users_raw, list):
-                    legacy_users_raw = [legacy_users_raw]
-                for user_bytes in legacy_users_raw:
-                    user_dict = _parse_db_entry(user_bytes)
-                    if not user_dict:
-                        continue
-                    uid = user_dict.get("uid", "N/A")
-                    if uid not in seen_ids:
-                        seen_ids.add(uid)
-                        users_data.append({
-                            "uid": uid,
-                            "name": user_dict.get("name", "N/A"),
-                            "email": user_dict.get("email"),
-                            "level": user_dict.get("level", 1),
-                            "is_persona": user_dict.get("is_persona", False),
-                            "settings": user_dict.get("settings", {}),
-                            "source": "legacy"
-                        })
+        for user_dict in _db_scan(app, "USER::"):
+            if not isinstance(user_dict, dict):
+                continue
+            uid = user_dict.get("uid", "N/A")
+            if uid not in seen_ids:
+                seen_ids.add(uid)
+                users_data.append({
+                    "uid": uid,
+                    "name": user_dict.get("name", "N/A"),
+                    "email": user_dict.get("email"),
+                    "level": user_dict.get("level", 1),
+                    "is_persona": user_dict.get("is_persona", False),
+                    "settings": user_dict.get("settings", {}),
+                    "source": "legacy"
+                })
     except Exception as e:
         app.print("Error fetching legacy users: " + str(e), "WARNING")
 
@@ -2280,26 +2282,14 @@ async def update_user_admin(app: App, request: RequestData, data: dict=None, **k
 
     # 1. Try Custom Auth user (AUTH_USER::*)
     try:
-        auth_user_result = await app.a_run_any(TBEF.DB.GET, query="AUTH_USER::" + str(uid_to_update), get_results=True)
-        if not auth_user_result.is_error() and auth_user_result.get():
-            user_bytes = auth_user_result.get()
-            if isinstance(user_bytes, list):
-                user_bytes = user_bytes[0]
-            user_str = user_bytes.decode() if isinstance(user_bytes, bytes) else str(user_bytes)
-            user_dict = json.loads(user_str) if user_str.startswith('{') else {}
+        user_dict = _db_get(app, "AUTH_USER::" + str(uid_to_update))
+        if isinstance(user_dict, dict):
 
             err = _apply_user_updates(user_dict, data)
             if err:
                 return Result.default_user_error(info=err)
 
-            save_result = await app.a_run_any(
-                TBEF.DB.SET,
-                query="AUTH_USER::" + str(uid_to_update),
-                data=json.dumps(user_dict),
-                get_results=True
-            )
-            if save_result.is_error():
-                return Result.default_internal_error(info="Failed to save user: " + str(save_result.info))
+            _db_set(app, "AUTH_USER::" + str(uid_to_update), user_dict)
             try:
                 admin_uid = getattr(admin_user, 'user_id', None) or getattr(admin_user, 'uid', None) or getattr(admin_user, 'cloudm_user_id', None)
                 app.audit_logger.log_action(
@@ -2314,26 +2304,14 @@ async def update_user_admin(app: App, request: RequestData, data: dict=None, **k
 
     # 2. Try Clerk user (CLERK_USER::*) - legacy
     try:
-        clerk_user_result = await app.a_run_any(TBEF.DB.GET, query="CLERK_USER::" + str(uid_to_update), get_results=True)
-        if not clerk_user_result.is_error() and clerk_user_result.get():
-            user_bytes = clerk_user_result.get()
-            if isinstance(user_bytes, list):
-                user_bytes = user_bytes[0]
-            user_str = user_bytes.decode() if isinstance(user_bytes, bytes) else str(user_bytes)
-            user_dict = json.loads(user_str) if user_str.startswith('{') else {}
+        user_dict = _db_get(app, "CLERK_USER::" + str(uid_to_update))
+        if isinstance(user_dict, dict):
 
             err = _apply_user_updates(user_dict, data)
             if err:
                 return Result.default_user_error(info=err)
 
-            save_result = await app.a_run_any(
-                TBEF.DB.SET,
-                query="CLERK_USER::" + str(uid_to_update),
-                data=json.dumps(user_dict),
-                get_results=True
-            )
-            if save_result.is_error():
-                return Result.default_internal_error(info="Failed to save Clerk user: " + str(save_result.info))
+            _db_set(app, "CLERK_USER::" + str(uid_to_update), user_dict)
             try:
                 admin_uid = getattr(admin_user, 'user_id', None) or getattr(admin_user, 'uid', None) or getattr(admin_user, 'cloudm_user_id', None)
                 app.audit_logger.log_action(
@@ -2401,48 +2379,23 @@ async def delete_user_admin(app: App, request: RequestData, data: dict=None, uid
 
     # 1. Try Custom Auth user (AUTH_USER::*)
     try:
-        auth_delete_result = await app.a_run_any(
-            TBEF.DB.DELETE,
-            query="AUTH_USER::" + str(uid_to_delete),
-            get_results=True
-        )
-        if not auth_delete_result.is_error():
+        user_dict = _db_get(app, "AUTH_USER::" + str(uid_to_delete))
+        if _db_delete(app, "AUTH_USER::" + str(uid_to_delete)):
             deleted = True
             app.print("Deleted Custom Auth user: " + str(uid_to_delete), "INFO")
-            # Also clean up provider and email indexes
-            try:
-                auth_user_result = await app.a_run_any(TBEF.DB.GET, query="AUTH_USER::" + str(uid_to_delete), get_results=True)
-                if not auth_user_result.is_error():
-                    raw = auth_user_result.get()
-                    if isinstance(raw, bytes):
-                        raw = raw.decode()
-                    if isinstance(raw, list):
-                        raw = raw[0] if raw else None
-                    if raw and isinstance(raw, str):
-                        user_dict = json.loads(raw)
-                        # Delete provider indexes
-                        for provider, pdata in user_dict.get("oauth_providers", {}).items():
-                            pid = pdata.get("provider_id", "")
-                            if pid:
-                                await app.a_run_any(TBEF.DB.DELETE, query=f"AUTH_USER_PROVIDER::{provider}::{pid}", get_results=True)
-                        # Delete email index
-                        email = user_dict.get("email")
-                        if email:
-                            await app.a_run_any(TBEF.DB.DELETE, query=f"AUTH_USER_EMAIL::{email}", get_results=True)
-            except Exception:
-                pass
+            if isinstance(user_dict, dict):                 # provider and email indexes
+                for provider, pdata in user_dict.get("oauth_providers", {}).items():
+                    if pdata.get("provider_id"):
+                        _db_delete(app, f"AUTH_USER_PROVIDER::{provider}::{pdata['provider_id']}")
+                if user_dict.get("email"):
+                    _db_delete(app, f"AUTH_USER_EMAIL::{user_dict['email']}")
     except Exception as e:
         app.print("Error deleting Custom Auth user: " + str(e), "DEBUG")
 
     # 2. Try Clerk user (CLERK_USER::*) - legacy
     if not deleted:
         try:
-            clerk_delete_result = await app.a_run_any(
-                TBEF.DB.DELETE,
-                query="CLERK_USER::" + str(uid_to_delete),
-                get_results=True
-            )
-            if not clerk_delete_result.is_error():
+            if _db_delete(app, "CLERK_USER::" + str(uid_to_delete)):
                 deleted = True
                 app.print("Deleted Clerk user: " + str(uid_to_delete), "INFO")
         except Exception as e:
@@ -2461,21 +2414,12 @@ async def delete_user_admin(app: App, request: RequestData, data: dict=None, uid
             username_to_delete = user_to_delete_res.get().name
         else:
             # Try to find by UID pattern
-            all_users_raw_res = await app.a_run_any(
-                TBEF.DB.GET,
-                query="USER::*::" + str(uid_to_delete),
-                get_results=True
-            )
-            if not all_users_raw_res.is_error() and all_users_raw_res.get():
-                try:
-                    user_bytes = all_users_raw_res.get()
-                    if isinstance(user_bytes, list):
-                        user_bytes = user_bytes[0]
-                    user_str = user_bytes.decode() if isinstance(user_bytes, bytes) else str(user_bytes)
-                    user_dict_raw = json.loads(user_str) if user_str.startswith('{') else eval(user_str)
+            ns = _ns(app, "USER::")
+            for k in ns.list("USER::"):
+                user_dict_raw = parse(ns.get_json(k))
+                if k.endswith("::" + str(uid_to_delete)) and isinstance(user_dict_raw, dict):
                     username_to_delete = user_dict_raw.get("name")
-                except Exception:
-                    pass
+                    break
 
         if username_to_delete:
             delete_result = db_helper_delete_user(app, username_to_delete, uid_to_delete, matching=True)
@@ -2533,20 +2477,7 @@ async def reload_module_admin(app: App, request: RequestData, data: dict=None, m
 async def get_waiting_list_users_admin(app: App, request: RequestData):
     admin_user = await _is_admin(app, request)
     if not admin_user: return Result.redirect("/web/core0/index.html")
-    waiting_list_res = await app.a_run_any(TBEF.DB.GET, query="email_waiting_list", get_results=True)
-    waiting_list_res.print()
-    if waiting_list_res.is_error() or not waiting_list_res.get(): return Result.json(data=[])
-    raw_data = waiting_list_res.get()
-    try:
-        if isinstance(raw_data, bytes): raw_data = raw_data.decode()
-        if isinstance(raw_data, list) and len(raw_data) > 0: raw_data = raw_data[0]
-        waiting_list_emails = json.loads(raw_data.replace("'", '"')).get("set")
-        app.print(f"DARA::, {waiting_list_emails}, {type(waiting_list_emails)}")
-        if not isinstance(waiting_list_emails, list): return Result.json(data=[])
-        return Result.json(data=list(waiting_list_emails))
-    except (json.JSONDecodeError, TypeError, IndexError) as e:
-        app.print("Error parsing waiting list data: " + str(e), "ERROR");
-        return Result.json(data=[])
+    return Result.json(data=waiting_list(app))
 
 
 @export(mod_name=Name, api=True, version=version, request_as_kwarg=True, api_methods=['POST'])
@@ -2555,22 +2486,8 @@ async def remove_from_waiting_list_admin(app: App, request: RequestData, data: d
     if not admin_user: return Result.redirect("/web/core0/index.html")
     email_to_remove = email or data.get("email")
     if not email_to_remove: return Result.default_user_error(info="Email is required.")
-    waiting_list_res = await app.a_run_any(TBEF.DB.GET, query="email_waiting_list", get_results=True)
-    updated_list = []
-    if not waiting_list_res.is_error() and waiting_list_res.get():
-        raw_data = waiting_list_res.get()
-        try:
-            if isinstance(raw_data, bytes): raw_data = raw_data.decode()
-            if isinstance(raw_data, list) and len(raw_data) > 0: raw_data = raw_data[0]
-            current_list = json.loads(raw_data)
-            if isinstance(current_list, list):
-                updated_list = [email for email in current_list if email != email_to_remove]
-        except (json.JSONDecodeError, TypeError, IndexError):
-            pass
-    save_res = await app.a_run_any(TBEF.DB.SET, query="email_waiting_list", data=json.dumps(updated_list),
-                                   get_results=True)
-    if save_res.is_error(): return Result.default_internal_error(
-        info="Failed to update waiting list: " + str(save_res.info))
+    _ns(app, "email_waiting_list").update_json(
+        "email_waiting_list", lambda old: [e for e in _waiting(old) if e != email_to_remove])
     return Result.ok(info="Email removed from waiting list.")
 
 
@@ -2672,8 +2589,8 @@ async def rotate_minio_credentials_admin(app: App, request: RequestData, data: d
 
     try:
         # Hole User
-        user_result = await app.a_run_any(TBEF.DB.GET, query=f"AUTH_USER::{user_id}", get_results=True)
-        if user_result.is_error() or not user_result.get():
+        user_dict = _db_get(app, f"AUTH_USER::{user_id}")
+        if not isinstance(user_dict, dict):
             return Result.default_user_error(info="User not found")
 
         # Parse User Data
@@ -2684,13 +2601,6 @@ async def rotate_minio_credentials_admin(app: App, request: RequestData, data: d
         import hashlib
         from toolboxv2.utils.security.cryp import Code
 
-        raw_data = user_result.get()
-        if isinstance(raw_data, list):
-            raw_data = raw_data[0]
-        if isinstance(raw_data, bytes):
-            raw_data = raw_data.decode()
-
-        user_dict = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
         user_data = UserData.from_dict(user_dict)
 
         # Generiere neuen Secret Key
@@ -2712,7 +2622,7 @@ async def rotate_minio_credentials_admin(app: App, request: RequestData, data: d
 
         # Save updated user
         user_data.minio_credentials = creds
-        await app.a_run_any(TBEF.DB.SET, query=f"AUTH_USER::{user_id}", data=json.dumps(user_data.to_dict()))
+        _db_set(app, f"AUTH_USER::{user_id}", user_data.to_dict())
 
         return Result.ok(
             data={
@@ -2746,28 +2656,21 @@ async def revoke_minio_credentials_admin(app: App, request: RequestData, data: d
 
     try:
         # Hole User
-        user_result = await app.a_run_any(TBEF.DB.GET, query=f"AUTH_USER::{user_id}", get_results=True)
-        if user_result.is_error() or not user_result.get():
+        user_dict = _db_get(app, f"AUTH_USER::{user_id}")
+        if not isinstance(user_dict, dict):
             return Result.default_user_error(info="User not found")
 
         # Parse User Data
         import json
         from toolboxv2.mods.CloudM.auth.models import UserData, MinIOCredentials
 
-        raw_data = user_result.get()
-        if isinstance(raw_data, list):
-            raw_data = raw_data[0]
-        if isinstance(raw_data, bytes):
-            raw_data = raw_data.decode()
-
-        user_dict = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
         user_data = UserData.from_dict(user_dict)
 
         # Entferne MinIO Credentials
         user_data.minio_credentials = MinIOCredentials(enabled=False)
 
         # Save updated user
-        await app.a_run_any(TBEF.DB.SET, query=f"AUTH_USER::{user_id}", data=json.dumps(user_data.to_dict()))
+        _db_set(app, f"AUTH_USER::{user_id}", user_data.to_dict())
 
         return Result.ok(info="MinIO credentials revoked successfully")
 
@@ -2794,8 +2697,8 @@ async def ensure_minio_credentials_admin(app: App, request: RequestData, data: d
 
     try:
         # Hole User
-        user_result = await app.a_run_any(TBEF.DB.GET, query=f"AUTH_USER::{user_id}", get_results=True)
-        if user_result.is_error() or not user_result.get():
+        user_dict = _db_get(app, f"AUTH_USER::{user_id}")
+        if not isinstance(user_dict, dict):
             return Result.default_user_error(info="User not found")
 
         # Parse User Data
@@ -2806,13 +2709,6 @@ async def ensure_minio_credentials_admin(app: App, request: RequestData, data: d
         import hashlib
         from toolboxv2.utils.security.cryp import Code
 
-        raw_data = user_result.get()
-        if isinstance(raw_data, list):
-            raw_data = raw_data[0]
-        if isinstance(raw_data, bytes):
-            raw_data = raw_data.decode()
-
-        user_dict = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
         user_data = UserData.from_dict(user_dict)
 
         # Prüfe ob Credentials schon existieren
@@ -2846,7 +2742,7 @@ async def ensure_minio_credentials_admin(app: App, request: RequestData, data: d
         )
 
         # Save updated user
-        await app.a_run_any(TBEF.DB.SET, query=f"AUTH_USER::{user_id}", data=json.dumps(user_data.to_dict()))
+        _db_set(app, f"AUTH_USER::{user_id}", user_data.to_dict())
 
         return Result.ok(
             data={
