@@ -12,7 +12,7 @@ import jwt as pyjwt
 from toolboxv2 import App
 
 from .config import STATE_EXPIRY, CHALLENGE_EXPIRY
-from .db_helpers import _db_set, _db_get, _db_delete, _db_exists
+from .db_helpers import _db_set, _db_take, _db_exists
 
 
 # =================== OAuth State ===================
@@ -33,11 +33,10 @@ async def _validate_and_consume_state(app: App, state: str, provider: str) -> tu
     key = f"AUTH_STATE::{state}"
     from toolboxv2 import get_logger
     get_logger().debug(f"[CloudM.Auth] Looking for OAuth state: {key[:20]}... for {provider}")
-    data = await _db_get(app, key)
+    data = await _db_take(app, key)
     if not data:
         get_logger().warning(f"[CloudM.Auth] OAuth state not found: {key[:20]}... for {provider}")
         return False, {}
-    await _db_delete(app, key)
     if data.get("provider") != provider:
         return False, {}
     if time.time() - data.get("created_at", 0) > STATE_EXPIRY:
@@ -55,10 +54,9 @@ async def _store_challenge(app: App, challenge: str, data: dict):
 
 async def _validate_and_consume_challenge(app: App, challenge: str, expected_type: str) -> Optional[dict]:
     """Validate challenge: check type, expiry, delete after use."""
-    data = await _db_get(app, f"AUTH_CHALLENGE::{challenge}")
+    data = await _db_take(app, f"AUTH_CHALLENGE::{challenge}")
     if not data:
         return None
-    await _db_delete(app, f"AUTH_CHALLENGE::{challenge}")
     if data.get("type") != expected_type:
         return None
     if time.time() - data.get("created_at", 0) > CHALLENGE_EXPIRY:

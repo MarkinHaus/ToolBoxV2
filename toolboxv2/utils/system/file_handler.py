@@ -26,8 +26,8 @@ class FileHandler:
 
     def _fh_ns(self):
         from toolboxv2 import tb_data
-        from toolboxv2.tb_data.cli import default_app_id
-        return tb_data.open_store(default_app_id()).namespace(self._fh_ns_name)
+        from toolboxv2.utils.system.getting_and_closing_app import running_app_id
+        return tb_data.open_store(running_app_id()).namespace(self._fh_ns_name)
 
     # ---- legacy API --------------------------------------------------------------------
     def load_file_handler(self) -> "FileHandler":

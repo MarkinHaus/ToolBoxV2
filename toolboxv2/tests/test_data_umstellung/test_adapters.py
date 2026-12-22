@@ -7,6 +7,9 @@ Neustart (neuer Prozess), verschlüsselt auf Platte; migrierte Altdaten werden g
 import base64
 import textwrap
 
+import unittest
+from importlib.util import find_spec
+
 from ._base import UmstellungCase
 
 BF = "from toolboxv2.utils.extras.blobs import BlobFile\n"
@@ -208,6 +211,8 @@ class BlobStorageUsersTest(UmstellungCase):
         """)
         self.assertEqual(out, [{"n": 2}, [1, 2], None])
 
+    @unittest.skipUnless(find_spec("google") and find_spec("google.oauth2") and find_spec("dateutil"),
+                         "optional packages of mods/WhatsAppTb missing (google-auth, python-dateutil)")
     def test_whatsapp_documents_survive_restart(self):
         doc_id = self.app_py("""
             from toolboxv2 import tb_data

@@ -10,7 +10,7 @@ from toolboxv2.utils.system.types import ApiResult
 
 from .config import get_base_url, MAGIC_LINK_EXPIRY, DEVICE_INVITE_EXPIRY
 from .models import UserData
-from .db_helpers import _db_set, _db_get, _db_delete
+from .db_helpers import _db_set, _db_take
 from .user_store import _load_user, _save_user, _find_user_by_email
 from .jwt_tokens import _generate_tokens
 
@@ -61,7 +61,7 @@ async def verify_magic_link(app: App = None, token: str = None, data: dict = Non
     if not token:
         return Result.default_user_error("Token required")
 
-    ml_data = await _db_get(app, f"AUTH_MAGIC_LINK::{token}")
+    ml_data = await _db_take(app, f"AUTH_MAGIC_LINK::{token}")
     if not ml_data:
         try:
             app.audit_logger.log_action(
@@ -71,8 +71,6 @@ async def verify_magic_link(app: App = None, token: str = None, data: dict = Non
             )
         except Exception: pass
         return Result.default_user_error("Invalid or expired link")
-
-    await _db_delete(app, f"AUTH_MAGIC_LINK::{token}")
 
     if time.time() - ml_data.get("created_at", 0) > MAGIC_LINK_EXPIRY:
         try:
@@ -160,11 +158,9 @@ async def verify_device_invite(app: App = None, code: str = None, data: dict = N
     if not code:
         return Result.default_user_error("Invite code required")
 
-    invite_data = await _db_get(app, f"AUTH_DEVICE_INVITE::{code}")
+    invite_data = await _db_take(app, f"AUTH_DEVICE_INVITE::{code}")
     if not invite_data:
         return Result.default_user_error("Invalid or expired invite code")
-
-    await _db_delete(app, f"AUTH_DEVICE_INVITE::{code}")
 
     if time.time() - invite_data.get("created_at", 0) > DEVICE_INVITE_EXPIRY:
         return Result.default_user_error("Invite code expired")

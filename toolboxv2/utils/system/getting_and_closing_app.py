@@ -26,6 +26,16 @@ def override_main_app(app):
 
 
 
+def running_app_id() -> str:
+    """app.id of this process, for storage code that has no `app`. Before the App is
+    registered (its own __init__) the id it is about to get. A second instance (`tb -n x`)
+    rewrites last-app-prefix.txt, so a running app never reads its id from there."""
+    if registered_apps[0] is not None:
+        return registered_apps[0].id
+    from toolboxv2.tb_data.cli import default_app_id
+    return default_app_id()
+
+
 def get_app(from_=None, name=None, args=AppArgs().default(), app_con=None, sync=False) -> AppType:
     global registered_apps
 

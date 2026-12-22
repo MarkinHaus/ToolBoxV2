@@ -1514,7 +1514,6 @@ def get_db(app: App, name="Main"):
     if not init[0]:
         app.save_load("DB", spec=f"{Name}_DB")
         db = app.get_mod("DB", spec=f"{Name}_DB")
-        db.edit_cli("LD")
         init.append(db)
         init[0] = True
         print("DB initialized")
