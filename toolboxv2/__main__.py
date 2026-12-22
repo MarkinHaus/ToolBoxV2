@@ -2147,7 +2147,7 @@ CATEGORIES = {
         "runners": {
             "user": "User management (levels, MinIO credentials, key rotation)",
             "run": "Execute .tbx files using TBX Language",
-            "db": "Database management (standalone, desktop, mobile SQLite, active-active sync)",
+            "db": "Browse the tb_data store (tb db, tb db status)",
             "workers": "Orchestrate workers (HTTP, WS, Broker) [feature: web]",
             "services": "Service manager for auto-start/restart and system service integration",
             "registry": "Manage packages & mods on SimpleCore Registry (login, search, publish)",

@@ -24,7 +24,6 @@ from typing import Any, Dict, List, Optional, Tuple
 # Add toolboxv2 to path if needed
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from toolboxv2.utils.clis.db_cli_manager import DEFAULT_BASE_DIR
 from toolboxv2.utils.extras.db.scoped_storage import Scope
 from toolboxv2.utils.system.legacy_value import parse
 
@@ -91,7 +90,6 @@ class MinIOAdminClient:
             "C:\\minio\\mc",
             os.path.join(os.environ.get("LOCALAPPDATA", "."), "minio"),
             os.path.expanduser("~/.local/bin"),
-            DEFAULT_BASE_DIR+"/bin/mc"
         ]
 
         file_name = ".exe" if os.name == "nt" else ""

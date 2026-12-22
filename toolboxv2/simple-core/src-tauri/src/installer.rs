@@ -24,7 +24,7 @@ pub struct InstallConfig {
 
 /// tb-install.yaml Keys (installer.ps1 L245-258 / installer.sh L296-301):
 /// install_mode, install_path, tb_version, source_from, source_branch,
-/// environment, instance_id, optional.nginx/docker_runtime/ollama/minio/registry
+/// environment, instance_id, optional.nginx/docker_runtime/ollama/registry
 /// Legacy wizard names -> ToolBoxV2 ProfileType (manifest schema is the source).
 pub fn canon_profile(p: &str) -> &'static str {
     match p {
@@ -36,7 +36,7 @@ pub fn canon_profile(p: &str) -> &'static str {
 
 pub fn config_to_yaml(cfg: &InstallConfig) -> String {
     let optional_all: &[&str] = &[
-        "nginx", "docker_runtime", "ollama", "minio", "registry",
+        "nginx", "docker_runtime", "ollama", "registry",
     ];
     // Progressive Disclosure: developer baut aus Source, alle anderen via uv.
     let (mode, environment) = match cfg.profile.as_str() {
@@ -375,7 +375,7 @@ mod tests {
         assert!(yaml.contains("install_mode: uv"));
         assert!(yaml.contains("install_path: C:/Users/x/TB"));
         assert!(yaml.contains("optional.nginx: true"));
-        assert!(yaml.contains("optional.minio: false"));
+        assert!(yaml.contains("optional.registry: false"));
         assert!(yaml.contains("instance_id: tbv2_main"));
         assert!(yaml.contains("profile: local"));
         assert!(yaml.contains("ui: none"));

@@ -106,6 +106,11 @@ class DbShellTest(UmstellungCase):
         self.assertIn("port-4711", p.stdout)
         self.assertEqual(self.stored("legacy.db", "note::1"), {"a": 1})
 
+    def test_status_counts_keys_per_namespace(self):
+        self.app_py("app.run_any(TBEF.DB.SET, query='CONTAINER::s1', data='x')")
+        p = self.tb("db", "status")
+        self.assertRegex(p.stdout, r"containermanager\s+1 keys", p.stdout + p.stderr)
+
 
 def subprocess_input(case, *argv, stdin=""):
     import subprocess

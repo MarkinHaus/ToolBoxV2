@@ -223,3 +223,36 @@ class BlobStorageUsersTest(UmstellungCase):
                    d.delete_document({doc_id!r}), d.list_documents()]
         """)
         self.assertEqual(out, [["r.pdf"], [doc_id], True, []])
+
+
+SS = ("from toolboxv2.utils.extras.db.scoped_storage import ScopedBlobStorage, UserContext, Scope\n"
+      "def st():\n"
+      "    u = UserContext(user_id='usr_S1', username='s', encryption_key=__import__('base64').urlsafe_b64encode(b'k' * 32))\n"
+      "    return ScopedBlobStorage(u, cache_dir=__import__('tempfile').mkdtemp(), local_db_path='on')\n")
+
+
+class ScopedStorageLocalTest(UmstellungCase):
+    """scoped_storage: lokaler USER_PRIVATE-Speicher auf tb_data statt MobileDB (P9 S6)."""
+
+    def ss(self, body):
+        return self.app_py(SS + textwrap.dedent(body))
+
+    def test_private_blobs_survive_restart_in_tb_data(self):
+        self.ss("""
+            s = st()
+            s.write("notes/a.txt", b"scoped-geheim-1", Scope.USER_PRIVATE)
+            s.write("notes/b.txt", b"zwei", Scope.USER_PRIVATE)
+        """)
+        out = self.ss("""
+            s = st()
+            out = [s.read("notes/a.txt", Scope.USER_PRIVATE, use_cache=False).decode(),
+                   sorted(m.path for m in s.list("notes/", Scope.USER_PRIVATE)),
+                   s.exists("notes/b.txt", Scope.USER_PRIVATE),
+                   s.delete("notes/b.txt", Scope.USER_PRIVATE)]
+            out.append(s.exists("notes/b.txt", Scope.USER_PRIVATE))
+        """)
+        self.assertEqual(out[0], "scoped-geheim-1")
+        self.assertEqual([p.rsplit("/", 1)[-1] for p in out[1]], ["a.txt", "b.txt"])
+        self.assertEqual(out[2:], [True, True, False])
+        self.assertTrue(self.keys("scoped_storage.private"))
+        self.assert_not_plain("scoped-geheim-1")
