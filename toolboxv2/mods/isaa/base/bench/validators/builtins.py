@@ -45,6 +45,7 @@ def _is_present(needle: str, haystack: str, word_boundary: bool) -> bool:
 class ContainsValidator(Validator):
     """Check if response contains a value (case-insensitive)."""
     name = "contains"
+    required = ("value",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         value = str(self.params["value"]).lower()
@@ -62,6 +63,7 @@ class NotContainsValidator(Validator):
     to force raw substring. Longer phrases use plain substring (unchanged).
     """
     name = "not_contains"
+    required = ("value",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         value = str(self.params["value"]).lower()
@@ -77,6 +79,7 @@ class NotContainsValidator(Validator):
 class EqualsValidator(Validator):
     """Check if response stripped equals expected value (case-insensitive)."""
     name = "equals"
+    required = ("value",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         expected = str(self.params["value"]).strip().lower()
@@ -89,6 +92,7 @@ class EqualsValidator(Validator):
 class RegexValidator(Validator):
     """Check if response matches a regex pattern."""
     name = "regex"
+    required = ("pattern",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         pattern = self.params["pattern"]
@@ -101,6 +105,7 @@ class RegexValidator(Validator):
 class CharCountGteValidator(Validator):
     """Response must be at least N characters."""
     name = "char_count_gte"
+    required = ("value",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         n = int(self.params["value"])
@@ -113,6 +118,7 @@ class CharCountGteValidator(Validator):
 class CharCountLteValidator(Validator):
     """Response must be at most N characters."""
     name = "char_count_lte"
+    required = ("value",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         n = int(self.params["value"])
@@ -125,6 +131,7 @@ class CharCountLteValidator(Validator):
 class MaxTokensValidator(Validator):
     """Response token count must not exceed N (rough word-split estimate)."""
     name = "max_tokens"
+    required = ("value",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         n = int(self.params["value"])
@@ -151,6 +158,7 @@ class JsonValidValidator(Validator):
 class JsonHasKeyValidator(Validator):
     """Response JSON must contain a specific key."""
     name = "json_has_key"
+    required = ("key",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         key = self.params["key"]
@@ -166,6 +174,8 @@ class JsonHasKeyValidator(Validator):
 class ToolCallsLteValidator(Validator):
     """Number of tool calls must not exceed N."""
     name = "tool_calls_lte"
+    required = ("value",)
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         n = int(self.params["value"])
@@ -178,6 +188,8 @@ class ToolCallsLteValidator(Validator):
 class ToolCallsGteValidator(Validator):
     """Number of tool calls must be at least N."""
     name = "tool_calls_gte"
+    required = ("value",)
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         n = int(self.params["value"])
@@ -190,6 +202,7 @@ class ToolCallsGteValidator(Validator):
 class FileExistsValidator(Validator):
     """Check if a file was created (in sandbox_state or filesystem)."""
     name = "file_exists"
+    required = ("path",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         path = self.params["path"]
@@ -205,6 +218,7 @@ class FileExistsValidator(Validator):
 class LatencyLteValidator(Validator):
     """Execution time must not exceed N seconds."""
     name = "latency_lte"
+    required = ("value",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         n = float(self.params["value"])
@@ -217,6 +231,7 @@ class LatencyLteValidator(Validator):
 class AnyOfValidator(Validator):
     """Response must contain at least one of the given values."""
     name = "any_of"
+    required = ("values",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         values = self.params["values"]
@@ -231,6 +246,7 @@ class AnyOfValidator(Validator):
 class AllOfValidator(Validator):
     """Response must contain all of the given values."""
     name = "all_of"
+    required = ("values",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         values = self.params["values"]
@@ -250,6 +266,7 @@ class NoneOfValidator(Validator):
     "confidence: 1" won't fire on "CONFIDENCE: 10".
     """
     name = "none_of"
+    required = ("values",)
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         values = self.params["values"]

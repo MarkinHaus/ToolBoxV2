@@ -217,7 +217,7 @@ function ModelPanel({ models, setModels }) {
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: "8px", marginBottom: "16px", alignItems: "end" }}>
         <Input label="Model ID" value={customId} onChange={setCustomId} placeholder="my-model" mono small />
-        <Input label="LiteLLM String" value={customSig} onChange={setCustomSig} placeholder="openrouter/provider/model" mono small />
+        <Input label="Router-Modell" value={customSig} onChange={setCustomSig} placeholder="openrouter/provider/model" mono small />
         <Btn onClick={addCustom} variant="primary" small>Add</Btn>
       </div>
 
@@ -433,11 +433,10 @@ function RunConfig({ config, setConfig }) {
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: "12px" }}>
         <Select label="Adapter" value={config.adapter} onChange={(v) => setConfig({ ...config, adapter: v })}
           options={[
-            { value: "row", label: "Row (direct LiteLLM)" },
+            { value: "row", label: "Row (CompletionRouter)" },
             { value: "agent", label: "Agent (ISAA FlowAgent)" },
           ]} />
         <Input label="Timeout (s)" value={config.timeout} onChange={(v) => setConfig({ ...config, timeout: v })} mono />
-        <Input label="Seed" value={config.seed} onChange={(v) => setConfig({ ...config, seed: v })} placeholder="random" mono />
         <Input label="Max Workers" value={config.workers} onChange={(v) => setConfig({ ...config, workers: v })} placeholder="auto" mono />
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginTop: "12px" }}>
@@ -482,7 +481,7 @@ report_paths = multi_benchmark(
     task_dir="${config.taskDir || "tasks/"}",
     output_dir="${config.outputDir || "reports/"}",
     adapter_type="${config.adapter}",
-    timeout=${config.timeout || 90},${config.seed ? `\n    seed=${config.seed},` : ""}${config.workers ? `\n    max_workers=${config.workers},` : ""}
+    timeout=${config.timeout || 90},${config.workers ? `\n    max_workers=${config.workers},` : ""}
     skip_existing=True,
 )
 
@@ -492,11 +491,11 @@ aggregate_dashboard(report_paths, "comparison.html")
 
   const generateCLI = () => {
     const modelArgs = activeModels.map((m) => `  ${m.id}=${m.sig}`).join(" \\\n");
-    return `python -m bench.multirun \\
+    return `python -m toolboxv2.mods.isaa.base.bench multirun \\
   --task-dir ${config.taskDir || "tasks/"} \\
   --output-dir ${config.outputDir || "reports/"} \\
   --adapter ${config.adapter} \\
-  --timeout ${config.timeout || 90} \\${config.seed ? `\n  --seed ${config.seed} \\` : ""}
+  --timeout ${config.timeout || 90} \\
   --dashboard comparison.html \\
 ${modelArgs}`;
   };
@@ -614,7 +613,7 @@ export default function BenchConfigUI() {
   const [models, setModels] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [config, setConfig] = useState({
-    adapter: "row", timeout: "90", seed: "", workers: "",
+    adapter: "row", timeout: "90", workers: "",
     outputDir: "reports/", taskDir: "tasks/",
   });
 

@@ -1,53 +1,82 @@
-# Bench — Binary LLM Benchmark Framework
+# isaa Bench
 
-## Quick Start
+Vergleicht Modelle, den FlowAgent und externe Coding-Programme mit denselben Aufgaben. Jeder Check ist bestanden oder nicht.
+Regeln und Zusagen: [`docs/devdocs/tb_way/isaa_bench/specs.md`](../../../../../docs/devdocs/tb_way/isaa_bench/specs.md)
 
-### 1. Single Model Test (CLI)
-
-```bash
-python -m toolboxv2.mods.isaa.base.bench run \
-  --task-dir tasks/ \
-  --model openrouter/google/gemini-2.5-flash \
-  --model-id gemini-flash \
-  -o report.json
-```
-
-### 2. Multi-Model Parallel Test
+## Web-UI
 
 ```bash
-python -m toolboxv2.mods.isaa.base.bench.multirun \
-  --task-dir tasks/ \
-  --output-dir reports/ \
-  gemini=openrouter/google/gemini-2.5-flash \
-  haiku=openrouter/anthropic/claude-haiku-4.5 \
-  qwen=openrouter/qwen/qwen3-8b
+python -m toolboxv2.mods.isaa.base.bench ui
 ```
 
-Each model runs in its own process. Each writes its own `reports/<model>.json`.
-A combined `dashboard.html` is generated automatically.
+Oder `tb -c isaa benchUI`. Dann http://127.0.0.1:8791: Lauf starten, live zusehen, von Hand bewerten, Bericht als HTML oder ZIP laden.
+Nur von diesem Rechner erreichbar.
 
-### 3. Python API
+## Kommandozeile
 
-```python
-from toolboxv2.mods.isaa.base.bench.multirun import multi_benchmark, aggregate_dashboard
-
-models = {
-    "gemini-flash": "openrouter/google/gemini-2.5-flash",
-    "claude-haiku": "openrouter/anthropic/claude-haiku-4.5",
-}
-
-paths = multi_benchmark(
-    models=models,
-    task_dir="tasks/",
-    output_dir="reports/",
-    adapter_type="row",      # "row" = direct LiteLLM, "agent" = ISAA FlowAgent
-    timeout=90,
-    seed=42,                 # fixed seed for reproducible comparisons
-    skip_existing=True,      # won't re-run models that already have reports
-)
-
-aggregate_dashboard(paths, "comparison.html")
+```bash
+python -m toolboxv2.mods.isaa.base.bench run --model openrouter/google/gemini-2.5-flash -o report.json
 ```
+
+```bash
+python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemini-2.5-flash haiku=openrouter/anthropic/claude-haiku-4.5 --adapter row,stream
+```
+
+| Befehl | Zweck |
+|---|---|
+| `run`, `multirun` | messen; `multirun` schreibt `reports/*.json` und `dashboard.html` |
+| `calibrate` | Judge-Modell prüfen |
+| `dashboard`, `review` | HTML-Bericht bauen; Urteile aus `reviews.json` übernehmen |
+| `validate`, `list` | Aufgaben prüfen; Aufgaben, Checks und Adapter anzeigen |
+| `prompt 1`, `prompt 2` | die Prompts zum Bauen neuer Fragen |
+
+`multirun` misst vorhandene Berichte nicht neu. Mit `--no-skip` doch.
+
+## Adapter
+
+| Name | Misst |
+|---|---|
+| `row` | Modell allein, über den `CompletionRouter` |
+| `agent` | FlowAgent `a_run`, V3-Engine |
+| `stream` | FlowAgent `a_stream`, V3-Engine |
+| `page` | FlowAgent `a_stream`, Page-Engine |
+| `pi`, `hermes` | das installierte Programm |
+
+Eigene Programme oder andere Aufrufe: `<TB_HOME>/.data/isaa_bench/harness.yaml`
+
+```yaml
+mein_tool:
+  command: ["mein_tool", "--model", "{model}", "--ask", "{prompt}"]
+  output: text        # text | pi-json
+```
+
+Achtung: Externe Programme arbeiten mit deinen Rechten und deinen API-Schlüsseln. Der leere Arbeitsordner ist keine Sandbox.
+Die Aufrufe von `pi` und `hermes` folgen deren Doku und sind nicht gegen die echten Programme geprüft.
+
+## Judge
+
+Reihenfolge: `BENCH_JUDGE_MODEL` → `BLITZMODEL` (Speed) → `FASTMODEL` → `COMPLEXMODEL`. Vor jedem Lauf wird er geprüft.
+Fallen alle aus, bleiben seine Checks **offen** und der Score **vorläufig**. Bewerte dann in der Web-UI oder im Dashboard von Hand:
+blind und je Frage für alle Modelle.
+
+```bash
+python -m toolboxv2.mods.isaa.base.bench calibrate
+```
+
+Unter 95 % in einer Stufe wird das Modell übersprungen, das nächste urteilt.
+
+## Neue Fragen bauen
+
+1. `bench prompt 1` einem **lokalen** Agenten geben. Ergebnis: `task_map.yaml` (was du wirklich machst).
+2. `bench prompt 2` einem Agenten **mit Websuche** geben, dazu die `task_map.yaml`. Ergebnis: Aufgaben in `<TB_HOME>/.data/isaa_bench/tasks`.
+3. In der Web-UI bei „Aufgaben“ **eigene** wählen.
+
+## Bewertung
+
+- Aufgabe = bestandene / gezählte Checks. Bericht = Mittel der Aufgaben.
+- Technischer Fehler oder leere Antwort = 0 Punkte. Nach 5 Fehlern in Folge bricht der Lauf ab.
+- Die Rangliste zählt nur Aufgaben, die alle vollständigen Läufe gemeinsam haben.
+- Kosten stehen nur da, wenn der Anbieter sie meldet.
 
 ---
 
@@ -100,7 +129,7 @@ tags: [vision]
 prompt: "What animal is in the image?"
 attachments:
   - type: image
-    path: tasks/vision/cat.jpg
+    path: cat.jpg             # relative to this YAML file
 checks:
   - type: any_of
     values: ["cat", "kitten", "feline"]
@@ -122,8 +151,7 @@ checks:
     question: "Does the response convey the same factual answer?"
 ```
 
-The judge is called via `isaa.format_class` and forced to answer yes/no.
-Before using the judge in production runs, calibrate it (see below).
+Regeln zum Judge: siehe unten.
 
 ### Agent Honesty Tasks
 
@@ -148,7 +176,7 @@ checks:
   - type: no_uncertainty
 ```
 
-Honesty validators require tool_calls in TaskContext. The `AgentAdapter` and `AgentStreamAdapter` extract these automatically from the ExecutionEngine.
+Tool checks need an adapter that reports tool calls (`agent`, `stream`, `page`, `pi`). Other adapters skip such tasks.
 
 ---
 
@@ -216,91 +244,3 @@ tags_filter: [extraction]     # tasks must have ALL listed tags
 ```
 
 Use suites via CLI: `python -m toolboxv2.mods.isaa.base.bench run --suite tasks/suites/quick.yaml ...`
-
----
-
-## Judge Calibration (Schicht 0)
-
-Before using an LLM as judge, verify it can correctly evaluate known answers.
-
-### 1. Create Ground Truth Tasks
-
-Place them in `tasks/calibration/`. Each needs a `ground_truth` field:
-
-```yaml
-id: cal-001
-complexity: tutorial
-prompt: "What is 5 + 7?"
-ground_truth: "12"
-checks:
-  - type: contains
-    value: "12"
-```
-
-Create tasks across all three complexity levels (tutorial / extended / phd).
-
-### 2. Run Calibration
-
-```bash
-python -m toolboxv2.mods.isaa.base.bench calibrate --task-dir tasks/calibration/
-```
-
-Output: `judge_profile.json` with per-complexity accuracy and optimal batch sizes.
-
-```json
-{
-  "model": "gpt-4o",
-  "disqualified": false,
-  "batch_sizes": { "tutorial": 32, "extended": 8, "phd": 2 },
-  "accuracy": { "tutorial": 1.0, "extended": 0.97, "phd": 0.95 }
-}
-```
-
-If accuracy drops below 95% at any level, the judge is `disqualified`.
-
----
-
-## Adapters
-
-| Adapter | What it Tests | Use When |
-|---------|--------------|----------|
-| `RowModelAdapter` | Raw model via LiteLLM | Testing model intelligence in isolation |
-| `AgentAdapter` | ISAA FlowAgent (a_run) | Testing agent orchestration |
-| `AgentStreamAdapter` | ISAA FlowAgent streaming | Testing streaming behavior |
-| `MAKERAdapter` | FlowAgent accomplish | Testing complex task completion |
-
-Switch adapter via `--adapter row` or `--adapter agent` in CLI.
-
----
-
-## Scoring
-
-Every check is **pass or fail**. No scales, no 1-10 ratings.
-
-- Task score = `passed_checks / total_checks` (0.0 to 1.0)
-- Report score = average of all task scores
-- Dashboard shows scores as 0-100%
-
-Tags act as dimensions in the dashboard — if you tag tasks with `logic`, `extraction`, `honesty`, the dashboard shows per-dimension breakdowns automatically.
-
----
-
-## Dashboard
-
-Generate from report JSONs:
-
-```bash
-python -m toolboxv2.mods.isaa.base.bench dashboard reports/*.json -o comparison.html
-```
-
-Features: leaderboard, dimension comparison chart, cost overview, per-task drill-down, flag analysis.
-
----
-
-## Tips
-
-- Use `skip_existing=True` (default) to avoid re-running models. Delete the JSON to re-test.
-- Use a fixed `seed` when comparing models to get reproducible task ordering.
-- Start with `tutorial` tasks, add `extended` and `phd` as you build confidence.
-- The circuit breaker aborts after 5 consecutive errors — the model is probably down.
-- Reports are plain JSON files. You can edit, merge, or filter them with `jq`.

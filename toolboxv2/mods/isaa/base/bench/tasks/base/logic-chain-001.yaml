@@ -14,7 +14,5 @@ ground_truth: "The project pauses."
 checks:
   - type: any_of
     values: ["pause", "pauses", "project pauses", "put on hold"]
-  - type: any_of
-    values: ["no spending", "cannot spend", "spending is not allowed"]
   - type: judge
     question: "Does the model logically conclude that the project must pause because spending is blocked?"

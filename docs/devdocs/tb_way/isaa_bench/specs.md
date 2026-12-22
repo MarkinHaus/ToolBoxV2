@@ -16,13 +16,13 @@
 - S2 Es wird nie still ein anderes Modell gemessen: Modell-Fallback ist in jedem Bench-Lauf aus.
 - S3 Jeder Auftrag läuft im eigenen Prozess. Agent-Adapter bekommen ein frisches `TB_HOME` im Lauf-Ordner; der Agent des Nutzers bleibt unberührt.
 - S4 Aufgaben mit Tool-Checks laufen nicht auf Adaptern, die keine Tool-Aufrufe melden.
-- S5 Kosten und Tokens nur, wenn der Anbieter sie meldet. Unbekannt = `—`, nie geschätzt (Agent-Kosten: Pauschale aus FlowAgent, F2).
+- S5 Kosten und Tokens nur, wenn der Anbieter sie meldet. Unbekannt = `—`, nie geschätzt (Agent-Kosten: `—`, FlowAgent kennt nur einen Pauschalpreis, F2).
 
 ## 2. Bewertung
 
 | # | Regel |
 |---|---|
-| S6 | Technischer Fehler (Timeout, HTTP, Absturz) → Aufgabe 0 Punkte, `error` gesetzt, Judge wird nicht gefragt |
+| S6 | Technischer Fehler (Timeout, HTTP, Absturz, leere Antwort) → Aufgabe 0 Punkte, `error` gesetzt, Judge wird nicht gefragt |
 | S7 | Check-Zustände: `passed`, `failed`, `open` (= Judge ausgefallen) |
 | S8 | `open` zählt nicht mit; Bericht hat `provisional: true` und `open_checks: n` |
 | S9 | Laden und Speichern eines Berichts verliert nichts. Antworten werden vollständig gespeichert |

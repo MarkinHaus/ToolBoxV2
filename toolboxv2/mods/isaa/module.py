@@ -4045,6 +4045,13 @@ async def bench(self) -> dict:
     await b_main()
 
 
+@export(mod_name="isaa", name="benchUI")
+async def bench_ui(self, port: int = 8791):
+    """Web-UI des Bench: Laeufe starten, zusehen, bewerten, Berichte laden. Nur 127.0.0.1."""
+    from toolboxv2.mods.isaa.base.bench.main import main as b_main
+    await b_main(["ui", "--port", str(port)])
+
+
 @export(mod_name="isaa", name="staticObs")
 async def staticObs(self, app=None, agent_name="self", output="obs_report.html", is_abs=False):
     from toolboxv2.mods.isaa.extras.obs_viewer import generate_viewer

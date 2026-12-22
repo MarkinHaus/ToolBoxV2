@@ -7,3 +7,4 @@ ground_truth: "56"
 checks:
   - type: contains
     value: "56"
+wrong_answer: "54"
