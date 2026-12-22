@@ -5,7 +5,7 @@ Tests cover:
 - JWT token generation & validation
 - Token blacklisting
 - OAuth state management
-- User CRUD via TBEF.DB
+- User CRUD via tb_data (db_helpers)
 - Magic link flow
 - Device invite flow
 - Session validation

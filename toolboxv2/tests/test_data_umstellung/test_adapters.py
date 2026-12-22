@@ -242,6 +242,7 @@ class ScopedStorageLocalTest(UmstellungCase):
             s = st()
             s.write("notes/a.txt", b"scoped-geheim-1", Scope.USER_PRIVATE)
             s.write("notes/b.txt", b"zwei", Scope.USER_PRIVATE)
+            s.write("other/c.txt", b"drei", Scope.USER_PRIVATE)
         """)
         out = self.ss("""
             s = st()
