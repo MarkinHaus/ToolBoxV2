@@ -140,6 +140,11 @@ class OtherProcessTest(DataCase):
         time.sleep(3 * POLL_MS / 1000)
         delete = ("USER::k", "delete", "process")
         self.assertIn(got.keys(), ([delete], [("USER::k", "set", "process"), delete]))
+        before = got.keys()                       # the next change must not repeat old events
+        self.assertEqual(self.child(_WRITER, APP, "set:USER::z").returncode, 0)
+        wait_until(lambda: len(got.items) > len(before), timeout=TOLERANCE_S, what="next event")
+        time.sleep(3 * POLL_MS / 1000)
+        self.assertEqual(got.keys(), before + [("USER::z", "set", "process")])
 
     def test_other_process_prefix_filter(self):
         ns = self.ns()

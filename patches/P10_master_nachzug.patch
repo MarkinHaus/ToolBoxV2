@@ -1304,10 +1304,10 @@ index 63690df..f04f2cf 100644
  
  
 diff --git a/toolboxv2/tb_data/tests/test_notify.py b/toolboxv2/tb_data/tests/test_notify.py
-index ad36390..bf88ddc 100644
+index ad36390..0363575 100644
 --- a/toolboxv2/tb_data/tests/test_notify.py
 +++ b/toolboxv2/tb_data/tests/test_notify.py
-@@ -128,15 +128,18 @@ class OtherProcessTest(DataCase):
+@@ -128,15 +128,23 @@ class OtherProcessTest(DataCase):
          self.assertTrue(got.items[0].seq < got.items[1].seq)
  
      def test_poller_reports_latest_version_per_key(self):
@@ -1326,6 +1326,11 @@ index ad36390..bf88ddc 100644
 -        self.assertEqual(got.keys(), [("USER::k", "delete", "process")])
 +        delete = ("USER::k", "delete", "process")
 +        self.assertIn(got.keys(), ([delete], [("USER::k", "set", "process"), delete]))
++        before = got.keys()                       # the next change must not repeat old events
++        self.assertEqual(self.child(_WRITER, APP, "set:USER::z").returncode, 0)
++        wait_until(lambda: len(got.items) > len(before), timeout=TOLERANCE_S, what="next event")
++        time.sleep(3 * POLL_MS / 1000)
++        self.assertEqual(got.keys(), before + [("USER::z", "set", "process")])
  
      def test_other_process_prefix_filter(self):
          ns = self.ns()
