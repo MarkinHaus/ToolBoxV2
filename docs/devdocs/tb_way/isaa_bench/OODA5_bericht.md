@@ -59,3 +59,6 @@ Auftrag: Judge nachträglich ansetzen (je Frage oder alle), Rückfall über das 
 
 Gegenprobe: 11 Stellen gebrochen, alle erkannt (eine durch Hängen statt durch rot).
 Nicht geprüft: echte Anbieter. Ihre 429-Meldung kann anders aussehen; ohne lesbare Wartezeit gilt eine kurze, wachsende Sperre.
+
+**Kalibrieren in der Web-UI:** meldete „nicht erreichbar: InternalError“, obwohl der Judge antwortete. FastTB beendet jede Anfrage nach
+15 s, die Kalibrierung dauerte länger. Sie läuft jetzt im Hintergrund, mit Fortschritt. Im Test nachgestellt (vorher HTTP 500).

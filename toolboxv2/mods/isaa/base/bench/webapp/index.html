@@ -32,21 +32,30 @@ async function api(path, body) {
 const ICON = {"wartet": ["", "○"], "läuft": ["", "●"], "fertig": ["good", "✓"], "fehlgeschlagen": ["crit", "✗"], "abgebrochen": ["warnc", "■"]};
 const state = s => mark(...ICON[s], s);
 
-function drawJudge() {
-  const {chain, profile: p} = cfg.judge;
-  const btn = h("button", {type: "button", disabled: !chain.length, onclick: async () => {
-    btn.disabled = true; btn.textContent = "Kalibriere …";
-    try { const res = await api("/api/calibrate", {}); await loadConfig(); if (res.unreachable) cfg.judge.profile = res; }
-    catch (e) { cfg.judge.profile = {detail: e.message, unreachable: true, model: ""}; }
+async function watchCalibration() {
+  for (;;) {
+    const c = cfg.judge.calib = await api("/api/calibrate");
+    if (c.profile || c.error) cfg.judge.profile = c.profile || {unreachable: true, model: "Kalibrierung", detail: c.error};
     drawJudge();
+    if (!c.running) return;
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+function drawJudge() {
+  const {chain, profile: p, calib} = cfg.judge, busy = !!calib?.running;
+  const btn = h("button", {type: "button", disabled: busy || !chain.length, onclick: async () => {
+    btn.disabled = true;
+    try { await api("/api/calibrate", {}); await watchCalibration(); }
+    catch (e) { cfg.judge.profile = {unreachable: true, model: "Kalibrierung", detail: e.message}; cfg.judge.calib = null; drawJudge(); }
   }}, "Judge kalibrieren");
   $("judge").replaceChildren(
     h("p", {}, chain.length ? "Reihenfolge: " + chain.join(" → ") : mark("crit", "✗", "Kein Judge-Modell gesetzt (BLITZMODEL). Judge-Checks bleiben offen.")),
-    h("p", {}, !p ? h("span", {class: "muted"}, "Noch nicht kalibriert.")
-      : p.unreachable ? mark("crit", "✗", `${p.model} nicht erreichbar: ${p.detail}`)
+    h("p", {}, busy ? h("span", {class: "muted", role: "status"}, `Kalibriere … ${calib.done}/${calib.total || "?"}`)
+      : !p ? h("span", {class: "muted"}, "Noch nicht kalibriert.")
+      : p.unreachable ? mark("crit", "✗", `${p.model}: keine Antwort. ${p.detail}`)
       : p.disqualified ? mark("crit", "✗", `${p.model} trennt richtig und falsch nicht gut genug und wird übersprungen`)
       : mark("good", "✓", `${p.model} geeignet`),
-      p && !p.unreachable && h("span", {class: "muted small"}, " · " + Object.entries(p.accuracy).map(([k, v]) => `${k} ${Math.round(v * 100)} %`).join(", "))),
+      !busy && p && !p.unreachable && h("span", {class: "muted small"}, " · " + Object.entries(p.accuracy).map(([k, v]) => `${k} ${Math.round(v * 100)} %`).join(", "))),
     btn);
 }
 function drawSuites() {
@@ -64,7 +73,7 @@ async function init() {
   $("adapters").replaceChildren(...cfg.adapters.map((a, i) => h("label", {title: a.why, class: a.ok ? "" : "muted"},
     h("input", {type: "checkbox", value: a.name, disabled: !a.ok, ...(i ? {} : {checked: true})}), a.name + (a.ok ? "" : " (nicht installiert)"))));
   $("tasks").onchange = drawSuites;
-  drawSuites(); drawJudge(); $("start").disabled = false; poll();
+  drawSuites(); watchCalibration().catch(() => {}); $("start").disabled = false; poll();
 }
 $("form").onsubmit = async e => {
   e.preventDefault();

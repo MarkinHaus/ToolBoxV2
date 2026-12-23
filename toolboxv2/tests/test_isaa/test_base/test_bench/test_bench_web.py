@@ -153,6 +153,37 @@ class WebTest(unittest.TestCase):
                 (self.u.home / ".data" / "isaa_bench" / "runs" / rid / "jobs").glob("*gut*/report.json")
             ).read_text(encoding="utf-8"))["results"][0]["checks"][1]["judged_by"])
 
+    def test_kalibrieren_mit_langsamem_judge(self):
+        """Nutzer: 'nicht erreichbar: InternalError'. FastTB bricht jede Anfrage nach 15 s ab, der Judge
+        brauchte laenger. Hier dauert die Kalibrierung insgesamt ueber 15 s."""
+        self.u.llm.models["speed"] = lambda p, b: time.sleep(2.2) or judge_kann(p, b)
+        t0 = time.time()
+        self.http("/api/calibrate", {})
+        self.assertLess(time.time() - t0, 5)
+        with self.assertRaises(urllib.error.HTTPError) as cm:      # zweiter Klick
+            self.http("/api/calibrate", {})
+        self.assertEqual(400, cm.exception.code)
+        gesehen, ende = set(), time.time() + 60
+        while (d := self.http("/api/calibrate"))["running"] and time.time() < ende:
+            gesehen.add(d["done"])
+            time.sleep(0.3)
+        self.assertGreater(time.time() - t0, 15, "Test misst den Fehler nicht mehr")
+        self.assertGreater(len(gesehen), 3)                        # Fortschritt ist sichtbar
+        self.assertEqual((d["total"], ""), (d["done"], d["error"]))
+        self.assertEqual("openai/speed", d["profile"]["model"])
+        self.assertFalse(d["profile"]["unreachable"])
+        self.assertEqual(d["profile"], self.http("/api/config")["judge"]["profile"])
+
+    def test_kalibrieren_nennt_den_grund(self):
+        self.u.llm.models["speed"] = lambda p, b: 401
+        self.http("/api/calibrate", {})
+        ende = time.time() + 20
+        while (d := self.http("/api/calibrate"))["running"] and time.time() < ende:
+            time.sleep(0.1)
+        self.assertTrue(d["profile"]["unreachable"])
+        self.assertIn("401", d["profile"]["detail"])
+        self.assertIsNone(self.http("/api/config")["judge"]["profile"])   # nichts gespeichert
+
     def test_abbrechen(self):
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
         rid = self.lauf("gut")

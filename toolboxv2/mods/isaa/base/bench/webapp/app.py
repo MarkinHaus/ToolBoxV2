@@ -74,6 +74,20 @@ def _guarded(fn):
     return wrapper
 
 
+def _background(work, state: dict) -> None:
+    """Laenger als eine Anfrage: eigener Thread. Ein Fehler steht mit Grund in `state`."""
+    def run():
+        try:
+            asyncio.run(work())
+        except Exception as e:
+            from toolboxv2 import get_logger
+            get_logger().exception("isaa bench: Arbeit im Hintergrund fehlgeschlagen")
+            state["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            state["running"] = False
+    threading.Thread(target=run, daemon=True).start()
+
+
 def build_app(manager: RunManager | None = None):
     from toolboxv2.utils.workers.fast_tb import FastTB
     app = FastTB(title="isaa bench")
@@ -81,6 +95,7 @@ def build_app(manager: RunManager | None = None):
     app.hot_reload = False
     m = app.bench = manager or RunManager()
     review_lock = threading.Lock()
+    calib = {"running": False, "done": 0, "total": 0, "error": "", "profile": None}
     judging: dict[str, dict] = {}  # Lauf -> Fortschritt des Judge beim Nachholen
 
     @app.get("/")
@@ -173,16 +188,7 @@ def build_app(manager: RunManager | None = None):
                 raise ValueError("Der Judge arbeitet schon an diesem Lauf")
             state = judging[run_id] = {"running": True, "done": 0, "total": 0, "error": "", "model": ""}
 
-        def work():
-            try:
-                asyncio.run(judge_open(reports, tokens, state, review_lock))
-            except Exception as e:
-                from toolboxv2 import get_logger
-                get_logger().exception("isaa bench: Judge nachholen fehlgeschlagen")
-                state["error"] = f"{type(e).__name__}: {e}"
-            finally:
-                state["running"] = False
-        threading.Thread(target=work, daemon=True).start()
+        _background(lambda: judge_open(reports, tokens, state, review_lock), state)
         return {"ok": True}
 
     @app.get("/api/runs/{run_id}/log/{job_id}")
@@ -220,14 +226,29 @@ def build_app(manager: RunManager | None = None):
                 z.write(p, f"{safe_name(job['model_id'])}-{job['job_id'][:2]}.json")
         return _download(buf.getvalue(), "application/zip", f"bench-{run_id}.zip")
 
+    @app.get("/api/calibrate")
+    @_guarded
+    async def calibration():
+        return calib
+
     @app.post("/api/calibrate")
     @_guarded
     async def calibrate_judge():
+        """Startet nur. FastTB beendet jede Anfrage nach 15 s, eine Kalibrierung darf laenger dauern."""
         from toolboxv2.mods.isaa.base.bench.calibrator import calibrate
-        profile = await calibrate(load_tasks_checked(paths.PKG_TASKS / "calibration"))
-        if not profile.unreachable:
-            paths.save_judge_profile(profile)
-        return profile.to_dict()
+        tasks = load_tasks_checked(paths.PKG_TASKS / "calibration")
+        with review_lock:
+            if calib["running"]:
+                raise ValueError("Die Kalibrierung laeuft schon")
+            calib.update(running=True, done=0, total=0, error="", profile=None)
+
+        async def work():
+            profile = await calibrate(tasks, on_progress=lambda done, total: calib.update(done=done, total=total))
+            if not profile.unreachable:
+                paths.save_judge_profile(profile)
+            calib["profile"] = profile.to_dict()
+        _background(work, calib)
+        return calib
 
     return app
 

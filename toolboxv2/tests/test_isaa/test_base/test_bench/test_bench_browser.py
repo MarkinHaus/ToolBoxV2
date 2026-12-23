@@ -5,6 +5,7 @@ Browser: `python -m playwright install chromium` oder PW_CHROMIUM=<Pfad zum Prog
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -104,6 +105,17 @@ class WebOberflaecheTest(_Browser):
             page.locator(f"[data-job={m}] .vorl").wait_for(state="detached")
         self.assertEqual("100,0 %", page.locator("[data-job=gut] td").nth(4).inner_text())
         self.assertEqual("0,0 %", page.locator("[data-job=schlecht] td").nth(4).inner_text())
+
+    def test_judge_kalibrieren(self):
+        self.u.llm.models["speed"] = lambda p, b: time.sleep(0.4) or judge_kann(p, b)
+        page = self.browser()
+        page.goto(f"http://127.0.0.1:{self.port}/")
+        page.get_by_role("button", name="Judge kalibrieren").click()
+        page.get_by_text("Kalibriere …").wait_for()
+        page.reload()                                              # laeuft weiter und bleibt sichtbar
+        page.get_by_text("Kalibriere …").wait_for()
+        page.locator("#judge").get_by_text("tutorial").wait_for()
+        self.assertTrue(page.get_by_role("button", name="Judge kalibrieren").is_enabled())
 
 
 del _Web

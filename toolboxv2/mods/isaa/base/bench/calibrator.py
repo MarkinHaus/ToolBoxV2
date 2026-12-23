@@ -21,8 +21,9 @@ def _cases(tasks: list[Task]) -> list[tuple[Task, str, bool]]:
 
 
 async def calibrate(ground_truth_tasks: list[Task], model: str | None = None,
-                    threshold: float = 0.95) -> JudgeProfile:
-    """Prueft genau ein Modell, ohne Rueckfall: `model` oder das erste der Kette (Speed-Modell)."""
+                    threshold: float = 0.95, on_progress=None) -> JudgeProfile:
+    """Prueft genau ein Modell, ohne Rueckfall: `model` oder das erste der Kette (Speed-Modell).
+    on_progress(erledigt, gesamt)."""
     tasks = [t for t in ground_truth_tasks if t.ground_truth]
     if not tasks:
         raise ValueError("Keine Aufgabe mit ground_truth: nichts zu kalibrieren")
@@ -34,12 +35,17 @@ async def calibrate(ground_truth_tasks: list[Task], model: str | None = None,
 
     judge = Judge(models=[model])
     hits: dict[str, list[bool]] = {}
-    for task, answer, expected in _cases(tasks):
+    cases = _cases(tasks)
+    for i, (task, answer, expected) in enumerate(cases):
+        if on_progress:
+            on_progress(i, len(cases))
         v = await judge.ask(build_prompt(task.prompt, str(answer), QUESTION))
         if v.answer is None and "unklare Antwort" not in v.detail:
             profile.unreachable, profile.detail = True, v.detail  # halbe Messung waere irrefuehrend
             return profile
         hits.setdefault(task.complexity, []).append(v.answer is expected)
+    if on_progress:
+        on_progress(len(cases), len(cases))
     profile.accuracy = {c: sum(h) / len(h) for c, h in hits.items()}
     profile.disqualified = any(a < threshold for a in profile.accuracy.values())
     return profile
