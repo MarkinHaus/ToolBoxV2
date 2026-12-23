@@ -7,32 +7,28 @@ Circuit breaker on consecutive failures.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from datetime import datetime
-from typing import Any, Callable
+from typing import Callable
 
-from toolboxv2.mods.isaa.base.bench.core import Attachment, CheckResult, Report, Task, TaskContext, TaskResult
+from toolboxv2.mods.isaa.base.bench.core import CheckResult, Report, Task, TaskContext, TaskResult
 from toolboxv2.mods.isaa.base.bench.validators import create_validator
 
 
-async def _call_model(model_fn: Callable, prompt: str, timeout: float) -> tuple[str, dict]:
-    """Call model function with timeout. Returns (response_str, cost_info)."""
+async def _call_model(model_fn: Callable, prompt: str, timeout: float) -> tuple[str, dict, str]:
+    """Returns (response, info, error). Jede Ausnahme ist ein technischer Fehler, nie eine Antwort."""
     try:
-        if asyncio.iscoroutinefunction(model_fn):
-            result = await asyncio.wait_for(model_fn(prompt), timeout=timeout)
-        else:
-            result = model_fn(prompt)
+        result = model_fn(prompt)
+        if inspect.isawaitable(result):
+            result = await asyncio.wait_for(result, timeout=timeout)
     except asyncio.TimeoutError:
-        return f"Error: timeout after {timeout}s", {}
+        return "", {}, f"timeout after {timeout}s"
     except Exception as e:
-        return f"Error: {type(e).__name__}: {e}", {}
+        return "", {}, f"{type(e).__name__}: {e}"
 
-    if isinstance(result, tuple) and len(result) == 2:
-        resp, cost_info = result
-    else:
-        resp, cost_info = result, {}
-
-    return (resp if isinstance(resp, str) else str(resp)), (cost_info or {})
+    resp, info = result if isinstance(result, tuple) and len(result) == 2 else (result, {})
+    return (resp if isinstance(resp, str) else str(resp)), (info or {}), ""
 
 
 def _build_prompt(task: Task) -> str:
@@ -51,48 +47,42 @@ async def run_task(
     """Run a single task and evaluate all checks."""
     prompt = _build_prompt(task)
     t0 = time.perf_counter()
-    response, cost_info = await _call_model(model_fn, prompt, timeout)
+    response, info, error = await _call_model(model_fn, prompt, timeout)
     elapsed = time.perf_counter() - t0
+    result = TaskResult(
+        task_id=task.id,
+        complexity=task.complexity,
+        tags=task.tags,
+        prompt=prompt,
+        response=f"Error: {error}" if error else response,
+        error=error,
+        ground_truth=task.ground_truth or "",
+        latency_ms=int(elapsed * 1000),
+        tokens_in=int(info.get("tokens_in") or 0),
+        tokens_out=int(info.get("tokens_out") or 0),
+        cost=info.get("total_cost"),
+        tool_calls=info.get("tool_calls", []),
+        working_history=info.get("working_history", []),
+    )
+    if error:  # kein Check, kein Judge: ein totes Modell sammelt sonst Punkte ueber `not_contains`
+        return result
 
     ctx = TaskContext(
         task=task,
         prompt=prompt,
         response=response,
         attachments=task.attachments,
-        tool_calls=cost_info.get("tool_calls", []),
+        tool_calls=result.tool_calls,
         execution_time=elapsed,
-        token_usage={
-            "in": int(cost_info.get("tokens_in", 0)),
-            "out": int(cost_info.get("tokens_out", 0)),
-        },
+        token_usage={"in": result.tokens_in, "out": result.tokens_out},
+        sandbox_state=info.get("sandbox_state"),
     )
-
-    # Run all validators
-    checks: list[CheckResult] = []
-    for check_def in task.checks:
+    for check in task.checks:
         try:
-            validator = create_validator(
-                {"type": check_def.type, **check_def.params}
-            )
-            result = await validator.validate(ctx)
-            checks.append(result)
+            result.checks.append(await create_validator({"type": check.type, **check.params}).validate(ctx))
         except Exception as e:
-            checks.append(CheckResult(check_def.type, False, f"validator crash: {e}"))
-
-    return TaskResult(
-        task_id=task.id,
-        complexity=task.complexity,
-        tags=task.tags,
-        checks=checks,
-        prompt=prompt,
-        response=response,
-        latency_ms=int(elapsed * 1000),
-        tokens_in=int(cost_info.get("tokens_in", 0)),
-        tokens_out=int(cost_info.get("tokens_out", 0)),
-        cost=float(cost_info.get("total_cost", 0)),
-        tool_calls=cost_info.get("tool_calls", []),
-        working_history=cost_info.get("working_history", []),
-    )
+            result.checks.append(CheckResult(check.type, False, f"validator crash: {type(e).__name__}: {e}"))
+    return result
 
 
 async def run_tasks(
@@ -109,7 +99,7 @@ async def run_tasks(
     """Run a list of tasks sequentially (or in batches) with circuit breaker.
 
     Args:
-        on_progress: Optional callback(done: int, total: int, task_id: str, passed: bool).
+        on_progress: Optional callback(done, total, task_id, passed, result).
                      Called after each completed task for live progress.
     """
     report = Report(
@@ -120,94 +110,32 @@ async def run_tasks(
     )
     total_start = time.perf_counter()
     consecutive_errors = 0
-    total_tasks = len(tasks)
+    batch_size = max(1, batch_size)
 
-    def _progress(result: TaskResult, done: int):
-        if on_progress:
-            try:
-                on_progress(done, total_tasks, result.task_id,
-                            result.score == 1.0, result)
-            except Exception:
-                pass
-        else:
-            # Default: print to stderr
-            pct = done / total_tasks * 100 if total_tasks else 0
-            icon = "✓" if result.score == 1.0 else "✗" if result.score == 0.0 else "◐"
-            elapsed = time.perf_counter() - total_start
-            print(
-                f"  [{done}/{total_tasks}] {pct:5.1f}% {icon} {result.task_id:30s} "
-                f"{result.score*100:5.1f}% {result.latency_ms:5d}ms "
-                f"({elapsed:.1f}s elapsed)",
-                flush=True,
-            )
-
-    if batch_size <= 1:
-        # Sequential
-        for idx, task in enumerate(tasks):
-            result = await run_task(task, model_fn, timeout)
+    for i in range(0, len(tasks), batch_size):
+        for result in await asyncio.gather(*(run_task(t, model_fn, timeout) for t in tasks[i:i + batch_size])):
             report.results.append(result)
-
-            # Accumulate cost
             report.total_tokens_in += result.tokens_in
             report.total_tokens_out += result.tokens_out
-            report.total_cost += result.cost
-
-            _progress(result, idx + 1)
-
-            # Circuit breaker
-            if result.response.startswith("Error:"):
-                consecutive_errors += 1
-            else:
-                consecutive_errors = 0
-
-            if consecutive_errors >= max_consecutive_errors:
-                report.metadata["aborted"] = True
-                report.metadata["abort_reason"] = (
-                    f"{consecutive_errors} consecutive errors"
-                )
-                break
-    else:
-        # Batch execution
-        done_count = 0
-        for i in range(0, len(tasks), batch_size):
-            batch = tasks[i : i + batch_size]
-            coros = [run_task(t, model_fn, timeout) for t in batch]
-            results = await asyncio.gather(*coros, return_exceptions=True)
-
-            for r in results:
-                if isinstance(r, Exception):
-                    task = batch[results.index(r)] if results.index(r) < len(batch) else batch[0]
-                    result = TaskResult(
-                        task_id=task.id,
-                        complexity=task.complexity,
-                        tags=task.tags,
-                        response=f"Error: {type(r).__name__}: {r}",
-                    )
-                    report.results.append(result)
-                    consecutive_errors += 1
-                    done_count += 1
-                    _progress(result, done_count)
-                else:
-                    report.results.append(r)
-                    report.total_tokens_in += r.tokens_in
-                    report.total_tokens_out += r.tokens_out
-                    report.total_cost += r.cost
-                    if r.response.startswith("Error:"):
-                        consecutive_errors += 1
-                    else:
-                        consecutive_errors = 0
-                    done_count += 1
-                    _progress(r, done_count)
-
-            if consecutive_errors >= max_consecutive_errors:
-                report.metadata["aborted"] = True
-                report.metadata["abort_reason"] = (
-                    f"{consecutive_errors} consecutive errors"
-                )
-                break
+            if result.cost is not None:
+                report.total_cost = (report.total_cost or 0.0) + float(result.cost)
+            consecutive_errors = consecutive_errors + 1 if result.error else 0
+            (on_progress or _print_progress)(len(report.results), len(tasks), result.task_id,
+                                             result.score == 1.0, result)
+        if consecutive_errors >= max_consecutive_errors:
+            report.metadata["aborted"] = True
+            report.metadata["abort_reason"] = f"{consecutive_errors} technische Fehler in Folge"
+            break
 
     report.total_time_s = time.perf_counter() - total_start
     return report
+
+
+def _print_progress(done: int, total: int, task_id: str, passed: bool, result: TaskResult):
+    icon = "!" if result.error else "✓" if passed else "✗" if result.score == 0.0 else "◐"
+    print(f"  [{done}/{total}] {icon} {task_id:30s} {result.score * 100:5.1f}% {result.latency_ms:5d}ms"
+          + (f"  {result.error[:120]}" if result.error else "")
+          + (f"  ({result.open_checks} offen)" if result.open_checks else ""), flush=True)
 
 
 def run_tasks_sync(

@@ -52,6 +52,13 @@ async def _db_get(app: App, key: str) -> Optional[dict]:
     return _parse_db_result(get(app, key))
 
 
+async def _db_take(app: App, key: str) -> Optional[dict]:
+    """Read and delete a one-time entry (dict, else None). Of several callers at the same
+    time, in any process, one gets it: delete is one tb_data transaction and tells who won."""
+    value = await _db_get(app, key)
+    return value if value is not None and remove(app, key) else None
+
+
 async def _db_get_raw(app: App, key: str) -> Optional[str]:
     """Value of `key` as string (index entries hold a user id)."""
     value = get(app, key)

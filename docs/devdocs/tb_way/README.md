@@ -50,10 +50,11 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 |---|---|---|
 | `tb_manifest` | `TB_HOME`, alle Zustandspfade, Manifest laden/speichern, Instanzen, Converter | [Aufbau](tb_manifest/01_aufbau.md) · [Entwickeln & Testen](tb_manifest/02_entwickeln.md) · [Verwendung](tb_manifest/03_verwendung.md) |
 | `tb_logger` | System- und Audit-Log in `TB_HOME/logs`, Anonymisierung, Senden an OpenObserve, `tb logs` | [Aufbau](tb_logger/01_aufbau.md) · [Entwickeln & Testen](tb_logger/02_entwickeln.md) · [Verwendung](tb_logger/03_verwendung.md) |
+| `isaa bench` | Modelle, FlowAgent, pi und hermes mit denselben Aufgaben vergleichen; Judge mit Handbewertung, Web-UI | [Specs](isaa_bench/specs.md) · [Aufbau](isaa_bench/OODA4_bericht.md) · [Bedienung](../../../toolboxv2/mods/isaa/base/bench/Readme.md) |
 
 **Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
 
-**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md). Sie werden in eine neue Session kopiert.
+**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md) · [tb_data Phase 5 (Tests)](prompts/tb_data_phase5_tests.md) · [tb_data Phase 6 (Implementierung)](prompts/tb_data_phase6_impl.md) · [tb_data Phase 9 (Umstellung)](prompts/tb_data_phase9_umstellung.md). Sie werden in eine neue Session kopiert.
 
 ## 6. Siehe auch
 

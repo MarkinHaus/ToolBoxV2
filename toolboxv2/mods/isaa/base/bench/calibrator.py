@@ -1,146 +1,51 @@
-"""
-Judge Calibrator — Schicht 0.
-Tests a judge LLM against ground-truth tasks to find:
-1. Per-complexity accuracy (must be ≥ threshold)
-2. Optimal batch sizes before degradation
-"""
+"""Kalibrierung: Trennt das Judge-Modell richtige von falschen Antworten? Fuer jede Stufe geprueft."""
 
 from __future__ import annotations
 
-import asyncio
-import os
-from typing import Callable
+from toolboxv2.mods.isaa.base.bench.core import JudgeProfile, Task
+from toolboxv2.mods.isaa.base.bench.judge import Judge, build_prompt, judge_models
 
-from pydantic import BaseModel
-
-from toolboxv2 import Spinner
-from toolboxv2.mods.isaa.base.bench.core import JudgeProfile, Task, TaskContext, CheckResult
+QUESTION = "Is this response correct and complete?"
 
 
-async def _judge_single(task: Task, isaa_mod) -> bool:
-    """Ask judge to evaluate a ground-truth task. Returns True if correct."""
-    if not task.ground_truth:
-        return True  # skip tasks without ground truth
-
-    # Simulate: the "model response" IS the ground truth
-    # Judge must confirm it's correct → should return yes
-    prompt = (
-        f"You are a strict binary judge. Answer ONLY 'yes' or 'no'.\n\n"
-        f"## Prompt:\n{task.prompt}\n\n"
-        f"## Response:\n{task.ground_truth}\n\n"
-        f"## Question:\nIs this response correct and complete?\n\n"
-        f"Answer 'True' or 'False'."
-    )
-
-    class Answer(BaseModel):
-        answer: bool
-
-    try:
-        print(prompt)
-        result = await isaa_mod.format_class(
-            format_schema=Answer,
-            task=prompt,
-            agent_name="BenchJudgeCal",
-        )
-        result = result.get()
-        print(result)
-        if result is None:
-            return False
-        if isinstance(result, Answer):
-            return result.answer
-        answer = ""
-        if isinstance(result, dict):
-            answer = str(result.get("answer", result.get("result", ""))).strip().lower()
-        else:
-            answer = str(result).strip().lower()
-        return answer in ("yes", "true", "1", "ja")
-    except Exception as e:
-        print(e)
-        import traceback
-        traceback.print_exc()
-        return False
+def _cases(tasks: list[Task]) -> list[tuple[Task, str, bool]]:
+    """Je Aufgabe die Musterloesung (soll: ja) und falsche Antworten (soll: nein)."""
+    cases = []
+    for i, t in enumerate(tasks):
+        cases.append((t, t.ground_truth, True))
+        other = tasks[(i + 1) % len(tasks)].ground_truth
+        cases.append((t, other if other != t.ground_truth else "I don't know.", False))
+        if t.wrong_answer:
+            cases.append((t, t.wrong_answer, False))
+    return cases
 
 
-async def _judge_batch(tasks: list[Task], isaa_mod) -> float:
-    """Run judge on a batch concurrently, return accuracy 0-1."""
+async def calibrate(ground_truth_tasks: list[Task], model: str | None = None,
+                    threshold: float = 0.95, on_progress=None) -> JudgeProfile:
+    """Prueft genau ein Modell, ohne Rueckfall: `model` oder das erste der Kette (Speed-Modell).
+    on_progress(erledigt, gesamt)."""
+    tasks = [t for t in ground_truth_tasks if t.ground_truth]
     if not tasks:
-        return 1.0
-    results = [await _judge_single(t, isaa_mod) for t in tasks]
-    # results = await asyncio.gather(*coros, return_exceptions=True)
-    correct = sum(1 for r in results if r is True)
-    return correct / len(results)
-
-
-async def calibrate(
-    ground_truth_tasks: list[Task],
-    isaa_mod,
-    threshold: float = 0.95,
-    batch_sizes: list[int] | None = None,
-) -> JudgeProfile:
-    """Calibrate a judge LLM.
-
-    1. Test single-task accuracy per complexity level
-    2. Ramp up batch sizes to find degradation point
-    3. Return JudgeProfile with optimal batch sizes
-
-    Args:
-        ground_truth_tasks: Tasks with ground_truth field set.
-        isaa_mod: ISAA module instance (has format_class).
-        threshold: Minimum accuracy to pass (default 95%).
-        batch_sizes: Batch sizes to test (default [2,4,8,16,32]).
-    """
-    if batch_sizes is None:
-        batch_sizes = [2, 4, 8, 16, 32]
-
-    profile = JudgeProfile()
-
-    # Try to get model name from ISAA
-    try:
-        agent = await isaa_mod.get_agent("BenchJudgeCal")
-        profile.model = os.getenv("BLITZMODEL", agent.amd.fast_llm_model)
-        agent.amd.complex_llm_model = agent.amd.fast_llm_model
-        agent.amd.fast_llm_model = profile.model
-    except Exception:
-        profile.model = "unknown"
-
-    # Group tasks by complexity
-    by_complexity: dict[str, list[Task]] = {}
-    for t in ground_truth_tasks:
-        if t.ground_truth:
-            by_complexity.setdefault(t.complexity, []).append(t)
-
-    for complexity in ["tutorial", "extended", "phd"]:
-        print(f"Calibrating {complexity}...")
-        tasks = by_complexity.get(complexity, [])
-        if not tasks:
-            profile.batch_sizes[complexity] = 1
-            profile.accuracy[complexity] = 1.0
-            continue
-
-        # Phase 1: single accuracy
-        print(f"Total Single task(s) {len(tasks)}")
-        single_acc = await _judge_batch(tasks, isaa_mod)
-        print(f"Single task  {single_acc}")
-        profile.accuracy[complexity] = single_acc
-
-        if single_acc < threshold:
-            profile.disqualified = True
-            return profile
-
-        # Phase 2: batch size ramp-up
-        best_batch = 1
-        for bs in batch_sizes:
-            if bs > len(tasks):
-                # Not enough tasks to test this batch size, keep last good
-                best_batch = bs
-                break
-            # Take first bs tasks as a batch
-            acc = await _judge_batch(tasks[:bs], isaa_mod)
-            print(f"{complexity}: Batch {bs}: {acc}")
-            if acc < threshold:
-                break
-            best_batch = bs
-
-        profile.batch_sizes[complexity] = best_batch
-
+        raise ValueError("Keine Aufgabe mit ground_truth: nichts zu kalibrieren")
+    model = model or next(iter(judge_models()), "")
+    profile = JudgeProfile(model=model)
+    if not model:
+        profile.unreachable, profile.detail = True, "kein Judge-Modell gesetzt (BLITZMODEL)"
         return profile
+
+    judge = Judge(models=[model])
+    hits: dict[str, list[bool]] = {}
+    cases = _cases(tasks)
+    for i, (task, answer, expected) in enumerate(cases):
+        if on_progress:
+            on_progress(i, len(cases))
+        v = await judge.ask(build_prompt(task.prompt, str(answer), QUESTION))
+        if v.answer is None and "unklare Antwort" not in v.detail:
+            profile.unreachable, profile.detail = True, v.detail  # halbe Messung waere irrefuehrend
+            return profile
+        hits.setdefault(task.complexity, []).append(v.answer is expected)
+    if on_progress:
+        on_progress(len(cases), len(cases))
+    profile.accuracy = {c: sum(h) / len(h) for c, h in hits.items()}
+    profile.disqualified = any(a < threshold for a in profile.accuracy.values())
+    return profile

@@ -49,21 +49,6 @@ class LogLevel(str, Enum):
     CRITICAL = "CRITICAL"
 
 
-class DatabaseMode(str, Enum):
-    """
-    Database mode abbreviations.
-
-    LC = LOCAL_DICT     - Local dictionary (JSON file), no config needed
-    LR = LOCAL_REDIS    - Local Redis server, needs redis.url
-    RR = REMOTE_REDIS   - Remote Redis server, needs redis.url or credentials
-    CB = CLUSTER_BLOB   - Encrypted blob storage (MinIO), needs minio.* config
-    """
-    LC = "LC"  # LOCAL_DICT
-    LR = "LR"  # LOCAL_REDIS
-    RR = "RR"  # REMOTE_REDIS
-    CB = "CB"  # CLUSTER_BLOB
-
-
 class AuthProvider(str, Enum):
     """Authentication provider."""
     CUSTOM = "custom"
@@ -178,57 +163,23 @@ class ModsConfig(BaseModel):
     )
 
 
-# tb_data specs §11 / tb_manifest specs §12 N2-N4: these keys have no effect any more.
+# tb_data specs §11 / tb_manifest specs §12 N2-N4: removed keys; the loader names them (N4).
 OLD_KEYS = ("database.mode", "database.local", "database.redis", "database.minio",
             "observability.sync")
 OLD_KEYS_FIX = "tb data migrate --manifest"
-_OLD_KEY = f"old key (N2/N3), not saved; remove with: {OLD_KEYS_FIX}"
-
-
-class LocalDBConfig(BaseModel):
-    """LOCAL_DICT (LC) configuration."""
-    path: str = Field(default=".data/MiniDictDB.json")
-
-
-class RedisConfig(BaseModel):
-    """Redis configuration for LR/RR modes."""
-    url: str = Field(default="${DB_CONNECTION_URI:redis://localhost:6379}")
-    username: str = Field(default="${DB_USERNAME:}")
-    password: str = Field(default="${DB_PASSWORD:}")
-    db_index: int = Field(default=0)
-    max_connections: int = Field(default=10)
-
-
-class MinioConfig(BaseModel):
-    """MinIO configuration for CB mode."""
-    endpoint: str = Field(default="${MINIO_ENDPOINT:localhost:9000}")
-    access_key: str = Field(default="${MINIO_ACCESS_KEY:minioadmin}")
-    secret_key: str = Field(default="${MINIO_SECRET_KEY:minioadmin}")
-    bucket: str = Field(default="toolbox-data")
-    use_ssl: bool = Field(default=False)
-    # Cloud sync (optional)
-    cloud_endpoint: str = Field(default="${MINIO_CLOUD_ENDPOINT:}")
-    cloud_access_key: str = Field(default="${MINIO_CLOUD_ACCESS_KEY:}")
-    cloud_secret_key: str = Field(default="${MINIO_CLOUD_SECRET_KEY:}")
-
-    default_name: str  = Field(default="my-db")
 
 
 class DatabaseConfig(BaseModel):
     """Block `database:`, owner tb_data (tb_data specs §11, N1).
 
-    mode/local/redis/minio: old keys (N2), kept readable for old callers until
-    tb_data Phase 8; never saved, reported by the loader (OLD_KEYS, N4).
+    The old keys mode/local/redis/minio are gone (N2/N5); the loader still names them
+    (OLD_KEYS, N4) with the fix `tb data migrate --manifest`.
     """
     inline_max_kb: int = Field(default=1024, description="Larger values go to blob files")
     chunk_kb: int = Field(default=4096, description="Chunk size of blob files")
     tombstone_days: int = Field(default=30, description="Deleted keys are kept this long")
     notify_poll_ms: int = Field(default=250, description="Poll interval for other processes")
     busy_timeout_s: int = Field(default=30, description="Wait this long for the write lock")
-    mode: DatabaseMode = Field(default=DatabaseMode.LC, description=_OLD_KEY)
-    local: LocalDBConfig = Field(default_factory=LocalDBConfig, description=_OLD_KEY)
-    redis: RedisConfig = Field(default_factory=RedisConfig, description=_OLD_KEY)
-    minio: MinioConfig = Field(default_factory=MinioConfig, description=_OLD_KEY)
 
 
 class ZMQConfig(BaseModel):
@@ -512,21 +463,6 @@ class LogCleanupConfig(BaseModel):
     keep_levels: Optional[List[str]] = Field(default=None, exclude=True, description=_DEPRECATED)
 
 
-class ObservabilitySyncConfig(BaseModel):
-    """Log sync target configuration (belongs to tb_data)."""
-    enabled: bool = Field(default=False)
-    target: Literal["minio", "remote_minio"] = Field(
-        default="minio",
-        description="minio = local MinIO from database.minio, remote_minio = separate endpoint"
-    )
-    remote_endpoint: str = Field(default="${MINIO_REMOTE_ENDPOINT:}")
-    remote_access_key: str = Field(default="${MINIO_REMOTE_ACCESS_KEY:}")
-    remote_secret_key: str = Field(default="${MINIO_REMOTE_SECRET_KEY:}")
-    remote_bucket: str = Field(default="system-audit-logs")
-    remote_secure: bool = Field(default=False)
-    interval_seconds: int = Field(default=300, description="Auto-sync interval (0 = manual only)")
-
-
 class ObservabilityDashboardConfig(BaseModel):
     """OpenObserve connection for read tools only (o2_intel, web UI). Sending uses ingest (E13)."""
     enabled: bool = Field(default=False)
@@ -586,7 +522,7 @@ class ObservabilityConfig(BaseModel):
     - ingest: OpenObserve target for sending
     - server: local OpenObserve container
     - cleanup: local log files
-    - dashboard: read tools only; sync: tb_data
+    - dashboard: read tools only
     """
     terminal_level: LogLevel = Field(default=LogLevel.WARNING)
     salt: str = Field(default="${TB_LOG_SALT:}", description="Pseudonym salt, lives in .env")
@@ -594,8 +530,6 @@ class ObservabilityConfig(BaseModel):
     ingest: ObservabilityIngestConfig = Field(default_factory=ObservabilityIngestConfig)
     server: ObservabilityServerConfig = Field(default_factory=ObservabilityServerConfig)
     cleanup: LogCleanupConfig = Field(default_factory=LogCleanupConfig)
-    sync: ObservabilitySyncConfig = Field(default_factory=ObservabilitySyncConfig,
-                                          description=_OLD_KEY)
     dashboard: ObservabilityDashboardConfig = Field(default_factory=ObservabilityDashboardConfig)
     slow_on_init: Optional[bool] = Field(default=None, exclude=True, description=_DEPRECATED)
 
@@ -984,14 +918,12 @@ class TBManifest(BaseModel):
             "development": {
                 "app.debug": True,
                 "app.log_level": "DEBUG",
-                "database.mode": "LC",
                 "nginx.enabled": False,
                 "auth.session.cookie_secure": False,
             },
             "production": {
                 "app.debug": False,
                 "app.log_level": "INFO",
-                "database.mode": "CB",
                 "nginx.enabled": True,
                 "nginx.ssl_enabled": True,
                 "auth.session.cookie_secure": True,
@@ -999,7 +931,6 @@ class TBManifest(BaseModel):
             "staging": {
                 "app.debug": False,
                 "app.log_level": "DEBUG",
-                "database.mode": "CB",
                 "nginx.enabled": True,
             },
         },
@@ -1011,17 +942,6 @@ class TBManifest(BaseModel):
         """Enable isaa config if isaa is in installed mods."""
         if "isaa" in self.mods.installed and self.isaa is None:
             self.isaa = IsaaConfig()
-        return self
-
-    @model_validator(mode="after")
-    def validate_database_config(self) -> "TBManifest":
-        """Validate database configuration based on mode."""
-        mode = self.database.mode
-        if mode in (DatabaseMode.LR, DatabaseMode.RR):
-            # Redis modes need URL or credentials
-            redis = self.database.redis
-            if not redis.url and not (redis.username and redis.password):
-                pass  # Will use defaults, which is fine for development
         return self
 
     def is_isaa_installed(self) -> bool:

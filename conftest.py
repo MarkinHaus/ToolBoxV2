@@ -106,6 +106,8 @@ EXCLUDED = {
 # Stufen: Nodeid-Praefixe (Ordner, Datei, Datei::Klasse, ganze Nodeid). Ohne Eintrag: fast.
 # Erstbefuellung aus der Messung in OODA 1 (Aufruf-Phase >= 2 s).
 ONLINE = frozenset({
+    # isaa bench: echter Browser
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py',
     'toolboxv2/mods/isaa/model_tool_test.py',
@@ -143,6 +145,11 @@ ONLINE = frozenset({
 })
 
 SLOW = frozenset({
+    # isaa bench: Befehl und Web-UI als echte Unterprozesse
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_laeufe.py',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::AufgabenPruefungTest::test_cli_meldet_mit_exit_code',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::PromptBeispieleTest::test_cli_gibt_beide_prompts_aus',
     # tb_data P5 (V4): seriell gemessen >= 1,5 s (Unterprozesse `tb data …`, Busy-Timeout, 3 Prozesse)
     'toolboxv2/tb_data/tests/test_cli.py',
     'toolboxv2/tb_data/tests/test_concurrency.py',

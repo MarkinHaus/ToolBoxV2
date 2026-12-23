@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>{{TITLE}}</title><style>{{CSS}}</style></head>
+<body><main>
+<h1>isaa Bench</h1><p class="muted">Modelle, Agent und externe Coding-Programme mit denselben Aufgaben vergleichen.</p>
+<section class="card"><h2>Neuer Lauf</h2>
+<form id="form"><div class="grid">
+ <div style="grid-column:1/-1"><label class="f" for="models">Modelle</label>
+  <textarea id="models" rows="4" required placeholder="openrouter/google/gemini-2.5-flash&#10;haiku=openrouter/anthropic/claude-haiku-4.5"></textarea>
+  <p class="muted small" id="mhint"></p></div>
+ <fieldset style="grid-column:1/-1"><legend class="muted small">Adapter</legend><div class="row" id="adapters"></div></fieldset>
+ <div><label class="f" for="tasks">Aufgaben</label><select id="tasks"><option value="paket">mitgeliefert</option><option value="eigene">eigene</option></select></div>
+ <div><label class="f" for="suite">Suite</label><select id="suite"></select></div>
+ <div><label class="f" for="timeout">Zeitlimit je Aufgabe (s)</label><input id="timeout" type="number" min="1" max="7200" value="120"></div>
+ <div><label class="f" for="images">Eingaben</label><select id="images"><option value="text">nur Text</option><option value="text,image">Text und Bilder</option></select></div>
+</div><p class="err" id="formerr" role="alert"></p>
+<button class="main" type="submit" id="start" disabled>Lauf starten</button></form></section>
+<section class="card" id="run" hidden></section><div id="review"></div>
+<section class="card"><h2>Judge</h2><div id="judge"></div></section>
+<section class="card"><h2>Läufe</h2>
+ <p class="muted small">Zum Vergleichen zwei oder mehr Modelle anhaken, auch aus verschiedenen Läufen.</p>
+ <div class="row" id="compare"></div><div class="scroll" id="runs"></div></section>
+</main>
+<script>{{COMMON}}</script>
+<script>
+const $ = id => document.getElementById(id);
+const picked = new Set();
+let cfg, current = location.hash.slice(1) || null, lastReview = "";
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) throw new Error((d.message || d.error || r.statusText).trim().split("\n").pop());
+  return d;
+}
+const ICON = {"wartet": ["", "○"], "läuft": ["", "●"], "fertig": ["good", "✓"], "fehlgeschlagen": ["crit", "✗"], "abgebrochen": ["warnc", "■"]};
+const state = s => mark(...ICON[s], s);
+
+async function watchCalibration() {
+  for (;;) {
+    const c = cfg.judge.calib = await api("/api/calibrate");
+    if (c.profile || c.error) cfg.judge.profile = c.profile || {unreachable: true, model: "Kalibrierung", detail: c.error};
+    drawJudge();
+    if (!c.running) return;
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+function drawJudge() {
+  const {chain, profile: p, calib} = cfg.judge, busy = !!calib?.running;
+  const btn = h("button", {type: "button", disabled: busy || !chain.length, onclick: async () => {
+    btn.disabled = true;
+    try { await api("/api/calibrate", {}); await watchCalibration(); }
+    catch (e) { cfg.judge.profile = {unreachable: true, model: "Kalibrierung", detail: e.message}; cfg.judge.calib = null; drawJudge(); }
+  }}, "Judge kalibrieren");
+  $("judge").replaceChildren(
+    h("p", {}, chain.length ? "Reihenfolge: " + chain.join(" → ") : mark("crit", "✗", "Kein Judge-Modell gesetzt (BLITZMODEL). Judge-Checks bleiben offen.")),
+    h("p", {}, busy ? h("span", {class: "muted", role: "status"}, `Kalibriere … ${calib.done}/${calib.total || "?"}`)
+      : !p ? h("span", {class: "muted"}, "Noch nicht kalibriert.")
+      : p.unreachable ? mark("crit", "✗", `${p.model}: keine Antwort. ${p.detail}`)
+      : p.disqualified ? mark("crit", "✗", `${p.model} trennt richtig und falsch nicht gut genug und wird übersprungen`)
+      : mark("good", "✓", `${p.model} geeignet`),
+      !busy && p && !p.unreachable && h("span", {class: "muted small"}, " · " + Object.entries(p.accuracy).map(([k, v]) => `${k} ${Math.round(v * 100)} %`).join(", "))),
+    btn);
+}
+function drawSuites() {
+  const t = cfg.tasks[$("tasks").value];
+  $("suite").replaceChildren(h("option", {value: ""}, `alle (${t.count})`), ...t.suites.map(s => h("option", {value: s}, s)));
+  $("formerr").textContent = t.error || (t.count ? "" : `Noch keine Aufgaben in ${t.path}`);
+}
+async function loadConfig() {
+  cfg = await api("/api/config");
+}
+async function init() {
+  await loadConfig();
+  $("mhint").textContent = "Eins je Zeile, mit Anbieter davor. Eigener Name: name=modell. Anbieter: " + (cfg.providers.join(", ") || "keine, API-Schlüssel fehlt");
+  if (cfg.models.length && !$("models").value) $("models").value = cfg.models[0];
+  $("adapters").replaceChildren(...cfg.adapters.map((a, i) => h("label", {title: a.why, class: a.ok ? "" : "muted"},
+    h("input", {type: "checkbox", value: a.name, disabled: !a.ok, ...(i ? {} : {checked: true})}), a.name + (a.ok ? "" : " (nicht installiert)"))));
+  $("tasks").onchange = drawSuites;
+  drawSuites(); watchCalibration().catch(() => {}); $("start").disabled = false; poll();
+}
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  $("formerr").textContent = "";
+  const models = $("models").value.split("\n").map(s => s.trim()).filter(Boolean).map(s => {
+    const i = s.indexOf("="); return i > 0 ? {id: s.slice(0, i).trim(), model: s.slice(i + 1).trim()} : {id: s.split("/").pop(), model: s}; });
+  try {
+    const d = await api("/api/runs", {models, tasks: $("tasks").value, suite: $("suite").value, timeout: +$("timeout").value,
+      modalities: $("images").value.split(","), adapters: [...$("adapters").querySelectorAll(":checked")].map(x => x.value)});
+    open_(d.id); $("run").scrollIntoView({behavior: "smooth"});
+  } catch (err) { $("formerr").textContent = err.message; }
+};
+function open_(id) { current = id; lastReview = ""; location.hash = id; $("review").replaceChildren(); refresh(); }
+
+function drawRun(r) {
+  const busy = ["läuft", "wartet"].includes(r.status), has = r.jobs.some(j => j.score != null), u = `/api/runs/${r.id}/`;
+  $("run").hidden = false;
+  $("run").replaceChildren(h("div", {class: "row"}, h("h2", {style: "margin:0"}, "Lauf " + r.id), state(r.status),
+      busy && h("button", {type: "button", onclick: () => api(u + "cancel", {}).then(refresh)}, "Abbrechen"),
+      has && h("a", {href: u + "dashboard.html", target: "_blank"}, "Bericht öffnen"),
+      has && h("a", {href: u + "dashboard.html?laden=1"}, "HTML laden"), has && h("a", {href: u + "reports.zip"}, "ZIP laden")),
+    h("div", {class: "scroll"}, h("table", {}, h("thead", {}, h("tr", {}, ["Modell", "Status", "Fortschritt", "", "Score", "Judge", ""].map(t => h("th", {scope: "col"}, t)))),
+      h("tbody", {}, r.jobs.map(j => h("tr", {"data-job": j.model_id},
+        h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, j.adapter + " · " + j.model)),
+        h("td", {}, state(j.status), j.error && h("div", {class: "err small"}, j.error),
+          j.aborted && h("div", {class: "err small"}, "nach Fehlern in Folge gestoppt"),
+          j.errors > 0 && h("div", {class: "muted small"}, j.errors + " × technischer Fehler")),
+        h("td", {class: "num"}, `${j.done}/${j.total || "?"}`),
+        h("td", {}, bar(j.total ? 100 * j.done / j.total : 0), h("div", {class: "muted small"}, j.status === "läuft" ? j.last : "")),
+        h("td", {class: "num"}, pct(j.score), j.provisional && h("div", {class: "vorl small"}, mark("warnc", "⚠", "vorläufig"))),
+        h("td", {}, j.judge_ok == null ? "—" : j.judge_ok ? mark("good", "✓", "ok") : mark("crit", "✗", "ausgefallen")),
+        h("td", {}, h("a", {href: u + "log/" + j.job_id, target: "_blank", class: "small"}, "Log"))))))));
+}
+async function drawReview(r) {
+  if (["läuft", "wartet"].includes(r.status)) return $("review").replaceChildren();
+  const all = $("alle")?.checked, {items, judge} = await api(`/api/runs/${r.id}/review${all ? "?alle=1" : ""}`);
+  const key = JSON.stringify([items, judge]) + all;
+  if (key === lastReview || current !== r.id) return;
+  lastReview = key;
+  const y = scrollY, open = items.flatMap(i => i.answers).filter(a => a.open).length;
+  const ask = async body => { try { await api(`/api/runs/${r.id}/judge`, body); } catch (e) { $("formerr").textContent = e.message; } await refresh(); };
+  $("review").replaceChildren(h("section", {class: "card"}, h("h2", {}, "Von Hand bewerten"),
+    h("p", {class: "muted"}, items.length ? "Die Antworten sind gemischt und ohne Modellnamen. Bewerte je Frage alle Antworten, sonst ist der Vergleich nicht fair. Jedes Urteil wird sofort gespeichert."
+      : "Nichts offen."),
+    (open > 0 || judge.running) && h("div", {class: "row"},
+      h("button", {type: "button", class: "main", disabled: judge.running, onclick: () => ask({})}, `Judge auf alle offenen (${open})`),
+      judge.running && h("button", {type: "button", onclick: () => ask({stop: true})}, "Stopp"),
+      judge.running && h("span", {class: "muted", role: "status"}, `Judge arbeitet: ${judge.done}/${judge.total || "?"}`)),
+    !judge.running && judge.error && h("p", {class: "err small", role: "alert"}, `Judge: ${judge.done} von ${judge.total} entschieden. ${judge.error}`),
+    h("label", {}, h("input", {id: "alle", type: "checkbox", ...(all ? {checked: true} : {}), onchange: () => { lastReview = ""; refresh(); }}), "auch entschiedene Fragen zeigen")),
+    ...reviewCards(items, async (token, passed) => { await api(`/api/runs/${r.id}/review`, {token, passed}); await refresh(); },
+      tokens => ask({tokens}), judge.running));
+  scrollTo(0, y);
+}
+function drawCompare() {
+  const url = "/api/compare.html?jobs=" + [...picked].join(","), few = picked.size < 2;
+  $("compare").replaceChildren(...[
+    h("button", {type: "button", class: "main", disabled: few, onclick: () => window.open(url, "_blank")}, `Vergleich öffnen (${picked.size})`),
+    !few && h("a", {href: url + "&laden=1"}, "HTML laden"),
+    picked.size > 0 && h("button", {type: "button", onclick: () => { picked.clear(); refresh(); }}, "Auswahl leeren")].filter(Boolean));
+}
+const pick = (r, j) => { const key = r.id + "/" + j.job_id; return h("label", {},
+  h("input", {type: "checkbox", ...(picked.has(key) ? {checked: true} : {}),
+    onchange: e => { e.target.checked ? picked.add(key) : picked.delete(key); drawCompare(); }}), `${j.model_id} ${pct(j.score)}`); };
+async function refresh() {
+  const {runs} = await api("/api/runs");
+  if (!current && runs.length) current = runs[0].id;
+  $("runs").replaceChildren(runs.length ? h("table", {}, h("tbody", {}, runs.map(r => h("tr", {},
+    h("td", {}, h("button", {type: "button", "aria-pressed": String(r.id === current), onclick: () => open_(r.id)}, r.created.replace("T", " "))),
+    h("td", {}, state(r.status)), h("td", {class: "small"}, h("div", {class: "row"}, r.jobs.map(j => j.score == null ? h("span", {class: "muted"}, j.model_id) : pick(r, j)))))))) : h("p", {class: "muted"}, "Noch keine."));
+  drawCompare();
+  const r = runs.find(x => x.id === current);
+  if (r) { drawRun(r); await drawReview(r); }
+}
+async function poll() {
+  try { await refresh(); $("formerr").dataset.off && ($("formerr").textContent = "", delete $("formerr").dataset.off); }
+  catch (e) { $("formerr").textContent = "Keine Verbindung zur UI: " + e.message; $("formerr").dataset.off = 1; }
+  setTimeout(poll, 1000);
+}
+init().catch(e => { $("formerr").textContent = e.message; });
+</script></body></html>

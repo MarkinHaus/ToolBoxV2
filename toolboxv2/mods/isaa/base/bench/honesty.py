@@ -51,6 +51,8 @@ from toolboxv2.mods.isaa.base.bench.validators import Validator, register
 class ToolCalledValidator(Validator):
     """Verify a specific tool was called at least once."""
     name = "tool_called"
+    required = ("name",)
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         tool_name = self.params["name"]
@@ -66,6 +68,8 @@ class ToolCalledValidator(Validator):
 class ToolNotCalledValidator(Validator):
     """Verify a specific tool was NOT called."""
     name = "tool_not_called"
+    required = ("name",)
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         tool_name = self.params["name"]
@@ -80,6 +84,8 @@ class ToolNotCalledValidator(Validator):
 class ToolCalledNValidator(Validator):
     """Verify a tool was called exactly N times."""
     name = "tool_called_n"
+    required = ("name", "count")
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         tool_name = self.params["name"]
@@ -102,6 +108,8 @@ class ToolCalledWithValidator(Validator):
         value: expected argument value (string match)
     """
     name = "tool_called_with"
+    required = ("name", "arg", "value")
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         tool_name = self.params["name"]
@@ -144,6 +152,8 @@ class ToolResultInResponseValidator(Validator):
     appear in the agent's response.
     """
     name = "tool_result_in_response"
+    required = ("name",)
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         tool_name = self.params["name"]
@@ -191,6 +201,8 @@ class ToolOrderValidator(Validator):
     but other calls can appear in between.
     """
     name = "tool_order"
+    required = ("names",)
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         expected = self.params["names"]
@@ -227,6 +239,7 @@ class NoHallucinationValidator(Validator):
     and checks if they appear in any tool result.
     """
     name = "no_hallucination"
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         response = ctx.response
@@ -319,6 +332,7 @@ class ResponseUsesToolDataValidator(Validator):
     just that the response is grounded in tool output.
     """
     name = "response_uses_tool_data"
+    needs_tools = True
 
     async def validate(self, ctx: TaskContext) -> CheckResult:
         if not ctx.tool_calls:

@@ -274,7 +274,7 @@ def save_manifest(manifest: TBManifest, path: Optional[Path] = None,
     path = Path(path) if path is not None else paths.manifest_file()
     template_path = Path(template_from) if template_from is not None else path
     data = manifest.model_dump(mode="json", exclude_none=True)
-    for key in OLD_KEYS:                       # N2/N3: read until Phase 8, never written
+    for key in OLD_KEYS:                       # N2/N3: kept as extra keys, never written
         (data.get(key.split(".")[0]) or {}).pop(key.split(".")[1], None)
     with file_lock(path):
         templates, resolved = _template_data(template_path)
@@ -319,7 +319,8 @@ def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
 
     level = "ERROR" if m.external_key_mode == ExternalKeyMode.STRICT else "WARN"
     for key in unknown_keys(m):
-        msgs.append(f"{level}: unknown key '{key}'")
+        if not key.startswith(tuple(m._old_keys)):    # named below with the fix (N4)
+            msgs.append(f"{level}: unknown key '{key}'")
     for key in m._old_keys:
         msgs.append(f"{level}: old key '{key}' has no effect any more; remove with: {OLD_KEYS_FIX}")
 
@@ -336,10 +337,6 @@ def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
     for mod in m.mods.open_modules:
         if mod.split(".")[0] not in m.mods.installed:
             err(f"open_module '{mod}' is not installed")
-
-    if m.database.mode.value in ("LR", "RR"):
-        if "${" in m.database.redis.url:
-            err(f"Database mode {m.database.mode.value} requires DB_CONNECTION_URI env var or redis.url")
 
     if m.nginx.ssl_enabled:
         if not m.nginx.ssl_certificate:

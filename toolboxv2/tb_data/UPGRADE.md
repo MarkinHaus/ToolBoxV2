@@ -22,13 +22,22 @@ tb data migrate
 Vorschau ohne Änderung: `tb data migrate --dry-run`. Daten aus einem MinIO-Bucket `tb-servers`
 (alter CB-Modus): `tb data migrate --from-minio` mit den alten `MINIO_*`-Variablen.
 
+## Reihenfolge auf einem Server
+
+1. Dienste stoppen (`tb workers stop`)
+2. Update einspielen
+3. `tb data migrate --manifest`, dann `tb data migrate`
+4. `tb data status`: `cloudm.auth` muss in den Namensräumen stehen, wenn es Nutzer gab
+5. Dienste starten
+
 ## Was sich ändert
 
 | Bereich | Neu |
 |---|---|
 | CLI-Login | Sitzungen liegen in tb_data (`cli_sessions`). **Einmal neu anmelden: `tb login`** |
-| Manifest | `database.mode` und die Variablen `DB_MODE_KEY`, `IS_OFFLINE_DB` haben keine Wirkung mehr. Ein **strict**-Manifest mit `database.mode` lädt nicht; die App läuft dann mit Schema-Defaults und nennt `tb data migrate --manifest` |
+| Manifest | `database.mode`, `.local`, `.redis`, `.minio` und `observability.sync` sind aus dem Schema entfernt; `DB_MODE_KEY`, `IS_OFFLINE_DB` werden nicht gelesen. Ein **strict**-Manifest mit einem dieser Keys lädt nicht: Bis `tb data migrate --manifest` gelaufen ist, bricht **jeder Datenzugriff ab** (Login, Mods, Dienste) und nennt diesen Befehl. Darum vor dem Neustart der Dienste ausführen. Der Config-Wizard fragt nicht mehr nach der Datenbank |
 | `tb db` | zeigt den tb_data-Speicher (`tb db`, `tb db status`). Die MinIO-Befehle (`install`, `setup-*`, `sync`, …) gibt es nicht mehr |
+| Canvas | lag bisher **immer** im MinIO-/CB-Speicher, auch bei `database.mode: LC`. Den lokalen Cache holt `tb data migrate`; liegen die Daten nur im MinIO, ist `--from-minio` nötig |
 | MinIO | nur noch für LiveSync, als externer Server. Compose-Profil `minio` und die Installer-Option `minio` sind entfernt; `tb-registry` braucht `REGISTRY_MINIO_ENDPOINT` |
 | UserDataAPI lokal (ohne MinIO) | speichert in tb_data (`scoped_storage.private`). Alte Dateien `~/.tb_user_files/<uid>.db` und `<data_dir>/user_data/<uid>.db` werden nicht gelesen und nicht importiert (kommt mit der CloudM-Umstellung); sie bleiben liegen |
 | Datei-Ablage `FileWidget`, WhatsApp-Dokumente, o2-Berichte, PasswordManager | in tb_data (`filewidget`, `whatsapptb.docs`, `blob.o2_intel_reports`, `passwordmanager`) |

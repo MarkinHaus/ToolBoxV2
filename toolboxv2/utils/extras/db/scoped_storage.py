@@ -429,8 +429,8 @@ class _LocalBlobs:
 
     def __init__(self):
         from toolboxv2 import tb_data
-        from toolboxv2.tb_data.cli import default_app_id
-        self._ns = tb_data.open_store(default_app_id()).namespace("scoped_storage.private")
+        from toolboxv2.utils.system.getting_and_closing_app import running_app_id
+        self._ns = tb_data.open_store(running_app_id()).namespace("scoped_storage.private")
 
     def put(self, path: str, data: bytes, content_type: str = "application/octet-stream") -> None:
         self._ns.set(f"d/{path}", data)

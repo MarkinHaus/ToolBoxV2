@@ -2,8 +2,8 @@
 erzeugt wurden (fixtures/make_legacy_fixtures.py).
 
 Owner-Entscheidungen 2026-12-21 (Phase 5, im Bericht P-Nummern):
-- MiniDictDB / CB: Keys unverändert, Wert = UTF-8-JSON des alten Werts. AUTH_*, USER::, User::,
-  CLERK_USER::, invitation:: → cloudm.auth; CONTAINER* → containermanager; Rest → legacy.db
+- MiniDictDB / CB: Keys unverändert, Wert = UTF-8-JSON des alten Werts. Namensraum nach der
+  Präfix-Tabelle specs.md §17 P1 (Test-Review 2026-12-21: volle Tabelle nach §14); Rest → legacy.db
 - FileHandler: `.config/<Mod>/_main.json` → fh.<mod klein>.config, `.data/<Mod>/_main.json`
   → fh.<mod klein>.data; Key = Key aus _main.json, Wert = JSON
 - BlobStorage: blob.<blob_id klein>, Key = Ordner/…/Datei (`|` → `/`), Wert = Bytes der Datei
@@ -21,15 +21,22 @@ from pathlib import Path
 
 from ._helpers import FIXTURES, REPO_ROOT, DataCase, tree_snapshot, wait_until
 
-AUTH_PREFIXES = ("USER::", "User::", "CLERK_USER::", "invitation::")
+# specs.md §17 P1: Präfix -> Namensraum (erste Zeile, die passt), sonst legacy.db
+PREFIX_NS = (
+    (("AUTH_", "USER::", "CLERK_USER::", "invitation::"), "cloudm.auth"),
+    (("User::Instance::", "CLI::Session::", "user_instances::"), "cloudm.userinstances"),
+    (("Session::", "email_waiting_list"), "cloudm.dashboard"),
+    (("CONTAINER",), "containermanager"),
+    (("LIVE_UI::",), "tray_api"),
+    (("verification_",), "codeverification"),
+)
 MARKERS = {"migrated_minidictdb", "migrated_filehandler", "migrated_blobstorage", "migrated_cb_offline"}
 
 
 def target_ns(key: str) -> str:
-    if key.startswith("AUTH_") or key.startswith(AUTH_PREFIXES):
-        return "cloudm.auth"
-    if key.startswith("CONTAINER"):
-        return "containermanager"
+    for prefixes, ns in PREFIX_NS:
+        if key.startswith(prefixes):
+            return ns
     return "legacy.db"
 
 

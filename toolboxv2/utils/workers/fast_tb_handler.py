@@ -215,6 +215,9 @@ class _LoopPool:
             except Exception:
                 pass
 
+REQUEST_TIMEOUT = 15  # seconds a request waits for its handler
+
+
 class FastTBHandler:
     """Dispatch engine for FastTB routes.
 
@@ -770,10 +773,14 @@ class FastTBHandler:
                     ftb_handler.handle_request(request)
                 )
                 try:
-                    status, headers, body = future.result(timeout=15)
+                    status, headers, body = future.result(timeout=REQUEST_TIMEOUT)
                 except TimeoutError as e:
-                    logger.error(f"FastTB standalone error: {e}")
-                    status, headers, body = error_response(str(e), 500)
+                    # str(TimeoutError()) is empty: name the request and the limit
+                    msg = f"{method} {path}: " + (f"TimeoutError: {e}" if future.done() else (
+                        f"no answer within {REQUEST_TIMEOUT} s, handler still running. "
+                        "Run long work in the background and poll for it."))
+                    logger.error(f"FastTB standalone error: {msg}")
+                    status, headers, body = error_response(msg, 500, "HandlerTimeout")
                 except Exception as e:
                     import traceback
                     _e = traceback.format_exc()

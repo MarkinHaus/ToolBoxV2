@@ -98,6 +98,7 @@ exclude = [
     "toolboxv2.tests*",
     "toolboxv2.tb_manifest.tests*",
     "toolboxv2.tb_logger.tests*",
+    "toolboxv2.tb_data.tests*",  # Fixtures enthalten ein bösartiges pickle (P5 F4)
 
     # ── Exclude external projects ──
     "toolboxv2.simple-core*",

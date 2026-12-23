@@ -46,6 +46,9 @@ def create_validator(check_dict: dict) -> Validator:
 class Validator(ABC):
     """Base class for all validators. Returns CheckResult(passed=bool)."""
 
+    required: tuple[str, ...] = ()  # Pflichtparameter im YAML
+    needs_tools = False  # nur sinnvoll, wenn der Adapter Tool-Aufrufe meldet
+
     def __init__(self, **params):
         self.params = params
 

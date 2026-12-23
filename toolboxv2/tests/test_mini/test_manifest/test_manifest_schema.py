@@ -12,7 +12,6 @@ from toolboxv2.tb_manifest.schema import (
     AutostartConfig,
     ModsConfig,
     DatabaseConfig,
-    DatabaseMode,
     ServicesConfig,
     WorkersConfig,
     HTTPWorkerInstance,
@@ -82,16 +81,11 @@ class TestAutostartConfig:
 class TestDatabaseConfig:
     """Tests for DatabaseConfig model."""
 
-    def test_default_mode_is_lc(self):
-        """Test default mode is LOCAL_DICT."""
+    def test_tb_data_defaults(self):
+        """tb_data store settings (P9: the old mode/local/redis/minio are gone, N2)."""
         config = DatabaseConfig()
-        assert config.mode == DatabaseMode.LC
-
-    def test_all_modes_valid(self):
-        """Test all database modes are valid."""
-        for mode in DatabaseMode:
-            config = DatabaseConfig(mode=mode)
-            assert config.mode == mode
+        assert (config.inline_max_kb, config.chunk_kb, config.busy_timeout_s) == (1024, 4096, 30)
+        assert "mode" not in DatabaseConfig.model_fields
 
 
 class TestWorkersConfig:
@@ -128,7 +122,7 @@ class TestTBManifest:
         manifest = TBManifest()
         assert manifest.manifest_version == "1.0.0"
         assert manifest.app.name == "ToolBoxV2"
-        assert manifest.database.mode == DatabaseMode.LC
+        assert manifest.database.inline_max_kb == 1024
         assert manifest.isaa is None
 
     def test_isaa_auto_enabled_when_installed(self):

@@ -20,7 +20,7 @@ from toolboxv2.tb_manifest.loader import (
     resolve_env_vars,
     ENV_VAR_PATTERN,
 )
-from toolboxv2.tb_manifest.schema import TBManifest, DatabaseMode
+from toolboxv2.tb_manifest.schema import TBManifest
 
 
 def _home(tmpdir):
@@ -99,7 +99,7 @@ class TestManifestLoader:
                     "environment": "production",
                 },
                 "database": {
-                    "mode": "CB",
+                    "inline_max_kb": 2048,
                 },
             }
             with open(manifest_path, "w") as f:
@@ -108,7 +108,19 @@ class TestManifestLoader:
             manifest = tm.get_manifest(reload=True)
 
             assert manifest.app.name == "TestApp"
-            assert manifest.database.mode == DatabaseMode.CB
+            assert manifest.database.inline_max_kb == 2048
+
+    def test_open_old_key_is_named_once_with_the_fix(self):
+        """P9: database.mode is gone from the schema; an open manifest that still has it
+        gets one warning naming `tb data migrate --manifest`, not a second 'unknown key'."""
+        with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
+            (Path(tmpdir) / "tb-manifest.yaml").write_text(
+                "manifest_version: '1.0.0'\nexternal_key_mode: open\ndatabase: {mode: CB}\n",
+                encoding="utf-8")
+            ok, msgs = tm.validate(tm.get_manifest(reload=True))
+        hits = [m for m in msgs if "database.mode" in m]
+        assert len(hits) == 1, msgs
+        assert "tb data migrate --manifest" in hits[0]
 
     def test_load_broken_yaml_raises(self):
         """Was: missing file raises. Now a missing file gets a default (specs §5);

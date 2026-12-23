@@ -33,6 +33,7 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 |---|---|
 | `tb_manifest` | [Aufbau](tb_manifest/01_aufbau.md) → [Entwickeln & Testen](tb_manifest/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_manifest/03_verwendung.md) |
 | `tb_logger` | [Aufbau](tb_logger/01_aufbau.md) → [Entwickeln & Testen](tb_logger/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_logger/03_verwendung.md) |
+| `isaa bench` | [Specs](isaa_bench/specs.md) → [Aufbau](isaa_bench/OODA4_bericht.md) → [Betrieb](isaa_bench/OODA5_bericht.md) |
 
 ## Weitere Regeln
 

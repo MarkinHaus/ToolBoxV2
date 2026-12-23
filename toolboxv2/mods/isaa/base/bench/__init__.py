@@ -1,17 +1,8 @@
 """
-isaa.base.bench — Binary benchmark framework.
-All scoring is pass/fail. No scales, no vibes.
+isaa.base.bench: LLM-Benchmark, jeder Check ist bestanden oder nicht. Anleitung: Readme.md
 
-Usage:
-    # Direct
-    from bench import RowModelAdapter
-    adapter = RowModelAdapter("openrouter/google/gemini-2.5-flash", task_dir="tasks/")
-    report = await adapter.benchmark("gemini-flash")
-
-    # CLI
-    python -m bench run --task-dir tasks/ --model openrouter/google/gemini-2.5-flash
-    python -m bench calibrate --task-dir tasks/calibration/
-    python -m bench dashboard reports/*.json -o comparison.html
+    python -m toolboxv2.mods.isaa.base.bench ui
+    python -m toolboxv2.mods.isaa.base.bench run --model openrouter/google/gemini-2.5-flash
 """
 
 from toolboxv2.mods.isaa.base.bench.core import (
@@ -54,45 +45,3 @@ __all__ = [
     "AgentAdapter", "AgentStreamAdapter", "RowModelAdapter",
     "calibrate",
 ]
-
-if __name__ == "__main__":
-    import os
-    import re
-
-
-    def split_yaml_tasks(input_file="tasks.yaml", output_dir="tasks"):
-        # Output-Ordner erstellen
-        os.makedirs(output_dir, exist_ok=True)
-
-        with open(input_file, 'r', encoding='utf-8') as f:
-            content = f.read()
-
-        # Am Trennzeichen '---' aufsplitten
-        chunks = re.split(r'^---\s*$', content, flags=re.MULTILINE)
-
-        saved_count = 0
-        for chunk in chunks:
-            chunk = chunk.strip()
-            if not chunk:
-                continue
-
-            # ID für den Dateinamen extrahieren
-            match = re.search(r'^id:\s*([^\s]+)', chunk, re.MULTILINE)
-            if match:
-                task_id = match.group(1).strip()
-                filepath = os.path.join(output_dir, f"{task_id}.yaml")
-
-                # Datei schreiben
-                with open(filepath, 'w', encoding='utf-8') as out_f:
-                    out_f.write(chunk + '\n')
-
-                print(f"✓ {filepath}")
-                saved_count += 1
-            else:
-                print("⚠️ Warnung: Block ohne 'id:' gefunden. Übersprungen.")
-
-        print(f"\nErfolgreich {saved_count} YAML-Dateien in ./{output_dir}/ erstellt.")
-
-
-    # split_yaml_tasks(r"C:\Users\Markin\Workspace\ToolBoxV2\toolboxv2\mods\isaa\base\bench\tasks\collection_002.yaml",
-    #                  r"C:\Users\Markin\Workspace\ToolBoxV2\toolboxv2\mods\isaa\base\bench\tasks\calc")

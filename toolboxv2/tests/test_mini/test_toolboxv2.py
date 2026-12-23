@@ -210,10 +210,8 @@ class TestToolboxv2Mods(PersistentAppTestCase):
             defaults={"TestKey": "Default"},
         )
         self.assertEqual(fh.file_handler_filename, "test.config")
-        self.assertIsNone(fh.file_handler_storage)
 
         fh.load_file_handler()
-        self.assertIsNone(fh.file_handler_storage)
 
         # Default value accessible via both key and raw key
         v1 = fh.get_file_handler("TestKey")

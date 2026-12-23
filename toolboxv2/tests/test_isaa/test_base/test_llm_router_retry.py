@@ -99,6 +99,69 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(b.calls, 1)
 
 
+class FallbackKetteTest(unittest.TestCase):
+    """Handpruefung: drei Anbieter, eigener Schluessel je Anbieter. Vorher bekam B den Schluessel von A,
+    C wurde nie gefragt und aus `Mo` wurde `mo`."""
+
+    def anfragen(self, *fehler, runden=1, wartezeit="", stream=False):
+        self.log = []
+
+        class Anbieter:
+            def __init__(self, name, err):
+                self.name, self.err = name, err
+
+            async def complete(s, session, api_key, model, messages, tools, **kw):
+                self.log.append((s.name, model, api_key))
+                if s.err:
+                    raise ProviderError(f"HTTP {s.err}: weg {wartezeit}", s.err, "", model)
+                return CompletionResult(content=s.name, tool_calls=None, finish_reason="stop", usage=UsageData(),
+                                        model=model)
+
+            async def stream(s, session, api_key, model, messages, tools, metrics=None, **kw):
+                yield StreamChunk(content=(await s.complete(session, api_key, model, messages, tools)).content)
+
+        limiter = irl.IntelligentRateLimiter(config_path=Path(tempfile.mkdtemp()) / "l.json",
+                                             persist_learned_limits=False, use_default_fallback_chains=False)
+        r = CompletionRouter(session=MagicMock(), rate_limiter=limiter, strict_mode=True)
+        env = {}
+        for name, err in zip("abc", fehler):
+            r.register(name, Anbieter(name, err), f"K_{name}")
+            env[f"K_{name}"] = f"schluessel-{name}"
+        limiter.add_fallback_chain("a/Mo", ["b/Mo", "c/Mo"])
+
+        async def los():
+            if stream:
+                return [c.content async for c in r.stream("a/Mo", [{"role": "user", "content": "x"}], cache=False)]
+            return [(await r.complete("a/Mo", [{"role": "user", "content": "x"}], cache=False)).content
+                    for _ in range(runden)]
+        with patch.dict("os.environ", env):
+            return asyncio.run(asyncio.wait_for(los(), 20))
+
+    def test_anderer_anbieter_bekommt_seinen_schluessel_und_die_schreibweise_bleibt(self):
+        self.assertEqual(["b"], self.anfragen(429, 0, 0))
+        self.assertEqual([("a", "Mo", "schluessel-a"), ("b", "Mo", "schluessel-b")], self.log)
+
+    def test_kette_geht_bis_zum_letzten_modell(self):
+        for fehler in ((429, 429, 0), (503, 429, 0), (401, 429, 0), (429, 401, 0)):
+            with self.subTest(fehler):
+                self.assertEqual(["c"], self.anfragen(*fehler))
+                self.assertEqual(["a", "b", "c"], [x[0] for x in self.log])
+
+    def test_stream_nimmt_dieselbe_kette(self):
+        self.assertEqual(["c"], self.anfragen(429, 429, 0, stream=True))
+        self.assertEqual([(n, "Mo", f"schluessel-{n}") for n in "abc"], self.log)
+
+    def test_gesperrtes_modell_wird_nicht_wieder_gefragt_solange_ein_freies_da_ist(self):
+        """Tageslimit bei A und B: jede weitere Anfrage geht direkt an C, ohne zu warten."""
+        self.assertEqual(["c"] * 5, self.anfragen(429, 429, 0, runden=5, wartezeit="Please retry in 3600s"))
+        self.assertEqual(["a", "b", "c", "c", "c", "c", "c"], [x[0] for x in self.log])
+
+    def test_anfragefehler_wechselt_kein_modell(self):
+        with self.assertRaises(ProviderError):
+            self.anfragen(400, 0, 0)
+        self.assertEqual(["a"], [x[0] for x in self.log])
+
+
 class ClassifyTest(unittest.TestCase):
     def test_classification(self):
         transient = [aiohttp.ServerDisconnectedError(), ConnectionResetError(), asyncio.TimeoutError(),

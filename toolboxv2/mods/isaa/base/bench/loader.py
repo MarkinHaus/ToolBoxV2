@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import fnmatch
 from pathlib import Path
-from typing import Any
 
-from toolboxv2.mods.isaa.base.bench .core import Attachment, Check, Suite, Task
+from toolboxv2.mods.isaa.base.bench.core import Attachment, Check, Suite, Task
 
 try:
     import yaml
@@ -36,10 +35,12 @@ def load_task(path: Path) -> Task:
         Check(type=c["type"], params={k: v for k, v in c.items() if k != "type"})
         for c in d.get("checks", [])
     ]
-    attachments = [
-        Attachment(type=a["type"], path=a["path"])
-        for a in d.get("attachments", [])
-    ]
+    attachments = []
+    for a in d.get("attachments", []):
+        p = a["path"]
+        if "://" not in p and (path.parent / p).exists():  # relativ zur Aufgabendatei, nicht zum Startordner
+            p = str((path.parent / p).resolve())
+        attachments.append(Attachment(type=a["type"], path=p))
     return Task(
         id=d["id"],
         complexity=d.get("complexity", "tutorial"),
@@ -49,6 +50,8 @@ def load_task(path: Path) -> Task:
         tags=d.get("tags", []),
         attachments=attachments,
         ground_truth=d.get("ground_truth"),
+        wrong_answer=d.get("wrong_answer"),
+        source=str(d.get("source") or ""),
     )
 
 
@@ -68,6 +71,41 @@ def load_tasks_from_dir(task_dir: Path) -> list[Task]:
                 pass  # not a task file (suite, config, etc.)
             except (TypeError, ValueError) as e:
                 print(f"[bench] skipping {path}: {e}")
+    return tasks
+
+
+class DuplicateTaskId(ValueError):
+    """Zwei Dateien mit derselben Task-ID: welche gilt, waere Zufall."""
+
+
+def task_files(task_dir: Path) -> list[Path]:
+    return sorted(p for ext in ("*.yaml", "*.yml", "*.json") for p in Path(task_dir).rglob(ext))
+
+
+def is_suite(d) -> bool:
+    return isinstance(d, dict) and "prompt" not in d and any(
+        k in d for k in ("tasks", "task_pattern", "tags_filter"))
+
+
+def load_tasks_checked(task_dir: str | Path) -> list[Task]:
+    """Alle Aufgaben fuer einen Lauf. Kaputte Datei oder doppelte ID bricht ab, statt still zu fehlen."""
+    task_dir = Path(task_dir)
+    if not task_dir.is_dir():
+        raise FileNotFoundError(f"Aufgaben-Ordner gibt es nicht: {task_dir}")
+    seen: dict[str, Path] = {}
+    tasks = []
+    for path in task_files(task_dir):
+        try:
+            d = _load_yaml(path)
+            if d is None or is_suite(d):
+                continue
+            task = load_task(path)
+        except Exception as e:
+            raise ValueError(f"{path}: Aufgabe nicht lesbar: {type(e).__name__}: {e}") from e
+        if task.id in seen:
+            raise DuplicateTaskId(f"Task-ID '{task.id}' doppelt: {seen[task.id]} und {path}")
+        seen[task.id] = path
+        tasks.append(task)
     return tasks
 
 
@@ -94,6 +132,8 @@ def resolve_suite(suite: Suite, all_tasks: list[Task]) -> list[Task]:
         for tid in suite.tasks:
             if tid in task_map:
                 matched.append(task_map[tid])
+            else:
+                print(f"[bench] Suite '{suite.id}': Aufgabe '{tid}' gibt es nicht")
 
     if suite.task_pattern:
         # Glob match on task IDs

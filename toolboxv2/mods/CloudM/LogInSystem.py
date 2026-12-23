@@ -42,8 +42,8 @@ _LOGIN = "login/"
 def _cli_ns():
     """tb_data namespace of the CLI sessions on this device (encrypted, E34)."""
     from toolboxv2 import tb_data
-    from toolboxv2.tb_data.cli import default_app_id
-    return tb_data.open_store(default_app_id()).namespace("cli_sessions")
+    from toolboxv2.utils.system.getting_and_closing_app import running_app_id
+    return tb_data.open_store(running_app_id()).namespace("cli_sessions")
 
 
 async def _save_cli_token(app: App, username: str, token_data: dict) -> bool:

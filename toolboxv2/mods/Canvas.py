@@ -114,10 +114,7 @@ class Tools(MainTool):  # Removed EventManager for simplicity, as it was causing
 
     @property
     def db_mod(self):
-        db = self.app.get_mod("DB", spec=Name)
-        if db.mode.value != "CLUSTER_BLOB":
-            db.edit_cli("CB")
-        return db
+        return self.app.get_mod("DB", spec=Name)
 
     def _broadcast_to_canvas_listeners(self, canvas_id: str, event_type: str, data: dict[str, Any],
                                        originator_user_id: str | None = None):

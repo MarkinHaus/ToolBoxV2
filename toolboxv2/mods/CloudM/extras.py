@@ -359,10 +359,6 @@ def clear_db(self, do_root=False):
     """Clear the database (use with caution!)"""
     db = self.app.get_mod('DB', spec=self.spec)
 
-    if db.data_base is None or not db:
-        self.print("No database instance available")
-        return "Please connect to a database first"
-
     if not do_root:
         if 'y' not in input(Style.RED("Are you sure? The DB will be cleared. Type 'y' to confirm: ")):
             return "Cancelled"
