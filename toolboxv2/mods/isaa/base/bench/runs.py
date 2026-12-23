@@ -16,11 +16,13 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -33,6 +35,20 @@ from toolboxv2.mods.isaa.base.bench.judge import judge_models
 
 WAITING, RUNNING, DONE, FAILED, CANCELLED = "wartet", "läuft", "fertig", "fehlgeschlagen", "abgebrochen"
 MODULE = "toolboxv2.mods.isaa.base.bench"
+
+
+@contextmanager
+def ctrl_c():
+    """Strg+C wirkt sofort. `asyncio.run` faengt das erste ab und bricht nur die Aufgabe ab, was bei
+    blockierendem Code (Server, Warten auf Prozesse) nichts bewirkt."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def safe_name(name: str) -> str:
@@ -243,22 +259,26 @@ class RunManager:
         """Bis zum Ende fahren. on_event(job, ereignis). Strg+C bricht den Lauf ab."""
         seen: dict[str, int] = {}
         try:
-            while True:
-                self.tick(only=run_id)
-                run = self.status(run_id)
-                for j in run["jobs"]:
-                    evs = self.events(self.root / run_id / "jobs" / j["job_id"])
-                    for ev in evs[seen.get(j["job_id"], 0):]:
-                        if on_event:
-                            on_event(j, ev)
-                    seen[j["job_id"]] = len(evs)
-                if run["status"] not in (WAITING, RUNNING):
-                    self.tick(only=run_id)
-                    return run
-                time.sleep(0.15)
+            with ctrl_c():
+                return self._wait(run_id, on_event, seen)
         except KeyboardInterrupt:
             self.cancel(run_id)
             raise
+
+    def _wait(self, run_id: str, on_event, seen: dict[str, int]) -> dict:
+        while True:
+            self.tick(only=run_id)
+            run = self.status(run_id)
+            for j in run["jobs"]:
+                evs = self.events(self.root / run_id / "jobs" / j["job_id"])
+                for ev in evs[seen.get(j["job_id"], 0):]:
+                    if on_event:
+                        on_event(j, ev)
+                seen[j["job_id"]] = len(evs)
+            if run["status"] not in (WAITING, RUNNING):
+                self.tick(only=run_id)
+                return run
+            time.sleep(0.15)
 
 
 # -- der Auftrag selbst (eigener Prozess) --------------------------------------

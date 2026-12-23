@@ -15,7 +15,7 @@ from toolboxv2.mods.isaa.base.bench.dashboard import Dashboard, render
 from toolboxv2.mods.isaa.base.bench.judge import Judge
 from toolboxv2.mods.isaa.base.bench.loader import _load_yaml, is_suite, load_tasks_checked, task_files
 from toolboxv2.mods.isaa.base.bench.review import apply_verdicts, judge_open, review_items
-from toolboxv2.mods.isaa.base.bench.runs import RUNNING, WAITING, RunManager, safe_name
+from toolboxv2.mods.isaa.base.bench.runs import RUNNING, WAITING, RunManager, ctrl_c, safe_name
 
 PORT = 8791
 
@@ -291,6 +291,9 @@ def serve(port: int = PORT) -> None:
     threading.Thread(target=_scheduler, args=(app.bench, stop), daemon=True).start()
     print(f"  isaa bench: http://127.0.0.1:{port}  (Strg+C beendet die UI; laufende Aufträge laufen weiter)", flush=True)
     try:
-        waitress_serve(local_only(FastTBHandler(app), port), host="127.0.0.1", port=port, threads=8, _quiet=True)
+        wsgi = local_only(FastTBHandler(app), port)
+        with ctrl_c():
+            waitress_serve(wsgi, host="127.0.0.1", port=port, threads=8, _quiet=True)
+        print("  Beendet.", flush=True)
     finally:
         stop.set()

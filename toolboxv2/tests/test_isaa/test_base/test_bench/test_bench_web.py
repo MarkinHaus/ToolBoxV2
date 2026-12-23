@@ -184,6 +184,13 @@ class WebTest(unittest.TestCase):
         self.assertIn("401", d["profile"]["detail"])
         self.assertIsNone(self.http("/api/config")["judge"]["profile"])   # nichts gespeichert
 
+    @unittest.skipIf(os.name == "nt", "ein einzelnes Strg+C laesst sich unter Windows nicht gezielt senden")
+    def test_ein_strg_c_beendet_die_ui(self):
+        """Nutzer: 'ich kann nicht Strg+C druecken.' Das erste wurde verschluckt."""
+        self.proc.send_signal(signal.SIGINT)
+        self.assertEqual(0, self.proc.wait(8))
+        self.assertNotIn("Traceback", (self.u.root / "ui.log").read_text(errors="replace"))
+
     def test_abbrechen(self):
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
         rid = self.lauf("gut")

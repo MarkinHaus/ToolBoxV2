@@ -1,7 +1,9 @@
 """Laeufe ueber den Befehl aus dem Readme: Row, Multirun, externe Programme, Agenten (Specs S1-S6, §6)."""
 import json
 import os
+import signal
 import stat
+import subprocess
 import sys
 import textwrap
 import time
@@ -9,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from bench_betrieb import Umgebung, ist_judge, judge_kann  # noqa: E402
+from bench_betrieb import BENCH, Umgebung, ist_judge, judge_kann  # noqa: E402
 
 PARIS = [{"type": "contains", "value": "Paris"}, {"type": "judge", "question": "Richtig?"}]
 
@@ -45,6 +47,21 @@ class RowTest(_Lauf):
         self.assertTrue(d["judge"]["ok"])
         self.assertEqual((11, 7, 0.25), (d["cost"]["tokens_in"], d["cost"]["tokens_out"], d["cost"]["total_cost"]))
         self.assertEqual("Hauptstadt?", self.u.llm.asked("gut")[0]["messages"][-1]["content"])
+
+    @unittest.skipIf(os.name == "nt", "ein einzelnes Strg+C laesst sich unter Windows nicht gezielt senden")
+    def test_ein_strg_c_bricht_den_lauf_ab(self):
+        self.u.task("a", "p", PARIS)
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
+        p = subprocess.Popen([sys.executable, "-m", BENCH, "run", "--task-dir", str(self.u.tasks), "--model",
+                              "openai/gut"], cwd=self.u.root, env={**os.environ, **self.u.env()},
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.kill)
+        ende = time.time() + 40
+        while not self.u.llm.asked("gut") and time.time() < ende:
+            time.sleep(0.1)
+        p.send_signal(signal.SIGINT)
+        self.assertEqual(130, p.wait(8))
+        self.assertEqual(1, len(list(self.u.home.rglob("runs/*/cancelled"))))
 
     def test_befehl_judge_holt_offene_checks_nach(self):
         self.u.task("a", "Hauptstadt?", PARIS)

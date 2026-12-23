@@ -62,3 +62,7 @@ Nicht geprüft: echte Anbieter. Ihre 429-Meldung kann anders aussehen; ohne lesb
 
 **Kalibrieren in der Web-UI:** meldete „nicht erreichbar: InternalError“, obwohl der Judge antwortete. FastTB beendet jede Anfrage nach
 15 s, die Kalibrierung dauerte länger. Sie läuft jetzt im Hintergrund, mit Fortschritt. Im Test nachgestellt (vorher HTTP 500).
+
+**Strg+C:** Das erste wurde verschluckt (`asyncio.run` fängt es ab), bei der Web-UI und bei `run`/`multirun`. Jetzt reicht eins; `run` und
+`multirun` brechen den Lauf dabei ab. Geprüft unter Linux mit `bench ui` und `tb -c isaa benchUI`, nicht unter Windows.
+**Leere Meldung „FastTB standalone error:“** (gilt für alle FastTB-Apps): nennt jetzt Anfrage und Zeitlimit, die Web-UI zeigt den Text an.
