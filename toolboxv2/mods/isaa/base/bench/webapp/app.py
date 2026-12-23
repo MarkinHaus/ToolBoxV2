@@ -213,6 +213,29 @@ def build_app(manager: RunManager | None = None):
             return _download(_html(run_id), "text/html; charset=utf-8", f"bench-{run_id}.html")
         return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, _html(run_id)
 
+    @app.get("/api/compare.html")
+    @_guarded
+    async def compare(jobs: str = "", laden: str = ""):
+        """Auftraege aus beliebigen Laeufen in einem Bericht: jobs=<lauf>/<auftrag>,…"""
+        wanted = list(dict.fromkeys(x for x in jobs.split(",") if x))
+        if len(wanted) < 2:
+            raise ValueError("Zum Vergleichen mindestens zwei Berichte waehlen")
+        picked = []
+        for x in wanted:
+            run_id, _, job_id = x.partition("/")
+            path = {p.parent.name: p for p in m.report_paths(run_id)}.get(job_id)
+            if path is None:
+                raise KeyError(x)
+            picked.append((run_id, json.loads(path.read_text(encoding="utf-8"))))
+        names = [r["model"] for _, r in picked]
+        for run_id, r in picked:
+            if names.count(r["model"]) > 1:  # dasselbe Modell aus zwei Laeufen
+                r["model"] += f" ({run_id})"
+        html = Dashboard.generate([r for _, r in picked], f"Vergleich: {len(picked)} Berichte").encode()
+        if laden:
+            return _download(html, "text/html; charset=utf-8", "bench-vergleich.html")
+        return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, html
+
     @app.get("/api/runs/{run_id}/reports.zip")
     @_guarded
     async def reports_zip(run_id: str):

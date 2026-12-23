@@ -117,6 +117,28 @@ class WebOberflaecheTest(_Browser):
         page.locator("#judge").get_by_text("tutorial").wait_for()
         self.assertTrue(page.get_by_role("button", name="Judge kalibrieren").is_enabled())
 
+    def test_vergleich_zusammenklicken(self):
+        self.u.task("b", "Hauptstadt?", [{"type": "not_contains", "value": "Berlin"}])
+        page = self.browser()
+        page.goto(f"http://127.0.0.1:{self.port}/")
+        page.get_by_label("Aufgaben").select_option("eigene")
+        for m in ("gut", "schlecht"):
+            page.get_by_label("Modelle").fill(f"openai/{m}")
+            page.get_by_role("button", name="Lauf starten").click()
+            page.locator(f"[data-job={m}]").get_by_text("fertig").wait_for(timeout=60000)
+        knopf = page.get_by_role("button", name="Vergleich öffnen")
+        self.assertTrue(knopf.is_disabled())
+        page.locator("#runs").get_by_label("gut").check()
+        page.locator("#runs").get_by_label("schlecht").check()
+        with page.context.expect_page() as neu:
+            knopf.click()
+        v = neu.value
+        self.assertEqual(2, v.locator("[data-model]").count())
+        zeilen = v.locator("#aufgaben tbody tr")
+        self.assertEqual(2, zeilen.count())
+        v.get_by_label("nur Unterschiede").check()                 # b bestehen beide
+        self.assertEqual(1, zeilen.count())
+
 
 del _Web
 

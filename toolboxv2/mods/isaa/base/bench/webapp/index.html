@@ -17,11 +17,14 @@
 <button class="main" type="submit" id="start" disabled>Lauf starten</button></form></section>
 <section class="card" id="run" hidden></section><div id="review"></div>
 <section class="card"><h2>Judge</h2><div id="judge"></div></section>
-<section class="card"><h2>Läufe</h2><div class="scroll" id="runs"></div></section>
+<section class="card"><h2>Läufe</h2>
+ <p class="muted small">Zum Vergleichen zwei oder mehr Modelle anhaken, auch aus verschiedenen Läufen.</p>
+ <div class="row" id="compare"></div><div class="scroll" id="runs"></div></section>
 </main>
 <script>{{COMMON}}</script>
 <script>
 const $ = id => document.getElementById(id);
+const picked = new Set();
 let cfg, current = location.hash.slice(1) || null, lastReview = "";
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
@@ -128,12 +131,23 @@ async function drawReview(r) {
       tokens => ask({tokens}), judge.running));
   scrollTo(0, y);
 }
+function drawCompare() {
+  const url = "/api/compare.html?jobs=" + [...picked].join(","), few = picked.size < 2;
+  $("compare").replaceChildren(...[
+    h("button", {type: "button", class: "main", disabled: few, onclick: () => window.open(url, "_blank")}, `Vergleich öffnen (${picked.size})`),
+    !few && h("a", {href: url + "&laden=1"}, "HTML laden"),
+    picked.size > 0 && h("button", {type: "button", onclick: () => { picked.clear(); refresh(); }}, "Auswahl leeren")].filter(Boolean));
+}
+const pick = (r, j) => { const key = r.id + "/" + j.job_id; return h("label", {},
+  h("input", {type: "checkbox", ...(picked.has(key) ? {checked: true} : {}),
+    onchange: e => { e.target.checked ? picked.add(key) : picked.delete(key); drawCompare(); }}), `${j.model_id} ${pct(j.score)}`); };
 async function refresh() {
   const {runs} = await api("/api/runs");
   if (!current && runs.length) current = runs[0].id;
   $("runs").replaceChildren(runs.length ? h("table", {}, h("tbody", {}, runs.map(r => h("tr", {},
     h("td", {}, h("button", {type: "button", "aria-pressed": String(r.id === current), onclick: () => open_(r.id)}, r.created.replace("T", " "))),
-    h("td", {}, state(r.status)), h("td", {class: "small"}, r.jobs.map(j => `${j.model_id} ${j.score == null ? "" : pct(j.score)}`).join(" · ")))))) : h("p", {class: "muted"}, "Noch keine."));
+    h("td", {}, state(r.status)), h("td", {class: "small"}, h("div", {class: "row"}, r.jobs.map(j => j.score == null ? h("span", {class: "muted"}, j.model_id) : pick(r, j)))))))) : h("p", {class: "muted"}, "Noch keine."));
+  drawCompare();
   const r = runs.find(x => x.id === current);
   if (r) { drawRun(r); await drawReview(r); }
 }

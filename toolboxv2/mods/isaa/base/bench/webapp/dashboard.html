@@ -8,6 +8,7 @@
 <section id="bewerten"></section>
 <section class="card"><h2>Nach Bereich</h2><div class="scroll" id="tags"></div></section>
 <section class="card"><h2>Nach Aufgabe</h2><p class="muted small">Ein Feld anklicken zeigt Antwort und Checks.</p>
+ <label id="diffl"><input type="checkbox" id="diff">nur Unterschiede zeigen</label>
  <div class="scroll" id="aufgaben"></div><div id="detail"></div></section>
 </main>
 <script>{{COMMON}}</script>
@@ -62,6 +63,9 @@ function mixed() {
     if (c.judged_by) (by[x.task_id + "|" + c.question] ??= new Set()).add(c.judged_by);
   return Object.values(by).filter(s => s.size > 1).length;
 }
+const differs = t => new Set(R.map(r => { const x = r.results.find(y => y.task_id === t); return x ? score(x) : null; })).size > 1;
+$("diff").onchange = draw;
+$("diffl").hidden = R.length < 2;
 function draw() {
   const rs = rows(), m = mixed(), dead = R.filter(r => r.judge && !r.judge.ok);
   $("sub").textContent = `${R.length} Berichte · ${allTasks.length} Aufgaben`;
@@ -72,7 +76,8 @@ function draw() {
     m && h("div", {class: "card"}, mark("warnc", "⚠", `${m} Fragen haben verschiedene Prüfer. `),
       "Nicht bei allen Modellen hat derselbe Judge oder ein Mensch entschieden. Fair wird es, wenn du sie für alle bewertest."),
   ].filter(Boolean));
-  $("basis").textContent = common.size === allTasks.length ? `Score über alle ${common.size} Aufgaben.`
+  $("basis").textContent = !common.size ? "Keine gemeinsame Aufgabe: Diese Berichte sind nicht vergleichbar."
+    : common.size === allTasks.length ? `Score über alle ${common.size} Aufgaben.`
     : `Score nur über die ${common.size} Aufgaben, die alle vollständigen Läufe gemeinsam haben (von ${allTasks.length}).`;
   $("rang").replaceChildren(table(
     [th("#"), th("Modell"), th("Score", 1), th(""), th("Status"), th("Kosten", 1), th("Tokens", 1), th("Zeit", 1)],
@@ -110,7 +115,7 @@ function draw() {
   $("tags").replaceChildren(table([th("Bereich"), ...rs.map(x => th(x.r.model, 1))], tags.map(t => h("tr", {}, h("td", {}, t),
     rs.map(x => { const s = mean(x.r.results.filter(y => common.has(y.task_id) && y.tags.includes(t)).map(score));
       return h("td", {class: "num"}, pct(s == null ? null : s * 100)); })))));
-  $("aufgaben").replaceChildren(table([th("Aufgabe"), ...rs.map(x => th(x.r.model, 1))], allTasks.map(t => h("tr", {},
+  $("aufgaben").replaceChildren(table([th("Aufgabe"), ...rs.map(x => th(x.r.model, 1))], allTasks.filter(t => !$("diff").checked || differs(t)).map(t => h("tr", {},
     h("td", {}, t), rs.map(x => {
       const res = x.r.results.find(y => y.task_id === t);
       if (!res) return h("td", {class: "num muted"}, "—");

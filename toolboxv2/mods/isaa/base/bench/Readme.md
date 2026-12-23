@@ -12,6 +12,9 @@ python -m toolboxv2.mods.isaa.base.bench ui
 Oder `tb -c isaa benchUI`. Dann http://127.0.0.1:8791: Lauf starten, live zusehen, von Hand bewerten, Bericht als HTML oder ZIP laden.
 Nur von diesem Rechner erreichbar.
 
+**Vergleichen:** Unter „Läufe“ zwei oder mehr Modelle anhaken, auch aus verschiedenen Läufen, dann „Vergleich öffnen“.
+Gewertet werden nur Aufgaben, die alle gemeinsam haben. In der Kommandozeile: `dashboard a.json b.json`.
+
 ## Kommandozeile
 
 ```bash

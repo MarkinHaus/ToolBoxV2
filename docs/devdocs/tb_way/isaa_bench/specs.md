@@ -69,6 +69,7 @@ Start: `python -m toolboxv2.mods.isaa.base.bench ui [--port 8791]` oder `tb -c i
 | S23 | Bindet an `127.0.0.1`. Fremder `Host` oder `Origin` → 403 |
 | S24 | Befehle externer Programme kommen nur aus Dateien, nie aus dem Browser |
 | S25 | Zustand auf der Platte: Nach Neustart der UI sind Läufe noch da; ein toter Prozess heißt „fehlgeschlagen“, nicht „läuft“ |
+| S33 | Vergleich aus zwei oder mehr Berichten, auch aus verschiedenen Läufen. Gewertet werden nur gemeinsame Aufgaben; dasselbe Modell aus zwei Läufen bleibt unterscheidbar |
 
 Ablage: `tb_manifest.paths.data_root()/isaa_bench/{runs,tasks,harness.yaml,judge_profile.json}`.
 

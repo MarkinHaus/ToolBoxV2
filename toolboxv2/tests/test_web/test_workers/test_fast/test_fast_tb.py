@@ -872,5 +872,26 @@ class TestEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parse_json_body(body)["name"], "world")
 
 
+class TestHandlerTimeout(unittest.TestCase):
+    """The log said only 'FastTB standalone error:' because str(TimeoutError()) is empty."""
+
+    def test_log_and_response_name_request_and_limit(self):
+        import asyncio
+        from unittest.mock import patch
+        from toolboxv2.utils.workers import fast_tb_handler as fh
+        app = FastTB()
+
+        @app.get("/slow")
+        async def slow():
+            await asyncio.sleep(3)
+
+        env = {"PATH_INFO": "/slow", "REQUEST_METHOD": "GET", "HTTP_HOST": "127.0.0.1", "REMOTE_ADDR": "127.0.0.1"}
+        with patch.object(fh, "REQUEST_TIMEOUT", 0.2), patch.object(fh.logger, "error") as log:
+            body = b"".join(FastTBHandler(app).as_wsgi_app(enable_ws=False)(env, lambda *a: None))
+        for text in (log.call_args[0][0], json.loads(body)["message"]):
+            self.assertIn("GET /slow", text)
+            self.assertIn("0.2 s", text)
+
+
 if __name__ == "__main__":
     unittest.main()

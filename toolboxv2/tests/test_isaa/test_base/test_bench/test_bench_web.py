@@ -191,6 +191,24 @@ class WebTest(unittest.TestCase):
         self.assertEqual(0, self.proc.wait(8))
         self.assertNotIn("Traceback", (self.u.root / "ui.log").read_text(errors="replace"))
 
+    def test_vergleich_ueber_laeufe_hinweg(self):
+        """Zwei oder mehr Modelle aus verschiedenen Laeufen in einem Bericht, auch dasselbe Modell zweimal."""
+        jobs = []
+        for modelle in (("gut",), ("gut", "schlecht")):
+            rid = self.lauf(*modelle)
+            jobs += [f"{rid}/{j['job_id']}" for j in self.warte(rid)["jobs"]]
+        html = self.http("/api/compare.html?jobs=" + ",".join(jobs), raw=True).decode()
+        daten = json.JSONDecoder().raw_decode(html.split("const D = ", 1)[1])[0]
+        namen = [r["model"] for r in daten["reports"]]
+        self.assertEqual(3, len(set(namen)), namen)                # zweimal `gut` bleibt unterscheidbar
+        self.assertIn("schlecht", namen)
+        self.assertEqual([100.0, 100.0, 0.0], [r["total"] for r in daten["reports"]])
+        for falsch, code in ((jobs[0], 400), (f"{jobs[0]},{jobs[0]}", 400), (f"{jobs[0]},../../x/y", 404),
+                             (f"{jobs[0]},{rid}/gibtsnicht", 404)):
+            with self.subTest(falsch), self.assertRaises(urllib.error.HTTPError) as cm:
+                self.http("/api/compare.html?jobs=" + falsch)
+            self.assertEqual(code, cm.exception.code)
+
     def test_abbrechen(self):
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
         rid = self.lauf("gut")
