@@ -1,6 +1,6 @@
 """Kindprozess: laedt Mods und Flows, fuehrt sie aus, streamt Ausgabe (specs E16, §7).
 
-Protokoll, je Zeile ein JSON. Hinein: {"cmd": "run", "run_id", "item", "args"}, {"cmd": "stop", "run_id"}.
+Protokoll, je Zeile ein JSON. Hinein: {"cmd": "run", "run_id", "item", "args", "who"}, {"cmd": "stop", "run_id"}.
 Heraus: {"type": "started" | "output" | "result" | "error" | "stopped", "run_id", …}.
 Endet stdin, beendet sich der Prozess: er ueberlebt den Server nie.
 
@@ -8,6 +8,7 @@ Endet stdin, beendet sich der Prozess: er ueberlebt den Server nie.
 """
 import asyncio
 import contextvars
+import functools
 import importlib
 import importlib.util
 import json
@@ -23,9 +24,11 @@ from pathlib import Path
 
 from . import blocks as B
 from . import catalog as C
+from . import webrequest as W
 
 MAX_DEPTH = 10  # Ablauf ruft Ablauf
 _run = contextvars.ContextVar("localui_run", default=None)
+_who = contextvars.ContextVar("localui_who", default=None)  # signed-in person who started the run
 _depth = contextvars.ContextVar("localui_depth", default=0)
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _HTML = re.compile(r"\s*<(!doctype|[a-z][a-z0-9]*)[\s>/]", re.I)
@@ -109,10 +112,33 @@ async def _ensure_mod(app, owner, item=None):
         _owners[load], _stamps[load] = set(app.functions) - before | {load}, _stamp(load)
 
 
+@functools.lru_cache(512)
+def _asks(rid, name):
+    """What the function wants from a request. Read once per run: a loop calls it many times."""
+    return (C.find(C.load(), "function", name) or {}).get("request")
+
+
+def _with_request(name, args, item):
+    """args with a real request object where the function takes one."""
+    rid = _run.get()
+    asks = item["request"] if item else _asks(rid, name) if rid else _asks.__wrapped__(rid, name)
+    if not asks:
+        return args
+    if not W.allowed(asks["level"], _who.get()):
+        raise RuntimeError(f"{name} braucht eine Anmeldung ab Level {asks['level']}")
+    given = args.get("request")
+    rest = {k: x for k, x in args.items() if k != "request"}
+    if given is None and not asks["needed"]:
+        return rest
+    return {**rest, "request": W.build(given, _who.get(), "/api/" + name.replace(".", "/"))}
+
+
 async def _function(app, name, args, item=None):
     owner, _, fn = name.rpartition(".")
     await _ensure_mod(app, owner, item)
     entry = app.functions.get(owner, {}).get(fn) or {}
+    if "request" in args or not entry or "request" in (entry.get("params") or ()):  # no entry: loaded by the call
+        args = _with_request(name, args, item)
 
     def go():
         return app.a_run_any((owner, fn), get_results=True, kwargs_=args)
@@ -313,6 +339,7 @@ async def _serve(prefix, lines, send, tee):
     async def one(m):
         rid, item = m["run_id"], m["item"]
         _run.set(rid)
+        _who.set(m.get("who"))
         send(type="started", run_id=rid)
         steps = Steps(lambda **m: send(run_id=rid, **m))
         try:

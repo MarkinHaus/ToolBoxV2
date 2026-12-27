@@ -280,7 +280,8 @@ class Service(Files):
 
     # ------------------------------------------------------------ Laeufe
 
-    def run(self, kind, name, args=None, timeout=None, trigger="button", depth=0, quiet=None):
+    def run(self, kind, name, args=None, timeout=None, trigger="button", depth=0, quiet=None, who=None):
+        """who: webrequest.person(session) of the signed-in person who starts it, never from the request body."""
         if kind == "ask":
             item = {"kind": "ask", "name": name, "params": [{"name": "text", "type": "str", "secret": False}]}
         else:
@@ -304,7 +305,7 @@ class Service(Files):
             if self.closed.is_set():
                 raise Problem(400, "localUI wird gerade beendet")
             self.live[r["id"]] = r
-            self._send({"cmd": "run", "run_id": r["id"], "item": item, "args": args})
+            self._send({"cmd": "run", "run_id": r["id"], "item": item, "args": args, "who": who})
             r["_proc"] = self.proc
         return r["id"]
 

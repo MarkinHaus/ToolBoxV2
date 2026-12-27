@@ -324,7 +324,7 @@ dialog .code { min-height: 150px; max-height: 34vh; margin-top: 6px }
 .k-start, .k-value { --hue: var(--good) }
 .k-function, .k-flow { --hue: var(--accent) }
 .k-if, .k-each { --hue: var(--amber) }
-.k-output, .k-text { --hue: var(--violet) }
+.k-output, .k-text, .k-request { --hue: var(--violet) }
 .side { display: flex; align-items: flex-start; gap: 10px }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
 .chip { min-height: 28px; padding: 1px 10px; font-size: 13px; color: var(--accent); white-space: normal; text-align: left }

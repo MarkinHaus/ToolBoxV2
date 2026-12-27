@@ -10,11 +10,14 @@ export const PARTS = [
   { type: 'start', title: 'Start', desc: 'Eingaben des Ablaufs', make: () => ({ inputs: [] }) },
   { type: 'value', title: 'Wert', desc: 'Ein fester Wert', make: () => ({ value: '' }) },
   { type: 'text', title: 'Text', desc: 'Vorlage mit {name}', make: () => ({ template: '', args: {} }) },
+  { type: 'request', title: 'Web-Anfrage', desc: 'Für Funktionen mit dem Feld „request“', make: () => ({ args: {} }) },
   { type: 'if', title: 'Wenn / Sonst', desc: 'Vergleicht und verzweigt', make: () => ({ left: fixed(''), op: 'eq', right: fixed(''), then: [], else: [] }) },
   { type: 'each', title: 'Für jedes', desc: 'Wiederholt für jeden Eintrag einer Liste', make: () => ({ list: fixed([]), do: [] }) },
   { type: 'output', title: 'Ausgabe', desc: 'Zeigt Text, Tabelle oder HTML', make: () => ({ format: 'text', content: fixed('') }) },
 ];
-const ICON = { start: 'IN', function: 'fn', flow: 'tb', value: '=', text: 'T', if: '?', each: '↻', output: 'OUT' };
+const REQUEST = [['method', 'str', 'GET, mit Inhalt POST'], ['path', 'str', 'Adresse der Funktion'], ['query', 'dict', '{"id": 1}'], ['form', 'dict', '{"feld": "wert"}'], ['body', 'dict', '{"a": 1}'], ['headers', 'dict', '{"accept": "text/html"}']]
+  .map(([name, type, hint]) => ({ name, type, hint, required: false }));
+const ICON = { request: 'WEB', start: 'IN', function: 'fn', flow: 'tb', value: '=', text: 'T', if: '?', each: '↻', output: 'OUT' };
 export const icon = type => h('span', { className: `ico k-${type}`, 'aria-hidden': 'true' }, ICON[type] ?? '·');
 const SIZE = { text: ['Zeichen', 'Zeichen'], list: ['Eintrag', 'Einträge'], dict: ['Feld', 'Felder'] };
 /** Ein Schritt eines Laufs in einem Satz. */
@@ -131,7 +134,7 @@ export function editor(flow, { onselect = () => {}, onchange = () => {} } = {}) 
     let box;
     if (bool) box = h('input', { type: 'checkbox', 'data-param': p.name, checked: cur?.value ?? p.default ?? false, onchange: () => write(fixed(box.checked)) });
     else box = h('input', { 'data-param': p.name, autocomplete: 'off', type: p.secret ? 'password' : 'text', value: cur && 'value' in cur ? plain(cur.value) : '',
-      placeholder: !p.required && p.default != null ? plain(p.default) : '',
+      placeholder: p.hint ?? (!p.required && p.default != null ? plain(p.default) : ''),
       oninput: () => {
         try {
           clear();
@@ -159,8 +162,10 @@ export function editor(flow, { onselect = () => {}, onchange = () => {} } = {}) 
     if (b.type === 'function' || b.type === 'flow') {
       const i = find(b.type, b.target);
       if (!i) return [h('p', { className: 'soft' }, off(b) ? 'Diese Funktion ist abgeschaltet und läuft weiter.' : `${b.target} gibt es nicht mehr.`)];
-      return [i.desc && h('p', { className: 'soft' }, i.desc), ...i.params.map(p => arg(b, p)), !i.params.length && h('p', { className: 'soft' }, 'Keine Eingaben.')];
+      return [i.desc && h('p', { className: 'soft' }, i.desc), ...i.params.map(p => arg(b, p.name === 'request' && i.request ? { ...p, hint: i.request.needed ? 'leer = einfache lokale Anfrage' : 'leer = ohne Anfrage' } : p)),
+        i.request?.level > 0 && h('p', { className: 'soft' }, `Läuft nur, wenn du angemeldet bist (ab Level ${i.request.level}).`), !i.params.length && h('p', { className: 'soft' }, 'Keine Eingaben.')];
     }
+    if (b.type === 'request') return [h('p', { className: 'soft' }, 'Alles ist freiwillig. Wähle diesen Schritt danach bei einer Funktion als Quelle für „request“. Wer angemeldet ist, steht automatisch darin.'), ...REQUEST.map(p => arg(b, p))];
     if (b.type === 'start') {
       const redraw = () => { changed(); pick(b.id) };
       return [h('p', { className: 'soft' }, 'Danach fragt der Ablauf beim Start. Mit Vorgabe läuft er auch ohne Antwort.'),

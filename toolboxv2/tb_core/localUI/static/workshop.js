@@ -101,9 +101,9 @@ export function view() {
       field('Art', select([['', 'Alles'], ['function', 'Funktionen'], ['flow', 'Abläufe'], ['mod', 'Mods'], ['app', 'Apps']], f.kind, set('kind'))),
       field('Quelle', select([['', 'Alle'], ['home', 'Eigene'], ['package', 'Paket'], ['extern', 'Extern']], f.source, set('source'))),
       field('Mod', select([['', 'Alle'], ...mods.map(m => [m, m])], f.mod, set('mod'))),
-      field('Zustand', select([['', 'Alle'], ['ok', 'Startbar'], ['request', 'Nur über Web-Anfrage'], ['inner', 'Nur intern'], ['terminal', 'Braucht ein Terminal'], ['broken', 'Lädt nicht']], f.state, set('state'))));
+      field('Zustand', select([['', 'Alle'], ['ok', 'Startbar'], ['inner', 'Nur intern'], ['terminal', 'Braucht ein Terminal'], ['broken', 'Lädt nicht']], f.state, set('state'))));
   }
-  const status = i => i.callable ? 'ok' : i.terminal ? 'terminal' : i.kind !== 'function' ? 'broken' : i.reason?.includes('Web-Anfrage') ? 'request' : 'inner';
+  const status = i => i.callable ? 'ok' : i.terminal ? 'terminal' : i.kind !== 'function' ? 'broken' : 'inner';
   const usable = i => building() && i.callable && ['function', 'flow'].includes(i.kind) && i.name !== ed.name;
   const planned = i => i.kind === 'flow' && S.triggers.some(t => t.flow === i.name && !t.paused);
   function row(i, insert = false) {
@@ -111,7 +111,7 @@ export function view() {
     const el = h('button', { type: 'button', className: 'item', 'data-kind': i.kind, 'data-name': i.name, 'aria-current': String(item === i || !item && ed?.name === i.name && i.kind === 'flow'),
       disabled: insert && !i.callable, title: !i.callable && i.reason ? `${i.desc}\n${i.reason}` : insert ? `${i.desc}\nKlicken fügt ein, Ziehen legt es an die gewünschte Stelle.` : i.desc, onclick: guard(() => !ed?.dragged && (insert ? ed.insert(i) : open(i))) },
     h('span', {}, h('span', { className: 'mono' }, insert ? i.name : i.title), sub && h('small', { className: 'sub' }, sub)),
-    h('small', { className: status(i) === 'broken' ? 'bad' : '' }, { ok: planned(i) ? '⏱' : i.kind === 'function' ? '' : i.kind === 'mod' && !i.editable ? 'Paket' : '', request: 'Web', inner: 'intern', terminal: 'Terminal', broken: 'Fehler' }[status(i)]));
+    h('small', { className: status(i) === 'broken' ? 'bad' : '' }, { ok: planned(i) ? '⏱' : i.kind === 'function' ? i.request?.level > 0 ? 'Anmeldung' : i.request?.needed ? 'Web' : '' : i.kind === 'mod' && !i.editable ? 'Paket' : '', inner: 'intern', terminal: 'Terminal', broken: 'Fehler' }[status(i)]));
     if (usable(i)) ed.dragFrom(el, i);
     return el;
   }

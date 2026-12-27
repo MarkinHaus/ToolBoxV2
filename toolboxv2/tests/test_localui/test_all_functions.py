@@ -87,7 +87,7 @@ class EveryWayTest(Browser):
                 self.assertEqual(("ok", value), (run["status"], run["output"]["value"]))
 
     def test_what_nobody_can_start_says_why(self):
-        for name, word in (("careless", "Web-Anfrage"), ("socket", "WebSocket"), ("leave", "Beenden")):
+        for name, word in (("socket", "WebSocket"), ("leave", "Beenden")):
             with self.subTest(name):
                 item = self.ui.item("function", f"Wege.{name}")
                 self.assertFalse(item["callable"])
@@ -105,8 +105,8 @@ class EveryWayTest(Browser):
         free = {i["name"] for i in self.ui.get("catalog")["items"] if i["kind"] == "function" and i["callable"]}
         self.assertGreater(len(free), 100)
         self.assertEqual(set(), free - names)
-        box.fill("wege.careless")
-        options.locator(".item:disabled", has_text="Braucht eine Web-Anfrage").wait_for()
+        box.fill("wege.socket")
+        options.locator(".item:disabled", has_text="WebSocket").wait_for()
         box.fill("wege.counted")
         box.press("Enter")
         page.locator("#flows .block", has_text="Wege.counted").wait_for()
@@ -131,6 +131,9 @@ out({{m: [n for n, d in app.functions[m].items() if isinstance(d, dict) and d.ge
 
     def test_package_functions_run(self):
         run = self.ui.run("function", "MinimalHtml.add_group", command="gruppe")
+        self.assertEqual("ok", run["status"], json.dumps(run)[:600])
+        # registered by a file that only the call itself loads
+        run = self.ui.run("function", "CloudM.DashboardAPI.render_user_dashboard")
         self.assertEqual("ok", run["status"], json.dumps(run)[:600])
         run = self.ui.run("function", "MinimalHtml.Version")
         self.assertEqual("ok", run["status"], json.dumps(run)[:600])

@@ -14,7 +14,7 @@ from toolboxv2.utils.workers.fast_tb import FastTB
 from toolboxv2.utils.workers.server_worker import ParsedRequest
 
 from . import catalog as C
-from . import commands, focus, hub, vault
+from . import commands, focus, hub, vault, webrequest
 from .problem import Problem
 from .service import Service, check_name
 
@@ -121,6 +121,11 @@ def create_app(prefix="main"):
             return 302, {"Location": "/setup"}, b""
         return 200, dict(PAGE_HEADERS), (STATIC / "index.html").read_bytes()
 
+    @app.get("/favicon.ico")
+    async def icon(request: ParsedRequest):
+        """For every page without an icon of its own."""
+        return 200, {"Content-Type": "image/x-icon"}, (STATIC / "favicon.ico").read_bytes()
+
     @app.get("/setup")
     async def setup(request: ParsedRequest):
         page = _setup_page()
@@ -166,10 +171,11 @@ def create_app(prefix="main"):
         return {"ok": True}
 
     @route("POST", "run")
-    async def run(d):
+    async def run(d, session=None):
         if d.get("kind") == "app":
             return {"run_id": None, "url": _mount(svc.item("app", d.get("name")))}
-        return {"run_id": await later(svc.run, d.get("kind"), d.get("name"), d.get("args"), d.get("timeout"))}
+        return {"run_id": await later(svc.run, d.get("kind"), d.get("name"), d.get("args"), d.get("timeout"),
+                                      who=webrequest.person(session))}
 
     @route("POST", "stop")
     async def stop(d):

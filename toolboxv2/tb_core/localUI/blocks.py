@@ -5,6 +5,8 @@ import pprint
 import re
 import time
 
+from . import webrequest as W
+
 MAX_EACH = 1000
 FORMATS = ("text", "table", "html")
 _VAR = re.compile(r"(?<!\{)\{([A-Za-z_]\w*)\}(?!\})")
@@ -99,6 +101,9 @@ def validate(blocks, functions=None, flows=None, name=None):
             elif t == "value":
                 if "value" not in b:
                     err(b, "Wert fehlt")
+            elif t == "request":
+                for k in args(b, seen).keys() - W.FIELDS.keys():
+                    err(b, f"{k!r} gibt es in einer Web-Anfrage nicht")
             elif t == "text":
                 a = args(b, seen)
                 if not isinstance(b.get("template"), str):
@@ -164,6 +169,8 @@ async def run(blocks, args, call, on_block=None, on_step=None):
             return await call(t, b["target"], {k: val(x, env) for k, x in b.get("args", {}).items()})
         if t == "value":
             return b["value"]
+        if t == "request":
+            return W.check({k: val(x, env) for k, x in b.get("args", {}).items()})
         if t == "text":
             a = {k: val(x, env) for k, x in b.get("args", {}).items()}
             return _VAR.sub(lambda m: str(a[m[1]]) if m[1] in a else m[0], b["template"])

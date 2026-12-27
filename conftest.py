@@ -108,7 +108,14 @@ EXCLUDED = {
 # Stufen: Nodeid-Praefixe (Ordner, Datei, Datei::Klasse, ganze Nodeid). Ohne Eintrag: fast.
 # Erstbefuellung aus der Messung in OODA 1 (Aufruf-Phase >= 2 s).
 ONLINE = frozenset({
+    'toolboxv2/tests/test_localui/test_all_functions.py',
+    'toolboxv2/tests/test_localui/test_focus_flow.py',
+    'toolboxv2/tests/test_localui/test_long_runs.py',
+    'toolboxv2/tests/test_localui/test_mounted_apps.py',
+    'toolboxv2/tests/test_localui/test_shell.py',
     'toolboxv2/tests/test_localui/test_ui_more.py',
+    'toolboxv2/tests/test_localui/test_webrequest.py',
+    'toolboxv2/tests/test_localui/test_workshop.py',
     # isaa bench: echter Browser
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',

@@ -105,10 +105,13 @@ Kein `pyproject.toml`: localUI ist Teil von `tb_core`, nicht ein eigener Baustei
 | Funktion | `Mod.funktion`, Parameter (auch isaa) |
 | Flow | Name, Parameter |
 | Wert | Name, Wert |
+| Web-Anfrage (`request`) | Methode, Pfad, Query, Formular, Inhalt, Header, alles freiwillig. Quelle für das Feld `request` einer Funktion |
 | Text | Vorlage mit `{name}` |
 | Wenn / Sonst | Vergleich: gleich, ungleich, größer, kleiner, enthält, leer |
 | Für jedes | Liste; Ergebnis ist die Liste der Einzelergebnisse; höchstens 1000 |
 | Ausgabe | Text, Tabelle oder HTML |
+
+**Web-Anfragen:** Braucht eine Funktion eine Anfrage und bekommt keine, erhält sie eine leere lokale. Wer anfragt, steht nie im Ablauf: Es ist die angemeldete Person, sonst ein Gast mit Level 0. Nur ein ausdrückliches `level` ab 1 verlangt eine Anmeldung.
 
 Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf; der Block wird markiert und zeigt die Meldung. Eigener Code gehört in einen Mod oder Flow (E18).
 

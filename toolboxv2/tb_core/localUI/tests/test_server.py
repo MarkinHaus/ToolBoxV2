@@ -34,7 +34,7 @@ class RunTest(UICase):
 
     def test_what_cannot_run_is_refused(self):
         self.refused(404, "POST", "run", {"kind": "function", "name": "Probe.nix", "args": {}})
-        self.refused(400, "POST", "run", {"kind": "function", "name": "Probe.needs_request", "args": {}})
+        self.assertEqual("x", self.ui.run("function", "Probe.needs_request")["output"]["value"])
         self.refused(400, "POST", "run", {"kind": "flow", "name": "asks_terminal", "args": {}})
         self.refused(400, "POST", "run", {"kind": "function", "name": "Probe.add", "args": {}})
         self.refused(400, "POST", "run", {"kind": "function", "name": "Probe.add", "args": {"a": 1, "zz": 1}})

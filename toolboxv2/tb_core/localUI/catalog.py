@@ -67,17 +67,29 @@ def _registrations(tree):
     return makers, ready
 
 
-def _unusable(fn, kw):
+def _unusable(kw):
     """Why nobody can start this function by hand, or None."""
-    a, on = fn.args, lambda k: isinstance(kw.get(k), ast.Constant) and bool(kw[k].value)
-    pos = a.posonlyargs + a.args
-    needed = [x.arg for x in pos[:len(pos) - len(a.defaults)]] + \
-        [x.arg for x, d in zip(a.kwonlyargs, a.kw_defaults) if d is None]
+    on = lambda k: isinstance(kw.get(k), ast.Constant) and bool(kw[k].value)  # noqa: E731
     if on("websocket_handler"):
         return "Nur für WebSocket-Verbindungen"
-    if on("exit_f"):
-        return "Läuft nur beim Beenden der ToolBox"
-    return "Braucht eine Web-Anfrage" if "request" in needed or _reads_request(fn) else None
+    return "Läuft nur beim Beenden der ToolBox" if on("exit_f") else None
+
+
+def _request(fn, kw):
+    """What a function with a web request asks for, or None: {"needed", "level"}.
+
+    needed: it does not work without one. level: only for signed-in people from this level on; most set none."""
+    a = fn.args
+    pos = a.posonlyargs + a.args
+    if not any(x.arg == "request" for x in pos + a.kwonlyargs):
+        return None
+    free = {x.arg for x in pos[len(pos) - len(a.defaults):]} | \
+        {x.arg for x, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None}
+    try:
+        level = int(ast.literal_eval(kw["level"])) if "level" in kw else 0
+    except (TypeError, ValueError):
+        level = 1  # not readable here: ask for a sign-in instead of leaving it open
+    return {"needed": "request" not in free or _reads_request(fn), "level": max(level, 0)}
 
 
 def _reads_request(fn):
@@ -86,8 +98,17 @@ def _reads_request(fn):
     tests = [t for n in ast.walk(fn) if isinstance(n, (ast.If, ast.IfExp, ast.BoolOp))
              for t in (n.values if isinstance(n, ast.BoolOp) else [n.test])]
     return any(isinstance(n, ast.Attribute) and getattr(n.value, "id", "") == "request" for n in ast.walk(fn)) \
-        and any(a.arg == "request" for a in fn.args.args + fn.args.kwonlyargs) \
         and not any(ast.unparse(t) in asked for t in tests)
+
+
+def _entry(fn, owner, name, kw, reason=None):
+    """Catalog item of a registered function. fn: None if its source is somewhere else."""
+    params, request = (_params(fn, {"self", "app", "request"}), _request(fn, kw)) if fn else ([], None)
+    if request:
+        params.append({"name": "request", "type": "dict", "required": False, "default": None, "secret": False})
+    reason = reason or _unusable(kw)
+    return _item("function", f"{owner}.{name}", title=name, mod=owner, desc=_doc(fn) if fn else "", params=params,
+                 request=request, callable=not reason, reason=reason)
 
 
 def _tools(tree):
@@ -122,15 +143,12 @@ def _functions(tree, names, mod, stem):
                 continue
             named = kw.get("name", call.args[0] if call.args else None)
             owner = (_str(kw["mod_name"], names) or mod) if "mod_name" in kw else stem
-            name, reason = _str(named, names) or fn.name, _unusable(fn, kw)
+            reason = None
             if "mod_name" not in kw and fn.args.args and fn.args.args[0].arg == "self":
                 reason = "Ohne Mod angemeldet: mod_name fehlt"  # nobody knows the object it belongs to
-            yield fn, _item("function", f"{owner}.{name}", title=name, mod=owner, desc=_doc(fn),
-                            params=_params(fn, {"self", "app", "request"}), callable=not reason, reason=reason)
+            yield fn, _entry(fn, owner, _str(named, names) or fn.name, kw, reason)
     for name, fn in _tools(tree):
-        reason = _unusable(fn, {}) if fn else None
-        yield fn, _item("function", f"{mod}.{name}", title=name, mod=mod, desc=_doc(fn) if fn else "",
-                        params=_params(fn, {"self", "app", "request"}) if fn else [], callable=not reason, reason=reason)
+        yield fn, _entry(fn, mod, name, {})
 
 
 def constants(tree):
