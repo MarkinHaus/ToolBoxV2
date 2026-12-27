@@ -16,13 +16,13 @@ Stand: 2026-12-27 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.m
 | E8 | „Instant collab“ = Änderungen sofort sehen, nichts wird gemischt, der Verlierer bleibt als Kopie. Keine CRDT-Bibliothek | A4, 27.12. |
 | E9 | ~~Grundlage der Regeln für C ist LiveSync~~ → überholt durch E10, E11 | A2, 27.12. |
 | E10 | **LiveSync ist tot** und wird nicht weitergebaut (grundlegende Probleme). Es ist weder Vorlage noch Unterbau | Owner, 27.12. |
-| E11 | **tb_com macht nur Transport.** Welche Fassung gewinnt, Kopien, Löschungen: alles entscheidet tb_data mit seinen Regeln (dort E26, E27, E31). tb_com kennt keine Konflikte | R3, 27.12. |
+| E11 | **tb_com hat zwei Aufgaben: Transport und Zuteilung der Ausführung.** Welche Fassung gewinnt, Kopien, Löschungen: alles entscheidet tb_data mit seinen Regeln (dort E26, E27, E31). tb_com kennt keine Konflikte | R3 + Owner, 27.12. |
 | E12 | Token-Platzhalter = **Einmal-Einladung**: kurz gültig, einmal nutzbar, enthält die Rechte (A/B/C, Bereich). Danach weist sich der Node mit eigenem Schlüssel aus und ist einzeln sperrbar. CloudM ordnet später Node-Schlüssel → Benutzer zu | T1, 27.12. |
-| E13 | **Arbeitsteilung (B) kommt einfach in v1**: Aufgabe an einen bestimmten Node, nur ausdrücklich freigegebene Funktionen, Recht aus dem Token | T2, 27.12. |
+| E13 | **Arbeitsteilung (B) kommt einfach in v1**: nur ausdrücklich freigegebene Funktionen, Recht aus dem Token. Wer den Node auswählt: Frage Z1 | T2, 27.12. |
 
 ## Zielsatz (folgt aus E1–E13)
 
-> **tb_com lässt TB-Prozesse über eine API miteinander reden: auf demselben Rechner über ZMQ, zwischen Rechnern direkt und Ende-zu-Ende verschlüsselt. Kommt eine Nachricht nicht an, gibt es einen Fehler, nie Stille.**
+> **tb_com transportiert Daten zwischen TB-Prozessen und teilt ihnen Arbeit zu, über eine API: auf demselben Rechner über ZMQ, zwischen Rechnern direkt und Ende-zu-Ende verschlüsselt. Kommt eine Nachricht nicht an, gibt es einen Fehler, nie Stille.**
 
 Fertig ist v1, wenn (Zahlen in Phase 4):
 
@@ -37,7 +37,7 @@ Fertig ist v1, wenn (Zahlen in Phase 4):
 | Fall | tb_com liefert | Der Rest kommt von |
 |---|---|---|
 | A große Daten | Strom zu einem Node, Fortsetzen nach Abbruch | tb_data `export` / `import_` |
-| B Arbeitsteilung | gezielte Anfrage an einen Node, Prüfung der Freigabe | Mod-Funktionen der App |
+| B Arbeitsteilung | Zuteilung an einen Prozess oder Node (Z1), Prüfung der Freigabe, Ergebnis zurück | Mod-Funktionen der App |
 | C Live-Zustand | „Bereich X hat sich geändert“ per Pub/Sub, dann Delta als Strom | tb_data `watch`, `export(since)`, `import_` |
 
 **Geprüft (zwei echte tb_data-Speicher, ohne Netz):** Ein geänderter Eintrag bei 2 000 im Bestand = 10 KB Delta, Export + Import **1,9 ms** (p50). Beide Seiten endeten in allen drei Konfliktfällen gleich, keine Änderung ging verloren. C braucht damit **keine** eigene Logik in tb_com. Für Änderungen aus einem *anderen* Prozess kommt der tb_data-Abfragetakt dazu (Default 250 ms).
@@ -49,6 +49,7 @@ Fertig ist v1, wenn (Zahlen in Phase 4):
 | R5 | Löschen gegen Ändern | Deine Wahl war „Änderung gewinnt“. tb_data macht es heute so: Das **Spätere** gewinnt. War das Löschen später, ist der Eintrag weg und die Änderung bleibt als Kopie (geprüft). Eine Änderung beträfe tb_data, dessen Specs und eingefrorene Tests | a) tb_data lassen · b) tb_data ändern | **a**: folgt E11, nichts geht verloren |
 | B1 | Womit verbinden wir Rechner? | P2 §4 | a) iroh, hinter eigener kleiner Schnittstelle · b) ZMQ + CURVE | **a**, wenn der NAT-Test auf zwei echten Rechnern besteht; b ist der Rückfall |
 | B2 | Wer betreibt das Relay? | nur nötig, wenn direkt nicht geht; es sieht nur Verschlüsseltes, aber wer wann mit wem spricht | a) eigener Server, Adresse im Manifest · b) öffentliche iroh-Relays · c) keins | **a** |
+| Z1 | Wer wählt aus, wo eine Aufgabe läuft? | Gilt für Prozesse auf einem Rechner und für Nodes | a) beides: Aufrufer nennt ein Ziel, oder tb_com nimmt einen freien Prozess, der die Funktion anbietet · b) nur festes Ziel · c) mit Lastmessung (CPU, RAM, GPU) | **a**: „Zuteilung“ heißt, dass tb_com wählen kann. „Frei“ = wenigste laufende Aufgaben, ohne Messung |
 | B3 | Node fällt mitten in einer Aufgabe aus | War sie schon ausgeführt? Das weiß der Absender nicht | a) Fehler „Ausgang unbekannt“, der Aufrufer entscheidet · b) automatisch wiederholen | **a**: Automatik kann doppelt ausführen (zwei Mails, zwei Buchungen) |
 
 ## Danach
