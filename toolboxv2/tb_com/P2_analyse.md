@@ -56,13 +56,13 @@ Gemessen hier, ein Rechner, zwei Prozesse, loopback. Das sind Vergleichswerte, k
 | Kandidat | Umlauf (p50) | Durchsatz | Hinter NAT | Identität | Aufwand / Risiko |
 |---|---|---|---|---|---|
 | ZMQ ohne Schutz (heute) | 0,08 ms | 3 809 MiB/s | nein | keine | nur auf einem Rechner |
-| **ZMQ + CURVE** | 0,11 ms | 1 136 MiB/s | nein, Port muss offen sein | Schlüsselpaar | schon in `pyzmq`, 0 neue Abhängigkeiten |
+| **ZMQ + CURVE** | 0,11 ms | 1 136 MiB/s | allein nein; mit eigenem Relay ✔ im Nachbau (P3) | Schlüsselpaar | schon in `pyzmq`, 0 neue Abhängigkeiten |
 | **iroh 2.0** (QUIC) | 0,35 ms | 426 MiB/s | laut Projekt ja, mit Relay-Rückfall; hier **nicht** geprüft | Adresse = öffentlicher Schlüssel; falsche ID ✔ abgelehnt | Wheel für Win/Mac/Linux, 19 MB Bibliothek; Paket sagt „Alpha“, 1.0 → 2.0 in 6 Monaten |
 | TCM reparieren | – | – | selbst bauen | selbst bauen | Krypto + NAT selbst pflegen, eigenes Rust-Binary je Plattform |
 | WireGuard/Tailscale | – | – | ja | je Gerät | Installation außerhalb von TB, bei Tailscale Konto; nicht je Prozess |
 | aiortc (WebRTC) | – | – | ja, eigener TURN nötig | Zertifikat | zieht `av` (Medien) mit, Python ≥ 3.11 |
 
-**Lesart:** iroh deckt die TCM-Idee ab (direkt verbinden, sonst Relay, das nichts lesen kann), ohne dass wir Krypto und NAT selbst pflegen. Das Relay ist quelloffen (`iroh-relay`, MIT/Apache) und selbst betreibbar. Das Risiko ist das Tempo des Projekts; darum gehört es hinter eine kleine eigene Schnittstelle. Auswahl in Block B, vorher NAT-Test auf zwei echten Rechnern.
+**Entschieden (P3, E16):** ZMQ mit CURVE und eigenes Relay. iroh deckt die TCM-Idee auch ab, wäre aber ein zweiter Transport neben ZMQ und ein sehr junges Projekt. Dafür pflegen wir den Weg durch das NAT selbst; der Nachbau dazu steht in P3.
 
 ## 5. Was trägt, was fällt (Vorschlag)
 
