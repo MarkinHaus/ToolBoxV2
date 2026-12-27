@@ -363,6 +363,7 @@ class ShellPageTest(Browser):
         page = self.open()
         page.get_by_role("button", name="Ordner wählen").click()
         page.locator("#settings").get_by_role("button", name="Ordner wählen").click()
+        page.locator(".options .item").first.wait_for()
         page.get_by_label("Pfad").fill(str(self.vault))
         page.keyboard.press("Tab")
         page.locator(".options").get_by_text("10_Roadmap").wait_for()
@@ -380,6 +381,18 @@ class ShellPageTest(Browser):
         self.assertIn("Erstes P1", page.locator("[data-card]").inner_text())
         page.get_by_role("button", name="Anderer Vorschlag").click()
         page.locator("[data-card]", has_text="Zweites").wait_for()
+
+    def test_a_late_folder_list_keeps_what_was_typed(self):
+        page = self.open("settings")
+        held = []
+        page.route("**/api/local/folders*", lambda r: held.append(r) if not held else r.continue_())
+        page.locator("#settings").get_by_role("button", name="Ordner wählen").click()
+        page.get_by_label("Pfad").fill(str(self.vault))
+        page.keyboard.press("Tab")
+        page.locator(".options").get_by_text("10_Roadmap").wait_for()
+        held[0].continue_()
+        page.wait_for_timeout(500)
+        self.assertEqual(str(self.vault), page.get_by_label("Pfad").input_value())
 
     def test_run_a_command_from_the_palette(self):
         page = self.open(advanced="on")

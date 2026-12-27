@@ -11,8 +11,11 @@ export function view({ go, reload }) {
 
   function chooseFolder() {
     const where = h('input', { 'aria-label': 'Pfad', autocomplete: 'off', spellcheck: false, onchange: () => open(where.value) }), list = h('div', { className: 'options' }), hint = h('small', {});
+    let turn = 0;
     const open = guard(async path => {
+      const mine = ++turn, typed = where.value;
       const f = await api('folders' + (path ? '?path=' + encodeURIComponent(path) : ''));
+      if (mine !== turn || where.value !== typed) return;   // a late answer must not replace what was typed meanwhile
       where.value = f.path;
       const sep = f.path.includes('\\') ? '\\' : '/';
       hint.textContent = f.notes ? 'Hier liegen Notizen.' : 'Hier liegen keine Markdown-Notizen.';
