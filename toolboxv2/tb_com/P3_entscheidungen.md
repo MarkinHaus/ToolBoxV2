@@ -14,9 +14,13 @@ Stand: 2026-12-27 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.m
 | E6 | Rechte für A, B und C laufen zuerst über einen **einfachen Platzhalter: sicher geprüfte Token**. Später bindet CloudM (User-/Login-Update) sie an einen Benutzer. tb_com kennt selbst keine Benutzer | A2, 27.12. |
 | E7 | Fremde Nodes bleiben **blind**: Sie speichern oder leiten nur Verschlüsseltes. Gerechnet wird nur auf eigenen oder ausdrücklich vertrauten Nodes | A3, 27.12. |
 | E8 | „Instant collab“ = Änderungen sofort sehen, nichts wird gemischt, der Verlierer bleibt als Kopie. Keine CRDT-Bibliothek | A4, 27.12. |
-| E9 | Grundlage der Regeln für C ist LiveSync; Abweichungen gehen wir einzeln durch (Block R) | A2, 27.12. |
+| E9 | ~~Grundlage der Regeln für C ist LiveSync~~ → überholt durch E10, E11 | A2, 27.12. |
+| E10 | **LiveSync ist tot** und wird nicht weitergebaut (grundlegende Probleme). Es ist weder Vorlage noch Unterbau | Owner, 27.12. |
+| E11 | **tb_com macht nur Transport.** Welche Fassung gewinnt, Kopien, Löschungen: alles entscheidet tb_data mit seinen Regeln (dort E26, E27, E31). tb_com kennt keine Konflikte | R3, 27.12. |
+| E12 | Token-Platzhalter = **Einmal-Einladung**: kurz gültig, einmal nutzbar, enthält die Rechte (A/B/C, Bereich). Danach weist sich der Node mit eigenem Schlüssel aus und ist einzeln sperrbar. CloudM ordnet später Node-Schlüssel → Benutzer zu | T1, 27.12. |
+| E13 | **Arbeitsteilung (B) kommt einfach in v1**: Aufgabe an einen bestimmten Node, nur ausdrücklich freigegebene Funktionen, Recht aus dem Token | T2, 27.12. |
 
-## Zielsatz (folgt aus E1–E8)
+## Zielsatz (folgt aus E1–E13)
 
 > **tb_com lässt TB-Prozesse über eine API miteinander reden: auf demselben Rechner über ZMQ, zwischen Rechnern direkt und Ende-zu-Ende verschlüsselt. Kommt eine Nachricht nicht an, gibt es einen Fehler, nie Stille.**
 
@@ -24,35 +28,34 @@ Fertig ist v1, wenn (Zahlen in Phase 4):
 
 1. Pub/Sub und gezielte Anfragen jeden Prozess erreichen, auch den Leader und auch nach Broker-Ausfall (F1–F3).
 2. Zwei gekoppelte Rechner einen großen tb_data-Strom übertragen, nach Abbruch fortsetzen und Fremde abgewiesen werden.
-3. Zwei Rechner einen gemeinsamen Zustand sehen; gleichzeitige Änderungen verlieren nichts (Block R).
-4. tb_web auf tb_com läuft und D–H sowie J gelöscht sind.
+3. Zwei Rechner einen gemeinsamen Zustand sehen; gleichzeitige Änderungen verlieren nichts (tb_data-Regeln).
+4. Ein Node eine freigegebene Funktion auf einem anderen ausführt; nicht freigegebene werden abgelehnt.
+5. tb_web auf tb_com läuft und D–H sowie J gelöscht sind.
 
-## Block R — Regeln für den gemeinsamen Zustand (jetzt)
+## So trägt tb_com die drei Fälle
 
-Quelle ist der **Code** von LiveSync. `docs-developer.html` und `docs-user.html` beschreiben noch das alte Verhalten (Merge-Marker für `.md`), `conflict.py` hat es abgeschafft.
+| Fall | tb_com liefert | Der Rest kommt von |
+|---|---|---|
+| A große Daten | Strom zu einem Node, Fortsetzen nach Abbruch | tb_data `export` / `import_` |
+| B Arbeitsteilung | gezielte Anfrage an einen Node, Prüfung der Freigabe | Mod-Funktionen der App |
+| C Live-Zustand | „Bereich X hat sich geändert“ per Pub/Sub, dann Delta als Strom | tb_data `watch`, `export(since)`, `import_` |
 
-| # | Regel | LiveSync heute | tb_data heute | Vorschlag tb_com |
+**Geprüft (zwei echte tb_data-Speicher, ohne Netz):** Ein geänderter Eintrag bei 2 000 im Bestand = 10 KB Delta, Export + Import **1,9 ms** (p50). Beide Seiten endeten in allen drei Konfliktfällen gleich, keine Änderung ging verloren. C braucht damit **keine** eigene Logik in tb_com. Für Änderungen aus einem *anderen* Prozess kommt der tb_data-Abfragetakt dazu (Default 250 ms).
+
+## Runde 3 — offen
+
+| # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
-| R1 | Wer führt? | ein Server je Share | eine haltende Instanz (E11, E13) | **ein haltender Node je gemeinsamem Bereich** |
-| R2 | Wann ist es ein Konflikt? | Der Absender nennt die Fassung, auf der er aufbaut. Passt sie nicht zum Stand des Servers → Konflikt | beide Seiten seit letztem Abgleich geändert | wie LiveSync |
-| R3 | Wer gewinnt? | **wer zuletzt beim Server ankommt** | **die neuere Uhrzeit** (E31) | **offen, s. u.** |
-| R4 | Verlierer | Kopie `<name>.conflict.<gerät>.<zeit>`, wird nicht verteilt | gleiche Regel (E26) | übernehmen |
-| R5 | Löschen gegen Ändern | **Löschen gewinnt immer, ohne Prüfung** (`server.py`, `_process_file_deleted`) | Löschung ist ein Eintrag mit Zeit (E27) | **offen, s. u.** |
-| R6 | Halter nicht erreichbar | lokal weiterarbeiten, beim Verbinden abgleichen, Offline-Änderung wird nie still überschrieben | Import mit Konfliktregel | übernehmen |
-
-| # | Frage | Optionen | Empfehlung |
-|---|---|---|---|
-| R3 | Wer gewinnt, wenn zwei gleichzeitig ändern? | a) Reihenfolge beim Halter · b) neuere Uhrzeit | **a**: Eine falsch gehende Uhr kann nicht gewinnen, alle sehen dieselbe Reihenfolge. Die Uhrzeit-Regel bleibt für Paket-Importe ohne Halter |
-| R5 | Einer löscht, der andere ändert | a) Änderung gewinnt · b) Löschen gewinnt, Änderung bleibt als Kopie · c) wie LiveSync, ohne Prüfung | **a**: Wer löscht, kannte die neue Fassung nicht. Noch einmal löschen ist einfach |
-| T1 | Wie sieht der Token-Platzhalter aus? | a) Einladung: zeitlich begrenzt, einmal gültig, enthält die Rechte (A/B/C, welcher Bereich). Danach weist sich der Node mit seinem eigenen Schlüssel aus, einzeln widerrufbar · b) wie LiveSync: ein signiertes Token, das jeder Besitzer bis zum Ablauf nutzt | **a**: Ein abgefangenes, verbrauchtes Token ist wertlos, und CloudM muss später nur Node-Schlüssel → Benutzer zuordnen |
-| T2 | Kommt B (Arbeitsteilung) schon in v1? | a) nur vorgesehen: Recht im Token + gezielte Anfrage vorhanden, Verteilung folgt nach dem CloudM-Update · b) einfach mitbauen: Aufgabe an einen bestimmten Node, nur freigegebene Funktionen | **a**: Fremden Code ausführen lassen ist das heikelste Recht |
+| R5 | Löschen gegen Ändern | Deine Wahl war „Änderung gewinnt“. tb_data macht es heute so: Das **Spätere** gewinnt. War das Löschen später, ist der Eintrag weg und die Änderung bleibt als Kopie (geprüft). Eine Änderung beträfe tb_data, dessen Specs und eingefrorene Tests | a) tb_data lassen · b) tb_data ändern | **a**: folgt E11, nichts geht verloren |
+| B1 | Womit verbinden wir Rechner? | P2 §4 | a) iroh, hinter eigener kleiner Schnittstelle · b) ZMQ + CURVE | **a**, wenn der NAT-Test auf zwei echten Rechnern besteht; b ist der Rückfall |
+| B2 | Wer betreibt das Relay? | nur nötig, wenn direkt nicht geht; es sieht nur Verschlüsseltes, aber wer wann mit wem spricht | a) eigener Server, Adresse im Manifest · b) öffentliche iroh-Relays · c) keins | **a** |
+| B3 | Node fällt mitten in einer Aufgabe aus | War sie schon ausgeführt? Das weiß der Absender nicht | a) Fehler „Ausgang unbekannt“, der Aufrufer entscheidet · b) automatisch wiederholen | **a**: Automatik kann doppelt ausführen (zwei Mails, zwei Buchungen) |
 
 ## Danach
 
 | Block | Fragen |
 |---|---|
-| B Verbindung | iroh oder ZMQ+CURVE (vorher NAT-Test auf zwei echten Rechnern) · wer betreibt das Relay · Adressen und Ebenen |
-| C Sicherheit | Node-Schlüssel, Pairing (nach T1), wer darf was aufrufen, Schutz des lokalen Busses (F4, F13) |
+| B Verbindung | NAT-Test auf zwei echten Rechnern · Adressen und Ebenen |
+| C Sicherheit | Node-Schlüssel, Pairing (nach E12), wer darf was aufrufen, Schutz des lokalen Busses (F4, F13) |
 | D API | Namen aus deiner Rohfassung (`openchannel`, `connect`, `send` …), Zustellgarantie, Fehlertypen |
-| E Arbeitsteilung | wer nimmt Aufgaben an, was bei Ausfall mitten in der Aufgabe |
-| U Umstellung | Reihenfolge, was gelöscht wird, `tb p2p`, Instanz-Vertrag Server-Seite |
+| U Umstellung | Reihenfolge, was gelöscht wird, `tb p2p`, LiveSync (daran hängen noch Account-Sync, icli, Dashboard), Instanz-Vertrag Server-Seite |

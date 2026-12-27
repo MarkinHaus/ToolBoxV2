@@ -43,7 +43,7 @@ Der Bus **auf einem Rechner** trägt (ZMQ, schnell, wird überall benutzt), hat 
 | Grundlage für tb_web | B nutzt A | tb_web braucht zugesicherte Zustellung, auch nach Failover |
 | Direkte sichere Verbindung | H (Idee) | alles: Identität, Schlüssel, NAT, Rückfall |
 | Große Daten teilen | tb_data liefert den verschlüsselten tar-Strom (E25), erwartet tb_com als Weg | Strom-Transport mit Fortsetzen |
-| Zusammenarbeit in Echtzeit | LiveSync (Dateien), tb_data `watch()` | Live-Änderungen zwischen Rechnern |
+| Zusammenarbeit in Echtzeit | tb_data `watch()`, `export(since)`, `import_` | nur der Weg zwischen den Rechnern (P3) |
 | Arbeitsteilung | nichts (nur Queues innerhalb eines Prozesses) | alles |
 | Rechner kennen einander | `tb_manifest.instances` | Server-Seite, Pairing |
 
@@ -74,10 +74,10 @@ Gemessen hier, ein Rechner, zwei Prozesse, loopback. Das sind Vergleichswerte, k
 | D, E, F | ersetzen: Daemon/Proxy sprechen über den Bus |
 | G, J, `ZMQEventBridge` | löschen (keine wirksamen Aufrufer) |
 | H TCM + `tb p2p` | löschen; Relay-Idee lebt weiter |
-| I LiveSync | bleibt vorerst (tb_data E30), später auf tb_com |
+| I LiveSync | tot (P3 E10), löschen. Vorher umhängen: Account-Sync (`data_api_sync`), icli-Shares, Dashboard |
 | K Obsidian | nicht tb_com; F16 separat melden |
 
-Ohne I und K wären das rund **6 700 Zeilen**, die in Phase 8 entfallen können (D–H, J).
+In Phase 8 können rund **6 700 Zeilen** entfallen (D–H, J), mit LiveSync zusammen rund **12 700**.
 
 ## 6. Skizze Zielbild (nicht entschieden)
 
