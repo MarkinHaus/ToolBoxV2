@@ -60,6 +60,7 @@ Eine lokale UI, nur mit FastTB, zwei Ansichten, oben ein Umschalter:
 | F11 | `manifest.paths.mods_dir` löst auf `TB_HOME/mods` auf, wird aber nirgends gelesen. Ein `flows_dir` fehlt | `tm.resolve`, grep | Frage 6 |
 | F12 | Ohne das Extra `[web]` startet keine lokale UI (`waitress` fehlt); der Nutzer sieht nur einen Traceback | `tb workers start` auf Grundinstallation | localUI meldet den Befehl zum Nachinstallieren |
 | F13 | `tb workers start` ohne gebautes `dist` zeigt kein Dashboard (`login.html` → 404) | ausgeführt | melden |
+| F14 | Die Remote-Anmeldung druckt Zugangs- und Refresh-Token ins Terminal: `print(payload) #TODO remove debuggig` | `local_cli.py`, `login_screen` | **melden, bitte bald beheben** |
 | F8 | Im Wheel fehlen `Minu`, `ContainerManager`, `flows/isaa` u. a. | `pyproject.toml` | UI darf keinen bestimmten Mod voraussetzen |
 
 ## 5. Vom Agenten entschieden (Einspruch jederzeit)
@@ -87,3 +88,5 @@ Eine lokale UI, nur mit FastTB, zwei Ansichten, oben ein Umschalter:
 | 9 | Klarstellung des Owners | `tb workers start` ist der **Server** und startet SimpleCore Web (Erstkontakt, wie der Online-Hub für ausgewählte Mods). Das ist nicht die lokale UI → E1, E2 |
 
 Tipps (fester Regelsatz, lokal) hat der Agent entschieden → E14.
+
+Runde 3 (W1–W5, Stil, Terminal-Menü): `specs.md` §11.

@@ -1,4 +1,4 @@
-# localUI — Specs (OODA 2, **Entwurf, wartet auf Freigabe**)
+# localUI — Specs (OODA 2, **Entwurf 2, wartet auf Freigabe**)
 
 Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of Truth. Ansehen: `mockup.html` (nur Optik, wird in OODA 4 gelöscht).
 
@@ -10,7 +10,7 @@ Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of T
 | E2 | Neuer Befehl `tb local-ui`: startet localUI und öffnet den Browser. Umgestellt werden auch `launch_ui` (`tb -init web`, Rückfall von `tb gui`), der Desktop-Sidecar (`tauri_integration`), das Tray und „Open web UI“ in `local-cli` | E1 |
 | E3 | Ist `dist` gebaut, bietet localUI im Profi-Modus einen Link „Web-Dashboard“ (`mount_dist`). Ohne `dist` fehlt der Link; sonst ändert sich nichts | Owner 1 |
 | E4 | Lokal ohne Anmeldung (`require_device_account=False`). Verknüpfen geht freiwillig unter Einstellungen über die vorhandene Seite `/account`. Beim ersten Start erscheint weiter `/setup` | Owner 5 |
-| E5 | Technik: FastTB, HTML/CSS/JS ohne Build, keine neue Abhängigkeit, nichts aus dem Internet. Optik: Paper-Stil aus tbjs, hell und dunkel. Texte Deutsch | Auftrag, A1 |
+| E5 | Technik: FastTB, HTML/CSS/JS ohne Build, keine neue Abhängigkeit, nichts aus dem Internet. Texte Deutsch. Optik: E17 | Auftrag, A1 |
 | E6 | Neues liegt in `TB_HOME/mods` und `TB_HOME/flows` (`manifest.paths.mods_dir`, neu `flows_dir`). Suchreihenfolge überall gleich, auch im Terminal: Paket → `TB_HOME` → `EXTERNAL_PATH_RUNNABLE`. Behebt F10. Bei gleichem Namen gewinnt der erste, mit Warnung | Owner 7 |
 | E7 | F1 wird im `ModManager` behoben. localUI nutzt dieselben 7 Vorlagen | Owner 8 |
 | E8 | Kombinieren auf einem Raster: Blöcke rasten untereinander ein; „Wenn“ und „Für jedes“ umschließen andere. Jeder Eingang nimmt einen festen Wert oder das Ergebnis eines früheren Blocks | Owner 2 |
@@ -22,6 +22,9 @@ Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of T
 | E14 | Tipps kommen aus festen lokalen Regeln. Höchstens einer sichtbar, eine Zeile, nie als Popup; einmal weggeklickt kommt er nicht wieder | Auftrag |
 | E15 | Ansehen führt nie Code aus: Mods und Flows werden per `ast` gelesen. Geladen wird erst beim Ausführen (F2, F4) | A3 |
 | E16 | Ausgeführt wird in **einem** eigenen Kindprozess (`runner`). Absturz, Hänger oder `pip install` eines Mods treffen die UI nicht | F2 |
+| E17 | Stil: tbjs „Glass“ aus `tbjs/src/styles/tbjs-main.css`, mit denselben Token-Namen und -Werten, dunkel (Vorgabe) und hell „Water Machine“. Ein Test vergleicht die Tokens mit der Quelle, außer den Abweichungen in §2a | Owner, Runde 3 |
+| E18 | Eigener Code kommt in einen Mod **oder einen Flow**. Im Profi-Modus legt „Neu“ beides an und öffnet den Quelltext zum Bearbeiten. Nur Dateien unter `TB_HOME`; Syntaxfehler werden gemeldet, nicht gespeichert | Owner W3 |
+| E19 | Das Terminal-Menü (`tb` ohne Argument) wird neu gebaut und zieht nach `tb_core/localCLI/` um, siehe §2b. Es nutzt Katalog, Sammlung und Runner von localUI: Was du im Browser sammelst, steht auch im Terminal | Owner W2 |
 
 ## 2. Die zwei Ansichten
 
@@ -35,6 +38,42 @@ Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of T
 
 Der Umschalter sitzt oben rechts. Er wechselt ohne Neuladen, behält Auswahl und Eingaben und merkt sich die Wahl.
 
+## 2a. Stil (E17)
+
+| Punkt | Regel |
+|---|---|
+| Flächen | `--glass-bg`, 1 px `--glass-border`, `--radius-lg`, `--highlight-inset` + `--shadow-micro`; kein Leuchten, keine Verläufe |
+| Schrift | IBM Plex Sans; Mono nur für Namen, IDs, Werte, Code |
+| Akzent | `--primary`, nur für die Hauptaktion, Auswahl und Verweise |
+| Abweichung 1 | keine Schriften und Symbole von Google laden (E5); IBM Plex, falls installiert, sonst Systemschrift |
+| Abweichung 2 | `--text-label` und `--text-muted` sind für Lesetext zu blass. localUI nutzt für jeden lesbaren Text mindestens 4,5 : 1 Kontrast. Deshalb ist `--primary` auf Knöpfen etwas dunkler (52 % statt 55 %; hell 48 %) |
+| Abweichung 3 | Schriftgröße 15–16 px statt 18 px, weil der Profi-Modus dicht ist |
+
+## 2b. Terminal-Menü (E19)
+
+```
+ToolBox · lokal                                      Dienste 1/3 aktiv
+
+> nachr_
+
+  Sammlung
+❯ Nachrichten-Überblick   Flow       Sucht Neues zu einem Thema
+  Version prüfen          Funktion   Zeigt die ToolBox-Version
+  Mehr Treffer (12)
+  nachrichten.suchen      Funktion   nachrichten
+
+Enter starten · Tab Details · + sammeln · F2 Dienste · F3 Browser · Esc Ende
+```
+
+| Punkt | Verhalten |
+|---|---|
+| Start | keine Anmeldung, keine Infotafel; oben die Sammlung |
+| Tippen | sucht sofort über Sammlung, Flows, Funktionen, Mods, Apps und Befehle |
+| Enter | fragt nur Pflichtwerte ab, führt aus, zeigt das Ergebnis, zurück ins Menü. Terminal-Flows (z. B. `icli`) starten direkt |
+| Bleibt erhalten | Apps, Dienste (Start/Stopp, Autostart, eigener Befehl), Web-UI, Passkey, An-/Abmelden bei Remote |
+| Technik | `prompt_toolkit` (ist schon Abhängigkeit); ohne Terminal: kurze Hilfe statt Menü, Exit-Code 0 |
+| Alt | Menüteil von `utils/clis/local_cli.py` wird gelöscht; `login()` bleibt dort, `LogInSystem` nutzt es. `tb local-cli` bleibt als Name |
+
 ## 3. Dateien
 
 | Datei | Inhalt |
@@ -47,6 +86,8 @@ Der Umschalter sitzt oben rechts. Er wechselt ohne Neuladen, behält Auswahl und
 | `triggers.py` | Zeitplan und „nach anderem Ablauf“ |
 | `tips.py` | Regeln für Tipps |
 | `static/` | `index.html`, `app.css`, `app.js`, `grid.js`, `frame.js` |
+
+| `../localCLI/menu.py` | Terminal-Menü §2b |
 
 Kein `pyproject.toml`: localUI ist Teil von `tb_core`, nicht ein eigener Baustein.
 
@@ -63,7 +104,7 @@ Kein `pyproject.toml`: localUI ist Teil von `tb_core`, nicht ein eigener Baustei
 | Für jedes | Liste; Ergebnis ist die Liste der Einzelergebnisse; höchstens 1000 |
 | Ausgabe | Text, Tabelle oder HTML |
 
-Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf; der Block wird markiert und zeigt die Meldung. Eigener Code gehört in einen Mod.
+Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf; der Block wird markiert und zeigt die Meldung. Eigener Code gehört in einen Mod oder Flow (E18).
 
 ## 5. API (alle Routen nur Loopback, Schreiben nur per POST)
 
@@ -73,6 +114,7 @@ Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf
 | `GET /api/local/ping` | `{"app": "localui"}`; `tb local-ui` erkennt damit eine laufende Instanz |
 | `GET /api/local/catalog` | alles, was es gibt; mit `errors` statt stillem Weglassen |
 | `GET /api/local/source?kind=&name=` | Quelltext, nur für Einträge aus dem Katalog |
+| `POST /api/local/source` | Quelltext speichern, nur unter `TB_HOME` (E18) |
 | `GET /api/local/state` · `POST …/state` | Sammlung, Ansicht, Tipps |
 | `POST /api/local/run` · `…/stop` | starten → `run_id`; stoppen |
 | `GET /api/local/events` | SSE: Ausgabe, Ergebnis, Fehler |
@@ -112,6 +154,7 @@ Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf
 | Startseite nach Serverstart nutzbar | < 1 s |
 | Katalog über alle Mods | < 2 s, danach aus dem Zwischenspeicher < 100 ms |
 | Umschalten der Ansicht | < 100 ms |
+| Terminal-Menü: Reaktion auf eine Taste | < 50 ms |
 | Kleinste Breite | 360 px, ohne seitliches Scrollen (Raster scrollt in sich) |
 
 ## 9. Änderungen außerhalb von localUI
@@ -122,10 +165,11 @@ Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf
 | `utils/toolbox.py`, `flows/__init__.py` | E6, eine gemeinsame Pfadliste |
 | `tb_manifest/schema.py` | Feld `paths.flows_dir` (Vorgabe `./flows`) |
 | `__main__.py` | Runner `local-ui` |
-| `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py`, `local_cli.py` | E2 |
+| `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py` | E2 |
+| `utils/clis/local_cli.py` | E19 |
 | `conftest.py`, `pyproject.toml` | Testbereich `localui`; `static/` ins Wheel, `tests/` nicht |
 
-Nicht angefasst, nur gemeldet: F5, F6, F9, F13.
+Nicht angefasst, nur gemeldet: F5, F6, F9, F13, F14.
 
 ## 10. Abnahme
 
@@ -135,11 +179,12 @@ Nicht angefasst, nur gemeldet: F5, F6, F9, F13.
 | 4 | Tests grün; Baseline: neu rot 0 |
 | 5 | Wheel in frischer venv, Browser hell/dunkel/360 px, Tastatur, Absturz und Neustart, Zeitplan echt gelaufen, vorhandenes `TB_HOME`. Tauri und Windows, soweit hier möglich, sonst „blockiert“ mit Grund |
 
-## 11. Bitte ausdrücklich bestätigen
+## 11. Runde 3 (Owner, 2026-12-27)
 
-| # | Punkt | Vorschlag |
+| # | Punkt | Entscheidung |
 |---|---|---|
-| W1 | Name des Befehls | `tb local-ui`, passend zu `tb local-cli`. Nicht `tb ui`: Die CLI erkennt Befehle an jeder Stelle, `tb -c isaa ui` würde abgefangen |
-| W2 | `tb` ohne Argument | bleibt das Terminal-Menü |
-| W3 | Kein freier Code-Block im Raster | eigener Code nur als Mod |
-| W4 | Neues Feld `paths.flows_dir` in `tb_manifest`, einem abgeschlossenen Baustein | ja |
+| W1 | Befehl | `tb local-ui`. Nicht `tb ui`: Die CLI erkennt Befehle an jeder Stelle, `tb -c isaa ui` würde abgefangen |
+| W2 | `tb` ohne Argument | bleibt das Terminal-Menü, wird überarbeitet und liegt in `tb_core` → E19 |
+| W3 | Freier Code im Raster | nein; Code kommt in einen Mod oder Flow → E18 |
+| W4 | `paths.flows_dir` in `tb_manifest` | ja |
+| W5 | Stil | an `tbjs-main.css` annähern → E17 |
