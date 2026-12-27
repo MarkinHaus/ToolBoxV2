@@ -496,6 +496,7 @@ class ShadowMount:
     max_file_size: int = 1024 * 1024 * 1024  # 1GB
     readonly: bool = False
     auto_sync: bool = True  # Änderungen sofort schreiben
+    brief: bool = False  # large folder: the prompt names only its top folders
 
 
 @dataclass(slots=True)
@@ -3000,7 +3001,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
             for vfs_path, mount in self.mounts.items():
                 parts.append(f"  {vfs_path} → {mount.local_path}")
         # Build directory tree summary
-        dir_tree = self._build_tree_string(max_depth=max_depth)
+        dir_tree = self._build_tree_string(max_depth=max_depth, brief=True)
         if dir_tree:
             parts.append("\n📁 Structure:")
             parts.append(dir_tree)
@@ -3073,9 +3074,10 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         return result
 
     def _build_tree_string(
-        self, path: str = "/", prefix: str = "", max_depth: int = 3
+        self, path: str = "/", prefix: str = "", max_depth: int = 3, brief: bool = False
     ) -> str:
-        """Build a tree representation of the directory structure"""
+        """Build a tree representation of the directory structure.
+        brief=True shortens mounts marked `brief` to their top folders."""
         if max_depth <= 0:
             return ""
 
@@ -3091,8 +3093,16 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                 lines.append(f"{prefix}{current_prefix}{icon} {item['name']}/")
 
                 child_prefix = prefix + ("    " if is_last else "│   ")
+                mount = self.mounts.get(item["path"]) if brief else None
+                if mount is not None and mount.brief:
+                    inside = self._list_directory_contents(item["path"])
+                    folders = [c["name"] + "/" for c in inside if c["type"] == "directory"]
+                    count = sum(1 for p in self.files if p.startswith(item["path"] + "/"))
+                    shown = ", ".join(folders[:40]) + (" …" if len(folders) > 40 else "")
+                    lines.append(f"{child_prefix}{count} files; folders: {shown or '-'} (use ls/grep/find)")
+                    continue
                 subtree = self._build_tree_string(
-                    item["path"], child_prefix, max_depth - 1
+                    item["path"], child_prefix, max_depth - 1, brief
                 )
                 if subtree:
                     lines.append(subtree)
@@ -3163,7 +3173,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                     "exclude_patterns": list(mount.exclude_patterns),
                 }
                 for vfs_path, mount in self.mounts.items()
-                if vfs_path != GLOBAL_VFS_PATH  # Global wird separat gemountet
+                if vfs_path not in (GLOBAL_VFS_PATH, "/vault")  # werden separat gemountet
             },
         }
 
@@ -3251,6 +3261,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         exclude_patterns: list[str] | None = None,
         readonly: bool = False,
         auto_sync: bool = True,
+        brief: bool = False,
     ) -> dict:
         """
         Mount einen lokalen Ordner als Shadow ins VFS.
@@ -3264,6 +3275,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
             exclude_patterns: Ausschluss-Patterns
             readonly: Keine Schreiboperationen erlauben
             auto_sync: Änderungen sofort auf Disk schreiben
+            brief: Im Prompt nur die obersten Ordner nennen (große Ordner)
 
         Returns:
             Result mit Statistiken
@@ -3286,6 +3298,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
             or ShadowMount(vfs_path=vfs_path, local_path=local_path).exclude_patterns,
             readonly=readonly,
             auto_sync=auto_sync,
+            brief=brief,
         )
 
         # Scan and index (metadata only!)

@@ -31,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncIterator
 
+from .settings import SettingsMixin    # settings.json, auch von der isaa-UI genutzt
 from .bridges import BridgeMixin     # Schritt 7: Discord/Telegram ueber die unveraenderten Erweiterungen
 from .connect import ConnectMixin    # Schritt 6: MCP-Server und Plugins
 from .plugin_install import PluginInstallMixin   # Plugins installieren, entfernen, Marketplace
@@ -59,7 +60,7 @@ def _row(value: str, label: str = "", hint: str = "") -> dict[str, str]:
 
 _AGENT_MODEL_KEYS = ("fast_llm_model", "complex_llm_model")
 
-class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorMixin, FeatureMixin, PluginInstallMixin, ConnectMixin, BridgeMixin, CloudMMixin, VoiceMixin, VfsViewMixin):
+class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorMixin, FeatureMixin, PluginInstallMixin, ConnectMixin, BridgeMixin, CloudMMixin, VoiceMixin, VfsViewMixin, SettingsMixin):
     def __init__(self, app: Any, agent: str = "self", session: str = "default"):
         self.app = app
         self.agent = agent
@@ -78,9 +79,6 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
     # ── Zustand ──────────────────────────────────────────────────────────────
     def _agents_dir(self) -> Path:
         return Path(self.app.data_dir) / "Agents"
-
-    def _state_dir(self) -> Path:
-        return Path(self.app.appdata) / "icli2"
 
     def _history_file(self) -> Path:
         return self._state_dir() / "history.txt"
@@ -339,45 +337,6 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
         except Exception:
             prefixes = []
         return "Modell wählen" + (f" · Router: {', '.join(prefixes)}" if prefixes else ""), rows
-
-    # ── Einstellungen und Kontext ────────────────────────────────────────────
-    def _settings_file(self) -> Path:
-        return self._state_dir() / "settings.json"
-
-    def _load_settings(self) -> None:
-        try:
-            data = json.loads(self._settings_file().read_text(encoding="utf-8"))
-        except Exception:
-            data = {}                                   # keine Datei / kaputt: Standardwerte
-        self.max_iterations = int(data.get("max_iterations", getattr(self, "max_iterations", 5)))
-        self._settings = data
-
-    def save_setting(self, key: str, value) -> None:
-        """Schluessel in settings.json mergen (atomar via tmp+replace)."""
-        import os as _os
-        path = self._settings_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-        data[key] = value
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        _os.replace(tmp, path)
-        if not isinstance(getattr(self, "_settings", None), dict):
-            self._settings = {}
-        self._settings[key] = value
-
-    def get_voice_devices(self) -> tuple:
-        """Gespeicherte Geraete (in, out) oder (None, None)."""
-        cfg = getattr(self, "_settings", None) or {}
-        return cfg.get("voice_input_device"), cfg.get("voice_output_device")
-
-    def get_tts_config(self) -> tuple:
-        """(tts_provider, tts_voice), Defaults wie alte icli (groq_tts/autumn)."""
-        cfg = getattr(self, "_settings", None) or {}
-        return cfg.get("tts_provider", "groq_tts"), cfg.get("tts_voice", "autumn")
 
     # -- Widgets (interaktive Panels; Persistenz widgets.json, atomar wie save_setting)
 

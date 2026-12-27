@@ -38,11 +38,13 @@ REBUILD_FIELDS = {
 
 def register(app, ctx):
     isaa = ctx["isaa"]
+    bridge = ctx["bridge"]
 
     @app.get("/api/agents")
     async def list_agents():
         names = isaa.config.get("agents-name-list", []) or []
         out = []
+        busy = {rs.agent_name for rs in bridge.running()}
         for n in names:
             cfg = isaa.agent_data.get(n, {})
             instance = isaa.config.get(f"agent-instance-{n}")
@@ -51,7 +53,7 @@ def register(app, ctx):
                 "model": cfg.get("fast_llm_model", ""),
                 "complex_model": cfg.get("complex_llm_model", ""),
                 "persona": cfg.get("active_persona", ""),
-                "is_running": bool(getattr(instance, "is_running", False)) if instance else False,
+                "is_running": n in busy or bool(getattr(instance, "is_running", False)),
                 "built": instance is not None,
             })
         return out

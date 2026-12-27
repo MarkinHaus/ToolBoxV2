@@ -42,17 +42,16 @@
     }
 
     _open() {
-      if (this.ws && this.ws.readyState <= 1) {
-        try { this.ws.close(); } catch (_) {}
-      }
+      this._drop();
+      let sock;
       try {
-        this.ws = new WebSocket(url());
+        sock = this.ws = new WebSocket(url());
       } catch (e) {
         console.warn('[ws] open failed', e);
         this._scheduleReconnect();
         return;
       }
-      this.ws.onopen = () => {
+      sock.onopen = () => {
         this.connected = true;
         this.reconnectDelay = RECONNECT_INITIAL;
         // hello with last_seq from store
@@ -64,19 +63,30 @@
         for (const m of q) this.send(m);
         if (this.handlers.open) this.handlers.open();
       };
-      this.ws.onmessage = (e) => {
+      sock.onmessage = (e) => {
         let data;
         try { data = JSON.parse(e.data); }
         catch (_) { return; }
         if (this.handlers.frame) this.handlers.frame(data);
       };
-      this.ws.onerror = () => {};
-      this.ws.onclose = () => {
+      sock.onerror = () => {};
+      sock.onclose = () => {
         this.connected = false;
         this._stopPing();
         if (this.handlers.close) this.handlers.close();
         this._scheduleReconnect();
       };
+    }
+
+    /** Detach before closing: a late event of the old socket must neither feed the new
+     *  chat nor trigger a reconnect that closes the new socket again. */
+    _drop() {
+      const old = this.ws;
+      this.ws = null;
+      this.connected = false;
+      if (!old) return;
+      old.onopen = old.onmessage = old.onerror = old.onclose = null;
+      try { old.close(); } catch (_) { /* already closed */ }
     }
 
     _scheduleReconnect() {
@@ -120,10 +130,8 @@
       this.chatId = null;
       if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
       this._stopPing();
-      if (this.ws) {
-        try { this.ws.close(); } catch (_) {}
-        this.ws = null;
-      }
+      this.pending = [];   // meant for the chat we are leaving
+      this._drop();
     }
   }
 

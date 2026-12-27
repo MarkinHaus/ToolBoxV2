@@ -184,10 +184,14 @@
     await openChat(data.chat_id);
   }
 
+  let _opening = 0;
   async function openChat(chatId) {
+    const turn = ++_opening;
     let meta;
     try { meta = await get(`/api/chats/${chatId}`); }
     catch (e) { console.error('openChat failed', e); return; }
+    if (turn !== _opening) return;  // another chat was opened meanwhile
+    window.ISAA.Voice.reset();
     Store.setActiveChat(chatId);
     Store.chatMeta = {
       chat_id: meta.chat_id, title: meta.title, agent: meta.agent,
@@ -200,7 +204,7 @@
     WS.close();
     WS.setHandlers({
       open: () => { console.log('[ws] open chat=', chatId); setWsStatus('● connected', 'var(--success)'); },
-      close: () => { console.log('[ws] close chat=', chatId); setWsStatus('○ disconnected, reconnecting…', 'var(--warning)'); },
+      close: () => { window.ISAA.Voice.reset(); console.log('[ws] close chat=', chatId); setWsStatus('○ disconnected, reconnecting…', 'var(--warning)'); },
       frame: (f) => {
         // ---- System frames from the worker layer: handle, do NOT log to chat ----
         if (f.type === 'connected') {
@@ -212,9 +216,15 @@
           if (window.ISAA.UI) window.ISAA.UI.updateWorkerStatus(f.data || {});
           return;
         }
-        if (f.type === 'pong' || f.type === 'resync_done') {
+        if (f.type === 'pong') return;
+        if (f.type === 'resync_done') {
+          if (Store.isRunning !== !!f.is_running && !Store.frames.some(x => x._optimistic)) {
+            Store.isRunning = !!f.is_running;
+            if (Store.frames.length) renderChat();
+          }
           return;
         }
+        if (f.type.startsWith('omni')) { window.ISAA.Voice.frame(f); return; }
         if (f.type === 'notification') {
           const d = f.data || {};
           if (window.ISAA.UI) window.ISAA.UI.toast(`${d.title ? d.title + ': ' : ''}${d.content || ''}`, d.level || 'info');
@@ -228,7 +238,7 @@
           });
           return;
         }
-        if (f.type === 'error') {
+        if (f.type === 'error' && !f.seq) {
           // Auth/protocol errors are not chat content — surface as status + toast
           console.error('[ws] error frame:', f.message || f.error);
           const msg = f.message || f.error || 'error';
@@ -310,8 +320,9 @@
 
   async function uploadFile(file) {
     if (!Store.activeChatId) await newChat();
+    const chatId = Store.activeChatId;
     const fd = new FormData();
-    fd.append('session_id', Store.activeChatId);
+    fd.append('session_id', chatId);
     fd.append('file', file);
     fd.append('path', '/uploads');
     let r;
@@ -320,7 +331,7 @@
     } catch (e) { console.error('upload failed', e); return; }
     if (!r.ok) { console.error('upload status', r.status); return; }
     const data = await r.json();
-    if (data.ok && data.upload_id) {
+    if (data.ok && data.upload_id && Store.activeChatId === chatId) {
       Store.addAttachment({ upload_id: data.upload_id, vfs_path: data.vfs_path, name: file.name });
     }
   }
@@ -400,6 +411,25 @@
     return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   }
 
+  /** `#draft=<text>`: another app hands over a text. It waits in a new chat until it is sent. */
+  async function takeDraft() {
+    const m = /^#draft=(.*)$/s.exec(location.hash);
+    if (!m) return false;
+    history.replaceState(null, '', location.pathname + location.search);
+    let text;
+    try { text = decodeURIComponent(m[1]); } catch (_) { return false; }
+    ++_opening;
+    WS.close();
+    window.ISAA.Voice.reset();
+    Store.setActiveChat(null);
+    await renderWelcome();
+    const ta = document.getElementById('prompt');
+    ta.value = text;
+    autoresize(ta);
+    ta.focus();
+    return true;
+  }
+
   async function init() {
     bindInput();
     bindStore();
@@ -407,7 +437,10 @@
     startFooterPoll();
     bindTheme();
     bindMobileKeyboard();
+    window.ISAA.Voice.bind();
+    window.addEventListener('hashchange', takeDraft);
 
+    if (await takeDraft()) return;
     if (Store.activeChatId) {
       try {
         await openChat(Store.activeChatId);
@@ -464,24 +497,29 @@
   function renderFooter(items) {
     const el = document.getElementById('running-footer');
     if (!el) return;
-    // Filter: only show footer if MORE than 1 (or any sub-agent active)
-    const subagents = items.filter(i => i.kind === 'subagent');
-    const shouldShow = items.length > 1 || subagents.length > 0;
-    if (!shouldShow) {
+    // The open chat shows its own run; the footer is for everything beyond that.
+    if (!items.some(i => i.chat_id !== Store.activeChatId || i.kind !== 'chat')) {
       el.hidden = true;
       return;
     }
     el.hidden = false;
     el.innerHTML = items.map(i => {
-      const label = i.kind === 'subagent' ? i.name || i.agent : i.agent;
-      const meta = `iter ${i.iteration || 0}${i.context_pct ? ' · ' + Math.round(i.context_pct) + '%' : ''}`;
+      const label = i.name ? `${i.agent} · ${i.name}` : i.agent;
+      const sec = Math.max(0, Math.round(Date.now() / 1000 - i.started_at));
+      const age = !i.started_at ? '' : sec < 60 ? ` · ${sec} s` : ` · ${Math.floor(sec / 60)} min`;
+      const meta = `iter ${i.iteration || 0}${i.context_pct ? ' · ' + Math.round(i.context_pct) + '%' : ''}${age}`;
       const tooltip = i.last_thought ? `title="${escape(i.last_thought.slice(0, 400))}"` : '';
-      return `<div class="rf-item" data-kind="${escape(i.kind)}" ${tooltip}>
+      const open = i.chat_id && i.chat_id !== Store.activeChatId;
+      return `<${open ? 'button' : 'div'} class="rf-item" data-kind="${escape(i.kind)}" ${open ? `data-chat="${escape(i.chat_id)}"` : ''} ${tooltip}>
         <span class="rf-dot"></span>
         <span class="rf-agent">${escape(label)}</span>
         <span>${escape(meta)}</span>
-      </div>`;
+      </${open ? 'button' : 'div'}>`;
     }).join('');
+    el.onclick = (e) => {
+      const chat = e.target.closest('[data-chat]');
+      if (chat) openChat(chat.dataset.chat);
+    };
   }
 
   // ============================================================================

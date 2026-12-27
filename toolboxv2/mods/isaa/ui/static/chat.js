@@ -170,6 +170,11 @@
         startStep(`u:${f.seq}`, 0);
         continue;
       }
+      if (f.type === 'voice') {
+        // Spoken words stand on their own; a run in progress keeps filling its own turn.
+        groups.push({ voice: f, user: null, steps: [], terminal: null });
+        continue;
+      }
       if (!currentStep) {
         startTurn();
         startStep(f.step_id, f.iter);
@@ -448,15 +453,21 @@ function extractStepMeta(step) {
    */
   function buildBlocks(groups, store) {
     const blocks = [];
+    let lastTurn = groups.length - 1;
+    while (lastTurn > 0 && groups[lastTurn].voice) lastTurn--;
     for (let gi = 0; gi < groups.length; gi++) {
       const g = groups[gi];
+      if (g.voice) {
+        blocks.push({ key: `voice:${g.voice.seq}`, html: `<div class="msg msg-voice" data-role="${escape(g.voice.role)}">${escape(g.voice.text || '')}</div>` });
+        continue;
+      }
       if (g.user) {
         const k = g.user.seq != null ? `msg:${g.user.seq}` : `msg:opt${gi}`;
         blocks.push({ key: k, html: renderUserMsg(g.user) });
       }
       for (let si = 0; si < g.steps.length; si++) {
         const step = g.steps[si];
-        const isLastOverall = (gi === groups.length - 1) && (si === g.steps.length - 1);
+        const isLastOverall = (gi === lastTurn) && (si === g.steps.length - 1);
         const hasContent = step.body || step.tools.length || step.reasoning || step.error || step.finalAnswer;
         // Keep the trailing empty step visible while running → immediate thinking feedback.
         if (!hasContent && !(isLastOverall && store.isRunning)) continue;

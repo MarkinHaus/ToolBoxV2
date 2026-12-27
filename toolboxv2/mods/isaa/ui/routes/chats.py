@@ -49,7 +49,7 @@ def register(app, ctx):
 
     @app.delete("/api/chats/{chat_id}")
     async def delete_chat(chat_id: str):
-        await bridge.cancel(chat_id)
+        await bridge.cancel(chat_id, wait=True)  # a live run would write the chat back
         ok = store.delete(chat_id)
         return {"ok": ok}
 
@@ -72,8 +72,7 @@ def register(app, ctx):
         if not step_id:
             return (400, {"error": "step_id required"})
         # Cancel any running stream first.
-        if bridge.is_running(chat_id):
-            await bridge.cancel(chat_id)
+        await bridge.cancel(chat_id, wait=True)
         new_last = store.truncate_after(chat_id, step_id)
         if new_last < 0:
             return (404, {"error": "step_id not found"})

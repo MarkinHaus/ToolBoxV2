@@ -15,10 +15,11 @@ Implemented:
 - Reconnect with frame replay
 - localStorage persist: active chat, sidebar panel, expanded steps, draft text
 
+- Several chats at once, also on one agent; the footer shows and opens every running chat
+- Voice (Omni) in the browser: the bar at the prompt, three ways (see below)
+- `#draft=<text>` in the address opens a new chat with that text in the prompt
+
 Not in this release (P4+):
-- Widget mode / GridStack
-- Mobile bottom-nav
-- Sub-agent live footer
 - Custom template registration
 - ISA logo full spin animation during execution
 
@@ -48,7 +49,9 @@ ui/app.py (FastTB)
         ├─ routes/vfs.py       — VFS tree/read/write/upload/zip
         ├─ routes/agents.py    — list + GET/PUT config
         ├─ routes/skills.py    — per-agent skills CRUD
+        ├─ routes/running.py   — every run that is active now
         ├─ chat_store.py       — JSONL persistence per chat
+        ├─ voice.py            — Omni session of one browser (microphone in, sound out)
         └─ stream_bridge.py    — a_stream → WS frames + persist
                 ↓
         isaa.get_agent(name) → FlowAgent → a_stream(...)
@@ -67,8 +70,34 @@ ui/app.py (FastTB)
 Fixed path `/ws/chat`. Client sends `hello` with `chat_id` and `last_seq`,
 server replays all frames > last_seq, then streams live ones.
 
-Client ops: `hello`, `send`, `pause`, `cancel`, `ping`, `rollback`.
+Client ops: `hello`, `send`, `pause`, `cancel`, `ping`, `rollback`,
+`omni_start`, `omni_audio`, `omni_stop`, `omni_interrupt`.
 Server frame types: see `chat.js` and `stream_bridge.py`.
+
+Every run ends with exactly one `done`, `cancelled` or `paused` frame, also when
+the agent crashes or ends without one. An `error` frame alone does not end a run.
+
+### Several runs at once
+
+A run knows its chat through a context variable, not through
+`agent.active_session`: that is one value per agent and belongs to whoever set
+it last. Tools of the UI (`create_widget`, …) therefore land in the chat that
+called them; a call from outside a chat run gets an error instead of guessing.
+
+### Voice
+
+The session is the one of icli2 (`extras/icli2/voice.py`), with the browser as
+microphone and loudspeaker. Settings are shared with icli2
+(`<appdata>/icli2/settings.json`). `GET /api/omni` lists the ways and what each
+is missing: Gemini Live (`GEMINI_API_KEY`), a local omni server
+(`omni_local_model`, `omni_local_url`), or speech-to-text → model → speech.
+Jobs the voice hands over run as normal runs in the open chat.
+
+### Vault
+
+The folder chosen in the settings of the control shell (manifest
+`paths.vault_dir`) is mounted at `/vault`, writable, for every agent. Only its
+top level is part of the prompt.
 
 ### run_id tracking
 
