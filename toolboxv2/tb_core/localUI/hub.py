@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import catalog as C
 from . import commands, vault
+from . import focus as F
 from .problem import Problem
 
 MODES = ("star", "quick", "system")
@@ -125,7 +126,7 @@ def _livesync_running():
 
 # ---------------------------------------------------------------- compass
 
-def _roots(svc):
+def roots(svc):
     """Notes of the user and, when isaa is on, what its agents share in /global."""
     root = vault.current()
     out = [(root.resolve(), "")] if root else []
@@ -137,22 +138,6 @@ def _roots(svc):
     return out
 
 
-def _system(svc):
-    return [{"id": i["id"], "text": i["text"], "source": i["source"], "detail": i["detail"], "command": i["command"]}
-            for i in incidents(svc)]
-
-
-def _cards(svc, mode):
-    tasks = vault.tasks(_roots(svc)) if mode != "system" else [t for t in vault.tasks(_roots(svc)) if t["block"]]
-    if mode == "star":  # P1 in the roadmap, P1 anywhere, then the roadmap in its own order
-        rank = lambda t: 0 if t["star"] and t["p1"] else 1 if t["p1"] else 2
-        return sorted((t for t in tasks if t["star"] or t["p1"]), key=rank)
-    if mode == "quick":  # marked ones first, then short ones
-        return sorted((t for t in tasks if t["quick"] or len(t["text"]) <= 60 and not t["p1"] and not t["block"]),
-                      key=lambda t: not t["quick"])
-    return tasks + _system(svc)
-
-
 def _public(card):
     return {k: card.get(k) for k in ("id", "text", "source", "line", "detail", "command")}
 
@@ -162,17 +147,19 @@ def compass(svc, mode, skip=()):
     if mode not in MODES:
         raise Problem(400, f"{mode!r} gibt es nicht")
     focus = svc.store.focus()
-    cards = [c for c in _cards(svc, mode) if c["id"] not in focus["dropped"]]
+    chosen, own, error = F.choose(svc, mode, F.Source(svc))
+    cards = [c for c in chosen if c["id"] not in focus["dropped"]]
     rest = [c for c in cards if c["id"] not in skip]
     started = next((c for c in cards if c["id"] == focus["started"]), None)
     pick = (started if started and started["id"] not in skip else None) or (rest or cards or [None])[0]
     return {"mode": mode, "card": pick and {**_public(pick), "started": pick["id"] == focus["started"]},
             "left": len(rest), "total": len(cards), "round_over": bool(cards) and not rest,
-            "vault": vault.current() is not None}
+            "vault": vault.current() is not None, "chooser": {"own": own, "error": error}}
 
 
 def focus(svc, action, card_id):
-    card = next((c for m in MODES for c in _cards(svc, m) if c["id"] == card_id), None)
+    source = F.Source(svc)  # what the notes say first; only a card made by an own flow needs the flow again
+    card = source.known(card_id) or next((c for m in MODES for c in F.choose(svc, m, source)[0] if c["id"] == card_id), None)
     if card is None:
         raise Problem(404, "Diese Karte gibt es nicht mehr")
     if action == "start":

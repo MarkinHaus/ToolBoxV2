@@ -14,7 +14,7 @@ from toolboxv2.utils.workers.fast_tb import FastTB
 from toolboxv2.utils.workers.server_worker import ParsedRequest
 
 from . import catalog as C
-from . import commands, hub, vault
+from . import commands, focus, hub, vault
 from .problem import Problem
 from .service import Service, check_name
 
@@ -299,6 +299,10 @@ def create_app(prefix="main"):
     @route("POST", "compass/do")
     async def compass_do(d):
         return await later(hub.focus, svc, d.get("action"), d.get("id"))
+
+    @route("POST", "compass/flow")
+    async def compass_flow(d):
+        return await later(focus.as_file, svc)
 
     @route("POST", "dump")
     async def dump(d):

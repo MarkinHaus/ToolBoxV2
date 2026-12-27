@@ -1,5 +1,5 @@
 // Übersicht: ein Impuls, ein Fokus, die Apps. Mehr erst, wenn die Profi-Werkzeuge an sind.
-import { S, api, button, collect, dialog, find, guard, h, notice, openApp, redraw, runner } from './core.js';
+import { S, api, button, collect, dialog, find, guard, h, loadCatalog, notice, openApp, redraw, runner } from './core.js';
 
 const MODES = [['star', 'North Star (P1)'], ['quick', '10-Min-Win'], ['system', 'Blocker / System']];
 
@@ -37,11 +37,16 @@ export function view({ go }) {
 
   // ---- Kompass: genau eine Karte
   let mode = localStorage.getItem('localui_mode') || 'star', skip = [];
+  const openChooser = async () => {
+    const { name } = await api('compass/flow', {});
+    await loadCatalog();
+    await (await go('flows')).open(find('flow', name));
+  };
   const loadCard = guard(async () => {
     const r = await api(`compass?mode=${mode}&skip=${skip.join(',')}`);
     if (r.round_over) skip = [];
     const c = r.card, act = (action, after) => guard(async () => { const a = await api('compass/do', { action, id: c.id }); await after?.(a); await loadCard() });
-    compass.replaceChildren(h('div', { className: 'row' }, h('h2', { className: 'grow' }, 'Jetzt dran'),
+    compass.replaceChildren(...[h('div', { className: 'row' }, h('h2', { className: 'grow' }, 'Jetzt dran'),
       h('div', { className: 'switch', role: 'group', 'aria-label': 'Auswahl' }, MODES.map(([id, t]) => h('button', { type: 'button', 'data-mode': id, 'aria-pressed': String(id === mode), onclick: () => {
         mode = id; skip = []; localStorage.setItem('localui_mode', id); loadCard() } }, t)))),
       c ? h('div', { 'data-card': c.id }, h('p', { className: 'focus' }, c.text), h('small', {}, c.source, c.line && `, Zeile ${c.line}`, c.started && ' · angefangen'),
@@ -52,7 +57,9 @@ export function view({ go }) {
           c.started && S.items.some(i => i.kind === 'app' && i.name === 'isaa') && button('An ISAA übergeben ↗', () => handOver(c.text)),
           button('Verwerfen', act('drop'), 'quiet')))
         : h('p', { className: 'soft' }, !r.vault && mode !== 'system' ? 'Wähle zuerst deinen Vault-Ordner. Offene Aufgaben („- [ ] …“) aus deinen Notizen erscheinen dann hier.'
-          : { star: 'Keine offene Aufgabe in Roadmap oder North Star und nichts mit „P1“.', quick: 'Keine kleine offene Aufgabe gefunden. „#quick“ hinter einer Aufgabe macht sie zum 10-Min-Win.', system: 'Kein Blocker, keine Störung.' }[mode]));
+          : { star: 'Keine offene Aufgabe in Roadmap oder North Star und nichts mit „P1“.', quick: 'Keine kleine offene Aufgabe gefunden. „#quick“ hinter einer Aufgabe macht sie zum 10-Min-Win.', system: 'Kein Blocker, keine Störung.' }[mode]),
+      r.chooser.error && h('p', { className: 'bad' }, `Deine Auswahl geht gerade nicht, die mitgelieferte springt ein: ${r.chooser.error}`),
+      S.settings.advanced && h('div', { className: 'row' }, h('small', { className: 'grow' }, r.chooser.own ? 'Gewählt von deinem Ablauf „Aufgabe des Tages“.' : 'Gewählt von der mitgelieferten Auswahl.'), button('Auswahl als Ablauf öffnen', guard(openChooser), 'quiet'))].filter(Boolean));
   });
 
   // ---- Apps, Dienste, Mods
@@ -81,7 +88,7 @@ export function view({ go }) {
   const open = new Map();
   let shown = '';
   function drawMine() {
-    const items = S.state.collection.map(c => find(c.kind, c.name)).filter(i => i && i.kind !== 'app' && i.callable);
+    const items = S.state.collection.map(c => find(c.kind, c.name)).filter(i => i && ['function', 'flow'].includes(i.kind) && i.callable);
     const now = JSON.stringify([items, [...open.keys()]]);
     if (now === shown) return;
     shown = now;

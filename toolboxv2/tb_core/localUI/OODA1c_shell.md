@@ -28,11 +28,13 @@ Kommt ein Befehl oder eine App dazu, steht sie nach dem Neuladen da.
 5. **isaa aus** heißt: Nur der Schalter nennt es noch.
 6. **Anmelden wird nur angeboten**, wenn die gebaute Anmeldeseite da ist.
 7. Eigene Dateien liegen unter `/localui`, denn `/static` teilen sich die eingehängten Apps.
+8. **Bausteine** kommen aus dem Quelltext aller Mods, in jeder Schreibweise, die die ToolBox kennt: `export(...)`, vorbereitete
+   Decorators und `self.tools`. Was sich nicht als Schritt starten lässt, bleibt sichtbar und nennt den Grund.
 
 ## Module
 
 `app.py` Routen · `hub.py` Übersicht und Einstellungen · `vault.py` Notizen · `commands.py` und `cli_probe.py` CLI ·
-`service.py`, `runner.py`, `store.py` Läufe und Zustand · `outbox.py` bündelt Ausgaben, damit viele Zeilen die Seite nicht blockieren · `functions.py` neue Funktionen in eigenen Mods · `static/`: `shell.js` Rahmen, `overview.js`, `studio.js`, `workshop.js` Werkstatt, `grid.js` Schritte, `code.js` Quelltext, `settings.js`.
+`service.py`, `runner.py`, `store.py` Läufe und Zustand · `outbox.py` bündelt Ausgaben, damit viele Zeilen die Seite nicht blockieren · `functions.py` neue Funktionen in eigenen Mods · `focus.py` Auswahl der Aufgabe des Tages als Ablauf (Schritte in `mods/DayFocus.py`) · `static/`: `shell.js` Rahmen, `overview.js`, `studio.js`, `workshop.js` Werkstatt, `grid.js` Schritte, `code.js` Quelltext, `settings.js`.
 
 ## Tests
 

@@ -279,6 +279,17 @@ class WorkshopPageTest(Browser):
         self.assertFalse(area.is_editable())
         self.assertIn("eins", area.input_value())
 
+    def test_collect_is_offered_only_for_what_can_start_on_the_overview(self):
+        page = self.flow("sammelbar", self.THREE)
+        side = page.locator("aside.right")
+        side.get_by_role("button", name="Sammeln", exact=True).click()
+        side.get_by_role("button", name="Aus Sammlung nehmen").wait_for()
+        self.open(page, "Probe", "mod")
+        page.locator("[data-fn='Probe.add']").wait_for()
+        self.assertEqual(0, side.get_by_role("button", name="Sammeln", exact=True).count())
+        page.get_by_role("tab", name="Übersicht").click()
+        page.locator(".card[data-name=sammelbar]").get_by_role("button", name="Starten").wait_for()
+
     def test_columns_scroll_on_their_own(self):
         many = [{"id": f"w{n}", "type": "value", "value": n} for n in range(20)]
         page = self.flow("lang", many)

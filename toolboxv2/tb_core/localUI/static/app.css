@@ -186,6 +186,7 @@ pre.log, pre.yaml { max-height: 480px; overflow: auto; font-size: 13px; line-hei
 [data-run] iframe { width: 100%; border: 0; display: block; height: 60px }
 .result { white-space: pre-wrap }
 .wide { overflow-x: auto; max-width: 100% }
+.wide :is(th, td) { overflow-wrap: normal; word-break: normal }
 table { border-collapse: collapse; font-size: 14px; min-width: 100% }
 th, td { text-align: left; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--border-subtle); vertical-align: top }
 th { color: var(--soft); font-weight: 500 }
@@ -288,6 +289,9 @@ dialog .code { min-height: 150px; max-height: 34vh; margin-top: 6px }
 .tools button { min-height: 28px; min-width: 28px; padding: 0 6px }
 .lines { display: flex; flex-wrap: wrap; gap: 6px }
 .lines:not(:empty) { margin-top: 9px }
+.nest .top { flex-wrap: wrap }
+.nest .title { min-width: min(140px, 100%) }
+.block .line > :not(.val) { flex: none; white-space: nowrap }
 .block .line { display: inline-flex; align-items: baseline; gap: 7px; max-width: 100%; padding: 1px 8px; font-size: 13px; color: var(--soft);
   background: var(--input-bg); border: 1px solid var(--border-subtle); border-radius: 5px }
 .block .val { font: 13px var(--font-mono); color: var(--text-main); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -302,6 +306,7 @@ dialog .code { min-height: 150px; max-height: 34vh; margin-top: 6px }
 .ran.running { color: var(--text-main) }
 .nests { display: grid; gap: 10px; padding: 0 14px 14px }
 .nests.n2 { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); align-items: start }
+.nests.n2:has(.nests) { grid-template-columns: 1fr }
 .nest { min-width: 0; padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--input-bg) }
 .nest > small { display: block; margin-bottom: 8px; font-weight: 600 }
 .nest .ico { min-width: 24px }
@@ -331,6 +336,8 @@ dialog { width: min(520px, calc(100vw - 24px)); max-height: 86vh; border: 1px so
   background: var(--pane); color: var(--text-main); padding: 20px }
 dialog::backdrop { background: rgba(0, 0, 0, .55) }
 dialog form > .row { justify-content: flex-end; margin-top: 18px }
+.options h3 { margin: 12px 8px 4px; font-size: 13px; color: var(--soft) }
+.item:disabled { opacity: .55; cursor: default }
 .options { margin: 10px 0 0; max-height: 46vh; overflow: auto }
 .options .item[aria-selected=true] { background: color-mix(in oklch, var(--fill) 26%, transparent) }
 #notice { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; max-width: min(620px, calc(100vw - 24px));

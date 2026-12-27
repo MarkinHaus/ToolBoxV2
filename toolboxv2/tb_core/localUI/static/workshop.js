@@ -101,17 +101,17 @@ export function view() {
       field('Art', select([['', 'Alles'], ['function', 'Funktionen'], ['flow', 'Abläufe'], ['mod', 'Mods'], ['app', 'Apps']], f.kind, set('kind'))),
       field('Quelle', select([['', 'Alle'], ['home', 'Eigene'], ['package', 'Paket'], ['extern', 'Extern']], f.source, set('source'))),
       field('Mod', select([['', 'Alle'], ...mods.map(m => [m, m])], f.mod, set('mod'))),
-      field('Zustand', select([['', 'Alle'], ['ok', 'Startbar'], ['request', 'Nur über Web-Anfrage'], ['terminal', 'Braucht ein Terminal'], ['broken', 'Lädt nicht']], f.state, set('state'))));
+      field('Zustand', select([['', 'Alle'], ['ok', 'Startbar'], ['request', 'Nur über Web-Anfrage'], ['inner', 'Nur intern'], ['terminal', 'Braucht ein Terminal'], ['broken', 'Lädt nicht']], f.state, set('state'))));
   }
-  const status = i => i.callable ? 'ok' : i.terminal ? 'terminal' : i.kind === 'function' ? 'request' : 'broken';
+  const status = i => i.callable ? 'ok' : i.terminal ? 'terminal' : i.kind !== 'function' ? 'broken' : i.reason?.includes('Web-Anfrage') ? 'request' : 'inner';
   const usable = i => building() && i.callable && ['function', 'flow'].includes(i.kind) && i.name !== ed.name;
   const planned = i => i.kind === 'flow' && S.triggers.some(t => t.flow === i.name && !t.paused);
   function row(i, insert = false) {
     const sub = i.kind === 'flow' && i.blocks ? [`${i.steps} ${i.steps === 1 ? 'Schritt' : 'Schritte'}`, collected(i) && 'auf der Übersicht', i.by_isaa && 'von isaa'].filter(Boolean).join(' · ') : i.desc;
     const el = h('button', { type: 'button', className: 'item', 'data-kind': i.kind, 'data-name': i.name, 'aria-current': String(item === i || !item && ed?.name === i.name && i.kind === 'flow'),
-      title: insert ? `${i.desc}\nKlicken fügt ein, Ziehen legt es an die gewünschte Stelle.` : i.desc, onclick: guard(() => !ed?.dragged && (insert ? ed.insert(i) : open(i))) },
+      disabled: insert && !i.callable, title: !i.callable && i.reason ? `${i.desc}\n${i.reason}` : insert ? `${i.desc}\nKlicken fügt ein, Ziehen legt es an die gewünschte Stelle.` : i.desc, onclick: guard(() => !ed?.dragged && (insert ? ed.insert(i) : open(i))) },
     h('span', {}, h('span', { className: 'mono' }, insert ? i.name : i.title), sub && h('small', { className: 'sub' }, sub)),
-    h('small', { className: status(i) === 'broken' ? 'bad' : '' }, { ok: planned(i) ? '⏱' : i.kind === 'function' ? '' : i.kind === 'mod' && !i.editable ? 'Paket' : '', request: 'Web', terminal: 'Terminal', broken: 'Fehler' }[status(i)]));
+    h('small', { className: status(i) === 'broken' ? 'bad' : '' }, { ok: planned(i) ? '⏱' : i.kind === 'function' ? '' : i.kind === 'mod' && !i.editable ? 'Paket' : '', request: 'Web', inner: 'intern', terminal: 'Terminal', broken: 'Fehler' }[status(i)]));
     if (usable(i)) ed.dragFrom(el, i);
     return el;
   }
@@ -124,7 +124,7 @@ export function view() {
   const ORDER = ['Meine Abläufe', 'Eigene Mods', 'Apps', 'Abläufe des Pakets', 'Mods des Pakets'];
   function drawCatalog() {
     const active = f.kind || f.source || f.mod || f.state, insert = mode === 'add' && building();
-    const items = S.items.filter(i => (!f.kind || i.kind === f.kind) && (!f.source || i.source === f.source) && (!f.mod || i.mod === f.mod) && (!f.state || status(i) === f.state) && (!insert || usable(i)));
+    const items = S.items.filter(i => (!f.kind || i.kind === f.kind) && (!f.source || i.source === f.source) && (!f.mod || i.mod === f.mod) && (!f.state || status(i) === f.state) && (!insert || usable(i) || i.kind === 'function' && !i.callable));
     box.placeholder = insert ? 'Baustein oder Funktion suchen' : 'Abläufe, Mods, Funktionen';
     if (f.text.trim()) {
       const hits = search(f.text, items), text = f.text.trim().toLowerCase();
@@ -139,7 +139,7 @@ export function view() {
     }
     const own = g => groups.get(g).some(i => i.source === 'home'), rank = g => ORDER.includes(g) ? ORDER.indexOf(g) : 9;
     const sorted = [...groups.keys()].sort((a, b) => insert ? own(b) - own(a) || a.localeCompare(b) : rank(a) - rank(b) || a.localeCompare(b));
-    const order = (a, b) => (b.source === 'home') - (a.source === 'home') || a.title.localeCompare(b.title);
+    const order = (a, b) => (b.source === 'home') - (a.source === 'home') || insert && b.callable - a.callable || a.title.localeCompare(b.title);
     catalog.replaceChildren(...[
       insert && h('p', { className: 'soft' }, ed.selected ? `Einfügen nach Schritt ${ed.label(ed.selected)}` : 'Einfügen am Ende'),
       insert && !active && h('details', { open: true }, h('summary', {}, 'Bausteine'), PARTS.map(partRow)),
@@ -395,7 +395,7 @@ export function view() {
     right.replaceChildren(...[h('h2', { className: 'mono' }, i.name), i.title !== i.name && !i.name.endsWith(`.${i.title}`) && h('p', {}, i.title), i.desc && !edits && h('p', { className: 'soft' }, i.desc),
       h('small', {}, [KIND[i.kind], { home: 'eigen', package: 'Paket', extern: 'extern' }[i.source], i.by_isaa && 'Von isaa'].filter(Boolean).join(' · ')),
       i.reason && h('p', { className: status(i) === 'broken' ? 'bad' : 'soft' }, i.reason),
-      h('div', { className: 'row', style: 'margin-top:12px' }, button(collected(i) ? 'Aus Sammlung nehmen' : 'Sammeln', guard(async () => { await collect(i); redraw() }), '', { title: 'Als Karte auf der Übersicht' }),
+      h('div', { className: 'row', style: 'margin-top:12px' }, (['function', 'flow'].includes(i.kind) && i.callable || collected(i)) && button(collected(i) ? 'Aus Sammlung nehmen' : 'Sammeln', guard(async () => { const on = !collected(i); await collect(i); redraw(); drawRight(); notice(on ? `„${i.title}“ liegt jetzt als Karte auf der Übersicht.` : 'Von der Übersicht genommen.') }), '', { title: 'Als Karte auf der Übersicht' }),
         i.kind === 'app' && button('Öffnen', () => openApp(i.name), 'main'),
         i.kind === 'mod' && i.editable && button('Funktion hinzufügen', () => createFunction(i.name, async name => open(find('function', name), 'about'))),
         i.terminal && button('Befehl kopieren', () => copy(i.command)),

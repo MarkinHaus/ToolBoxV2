@@ -401,6 +401,7 @@ export function editor(flow, { onselect = () => {}, onchange = () => {} } = {}) 
   function choose(list, at) {
     let hits = [], on = 0;
     const out = h('div', { className: 'options', role: 'listbox', id: 'blockliste', 'aria-label': 'Treffer' });
+    const count = h('small', { className: 'soft', role: 'status' });
     const box = h('input', { type: 'text', role: 'combobox', 'aria-label': 'Block suchen', 'aria-expanded': 'true', 'aria-controls': 'blockliste',
       placeholder: 'Block suchen', autocomplete: 'off', oninput: () => { on = 0; fill() },
       onkeydown: e => {
@@ -412,14 +413,23 @@ export function editor(flow, { onselect = () => {}, onchange = () => {} } = {}) 
     function fill() {
       const text = box.value.trim().toLowerCase();
       const parts = PARTS.filter(p => (`${p.title} ${p.desc}`).toLowerCase().includes(text) && !(p.type === 'start' && ed.blocks[0]?.type === 'start'));
-      hits = [...parts, ...search(text, usable()).slice(0, 40)];
-      out.replaceChildren(...hits.map((x, i) => h('button', { type: 'button', className: 'item', role: 'option', id: `o${i}`, tabIndex: -1,
-        'aria-selected': String(i === on), onclick: () => take(x) }, h('span', {}, x.type ? x.title : x.kind === 'flow' ? x.title : x.name), h('small', {}, x.type ? 'Baustein' : x.kind === 'flow' ? 'Ablauf' : 'Funktion'))));
-      if (!hits.length) out.append(h('p', { className: 'soft' }, 'Nichts gefunden.'));
+      const group = x => x.type ? 'Bausteine' : x.kind === 'flow' ? 'Abläufe als Schritt' : x.mod, seen = new Set();
+      const mine = i => i.source === 'home' ? 0 : 1, kind = i => i.kind === 'flow' ? 0 : 1;
+      const all = text ? search(text, usable()) : usable().sort((a, b) => kind(a) - kind(b) || a.kind === 'function' && (mine(a) - mine(b) || a.mod.localeCompare(b.mod)) || a.name.localeCompare(b.name));
+      const closed = text ? search(text, S.items.filter(i => i.kind === 'function' && !i.callable)) : [];
+      hits = [...parts, ...all];
+      count.textContent = `${all.length} ${text ? 'Treffer' : 'Funktionen und Abläufe'}`;
+      out.replaceChildren(...hits.flatMap((x, i) => {
+        const g = group(x), head = !text && !seen.has(g) && h('h3', { role: 'presentation' }, g);
+        seen.add(g);
+        return [head, h('button', { type: 'button', className: 'item', role: 'option', id: `o${i}`, tabIndex: -1, title: x.desc,
+          'aria-selected': String(i === on), onclick: () => take(x) }, h('span', {}, x.type ? x.title : x.kind === 'flow' ? x.title : x.name), h('small', {}, x.type ? 'Baustein' : x.kind === 'flow' ? 'Ablauf' : 'Funktion'))].filter(Boolean);
+      }), ...closed.map(x => h('button', { type: 'button', className: 'item', disabled: true }, h('span', {}, x.name), h('small', {}, x.reason))));
+      if (!hits.length && !closed.length) out.append(h('p', { className: 'soft' }, 'Nichts gefunden.'));
       box.setAttribute('aria-activedescendant', hits.length ? `o${on}` : '');
-      out.children[on]?.scrollIntoView({ block: 'nearest' });
+      if (on) out.querySelector(`#o${on}`).scrollIntoView({ block: 'nearest' }); else out.scrollTop = 0;
     }
-    const d = dialog('Block hinzufügen', [h('div', { style: 'margin-top:12px' }, box), out]);
+    const d = dialog('Block hinzufügen', [h('div', { style: 'margin-top:12px' }, box, count), out]);
     fill();
     box.focus();
   }

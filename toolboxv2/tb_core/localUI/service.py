@@ -3,6 +3,7 @@ import collections
 import json
 import keyword
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -279,7 +280,7 @@ class Service(Files):
 
     # ------------------------------------------------------------ Laeufe
 
-    def run(self, kind, name, args=None, timeout=None, trigger="button", depth=0):
+    def run(self, kind, name, args=None, timeout=None, trigger="button", depth=0, quiet=None):
         if kind == "ask":
             item = {"kind": "ask", "name": name, "params": [{"name": "text", "type": "str", "secret": False}]}
         else:
@@ -297,7 +298,7 @@ class Service(Files):
         r = {"id": new_id(), "kind": kind, "name": name, "status": "running", "output": None, "error": None,
              "args": {k: MASK if k in secret else v for k, v in args.items()}, "block": None, "seconds": 0,
              "steps": {}, "trigger": trigger, "started": now().isoformat(timespec="seconds"),
-             "_t": time.monotonic(), "_limit": timeout or TIMEOUT, "_depth": depth, "_end": None,
+             "_t": time.monotonic(), "_limit": timeout or TIMEOUT, "_depth": depth, "_end": None, "_quiet": quiet,
              "_secrets": [str(args[k]) for k in secret if len(str(args.get(k) or "")) > 3]}
         with self.lock:
             if self.closed.is_set():
@@ -306,6 +307,19 @@ class Service(Files):
             self._send({"cmd": "run", "run_id": r["id"], "item": item, "args": args})
             r["_proc"] = self.proc
         return r["id"]
+
+    def value_of(self, kind, name, args, timeout):
+        """Run something the page itself needs and wait for it: no entry in the history, no events."""
+        known = {p["name"] for p in self.item(kind, name)["params"]}
+        done = queue.SimpleQueue()
+        self.run(kind, name, {k: v for k, v in args.items() if k in known}, timeout, quiet=done.put)
+        try:
+            r = done.get(timeout=timeout + 2 * GRACE)
+        except queue.Empty:
+            raise Problem(504, "Keine Antwort vom Ablauf") from None
+        if r["status"] != "ok":
+            raise Problem(400, r["error"] or "Der Ablauf ist fehlgeschlagen")
+        return r["output"]["value"]
 
     def stop(self, run_id):
         if run_id in self.cli.live:
@@ -318,7 +332,7 @@ class Service(Files):
 
     def runs(self):
         with self.lock:
-            live = [self._public(r) for r in self.live.values()] + self.cli.runs()
+            live = [self._public(r) for r in self.live.values() if not r["_quiet"]] + self.cli.runs()
         ids = {r["id"] for r in live}
         rows = sorted(live + [r for r in self.store.runs() if r["id"] not in ids], key=lambda r: r["id"], reverse=True)
         if not self.isaa_on():
@@ -363,6 +377,8 @@ class Service(Files):
             output, error = self._mask(r, output), self._mask(r, error)
             r.update(status=status, output=output, error=error, block=block, steps=steps or r["steps"], seconds=round(time.monotonic() - r["_t"], 2))
             run = self._public(r)
+        if r["_quiet"]:
+            return r["_quiet"](run)
         self.store.save_run(run)
         self._emit({"type": "result" if status == "ok" else "error", "run_id": r["id"], "status": status,
                     "output": output, "error": error, "block": block, "steps": r["steps"]})
@@ -408,6 +424,8 @@ class Service(Files):
                 continue
             if m["type"] == "started":
                 r["_t0"] = time.monotonic()
+            elif m["type"] in ("output", "step") and r["_quiet"]:
+                continue
             elif m["type"] == "output":
                 self._emit(m)
             elif m["type"] == "step":  # the preview goes to open pages only, the history keeps status, time and size

@@ -53,23 +53,84 @@ def _item(kind, name, **kw):
             "reason": None, "terminal": False, "command": None, **kw}
 
 
-def _functions(tree, names, mod):
+def _registrations(tree):
+    """How this file registers functions: names that stand for app.tb, and names that already carry its arguments."""
+    makers, ready = {"export"}, {}
+    for n in tree.body:
+        if not (isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)):
+            continue
+        name, v = n.targets[0].id, n.value
+        if isinstance(v, ast.Attribute) and v.attr == "tb":
+            makers.add(name)
+        elif isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id in makers:
+            ready[name] = v
+    return makers, ready
+
+
+def _unusable(fn, kw):
+    """Why nobody can start this function by hand, or None."""
+    a, on = fn.args, lambda k: isinstance(kw.get(k), ast.Constant) and bool(kw[k].value)
+    pos = a.posonlyargs + a.args
+    needed = [x.arg for x in pos[:len(pos) - len(a.defaults)]] + \
+        [x.arg for x, d in zip(a.kwonlyargs, a.kw_defaults) if d is None]
+    if on("websocket_handler"):
+        return "Nur für WebSocket-Verbindungen"
+    if on("exit_f"):
+        return "Läuft nur beim Beenden der ToolBox"
+    return "Braucht eine Web-Anfrage" if "request" in needed or _reads_request(fn) else None
+
+
+def _reads_request(fn):
+    """An optional request that is read without asking first whether there is one."""
+    asked = {"request", "not request", "request is None", "request is not None"}
+    tests = [t for n in ast.walk(fn) if isinstance(n, (ast.If, ast.IfExp, ast.BoolOp))
+             for t in (n.values if isinstance(n, ast.BoolOp) else [n.test])]
+    return any(isinstance(n, ast.Attribute) and getattr(n.value, "id", "") == "request" for n in ast.walk(fn)) \
+        and any(a.arg == "request" for a in fn.args.args + fn.args.kwonlyargs) \
+        and not any(ast.unparse(t) in asked for t in tests)
+
+
+def _tools(tree):
+    """(name, method or None) of the older way: a class lists its methods in self.tools."""
+    for c in [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]:
+        methods = {n.name: n for n in c.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        for n in ast.walk(c):
+            d = n.value if isinstance(n, ast.Assign) and getattr(n.targets[0], "attr", "") == "tools" \
+                else n.value if isinstance(n, ast.keyword) and n.arg == "tool" else None
+            inner = [x for x in ast.walk(d) if isinstance(x, ast.Dict)] if isinstance(d, ast.Dict) else []
+            for k, v in [(k, v) for x in inner for k, v in zip(x.keys, x.values)]:
+                name = _str(k, {})
+                if name and name.lower() not in ("all", "name") and isinstance(v, ast.Attribute) \
+                        and getattr(v.value, "id", "") == "self":
+                    yield name, methods.get(v.attr)
+
+
+def _functions(tree, names, mod, stem):
+    """Everything the file registers. stem: its module name, the owner when a decorator names none."""
+    makers, ready = _registrations(tree)
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         for d in fn.decorator_list:
-            kw = {k.arg: k.value for k in d.keywords} if isinstance(d, ast.Call) else {}
-            if "mod_name" not in kw:
+            call = ready.get(d.id) if isinstance(d, ast.Name) else d
+            if not isinstance(call, ast.Call):
                 continue
-            owner = _str(kw["mod_name"], names) or mod
-            name = _str(kw["name"], names) if "name" in kw else None
-            flag = kw.get("request_as_kwarg")
-            args = {a.arg for a in fn.args.args + fn.args.kwonlyargs}
-            req = "request" in args or (isinstance(flag, ast.Constant) and flag.value is True)
-            yield fn, _item("function", f"{owner}.{name or fn.name}", title=name or fn.name, mod=owner, desc=_doc(fn),
-                        params=_params(fn, {"self", "app", "request"}), callable=not req,
-                        reason="Braucht eine Web-Anfrage" if req else None)
-            break
+            kw = {k.arg: k.value for k in call.keywords}
+            if "mod_name" not in kw and getattr(call.func, "id", "") not in makers and getattr(call.func, "attr", "") != "tb":
+                continue
+            if getattr(kw.get("test_only"), "value", False):
+                continue
+            named = kw.get("name", call.args[0] if call.args else None)
+            owner = (_str(kw["mod_name"], names) or mod) if "mod_name" in kw else stem
+            name, reason = _str(named, names) or fn.name, _unusable(fn, kw)
+            if "mod_name" not in kw and fn.args.args and fn.args.args[0].arg == "self":
+                reason = "Ohne Mod angemeldet: mod_name fehlt"  # nobody knows the object it belongs to
+            yield fn, _item("function", f"{owner}.{name}", title=name, mod=owner, desc=_doc(fn),
+                            params=_params(fn, {"self", "app", "request"}), callable=not reason, reason=reason)
+    for name, fn in _tools(tree):
+        reason = _unusable(fn, {}) if fn else None
+        yield fn, _item("function", f"{mod}.{name}", title=name, mod=mod, desc=_doc(fn) if fn else "",
+                        params=_params(fn, {"self", "app", "request"}) if fn else [], callable=not reason, reason=reason)
 
 
 def constants(tree):
@@ -127,11 +188,19 @@ def _mod_main(text):
     return constants(tree), _doc(tree)
 
 
-def _mod_file(names, mod, text):
-    if "mod_name" not in text and "FastTB(" not in text:
+def _stem(path):
+    return path.parent.name if path.name == "__init__.py" else path.stem
+
+
+def _registers(text):
+    return any(k in text for k in ("mod_name", "@export", ".tb(", ".tools", "tool="))
+
+
+def _mod_file(names, mod, stem, text):
+    if not _registers(text) and "FastTB(" not in text:
         return [], None
     tree = parse(text)
-    return [i for _, i in _functions(tree, {**names, **constants(tree)}, mod)], _web_app(tree)
+    return [i for _, i in _functions(tree, {**names, **constants(tree)}, mod, stem)], _web_app(tree)
 
 
 def _flow_file(text):
@@ -159,13 +228,15 @@ def _full_doc(node):
     return (ast.get_docstring(node) or "").strip()
 
 
-def _described(names, mod, text):
+def _described(names, mod, stem, text):
     """{function: full docstring, return type, place}; line and end count from 1 and include the decorators."""
     out = {}
-    if "mod_name" not in text:
+    if not _registers(text):
         return out
     tree = parse(text)
-    for fn, item in _functions(tree, {**names, **constants(tree)}, mod):
+    for fn, item in _functions(tree, {**names, **constants(tree)}, mod, stem):
+        if fn is None or item["name"] in out:
+            continue
         out[item["name"]] = {"doc": _full_doc(fn), "returns": ast.unparse(fn.returns) if fn.returns else "",
                              "is_async": isinstance(fn, ast.AsyncFunctionDef),
                              "line": min([fn.lineno, *(d.lineno for d in fn.decorator_list)]), "end": fn.end_lineno}
@@ -188,7 +259,7 @@ def detail(cat, item):
     for rel, f in places.items():
         try:
             for name, d in _cached(f, ("doc", item["name"], tuple(sorted(names.items()))),
-                                   functools.partial(_described, names, item["name"])).items():
+                                   functools.partial(_described, names, item["name"], _stem(f))).items():
                 found.setdefault(name, {**d, "file": rel})
         except (OSError, ValueError):  # the catalog already lists files that do not parse
             continue
@@ -246,7 +317,7 @@ def read(roots):
                 files += [f for f in sorted(p.rglob("*.py")) if f != main and "tests" not in f.parts]
             key = "fn", mod, tuple(sorted(names.items()))
             for f in files:
-                found, _ = attempt(f, key, functools.partial(_mod_file, names, mod))
+                found, _ = attempt(f, key, functools.partial(_mod_file, names, mod, _stem(f)))
                 if not found:
                     continue
                 for fn in found[0]:
