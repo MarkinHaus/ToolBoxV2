@@ -173,6 +173,7 @@ class BrowserTest(UICase):
                 self.assertNotIn("isaa", page.evaluate(READABLE).lower())
         self.view(page, "Einstellungen")
         box = page.get_by_role("checkbox", name="isaa")
+        page.locator("#advanced").wait_for()
         self.assertTrue(box.is_visible(), "sonst liesse es sich nie wieder einschalten")
         box.evaluate("e => (e.closest('label') || e).remove()")
         self.assertNotIn("isaa", page.evaluate(READABLE).lower())

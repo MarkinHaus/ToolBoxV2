@@ -1883,6 +1883,22 @@ async def setup_app(ov_name=None, App=TbApp):
     return tb_app, args
 
 
+def _typed_kwargs(tb_app, name: tuple, kwargs: dict) -> dict:
+    """Command line text as the types the function declares (`a: int` gets 4, not '4')."""
+    if not kwargs:
+        return kwargs
+    found, status = tb_app.get_function(name, metadata=True)
+    if status:
+        return kwargs   # the call itself reports what is missing
+    func = found[0]["func"]
+    import inspect
+
+    from toolboxv2.tb_core.localUI.catalog import convert
+    known = inspect.signature(func).parameters
+    return {k: convert({"name": k, "type": inspect.formatannotation(known[k].annotation)}, v)
+            if k in known and known[k].annotation is not inspect.Parameter.empty else v for k, v in kwargs.items()}
+
+
 async def command_runner(tb_app, command, **kwargs):
     if len(command) < 1:
         tb_app.print_functions()
@@ -1919,11 +1935,20 @@ async def command_runner(tb_app, command, **kwargs):
         pprint.pprint(data)
         return data
 
+    try:
+        call.kwargs = _typed_kwargs(tb_app, (call.module_name, call.function_name), call.kwargs)
+    except ValueError as e:
+        from toolboxv2 import Result
+        r = Result.default_user_error(str(e))
+        r.print()
+        return r
+
     spec = "app"  #  if not args.live_application else tb_app.id
     r = await tb_app.a_run_any(
         (call.module_name, call.function_name),
         tb_run_with_specification=spec,
         args_=call.args,
+        kwargs_=call.kwargs,
         get_results=True,
     )
     if asyncio.iscoroutine(r):
@@ -2118,17 +2143,16 @@ async def main(App=TbApp, do_exit=True):
             else:
                 os.system(f"kill -9 {app_pid}")
 
+    tb_app.command_failed = False
     if args.command and not args.background_application:
-        for command in args.command:
-            await command_runner(
+        for i, command in enumerate(args.command):
+            result = await command_runner(
                 tb_app,
                 command,
-                **args.kwargs[
-                    args.command.index(command)
-                    if args.command.index(command) < len(args.kwargs) - 1
-                    else 0
-                ],
+                **args.kwargs[i if i < len(args.kwargs) else 0],
             )
+            if hasattr(result, "is_error") and result.is_error():
+                tb_app.command_failed = True
 
     if args.live_application and args.debug:
         hide = tb_app.hide_console()
@@ -2832,6 +2856,8 @@ def main_runner():
                         runner_name = "default"  # fallback to legacy dashboard
 
                 app = await main(TbApp, runner_name == "default")
+                if not runner_name and getattr(app, "command_failed", False) is True:
+                    return 1    # `tb -c` ran something that failed
 
                 # Wenn Runner angegeben
                 if app.alive and runner_name:
@@ -2859,7 +2885,8 @@ def main_runner():
                         raise ValueError(f"FIX DAS SOFORT WENN RUNNER {runner_name} muss {app.alive=} == TRUE sein")
                     await app.a_exit()
 
-            loop.run_until_complete(main_helper(runner_name))
+            if loop.run_until_complete(main_helper(runner_name)):
+                sys.exit(1)
         except KeyboardInterrupt:
             return
 

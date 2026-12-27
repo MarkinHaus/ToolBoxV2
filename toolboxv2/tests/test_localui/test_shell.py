@@ -184,9 +184,23 @@ class ServerTest(UICase):
         self.assertIn("--since", r["output"]["value"])
 
     def test_function_of_a_mod(self):
-        r = self.finish(function="Probe.add", values={"a": "4"})
-        self.assertEqual(["tb", "-c", "Probe", "add", "--kwargs", "a=4"], r["name"].split())
-        self.assertIn("6", r["output"]["value"])
+        r = self.finish(function="Probe.add", values={"a": "4711", "b": "10000"})
+        self.assertEqual(["tb", "-c", "Probe", "add", "--kwargs", "a=4711", "b=10000"], r["name"].split())
+        self.assertEqual(("ok", 0), (r["status"], r["code"]))
+        self.assertIn("14711", r["output"]["value"])
+        for name in ("boom", "refuse"):
+            r = self.finish(function="Probe." + name)
+            self.assertEqual(("error", 1), (r["status"], r["code"]), "a failed function is not a success")
+
+    def test_command_line_gives_each_function_its_own_arguments(self):
+        p = self.home.tb("-c", "Probe", "add", "--kwargs", "a=4711", "b=1", "-c", "Probe", "add", "--kwargs", "a=2", "b=5000")
+        self.assertEqual(0, p.returncode, p.stderr)
+        self.assertIn("4712", p.stdout)
+        self.assertIn("5002", p.stdout)
+        p = self.home.tb("-c", "Probe", "add", "--kwargs", "a=vier")
+        self.assertEqual(1, p.returncode)
+        self.assertIn("a: 'vier' ist kein int", p.stdout)
+        self.assertNotIn("Traceback", p.stdout + p.stderr)
 
     def test_guards(self):
         run = lambda **d: self.ui.http("POST", "/api/local/cli/run", d)
