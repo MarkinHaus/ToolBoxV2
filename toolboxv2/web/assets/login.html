@@ -342,6 +342,7 @@
                 const urlParams = new URLSearchParams(window.location.search);
                 const redirectUrl =  urlParams.get('next') || '/web/mainContent.html'
                 if (window.__TAURI__) window.location.href = '/index.html';
+                else if (redirectUrl === '/') window.location.href = '/';  // the local shell is no page of this app
                 else if (TB.router) TB.router.navigateTo(redirectUrl);
                 else window.location.href = redirectUrl;
             }

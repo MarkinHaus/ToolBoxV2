@@ -1,5 +1,5 @@
 // Gemeinsames: Elemente bauen, API, Läufe, Formulare. Texte landen nie als HTML in der Seite.
-export const S = { items: [], errors: [], templates: [], state: null, runs: new Map(), recent: [] };
+export const S = { items: [], errors: [], templates: [], state: null, runs: new Map(), recent: [], triggers: [], views: {} };
 export const KIND = { function: 'Funktion', flow: 'Ablauf', mod: 'Mod', app: 'App' };
 
 export function h(tag, props = {}, ...children) {
@@ -50,6 +50,29 @@ export const setState = change => { Object.assign(S.state, change); return api('
 
 // ------------------------------------------------------------ Bestand
 
+export async function loadCatalog() {
+  const c = await api('catalog');
+  Object.assign(S, { items: c.items, errors: c.errors, templates: c.templates });
+}
+export async function loadRuns() {
+  [S.recent, S.triggers] = [(await api('runs')).runs, (await api('triggers')).triggers];
+}
+export const redraw = () => { for (const v of Object.values(S.views)) v.update?.() };
+export async function refresh() {
+  const [state] = await Promise.all([api('state'), loadCatalog(), loadRuns()]);
+  S.state = state;
+  redraw();
+}
+export const copy = text => navigator.clipboard.writeText(text).then(() => notice('Kopiert.'), () => notice(text));
+/** Startet die App bei Bedarf. Der Tab muss beim Klick aufgehen, sonst sperrt ihn der Browser. */
+export async function openApp(name, hash = '') {
+  const tab = window.open('', '_blank');
+  try {
+    const url = (await api('run', { kind: 'app', name })).url + hash;
+    if (tab) tab.location = url; else location.assign(url);
+  } catch (e) { tab?.close(); notice(e.message) }
+}
+
 export const isaaOn = () => S.state.settings.isaa;
 export const find = (kind, name) => S.items.find(i => i.kind === kind && i.name === name);
 export const collected = i => S.state.collection.some(c => c.kind === i.kind && c.name === i.name);
@@ -96,6 +119,12 @@ export function connect() {
       for (const fn of r.watch) fn(r);
     } else if (e.run_id) settle(e.run_id, e);
   };
+}
+/** Lauf verfolgen; fn(lauf) bei jeder Ausgabe und am Ende. */
+export function watchRun(id, fn) {
+  const r = known(id);
+  r.watch.add(fn);
+  return r;
 }
 export const ended = id => new Promise(done => {
   const r = known(id);

@@ -1,31 +1,10 @@
-// Die zwei Ansichten (specs §2). Beide bleiben im Dokument, der Umschalter blendet nur um.
-import { KIND, S, STATUS, api, button, collect, collected, connect, dialog, ended, field, find, guard, h, isaaOn, notice, onRunEnd, runner, search,
-  select, setState, when } from './core.js';
+// Werkstatt: Katalog, Abläufe aus Blöcken, Quelltext, Verlauf und Auslöser. Lädt erst, wenn der Reiter aufgeht.
+import { KIND, S, STATUS, api, button, collect, collected, copy, dialog, field, find, guard, h, loadCatalog, loadRuns, notice, openApp, redraw,
+  refresh, runner, search, select, when } from './core.js';
 import { PARTS, editor } from './grid.js';
 
 const $ = id => document.getElementById(id);
-const views = {};
 const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-let triggers = [];
-
-// ------------------------------------------------------------ Daten
-
-const isaaReady = () => isaaOn() && !S.state.isaa_problem;
-async function loadCatalog() {
-  const c = await api('catalog');
-  Object.assign(S, { items: c.items, errors: c.errors, templates: c.templates });
-}
-async function loadRuns() {
-  [S.recent, triggers] = [(await api('runs')).runs, (await api('triggers')).triggers];
-}
-async function refresh() {
-  const [state] = await Promise.all([api('state'), loadCatalog(), loadRuns()]);
-  S.state = { ...state, view: S.state.view };
-  redraw();
-}
-const redraw = () => { for (const v of Object.values(views)) v.update() };
-const lastRun = i => S.recent.find(r => r.kind === i.kind && r.name === i.name);
-const name = i => i.kind === 'function' ? i.name : i.title;
 
 function rhythm(t) {
   if (t.type === 'every') return t.minutes === 1 ? 'Jede Minute' : `Alle ${t.minutes} Minuten`;
@@ -33,17 +12,7 @@ function rhythm(t) {
   return `Nach „${find('flow', t.after)?.title || t.after}“${{ ok: ', bei Erfolg', error: ', bei Fehler', always: '' }[t.on]}`;
 }
 
-// ------------------------------------------------------------ Gemeinsame Aktionen
 
-/** Der Tab muss beim Klick aufgehen, sonst sperrt ihn der Browser. */
-const openApp = async i => {
-  const tab = window.open('', '_blank');
-  try {
-    const url = (await api('run', { kind: 'app', name: i.name })).url;
-    if (tab) tab.location = url; else location.assign(url);
-  } catch (e) { tab?.close(); notice(e.message) }
-};
-const copy = text => navigator.clipboard.writeText(text).then(() => notice('Kopiert.'), () => notice(text));
 const slug = t => t.trim().replace(/[äöüß]/gi, c => ({ ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss' }[c.toLowerCase()])).replace(/\W+/g, '_').replace(/^_+|_+$/g, '');
 
 /** Neuen Ablauf oder Mod anlegen; done(kind, name). */
@@ -65,143 +34,21 @@ function create(kind, done) {
   });
 }
 
-// ------------------------------------------------------------ Einfach
-
-function simpleView() {
-  const open = new Map();  // Karte -> Formular und Ergebnis, überlebt jedes Neuzeichnen
-  let menu = '';  // Karte, deren Zusatzknöpfe offen sind
-  let edit = null;
-  const box = h('input', { type: 'search', 'aria-label': 'Suchen', autocomplete: 'off', oninput: () => draw(), onkeydown: e => {
-    if (e.key !== 'Enter' || !box.value.trim()) return;
-    const first = cards.querySelector('button');
-    if (first) first.focus(); else if (isaaReady()) question(box.value);
-  } });
-  const answers = h('div'), cards = h('div', { className: 'cards' }), below = h('div'), tip = h('div'), work = h('div');
-  const list = h('div', {}, answers, cards, below, tip);
-  $('simple').replaceChildren(h('h1', {}, 'Meine Sammlung'), h('div', { className: 'find' }, box, button('Neu', chooseNew)), work, list);
-
-  function chooseNew() {
-    const pick = kind => () => { d.close(); create(kind, (k, id) => k === 'flow' && find('flow', id).blocks ? openEditor(id) : showItem(find(k, id))) };
-    const d = dialog('Was möchtest du anlegen?', h('div', { className: 'fields' },
-      button('Ablauf: Schritte nacheinander ausführen', pick('flow')), button('Mod: eigene Funktionen aus einer Vorlage', pick('mod'))));
-  }
-  function showItem(i) { box.value = i.kind === 'mod' ? `${i.name}.` : i.name; draw() }
-
-  async function openEditor(id, replace = false) {
-    if (edit?.dirty && !replace && !confirm('Änderungen am offenen Ablauf verwerfen?')) return;
-    const flow = await api('flow?name=' + encodeURIComponent(id));
-    const run = h('div'), save = button('Speichern', guard(() => edit.save().then(loadCatalog).then(redraw)));
-    edit = editor(flow, { inline: true, onchange: () => { save.disabled = !edit.dirty } });
-    save.disabled = true;
-    const go = guard(async () => {
-      if (edit.dirty) { await edit.save(); await loadCatalog() }
-      const r = runner(find('flow', id), { before: () => edit.dirty && edit.save() });
-      run.replaceChildren(r);
-      if (r.needs) r.first().focus(); else r.start();
-    });
-    work.replaceChildren(h('div', { className: 'toolbar' }, h('h2', {}, flow.title || flow.name), save, button('Ausführen', go, 'main'),
-      button('Schließen', () => { if (!edit.dirty || confirm('Änderungen verwerfen?')) { edit = null; work.replaceChildren(); list.hidden = false } })), run, edit.el);
-    list.hidden = true;
-  }
-
-  function actions(i, o) {
-    if (i.kind === 'app') return button('Öffnen', () => openApp(i), 'main');
-    if (i.kind === 'mod') return button('Öffnen', () => { showItem(i); box.focus() }, 'main');
-    if (i.terminal) return button('Befehl kopieren', () => copy(i.command));
-    if (!i.callable) return null;
-    if (o) return button('Schließen', () => { open.delete(key(i)); draw() });
-    return button('Starten', () => {
-      const r = runner(i);
-      open.set(key(i), r);
-      draw();
-      if (r.needs) r.first().focus(); else r.start();
-    }, 'main');
-  }
-  const key = i => `${i.kind}/${i.name}`;
-  function card(i, hit) {
-    const o = open.get(key(i)), last = lastRun(i), plan = triggers.find(t => t.flow === i.name && i.kind === 'flow' && !t.paused);
-    const info = i.terminal ? i.reason : !i.callable && i.reason ? 'Lädt nicht' : plan ? rhythm(plan) : i.kind === 'function' ? i.mod : KIND[i.kind];
-    const extra = i.kind === 'flow' && i.blocks && i.editable || collected(i), shows = menu === key(i);
-    return h('div', { className: `card${o ? ' open' : ''}`, 'data-kind': i.kind, 'data-name': i.name },
-      h('h2', {}, i.title), i.desc && h('p', {}, i.desc), !i.callable && !i.terminal && h('p', { className: 'bad' }, i.reason),
-      o, h('div', { className: 'foot' }, h('small', {}, info, i.by_isaa && ' · Von isaa',
-        !o && last && [' · ', button(`${when(last.started)} ${STATUS[last.status]}`, () => { open.set(key(i), runner(i, { last })); draw() }, 'quiet')]),
-      h('div', { className: 'row' }, extra && button('⋯', () => { menu = shows ? '' : key(i); draw(); [...cards.children].find(c => c.dataset.name === i.name)?.querySelector('.menu')?.focus() }, 'quiet menu', { 'aria-label': 'Mehr', 'aria-expanded': String(shows) }),
-        shows && i.blocks && i.editable && button('Ändern', guard(() => openEditor(i.name)), 'quiet'),
-        shows && collected(i) && button('Entfernen', guard(async () => { await collect(i); redraw() }), 'quiet', { title: 'Aus der Sammlung nehmen' }),
-        hit && !collected(i) && button('Sammeln', guard(async () => { await collect(i); redraw() }), 'quiet'),
-        actions(i, o))));
-  }
-  /** Knoten behalten, damit Eingaben, Cursor und eingebettetes HTML nicht verloren gehen. */
-  let shown = '';
-  function draw() {
-    const text = box.value.trim();
-    box.placeholder = isaaReady() ? 'Suchen oder isaa fragen' : 'Suchen';
-    const usable = i => i.kind !== 'mod' ? i.callable || i.terminal : S.items.some(f => f.kind === 'function' && f.mod === i.name && f.callable);
-    const hits = text ? search(text, S.items.filter(usable)) : S.state.collection.map(c => find(c.kind, c.name)).filter(Boolean);
-    const now = JSON.stringify([text, isaaOn(), hits.slice(0, 30).map(i => [i, open.has(key(i)) && open.get(key(i)).id, collected(i), open.has(key(i)) || lastRun(i)?.id]), triggers, menu]);
-    if (now !== shown) {
-      const focus = cards.contains(document.activeElement) && document.activeElement;
-      cards.replaceChildren(...hits.slice(0, 30).map(i => card(i, Boolean(text))));
-      if (focus && focus.isConnected) focus.focus();
-    }
-    shown = now;
-    below.replaceChildren(...[
-      hits.length > 30 && h('p', { className: 'empty' }, `${hits.length - 30} weitere. Tippe genauer.`),
-      !hits.length && (text || !S.state.tip) && h('p', { className: 'empty' }, text ? 'Nichts gefunden.' : 'Noch leer. Suche etwas und tippe auf „Sammeln“.'),
-      text && isaaReady() && button(`isaa fragen: ${text}`, () => question(box.value), `askline${hits.length ? '' : ' on'}`)].filter(Boolean));
-    const t = !text && S.state.tip, target = t && /^(?:fail:(\w+)|plan):(.+)$/.exec(t.id);
-    tip.replaceChildren(t ? h('div', { className: 'tip' }, h('span', { className: 'grow' }, t.text),
-      target && button('Zeigen', () => { toggle('pro'); views.pro.open(find(target[1] || 'flow', target[2]), target[1] ? 'runs' : 'triggers') }, 'quiet'),
-      button('×', guard(async () => { S.state.tip = null; draw(); await api('state', { dismiss_tip: t.id }) }), 'quiet', { 'aria-label': 'Tipp ausblenden' })) : '');
-    answers.hidden = !isaaOn();
-  }
-
-  const question = guard(async text => {
-    text = text.trim();
-    if (!text) return;
-    const before = new Set(S.items.filter(i => i.by_isaa).map(i => i.name));
-    const { run_id } = await api('ask', { text });
-    const said = h('div', { className: 'text' }, 'isaa arbeitet …'), foot = h('div', { className: 'row' }, button('Stoppen', guard(() => api('stop', { run_id }))));
-    const part = h('section', { className: 'answer', 'aria-label': 'Antwort' }, h('small', {}, text), said, foot);
-    answers.replaceChildren(...[...answers.children].slice(-4), part);
-    box.value = '';
-    draw();
-    const e = await ended(run_id);
-    said.textContent = e.status === 'ok' ? String(e.output.value) : e.status === 'stopped' ? 'Gestoppt.' : `Fehler: ${e.error}`;
-    said.classList.toggle('bad', e.status === 'error');
-    const more = h('input', { 'aria-label': 'Nachfrage', placeholder: 'Nachfragen', autocomplete: 'off' });
-    foot.replaceChildren(h('form', { className: 'row grow', onsubmit: x => { x.preventDefault(); if (more.value.trim()) { foot.remove(); question(more.value) } } },
-      h('div', { className: 'grow' }, more), h('button', { type: 'submit' }, 'Fragen'), button('Schließen', () => part.remove(), 'quiet')));
-    await loadCatalog();
-    redraw();
-    const fresh = S.items.filter(i => i.by_isaa && !before.has(i.name));
-    for (const i of fresh) foot.before(h('div', { className: 'row' }, h('b', {}, i.title), h('small', { className: 'grow' }, 'Von isaa'),
-      button('Ansehen', guard(() => openEditor(i.name))), button('Sammeln', guard(async () => { await collect(i); redraw() })),
-      button('Starten', () => { showItem(i); cards.querySelector('button.main')?.click() }, 'main')));
-  });
-  draw();
-  return { update: draw, focus: () => box.focus() };
-}
-
-// ------------------------------------------------------------ Profi
-
-function proView() {
+export function view() {
   const TABS = [['flow', 'Ablauf'], ['source', 'Quelltext'], ['runs', 'Verlauf'], ['triggers', 'Auslöser']];
   let tab = 'flow', item = null, ed = null, runBox = null;
   const f = { text: '', kind: '', source: '', mod: '', state: '' };
   const left = h('aside', { className: 'left' }), mid = h('section', { 'aria-label': 'Arbeitsfläche' }), right = h('aside', { className: 'right', 'aria-label': 'Einzelheiten' });
   const tabs = h('div', { className: 'tabs', role: 'tablist' }), pane = h('div', { className: 'pane', role: 'tabpanel' });
   mid.append(tabs, pane);
-  $('pro').replaceChildren(left, mid, right);
+  $('flows').replaceChildren(left, mid, right);
 
-  // ---- links: Katalog, Neu, Einstellungen
-  const catalog = h('div', { className: 'catalog' }), settings = h('div'), filters = h('div', { className: 'fields' }), problems = h('div');
+  // ---- links: Katalog, Neu
+  const catalog = h('div', { className: 'catalog' }), filters = h('div', { className: 'fields' }), problems = h('div');
   const opened = new Set(['Abläufe', 'Apps']);
   left.append(h('input', { type: 'search', 'aria-label': 'Katalog durchsuchen', placeholder: 'Suchen', autocomplete: 'off', oninput: e => { f.text = e.target.value; drawCatalog() } }),
     h('details', {}, h('summary', {}, 'Filter'), filters), catalog, problems,
-    h('div', { className: 'row', style: 'margin-top:14px' }, button('Neuer Ablauf', () => create('flow', made)), button('Neuer Mod', () => create('mod', made))),
-    h('details', {}, h('summary', {}, 'Einstellungen'), settings));
+    h('div', { className: 'row', style: 'margin-top:14px' }, button('Neuer Ablauf', () => create('flow', made)), button('Neuer Mod', () => create('mod', made))));
   const made = async (kind, id) => { const i = find(kind, id); await open(i, i.blocks ? 'flow' : 'source') };
 
   function drawFilters() {
@@ -249,29 +96,6 @@ function proView() {
         return d;
       })].filter(Boolean));
     if (!sorted.length) catalog.append(h('p', { className: 'soft' }, 'Nichts mit diesem Filter.'));
-  }
-  function drawSettings() {
-    const s = S.state.settings;
-    const flip = guard(async e => {
-      const on = e.target.checked;
-      s.isaa = on;
-      if (!on) {  // sofort überall weg, noch bevor der Server antwortet (E22)
-        const clean = l => l.filter(x => x.source === 'home' && x.mod !== 'isaa' || !JSON.stringify({ ...x, path: '', by_isaa: 0 }).toLowerCase().includes('isaa'));
-        S.items = clean(S.items).map(({ by_isaa, ...i }) => i);
-        S.errors = clean(S.errors);
-        S.recent = S.recent.filter(r => r.kind !== 'ask' && !r.name.toLowerCase().startsWith('isaa'));
-        if (/isaa/i.test(S.state.tip?.text)) S.state.tip = null;
-        if (item && !(item = find(item.kind, item.name) || null)) ed = null;
-      }
-      redraw();
-      await api('state', { settings: { isaa: on } });
-      await refresh();
-    });
-    settings.replaceChildren(...[h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: s.isaa, onchange: flip }), 'isaa verwenden'),
-      s.isaa && S.state.isaa_problem && h('p', { className: 'bad' }, S.state.isaa_problem),
-      s.isaa && field('Agent', h('input', { value: s.agent, autocomplete: 'off', onchange: guard(e => { s.agent = e.target.value.trim() || 'self'; e.target.value = s.agent; return api('state', { settings: { agent: s.agent } }) }) })),
-      h('div', { className: 'fields' }, S.state.dashboard && h('a', { href: S.state.dashboard, target: '_blank' }, 'Web-Dashboard'),
-        h('a', { href: '/account', target: '_blank' }, 'Konto'), h('a', { href: '/setup', target: '_blank' }, 'Einrichtung'))].filter(Boolean));
   }
   function drawProblems() {
     problems.replaceChildren(S.errors.length ? h('details', {}, h('summary', {}, `Nicht geladen (${S.errors.length})`),
@@ -367,7 +191,7 @@ function proView() {
   // ---- Auslöser
   function drawTriggers() {
     const flows = S.items.filter(i => i.kind === 'flow' && i.callable), of = item?.kind === 'flow' ? item.name : '';
-    const rows = triggers.filter(t => !of || t.flow === of);
+    const rows = S.triggers.filter(t => !of || t.flow === of);
     const act = (action, t) => guard(async () => { await api('trigger', { action, id: t.id }); await loadRuns(); draw() });
     pane.replaceChildren(h('div', { className: 'toolbar' }, h('h2', {}, of ? `Auslöser: ${item.title}` : 'Auslöser'), of && button('Alle zeigen', () => { item = null; draw() }), button('Auslöser hinzufügen', () => newTrigger(flows, of), 'main')),
       rows.length ? h('div', { className: 'wide' }, h('table', {}, h('thead', {}, h('tr', {}, ['Ablauf', 'Wann', 'Nächster Lauf', ''].map(t => h('th', {}, t)))),
@@ -405,12 +229,12 @@ function proView() {
     const i = item || !runBox && tab === 'flow' && ed && find('flow', ed.name);
     if (!i) return right.replaceChildren(runBox || h('p', { className: 'empty' }, 'Hier stehen Einzelheiten zu dem, was du auswählst.'));
     if (i.callable && ['function', 'flow'].includes(i.kind)) runBox ??= detailRunner(i);
-    const mine = triggers.filter(t => t.flow === i.name && i.kind === 'flow');
+    const mine = S.triggers.filter(t => t.flow === i.name && i.kind === 'flow');
     right.replaceChildren(...[h('h2', { className: 'mono' }, i.name), i.title !== i.name && !i.name.endsWith(`.${i.title}`) && h('p', {}, i.title), i.desc && h('p', { className: 'soft' }, i.desc),
       h('small', {}, [KIND[i.kind], { home: 'eigen', package: 'Paket', extern: 'extern' }[i.source], i.by_isaa && 'Von isaa'].filter(Boolean).join(' · ')),
       i.reason && h('p', { className: status(i) === 'broken' ? 'bad' : 'soft' }, i.reason),
       h('div', { className: 'row', style: 'margin-top:12px' }, button(collected(i) ? 'Aus Sammlung nehmen' : 'Sammeln', guard(async () => { await collect(i); redraw() })),
-        i.kind === 'app' && button('Öffnen', () => openApp(i), 'main'),
+        i.kind === 'app' && button('Öffnen', () => openApp(i.name), 'main'),
         i.terminal && button('Befehl kopieren', () => copy(i.command)),
         ed && ed.name !== i.name && i.callable && ['function', 'flow'].includes(i.kind) && button('Einfügen', () => { tab = 'flow'; draw(); ed.insert(i) }),
         i.blocks && i.editable && button('Löschen', guard(async () => {
@@ -429,46 +253,16 @@ function proView() {
   function draw() { drawTabs(); drawCatalog(); guard(drawPane)(); drawRight() }
   /** Nach neuen Daten: offene Felder und Ergebnisse bleiben stehen. */
   function update() {
-    if (item) item = find(item.kind, item.name) || null;
+    if (item && !(item = find(item.kind, item.name) || null)) ed = null;
     drawFilters();
     drawCatalog();
-    if (!settings.contains(document.activeElement) || document.activeElement.type === 'checkbox') drawSettings();
     drawProblems();
     if (tab === 'runs' || tab === 'triggers') guard(drawPane)();
     if (tab === 'flow' && ed && !pane.contains(document.activeElement) && !right.contains(document.activeElement)) ed.select(ed.selected);
     if (!right.contains(document.activeElement) && !ed?.selected) drawRight();
   }
   drawFilters();
-  drawSettings();
   drawProblems();
   draw();
   return { update, open: guard(open), focus: () => {} };
 }
-
-// ------------------------------------------------------------ Umschalter und Start
-
-function toggle(view, save = true) {
-  document.documentElement.dataset.view = view;
-  for (const b of document.querySelectorAll('[data-to]')) b.setAttribute('aria-pressed', String(b.dataset.to === view));
-  for (const id of ['simple', 'pro']) $(id).hidden = id !== view;
-  views[view] ??= view === 'pro' ? proView() : simpleView();
-  if (save && S.state.view !== view) guard(setState)({ view });
-}
-
-async function boot() {
-  const main = document.querySelector('main');
-  try {
-    [S.state] = await Promise.all([api('state'), loadCatalog()]);
-  } catch (e) {
-    return main.replaceChildren(h('h1', {}, 'ToolBox lädt nicht'), h('p', { className: 'bad' }, e.message), button('Nochmal versuchen', () => location.reload()));
-  }
-  for (const b of document.querySelectorAll('[data-to]')) b.addEventListener('click', () => toggle(b.dataset.to));
-  toggle(S.state.view, false);
-  connect();
-  let again;
-  onRunEnd(() => { clearTimeout(again); again = setTimeout(guard(async () => { await loadRuns(); S.state.tip = (await api('state')).tip; redraw() }), 300) });
-  guard(async () => { await loadRuns(); redraw() })();
-  let seen = Date.now();
-  addEventListener('focus', () => { if (Date.now() - seen > 3000) { seen = Date.now(); guard(refresh)() } });
-}
-boot();

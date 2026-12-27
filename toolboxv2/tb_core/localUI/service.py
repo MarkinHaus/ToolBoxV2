@@ -17,6 +17,8 @@ from toolboxv2.tb_manifest._fileio import atomic_write_text
 from . import blocks as B
 from . import catalog as C
 from . import tips, triggers as T
+from .commands import Commands
+from .problem import Problem
 from .store import Store, new_id
 
 TIMEOUT, GRACE = 300, 3
@@ -31,14 +33,6 @@ async def run(app, args_sto=None, wer: str = "Welt", **kwargs):
     # Rückgabe: Text, Zahl, Liste oder HTML. Parameter erscheinen als Formular.
     return f"Hallo {{wer}}"
 '''
-
-
-class Problem(Exception):
-    """Fehler mit HTTP-Status und einem Satz fuer Menschen (specs §12)."""
-
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
 
 
 def check_name(name):
@@ -202,6 +196,7 @@ class Service(Files):
     def __init__(self, prefix="main", schedule=False):
         super().__init__(prefix)
         self.live, self.listeners = {}, []
+        self.cli = Commands(self.store, self._emit)
         self.lock = threading.RLock()
         self.proc, self.log = None, collections.deque(maxlen=60)
         self.closed = threading.Event()
@@ -260,6 +255,8 @@ class Service(Files):
         return r["id"]
 
     def stop(self, run_id):
+        if run_id in self.cli.live:
+            return self.cli.stop(run_id)
         with self.lock:
             r = self.live.get(run_id)
             if r is None:
@@ -268,7 +265,7 @@ class Service(Files):
 
     def runs(self):
         with self.lock:
-            live = [self._public(r) for r in self.live.values()]
+            live = [self._public(r) for r in self.live.values()] + self.cli.runs()
         ids = {r["id"] for r in live}
         rows = sorted(live + [r for r in self.store.runs() if r["id"] not in ids], key=lambda r: r["id"], reverse=True)
         if not self.isaa_on():
@@ -475,6 +472,7 @@ class Service(Files):
 
     def close(self):
         self.closed.set()
+        self.cli.close()
         with self.lock:
             p = self.proc
         if p:

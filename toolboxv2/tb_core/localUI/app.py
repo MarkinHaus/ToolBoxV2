@@ -14,7 +14,9 @@ from toolboxv2.utils.workers.fast_tb import FastTB
 from toolboxv2.utils.workers.server_worker import ParsedRequest
 
 from . import catalog as C
-from .service import Problem, Service, check_name
+from . import commands, hub, vault
+from .problem import Problem
+from .service import Service, check_name
 
 STATIC = Path(__file__).parent / "static"
 HOST = "127.0.0.1"
@@ -75,9 +77,11 @@ def create_app(prefix="main"):
     app, svc = FastTB(title="ToolBox lokal"), Service(prefix, schedule=True)
     app.hot_reload = app.inject_style = False
     app.require_device_account = False
+    app.serving_port = None
     app.ws_server = lambda: _ensure_ws(app)
     app.mount_static("/localui", str(STATIC))  # eigener Pfad: "/static" gehoert den Apps
     has_dist, seen = app.mount_dist(), {}
+    svc.app = app
 
     def route(method, path):
         """Nur Loopback; bei POST nur JSON; Problem -> {"error"}."""
@@ -86,13 +90,14 @@ def create_app(prefix="main"):
                 if blocked := _ensure_local(request):
                     return blocked
                 try:
+                    who = {"session": request.session} if "session" in fn.__code__.co_varnames[:fn.__code__.co_argcount] else {}
                     if method == "GET":
-                        return await fn({k: v[0] for k, v in request.query_params.items()})
+                        return await fn({k: v[0] for k, v in request.query_params.items()}, **who)
                     if not (request.content_type or "").startswith("application/json"):
                         raise Problem(415, "Nur JSON")
                     if not isinstance(request.json_data, dict):
                         raise Problem(400, "JSON-Objekt erwartet")
-                    return await fn(request.json_data)
+                    return await fn(request.json_data, **who)
                 except Problem as e:
                     return e.status, {"error": str(e)}
             seen.setdefault(path, set()).add(method)
@@ -213,6 +218,89 @@ def create_app(prefix="main"):
     async def trigger(d):
         return {"id": svc.trigger(d.get("action"), d)}
 
+    # ------------------------------------------------ control shell: all file and process work runs in a thread
+
+    later = asyncio.to_thread
+
+    def is_admin(session):
+        return bool(session and not session.anonymous and session.user_id and int(session.level) == -1)
+
+    @route("GET", "cli")
+    async def cli(q, session=None):
+        rows, admin, on = await later(commands.entries), is_admin(session), svc.isaa_on()
+        feats = await later(commands.features)
+        shown = [{**{k: e[k] for k in ("id", "group", "help", "doc", "fields", "free", "danger", "admin")},
+                  "feature": e["feature"] and {"name": e["feature"], "on": bool(feats.get(e["feature"], {}).get("enabled"))}}
+                 for e in rows if on or e["feature"] != "isaa" and "isaa" not in (e["help"] + e["doc"]).lower()]
+        return {"entries": shown, "groups": [*commands.GROUPS, commands.OTHER, commands.DANGER_ZONE], "admin": admin}
+
+    @route("POST", "cli/check")
+    async def cli_check(d, session=None):
+        return (await later(svc.cli.prepare, d, is_admin(session)))[1]
+
+    @route("POST", "cli/run")
+    async def cli_run(d, session=None):
+        return {"run_id": await later(svc.cli.run, d, is_admin(session))}
+
+    @route("POST", "cli/input")
+    async def cli_input(d):
+        svc.cli.send(d.get("run_id"), d.get("text", ""))
+        return {"ok": True}
+
+    @route("GET", "hub")
+    async def get_hub(q):
+        on = svc.isaa_on()
+        return {"apps": await later(hub.apps, app, on), "services": await later(hub.services, on),
+                "mods": await later(hub.mods, on)}
+
+    @route("GET", "feature")
+    async def feature(q):
+        return await later(hub.feature_yaml, q.get("name"))
+
+    @route("POST", "unmount")
+    async def unmount(d):
+        from toolboxv2.utils.workers.fast import tray_api
+        if not tray_api._cmd_unmount_app(str(d.get("source") or "")).get("unmounted"):
+            raise Problem(404, "Diese App läuft nicht")
+        return {"ok": True}
+
+    @route("GET", "incidents")
+    async def incidents(q):
+        return {"incidents": await later(hub.incidents, svc)}
+
+    @route("GET", "heartbeat")
+    async def heartbeat(q):
+        return await later(hub.heartbeat, svc, app.serving_port)
+
+    @route("GET", "compass")
+    async def compass(q):
+        return await later(hub.compass, svc, q.get("mode") or "star", set(filter(None, (q.get("skip") or "").split(","))))
+
+    @route("POST", "compass/do")
+    async def compass_do(d):
+        return await later(hub.focus, svc, d.get("action"), d.get("id"))
+
+    @route("POST", "dump")
+    async def dump(d):
+        return {"note": await later(vault.dump, d.get("text"), d.get("place"))}
+
+    @route("GET", "folders")
+    async def folders(q):
+        return await later(vault.folders, q.get("path"))
+
+    @route("POST", "vault")
+    async def set_vault(d):
+        await later(vault.choose, d.get("path"))
+        return {"ok": True}
+
+    @route("GET", "settings")
+    async def settings(q, session=None):
+        return await later(hub.settings, svc, session)
+
+    @route("POST", "profile")
+    async def profile(d):
+        return {"profile": await later(hub.set_profile, d.get("profile"))}
+
     async def only_post(request: ParsedRequest):
         return 405, {"error": "Nur per POST"}
     for path in [p for p, methods in seen.items() if "GET" not in methods]:
@@ -301,6 +389,7 @@ def serve(tb_app=None, port=None, browser=True):
         # Jeder offene Browser-Tab haelt einen Thread fuer die Ereignisse.
         server = waitress.create_server(wsgi, host=HOST, port=use, threads=32)
         publish_endpoint(HOST, use)
+        svc.app.serving_port = use
         if use != wanted:
             print(f"Port {wanted} ist belegt.", flush=True)
         threading.Thread(target=show, args=(f"http://{HOST}:{use}",), daemon=True).start()

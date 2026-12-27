@@ -1,9 +1,7 @@
 """localUI im Browser, Ergaenzung zu den eingefrorenen Tests in tb_core/localUI/tests. Stufe online."""
-import importlib.util
 import os
 import unittest
 
-from toolboxv2.tb_core.localUI.tests import test_isaa as base
 from toolboxv2.tb_core.localUI.tests._helpers import SUM_FLOW, UICase, v, wait_for
 
 NESTED = [{"id": "w", "type": "if", "left": v(1), "op": "eq", "right": v(1), "then": [], "else": []},
@@ -31,16 +29,16 @@ class Browser(UICase):
         cls.browser = pw.chromium.launch(executable_path=os.getenv("PW_CHROMIUM") or None)
         cls.addClassCleanup(cls.browser.close)
 
-    def page(self, view="simple"):
-        self.ui.post("state", view=view)
+    def page(self, tab="home"):
+        self.ui.post("state", settings={"advanced": "on"})
         page = self.browser.new_page(viewport={"width": 1360, "height": 900})
         self.addCleanup(page.close)
         page.set_default_timeout(15000)
         js = []
         page.on("pageerror", lambda e: js.append(str(e)))
         self.addCleanup(lambda: self.assertEqual([], js))
-        page.goto(f"http://127.0.0.1:{self.ui.port}/")
-        page.locator(".find input, aside input").first.wait_for()
+        page.goto(f"http://127.0.0.1:{self.ui.port}/#{tab}")
+        page.locator(f"#{tab} button").first.wait_for()
         return page
 
     def blocks(self, name):
@@ -55,9 +53,9 @@ class MoreTest(Browser):
         cls.ui.post("flow/save", name="summe", title="Summe bilden", blocks=SUM_FLOW)
 
     def open_flow(self, name):
-        page = self.page("pro")
-        page.get_by_role("searchbox").fill(name)
-        page.locator(f"#pro [data-kind=flow][data-name={name}]").click()
+        page = self.page("flows")
+        page.locator("#flows aside.left input[type=search]").fill(name)
+        page.locator(f"#flows [data-kind=flow][data-name={name}]").click()
         return page
 
     def test_frame_cannot_reach_localui(self):
@@ -70,7 +68,7 @@ class MoreTest(Browser):
         page.locator("[data-run] iframe").wait_for()
         page.wait_for_timeout(1500)
         self.assertEqual([], [u for u in answers if "/api/" in u])
-        self.assertEqual("simple", self.ui.get("state")["view"])
+        self.assertEqual("simple", self.ui.get("state")["view"], "das Formular im Rahmen haette sie geaendert")
         self.assertTrue(self.ui.item("flow", "summe"))
         self.assertEqual([], [r for r in self.ui.get("runs")["runs"] if r["name"] == "Probe.add"])
 
@@ -83,7 +81,7 @@ class MoreTest(Browser):
         page.mouse.down()
         page.mouse.move(nest["x"] + 20, nest["y"], steps=8)
         page.mouse.up()
-        page.get_by_role("searchbox").fill("Probe.add")
+        page.locator("#flows aside.left input[type=search]").fill("Probe.add")
         row = page.locator("[data-name='Probe.add']").bounding_box()
         end = page.get_by_role("button", name="Block hinzufügen").last.bounding_box()
         page.mouse.move(row["x"] + 20, row["y"] + 10)
@@ -119,22 +117,6 @@ class MoreTest(Browser):
         page.locator("[data-run]").get_by_text("<img src=x").wait_for()
         self.assertEqual("ToolBox", page.title())
 
-    def test_only_startable_things_in_simple_view(self):
-        page = self.page()
-        page.get_by_role("searchbox").fill("Probe.")
-        page.locator("[data-name='Probe.add']").wait_for()
-        self.assertEqual(0, page.locator("[data-name='Probe.needs_request']").count())
-
-    def test_isaa_disappears_before_the_server_answers(self):
-        """E22: der Schalter wirkt sofort, auch wenn der Katalog erst spaeter neu kommt."""
-        page = self.page("pro")
-        self.addCleanup(self.ui.post, "state", settings={"isaa": True})
-        page.route("**/api/local/catalog", lambda r: None)
-        page.get_by_text("Einstellungen").first.click()
-        page.get_by_role("checkbox", name="isaa").uncheck()
-        page.get_by_role("searchbox").fill("isaa")
-        page.get_by_text("0 Treffer").wait_for()
-
     def test_references_text_and_undo(self):
         """Text-Vorlage bezieht sich auf einen frueheren Block; Rueckgaengig holt die alte Fassung."""
         self.ui.post("flow/save", name="vorlage", title="", blocks=[{"id": "x", "type": "value", "value": "Welt"}])
@@ -167,7 +149,7 @@ class MoreTest(Browser):
         """Eingabe anlegen; ohne Vorgabe lehnt der Zeitplan ab, mit Vorgabe steht er in der Liste."""
         self.ui.post("flow/save", name="geplant", title="", blocks=[])
         page = self.open_flow("geplant")
-        page.get_by_role("searchbox").fill("eingaben des")
+        page.locator("#flows aside.left input[type=search]").fill("eingaben des")
         page.get_by_role("button", name="Start", exact=True).click()
         page.get_by_role("button", name="Eingabe hinzufügen").click()
         page.get_by_role("button", name="Speichern").click()
@@ -206,26 +188,26 @@ class MoreTest(Browser):
         page.get_by_role("button", name="Starten").click()
         page.locator("[data-run]").get_by_text("neu").first.wait_for()
 
-    def test_new_flow_in_simple_view(self):
-        """Name mit Leerzeichen und Umlaut, Schritte als Liste, danach steht er in der Sammlung."""
+    def test_new_flow_appears_on_the_home_page(self):
+        """Name mit Leerzeichen und Umlaut, Schritte als Liste, danach steht er gesammelt auf der Startseite."""
         self.ui.post("state", collection=[])
-        page = self.page()
-        page.get_by_role("button", name="Neu", exact=True).click()
-        page.get_by_role("button", name="Ablauf: ").click()
+        page = self.page("flows")
+        page.get_by_role("button", name="Neuer Ablauf").click()
         page.get_by_label("Name").fill("Grüße senden")
         page.keyboard.press("Enter")
         page.get_by_role("button", name="Block hinzufügen").click()
         page.get_by_role("combobox", name="Block suchen").fill("fester wert")
         page.keyboard.press("Enter")
-        page.locator("[data-block] [data-param=value]").fill("Hallo")
+        page.locator("aside.right [data-param=value]").fill("Hallo")
         page.get_by_role("button", name="Ausführen").click()
-        page.locator("[data-run]").get_by_text("Hallo").wait_for()
-        page.get_by_role("button", name="Schließen").click()
-        self.assertIn("Grüße senden", page.locator("[data-kind=flow][data-name=Gruesse_senden]").inner_text())
+        page.locator("[data-run]").get_by_text("Hallo").first.wait_for()
+        page.get_by_role("tab", name="Übersicht").click()
+        card = page.locator("#home [data-kind=flow][data-name=Gruesse_senden]")
+        self.assertIn("Grüße senden", card.inner_text())
         self.assertEqual([{"kind": "flow", "name": "Gruesse_senden"}], self.ui.get("state")["collection"])
 
     def test_new_mod_from_template(self):
-        page = self.page("pro")
+        page = self.page("flows")
         page.get_by_role("button", name="Neuer Mod").click()
         page.get_by_label("Name").fill("frisch")
         page.keyboard.press("Enter")
@@ -242,26 +224,6 @@ class MoreTest(Browser):
         page.locator("[data-run]").get_by_text("Gestoppt").wait_for()
         page.get_by_role("tab", name="Verlauf").click()
         page.locator("tr", has_text="gestoppt").wait_for()
-
-
-@unittest.skipUnless(importlib.util.find_spec("numpy"), "braucht toolboxv2[isaa]")
-class AskInBrowserTest(Browser):
-    """E21: im Suchfeld fragen, der gebaute Ablauf erscheint unter der Antwort und laeuft erst auf Klick."""
-    prepare = classmethod(base.AskTest.prepare.__func__)
-
-    def test_ask_look_collect(self):
-        page = self.page()
-        page.get_by_role("searchbox").fill("Baue mir einen Ablauf")
-        page.locator(".askline.on").wait_for()
-        page.keyboard.press("Enter")
-        page.locator(".answer").get_by_text("Der Ablauf ist angelegt.").wait_for(timeout=120000)
-        row = page.locator(".answer .row", has_text="Vom Agenten")
-        self.assertIn("Von isaa", row.inner_text())
-        self.assertEqual([], [r for r in self.ui.get("runs")["runs"] if r["kind"] == "flow"])
-        row.get_by_role("button", name="Sammeln").click()
-        wait_for(lambda: self.ui.get("state")["collection"] == [{"kind": "flow", "name": "vom_agenten"}], 5, "gesammelt")
-        row.get_by_role("button", name="Starten").click()
-        page.locator("[data-run]").get_by_text("von isaa gebaut").wait_for()
 
 
 if __name__ == "__main__":
