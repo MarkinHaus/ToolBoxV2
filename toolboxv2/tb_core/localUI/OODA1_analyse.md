@@ -1,11 +1,11 @@
 # OODA 1 — Ist-Analyse tb_core/localUI
 
-Stand: `58667b8` · Sprint 1 (Planning) fertig, Sprint 2 (QA) offen: §6 wartet auf den Owner.
+Stand: `58667b8` · Sprint 1 (Planning) und Sprint 2 (QA) abgeschlossen am 2026-12-27.
 
 | Sprint (Auftrag) | TB-Weg | Ergebnis | Stand |
 |---|---|---|---|
-| 1 Planning + 2 QA | OODA 1 | diese Datei | **hier** |
-| 3 Spec-Finalisierung | OODA 2 | `specs.md` | offen |
+| 1 Planning + 2 QA | OODA 1 | diese Datei | fertig |
+| 3 Spec-Finalisierung | OODA 2 | `specs.md` | **wartet auf Freigabe** |
 | 4 Tests | OODA 3 | `tests/` | offen |
 | 5 Implementierung | OODA 4 | Code + Bericht | offen |
 | 6 Vollvalidierung | OODA 5 | Bericht | offen |
@@ -55,6 +55,11 @@ Eine lokale UI, nur mit FastTB, zwei Ansichten, oben ein Umschalter:
 | F5 | FastTB kennt `{x:path}` nicht. Das Muster trifft nur den wörtlichen Text; `/live/mgr/…` und der SPA-Fallback greifen nie | `resolve_route` → `None` | melden; localUI nutzt keine solchen Pfade |
 | F6 | `_auto_mount_features` mountet nie etwas: sucht `mount` oben in der YAML, es steht unter `user_facing`; Fehler gehen in `except: continue` unter | `list_mounted()` → `[]` | melden |
 | F7 | Mods außerhalb von `toolboxv2/mods` lädt `load_mod` nicht. Im Wheel liegt der Ordner in `site-packages` und geht beim Update verloren | `toolbox.py:400` | Frage 6 |
+| F9 | `tb workers stop` findet den laufenden Manager nicht („Kein laufender Manager gefunden“), 5 Prozesse blieben stehen | gleiches `TB_HOME`, Start und Stopp getestet | melden |
+| F10 | `EXTERNAL_PATH_RUNNABLE`: Flows laden, **Mods nicht** („is not valid“). `load_external_mods` listet sie auf, `inplace_load_instance` sucht aber nur in `start_dir/mods` | Testmod und Testflow | Frage 6 |
+| F11 | `manifest.paths.mods_dir` löst auf `TB_HOME/mods` auf, wird aber nirgends gelesen. Ein `flows_dir` fehlt | `tm.resolve`, grep | Frage 6 |
+| F12 | Ohne das Extra `[web]` startet keine lokale UI (`waitress` fehlt); der Nutzer sieht nur einen Traceback | `tb workers start` auf Grundinstallation | localUI meldet den Befehl zum Nachinstallieren |
+| F13 | `tb workers start` ohne gebautes `dist` zeigt kein Dashboard (`login.html` → 404) | ausgeführt | melden |
 | F8 | Im Wheel fehlen `Minu`, `ContainerManager`, `flows/isaa` u. a. | `pyproject.toml` | UI darf keinen bestimmten Mod voraussetzen |
 
 ## 5. Vom Agenten entschieden (Einspruch jederzeit)
@@ -67,14 +72,18 @@ Eine lokale UI, nur mit FastTB, zwei Ansichten, oben ein Umschalter:
 | A4 | Sammlung und Kombinationen liegen in `tb_data`, nicht im Browser | überlebt den Neustart |
 | A5 | Umschalter behält Auswahl und Eingaben; beide Ansichten nutzen dieselbe API | ein Kern, zwei Sichten |
 
-## 6. Fragen an den Owner (Sprint 2)
+## 6. Fragen und Antworten (Sprint 2, 2 Runden)
 
-| # | Frage | Empfehlung | Antwort |
-|---|---|---|---|
-| 1 | Wo erscheint die UI? | unter `/core` im vorhandenen Server 8467, `/` bleibt | offen |
-| 2 | Wie wird kombiniert? | Schrittkette, speicherbar als echter Flow | offen |
-| 3 | Welche eigenen Seiten? | HTML-Ordner und FastTB-Apps | offen |
-| 4 | Freigaben je Schritt oder durcharbeiten? | Stopp nach den Specs, dann bis zum Ende | offen |
-| 5 | Woher kommen die Tipps? | feste lokale Regeln | offen |
-| 6 | Wohin kommen neue Mods und Flows? | `TB_HOME` | offen |
-| 7 | F1 im ModManager beheben? | ja, an der Quelle | offen |
+| # | Frage | Antwort Owner → `specs.md` |
+|---|---|---|
+| 1 | Wo erscheint die UI? | Ersetzt die heutige lokale UI. Was fehlt, kann über FastTB aus `dist` nachgezogen werden → E1, E3 |
+| 2 | Wie wird kombiniert? | Raster mit Blöcken, eher wie Thunkable, dennoch professionell und schlicht. Alle Abläufe und Automatisierungen erstellen, verwalten, erweitern → E8–E10 |
+| 3 | Welche eigenen Seiten? | FastTB-Apps, in beiden Ansichten. Im Profi-Modus erstellte Mods/Flows (z. B. mit isaa und Internet) geben HTML zurück und sind im einfachen Modus nutzbar („htmx-Funktion“) → E11, E12 |
+| 4 | Freigaben? | je Schritt |
+| 5 | Ist lokal eine Anmeldung nötig? | Nein, Konto freiwillig → E4 |
+| 6 | Auslöser | Knopf, Zeitplan, nach anderem Ablauf → E13 |
+| 7 | Speicherort | `TB_HOME`; die vorhandenen Envs analysieren → F10, F11, E6 |
+| 8 | Vorlagen (F1) im ModManager beheben? | Ja → E7 |
+| 9 | Klarstellung des Owners | `tb workers start` ist der **Server** und startet SimpleCore Web (Erstkontakt, wie der Online-Hub für ausgewählte Mods). Das ist nicht die lokale UI → E1, E2 |
+
+Tipps (fester Regelsatz, lokal) hat der Agent entschieden → E14.
