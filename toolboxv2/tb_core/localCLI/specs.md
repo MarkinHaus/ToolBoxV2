@@ -1,0 +1,148 @@
+# Specs — localCLI (OODA 2)
+
+Stand: 2026-12-27 · Sprint 3 · **wartet auf Freigabe**. Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md).
+
+Entscheidungen des Owners: Fernzugriff über SSH · Aufträge laufen weiter · Startbild mit Suche und Aufträgen ·
+`user_dashboard.py` samt `tb default` wird gelöscht.
+
+## 1. Aufrufe
+
+| Aufruf | Verhalten |
+|---|---|
+| `tb` | öffnet die CLI, in jedem Profil. Ohne Terminal: dasselbe wie `tb status` |
+| `tb local-cli` | bleibt als zweiter Name |
+| `tb status` | kurze Übersicht. Exit-Code 0, wenn die Abfrage gelang, auch wenn Dienste stehen |
+| `tb status --json` | dieselben Daten als eine JSON-Zeile, sonst nichts auf der Ausgabe |
+| `tb help` | alle Befehle nach Gruppen, aus der CLI selbst gelesen. Geht auch ohne Terminal |
+| `tb <unbekannt>` | nennt die ähnlichsten Befehle, Exit-Code 1 |
+| `tb @web1` | öffnet die CLI auf dem Gerät |
+| `tb @web1 <befehl …>` | führt einen Befehl dort aus, mit dessen Ausgabe und Exit-Code |
+| `tb @` | listet die Geräte |
+| `tb default`, `tb event` | entfallen |
+
+## 2. Bildschirm
+
+```
+ToolBox 0.1.29 · web1 · Server                      Dienste 2/2 · Fehler 24 h: 3
+> work_
+
+❯ workers status        Befehl     Zustand der Worker
+  workers start         Befehl     Worker starten
+
+Aufträge
+  ● build               läuft 0:42   Paket 3 von 7
+  ✓ logs show           fertig 1,2 s
+
+Enter starten · Tab Details · + sammeln · F2 Dienste · F3 Aufträge · F4 Fehler · F5 Geräte · F6 im Terminal · F7 Browser
+```
+
+| Punkt | Verhalten |
+|---|---|
+| Dienste `2/2` | es zählen nur Dienste mit Autostart und solche, die laufen |
+| Suche | über Befehle, Abläufe, Funktionen, Mods und Apps; Gesammeltes zuerst |
+| Ohne Suchtext | Gesammeltes, dann zuletzt Genutztes. Ist beides leer: `status`, `services status`, `logs show`, `workers status`, soweit es sie gibt |
+| Aufträge | die letzten fünf mit letzter Ausgabezeile; aktualisieren sich von selbst |
+| F3 | alle Aufträge; Enter zeigt die laufende Ausgabe, Entf stoppt |
+| F4 | Fehler der letzten 24 Stunden, gleiche zusammengefasst, Enter zeigt den vollen Text |
+| F7 Browser | nur auf dem Desktop |
+| Eingaben | Pflichtfelder werden gefragt. Tab zeigt die freiwilligen Felder. Geheime Werte bleiben verdeckt |
+| Tempo | erstes Bild in höchstens 2 s (heute 3,7 s), Tastendruck unter 100 ms, auch während Aufträge laufen |
+
+## 3. Aufträge
+
+| Punkt | Regel |
+|---|---|
+| Start | Enter startet im Hintergrund. Das Menü bleibt sofort bedienbar, mehrere Aufträge gleichzeitig sind möglich |
+| Prozess | ein kleiner eigener Prozess führt den Auftrag aus, schreibt Ausgabe und Exit-Code und hängt an keiner CLI |
+| Ablage | `TB_HOME`, je Auftrag ein Ordner, nur für den Nutzer lesbar. Befehlszeile mit verdeckten geheimen Werten |
+| Umfang | die letzten 50 fertigen; je Auftrag höchstens 5 MB Ausgabe, danach mit Hinweis gekürzt |
+| Verbindung weg | der Auftrag läuft weiter und steht in der nächsten CLI. Ausnahme: ein Server, dessen `logind` alle Prozesse beim Abmelden beendet (`KillUserProcesses=yes`, nicht der Normalfall) |
+| Stoppen | nur der eigene Prozessbaum. Vorher wird geprüft, dass die Prozessnummer noch zu diesem Auftrag gehört |
+| Prozess verschwunden | Zustand „abgebrochen“, nie „läuft“ |
+| Befehl will eine Eingabe | er bekommt im Hintergrund keine und endet. Die CLI bietet F6 an und merkt sich das für diesen Befehl |
+| F6 im Terminal | der Befehl bekommt das ganze Terminal, danach kommt das Menü zurück |
+
+## 4. Geräte
+
+| Punkt | Regel |
+|---|---|
+| Anlegen | F5: Name, `nutzer@adresse`, Port, Pfad zu `tb` (Standard `tb`). Mehr wird nicht gespeichert, nie ein Schlüssel oder Passwort |
+| Prüfung | Name: Kleinbuchstaben, Ziffern, `-`, `_`. Keine Angabe darf mit `-` beginnen; Leer- und Steuerzeichen sind verboten |
+| Zustand | F5 fragt alle Geräte gleichzeitig mit `tb status --json`, höchstens 10 s, ohne die Liste zu blockieren. Dabei fragt SSH nie nach einem Passwort |
+| Verbindung | das `ssh` des Systems als Argument-Liste. Host-Schlüssel-Prüfung bleibt an |
+| Befehl | jedes Argument einzeln maskiert. Gegenseite Windows: nur `tb @name`, Einzelbefehle werden abgelehnt |
+| Fehler | in Klartext: kein `ssh` installiert, nicht erreichbar, Schlüssel abgelehnt, `tb` dort nicht gefunden, ToolBox dort zu alt |
+
+## 5. Tray (nur Desktop)
+
+| Punkt | Regel |
+|---|---|
+| Start | die CLI startet das Tray, wenn ein Desktop da ist, `pystray` installiert ist, noch keines läuft und der Autostart des Trays nicht abgeschaltet wurde. Nie über SSH, nie im Profil Server |
+| Neu im Menü | „Terminal öffnen“, „Aufträge“ mit Zustand |
+| Meldung | wenn ein Auftrag nach mehr als 10 s endet |
+| „Workers Network“ | öffnet ein sichtbares Terminal (B10) |
+| Grenze | gilt für das Tray der ToolBox, nicht für das der Tauri-App |
+
+## 6. Rechte
+
+`user …` und alle Löschbefehle verlangen eine Admin-Anmeldung (Level -1) und die abgetippte Befehlszeile, im Hintergrund wie
+mit F6. Es gilt dieselbe Prüfung wie in localUI. Direkt eingegebene Befehle (`tb user …`) ändern sich nicht.
+
+**`CRITICAL SECURITY FAILURE`, falls man das als Zugriffsschutz versteht:** Derselbe Betriebssystem-Nutzer kann die Daten der
+ToolBox auch direkt ändern. Der echte Schutz ist die Anmeldung am System und der SSH-Schlüssel.
+
+## 7. Dateien
+
+| Datei | Inhalt |
+|---|---|
+| `localCLI/menu.py` | Bildschirm |
+| `localCLI/jobs.py` | Aufträge: starten, lesen, stoppen, aufräumen |
+| `localCLI/devices.py` | Geräte und SSH |
+| `localCLI/status.py` | die eine Übersicht, für `tb status`, Kopfzeile und Geräte |
+| `localCLI/login.py` | Anmeldung aus `local_cli.py`. Druckt keine Antwort und keinen Token mehr (S1). „Gast“ heißt dann „Lokaler Admin dieses Rechners“ (S2) |
+| `localCLI/setup.py` | die drei Fragen beim ersten Start, einheitlich deutsch |
+| `utils/system/profile.py` | Logik aus `first_run.py`: Profil lesen und setzen, Konto-Zustand |
+| `utils/clis/service_manager.py` | keine Debug-Ausgabe (B9); Ausgabe eines Dienstes in eine Datei, bei Fehlstart stehen die letzten Zeilen in der Meldung (B8) |
+
+**Gelöscht:** `utils/clis/first_run.py`, `utils/clis/local_cli.py`, `utils/clis/user_dashboard.py`, in `__main__.py`
+`CATEGORIES`, `run_interactive_help`, `status_helper`, beide `_run_*_overview`, die zweite Befehlsliste.
+
+**Der Startblock** (Name, ID, PID …) erscheint nur noch mit `--debug` (B7). `tb db` ohne Terminal endet mit einer Meldung
+statt eines Tracebacks (B6).
+
+## 8. Was mit dem alten Dashboard wegfällt
+
+| Alt | Ersatz |
+|---|---|
+| Module, Funktionen, Abläufe, Suche, Dienste, Anmelden, Status | neue CLI |
+| Manifest ansehen, prüfen, anwenden | `tb manifest …` |
+| Umgebungsvariablen | `tb -init config` |
+| Module neu laden, Zwischenspeicher leeren, Speicherbedarf | entfällt ersatzlos: wirkte nur auf den Prozess des Dashboards selbst |
+
+## 9. Abnahme
+
+| Nr. | Prüfung |
+|---|---|
+| A1 | Jeder Befehl aus `RUNNER_KEYS` hat einen Runner und ist in der CLI zu finden; im Code steht keine zweite Liste |
+| A2 | Profil Server: `tb` öffnet die CLI im echten Terminal, erstes Bild in höchstens 2 s |
+| A3 | Während ein Auftrag läuft und viel ausgibt, reagiert die Suche unter 100 ms |
+| A4 | CLI hart beendet: Der Auftrag läuft zu Ende, eine neue CLI zeigt Ausgabe und Exit-Code |
+| A5 | Stoppen beendet Kindprozesse mit; eine fremde Prozessnummer wird nie beendet |
+| A6 | Geheime Werte stehen in keiner Datei und nicht in der Anzeige |
+| A7 | `tb status --json` ist eine gültige JSON-Zeile mit Exit-Code 0 |
+| A8 | `tb @gerät` und `tb @gerät status` gegen einen echten `sshd`; Argumente mit `;`, `$()`, Leer- und Anführungszeichen kommen unverändert an |
+| A9 | Gerätename oder Adresse mit `-` am Anfang werden abgelehnt |
+| A10 | `user` und Löschbefehle ohne Admin oder ohne Bestätigung werden abgelehnt, auch mit F6 |
+| A11 | Anmeldung gibt keinen Token aus |
+| A12 | Über SSH und im Profil Server startet kein Tray; Menü und Meldung des Trays sind ohne Desktop am Modell geprüft |
+| A13 | Fehlstart eines Dienstes nennt den Grund |
+| A14 | localUI, Tauri-Einrichtung und Geräte-Anmeldung arbeiten nach dem Umzug von `first_run.py` wie vorher |
+
+## 10. Eingriffe in bestehende Tests
+
+Bestehende Tests ändern sich nur hier: der Importpfad in fünf Dateien, die `first_run` nutzen, und
+`localUI/tests/test_menu.py` sowie `test_menu_more.py`, wo ein Lauf bisher das Menü sperrte und das Ergebnis danach stand.
+
+## 11. Nicht dabei
+
+MCP-Tool · Tray der Tauri-App · Fernzugriff ohne SSH · Aufträge der CLI im CLI-Studio von localUI.

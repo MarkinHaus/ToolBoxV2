@@ -4,8 +4,8 @@ Stand: 2026-12-27, gemessen auf `e089329` mit frischem `TB_HOME`.
 
 | Sprint | TB-Weg | Ergebnis | Stand |
 |---|---|---|---|
-| 1 Planung + 2 QA | OODA 1 | diese Datei | **wartet auf Antworten und Freigabe** |
-| 3 Spec | OODA 2 | `specs.md` | offen |
+| 1 Planung + 2 QA | OODA 1 | diese Datei | fertig, Antworten in `specs.md` |
+| 3 Spec | OODA 2 | `specs.md` | **wartet auf Freigabe** |
 | 4 Tests | OODA 3 | `tests/` | offen |
 | 5 Implementierung | OODA 4 | Code + Bericht | offen |
 | 6 Vollvalidierung | OODA 5 | Bericht | offen |
@@ -102,7 +102,7 @@ Die CLI startet das Tray, wenn ein Desktop da ist und noch keines läuft; über 
 | `user`, `--delete-*` | nur mit Admin-Anmeldung und abgetippter Bestätigung |
 | Grenze dieses Schutzes | **`CRITICAL SECURITY FAILURE`, falls man ihn als Zugriffsschutz versteht:** Wer als derselbe Betriebssystem-Nutzer angemeldet ist, kann die Daten der ToolBox direkt ändern. Die Prüfung schützt vor Versehen. Der echte Schutz ist die Anmeldung am System und der SSH-Schlüssel |
 
-## 6. Offene Fragen an den Owner
+## 6. Fragen an den Owner (alle nach Empfehlung beantwortet)
 
 1. Wie soll die CLI ein entferntes Gerät erreichen? Empfehlung: SSH.
 2. Was passiert mit laufenden Aufträgen, wenn die CLI zugeht? Empfehlung: weiterlaufen.
