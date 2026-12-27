@@ -1,6 +1,6 @@
-# localUI — Specs (OODA 2, **Entwurf 3, wartet auf Freigabe**)
+# localUI — Specs (OODA 2, **vom Owner freigegeben am 2026-12-27**)
 
-Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of Truth. Ansehen: `mockup.html` (nur Optik, wird in OODA 4 gelöscht).
+Grundlage: `OODA1_analyse.md`. Diese Datei ist die Source of Truth. §12 (Formate) kam in OODA 3 dazu. Ansehen: `mockup.html` (nur Optik, wird in OODA 4 gelöscht).
 
 ## 1. Entscheidungen
 
@@ -27,6 +27,7 @@ Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of T
 | E19 | Das Terminal-Menü (`tb` ohne Argument) wird neu gebaut und zieht nach `tb_core/localCLI/` um, siehe §2b. Es nutzt Katalog, Sammlung und Runner von localUI: Was du im Browser sammelst, steht auch im Terminal | Owner W2 |
 | E20 | isaa bekommt Tools, um Abläufe anzulegen und zu ändern (§4a). Sie nutzen dasselbe Blockmodell und dieselbe Prüfung wie das Raster | Owner, Runde 4 |
 | E21 | Im einfachen Modus spricht man isaa direkt im Suchfeld an (§4b). Abschaltbar unter Einstellungen, die nur der Profi-Modus zeigt | Owner, Runde 4 |
+| E22 | Ist isaa aus, erscheint es nirgends mehr: beide Ansichten, Platzhalter, Katalog, Tipps, Verlauf, Terminal-Menü. Einzige Ausnahme ist der Schalter selbst | Owner, Freigabe |
 
 ## 2. Die zwei Ansichten
 
@@ -36,7 +37,7 @@ Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of T
 | Hinzufügen | ein Suchfeld über Funktionen, Flows, Mods, Apps | dazu Filter: Mod, Art, API, Quelle, Zustand |
 | Erstellen | „Neu“ → Mod aus Vorlage oder Ablauf aus Schritten (Liste) | dazu Raster, Auslöser, alle Vorlagen, Quelltext ansehen |
 | Ausführen | Formular nur mit Pflichtfeldern, Rest hinter „Mehr“ | alle Parameter, Rohausgabe, Verlauf, Log |
-| isaa | im Suchfeld fragen, Antwort darunter (E21) | dazu Einstellungen: isaa an/aus, Agent wählen, Web-Dashboard, Konto |
+| isaa | im Suchfeld fragen, Antwort darunter (E21) | dazu Einstellungen: isaa an/aus, Agent wählen (nur wenn an), Web-Dashboard, Konto |
 | Nicht direkt aufrufbar (153 mit `request`) | ausgeblendet | sichtbar, mit Grund |
 
 Der Umschalter sitzt oben rechts. Er wechselt ohne Neuladen, behält Auswahl und Eingaben und merkt sich die Wahl.
@@ -135,7 +136,8 @@ Die Tools stehen in `localUI/flow_tools.py` und werden wie `jobs/job_tools.py` b
 | Agent | `self`, im Profi-Modus wählbar; eigene Session `localui` |
 | Laden | isaa wird erst bei der ersten Frage geladen (3,6 s, mit Anzeige) |
 | isaa fehlt oder kein Modell eingerichtet | einfacher Modus: Zeile erscheint nicht. Profi-Einstellungen: Grund und nächster Schritt |
-| Abgeschaltet | keine isaa-Zeile, keine isaa-Tipps, isaa wird nicht geladen. Auch `/ask` lehnt ab. Blöcke mit isaa-Funktionen laufen weiter |
+| Abgeschaltet (E22) | Platzhalter heißt nur „Suchen“. Einträge des Pakets, die zu isaa gehören oder es im Text nennen, fehlen im Katalog. `/ask` lehnt ab, isaa wird nicht geladen |
+| Eigene Abläufe mit isaa-Block, isaa aus | bleiben in der Sammlung und laufen weiter; im Raster heißt der Block „Abgeschaltete Funktion“ |
 
 ## 5. API (alle Routen nur Loopback, Schreiben nur per POST)
 
@@ -154,6 +156,8 @@ Die Tools stehen in `localUI/flow_tools.py` und werden wie `jobs/job_tools.py` b
 | `GET /api/local/runs` | Verlauf, letzte 200, ohne Werte von Geheimfeldern |
 | `POST /api/local/mod` · `…/flow` | erstellen; vorhandene Namen → Fehler, nie überschreiben |
 | `POST /api/local/flow/save` · `…/delete` | nur Abläufe, die localUI erstellt hat |
+| `GET /api/local/flow?name=` | Blöcke eines Ablaufs für das Raster |
+| `GET /api/local/triggers` | alle Auslöser mit nächstem Lauf und Verpasstem |
 | `POST /api/local/trigger` | Auslöser setzen, pausieren, löschen |
 
 ## 6. Sicherheit
@@ -226,3 +230,38 @@ isaa wird mit einem Modell-Double geprüft. Ein Lauf mit echtem Modell braucht e
 | W5 | Stil | an `tbjs-main.css` annähern → E17 |
 | W6 | isaa erstellt und ändert Abläufe | E20 |
 | W7 | isaa im einfachen Modus, abschaltbar im Profi-Modus | E21 |
+
+## 12. Formate (festgelegt in OODA 3, die Tests stützen sich darauf)
+
+**Befehl:** `tb local-ui [--port N] [--no-browser]`. `--port` ersetzt 8467 als Wunschport. Die URL steht auf stdout.
+
+| Anfrage | Antwort |
+|---|---|
+| Fehler, überall | HTTP 4xx mit `{"error": "<Satz>"}`: 400 ungültig, 403 nicht erlaubt, 404 unbekannt, 409 gibt es schon |
+| `catalog` | `{"items": […], "errors": [{"path", "message"}]}` |
+| Eintrag | `kind` (`function`, `flow`, `mod`, `app`), `name` (Funktion: `Mod.fn`), `title`, `desc`, `mod`, `source` (`package`, `home`, `extern`), `params` (`name`, `type`, `required`, `default`, `secret`), `callable`, `reason`, `terminal`, `command`, `editable` |
+| `state` | `{"view", "collection": [{"kind","name"}], "tip": {"id","text"} oder null, "settings": {"isaa": true, "agent": "self"}}`; POST ändert nur genannte Schlüssel, `{"dismiss_tip": id}` blendet einen Tipp aus |
+| `run` `{"kind","name","args","timeout"?}` | `{"run_id"}` |
+| `runs` | `{"runs": [{"id","kind","name","args","status","output","error","block","seconds","trigger"}]}`, neueste zuerst. `status`: `running`, `ok`, `error`, `stopped`. `trigger`: `button`, `schedule`, `after`, `ask` |
+| `output` | `{"type": "text", "table", "html" oder "json", "value"}` |
+| `events` | je Zeile `data: {"type": "output", "result" oder "error", "run_id", …}` |
+| `mod` `{"name","template","description"}` · `flow` `{"name","code": true?}` | `{"path"}` |
+| `flow/save` `{"name","title","blocks"}` · `flow/undo`, `flow/delete` `{"name"}` | `{"ok": true}` |
+| `flow?name=` | `{"name","title","blocks","by_isaa"}` |
+| `source` POST `{"kind","name","text"}` | `{"ok": true}` |
+| `trigger` `{"action": "set", "flow", "type", …}` | `{"id"}`; `pause`, `resume`, `delete` mit `id`. `type`: `every` (`minutes`), `daily` (`time`, `days` 0–6, leer = täglich), `after` (`after`, `on`: `ok`, `error`, `always`) |
+| `ask` `{"text"}` | `{"run_id"}`, Verlauf mit `kind` = `ask` |
+
+**Blöcke:** jeder hat `id` und `type`. Ein Wert ist `{"value": x}` oder `{"ref": "<id>"}`; Eingaben des Starts sind `{"ref": "<id>.<name>"}`, das Element in „Für jedes“ ist `{"ref": "<id>.item"}`.
+
+| `type` | Felder |
+|---|---|
+| `start` | `inputs`: `name`, `type` (`str`, `int`, `float`, `bool`), `default` (fehlt = nötig) |
+| `function`, `flow` | `target`, `args` |
+| `value` | `value` |
+| `text` | `template`, `args` |
+| `if` | `left`, `op` (`eq`, `ne`, `gt`, `lt`, `contains`, `empty`, `not_empty`), `right`, `then`, `else` |
+| `each` | `list`, `do`; Ergebnis je Durchgang ist das des letzten Blocks |
+| `output` | `format` (`text`, `table`, `html`), `content` |
+
+**Aus den Tests präzisiert:** Ein gestoppter Lauf löst nichts aus, auch nicht „immer“. Ein Ablauf darf sich nicht selbst aufrufen. Als Geheimfeld zählt nur ein Text-Parameter, damit `max_tokens: int` sichtbar bleibt.
