@@ -1,4 +1,4 @@
-// Raster: Blöcke rasten untereinander ein, „Wenn“ und „Für jedes“ umschließen andere (specs E8, E10, §4).
+// Raster: Schritte rasten untereinander ein, „Wenn“ und „Für jedes“ umschließen andere (specs E8, E10, §4).
 import { S, api, button, dialog, field, find, h, isaaOn, notice, search, select, typeWords } from './core.js';
 
 const OPS = [['eq', 'ist gleich'], ['ne', 'ist ungleich'], ['gt', 'ist größer als'], ['lt', 'ist kleiner als'],
@@ -14,6 +14,18 @@ export const PARTS = [
   { type: 'each', title: 'Für jedes', desc: 'Wiederholt für jeden Eintrag einer Liste', make: () => ({ list: fixed([]), do: [] }) },
   { type: 'output', title: 'Ausgabe', desc: 'Zeigt Text, Tabelle oder HTML', make: () => ({ format: 'text', content: fixed('') }) },
 ];
+const ICON = { start: 'IN', function: 'fn', flow: 'tb', value: '=', text: 'T', if: '?', each: '↻', output: 'OUT' };
+export const icon = type => h('span', { className: `ico k-${type}`, 'aria-hidden': 'true' }, ICON[type] ?? '·');
+const SIZE = { text: ['Zeichen', 'Zeichen'], list: ['Eintrag', 'Einträge'], dict: ['Feld', 'Felder'] };
+/** Ein Schritt eines Laufs in einem Satz. */
+export function ran(s) {
+  if (s.status === 'running') return 'läuft …';
+  if (s.status === 'error') return 'Fehler';
+  const what = SIZE[s.kind], size = what && `${s.size.toLocaleString('de')} ${what[s.size === 1 ? 0 : 1]}`;
+  const time = s.seconds < 1 ? `${Math.round(s.seconds * 1000)} ms` : `${s.seconds.toLocaleString('de', { maximumFractionDigits: 1 })} s`;
+  return [s.count > 1 && `${s.count}×`, size ?? { none: 'ohne Ergebnis', bool: 'Ja/Nein', number: 'Zahl' }[s.kind], time].filter(Boolean).join(' · ');
+}
+let clipboard = null;  // gilt über Abläufe hinweg, solange die Seite offen ist
 const lists = b => b.type === 'if' ? [['then', 'dann'], ['else', 'sonst']] : b.type === 'each' ? [['do', 'für jeden Eintrag']] : [];
 const inner = b => lists(b).map(([k]) => b[k] ??= []);
 const vars = t => [...new Set([...t.matchAll(/(?<!\{)\{([A-Za-z_]\w*)\}(?!\})/g)].map(m => m[1]))];
@@ -34,9 +46,9 @@ function convert(p, text) {
 }
 const plain = v => v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v);
 
-/** inline: Felder stehen im Block (einfach), sonst holt sie sich die Seite mit fields() (Profi). */
-export function editor(flow, { inline = false, onselect = () => {}, onchange = () => {} } = {}) {
-  const ed = { name: flow.name, title: flow.title, blocks: flow.blocks, dirty: false, selected: null, el: h('div', { className: 'stack' }) };
+export function editor(flow, { onselect = () => {}, onchange = () => {} } = {}) {
+  const ed = { name: flow.name, title: flow.title, desc: flow.desc, timeout: flow.timeout, versions: flow.versions, blocks: flow.blocks, dirty: false, selected: null, steps: {},
+    el: h('div', { className: 'stack', tabIndex: -1, 'aria-label': 'Schritte des Ablaufs' }) };
   const bad = new Map();  // Block-id -> Meldung
 
   function each(fn, list = ed.blocks, seen = []) {
@@ -51,6 +63,7 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
   const place = id => { let hit; each((b, list, i, seen) => b.id !== id || (hit = { b, list, i, seen }, false)); return hit };
   const off = b => !isaaOn() && String(b.target).toLowerCase().includes('isaa');
   function label(b) {
+    if (b.title) return b.title;
     if (b.target) return off(b) ? 'Abgeschaltete Funktion' : b.type === 'flow' ? find('flow', b.target)?.title || b.target : b.target;
     return PARTS.find(p => p.type === b.type)?.title || b.type;
   }
@@ -61,12 +74,48 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
   }
   const refName = (id, ref) => refs(id).find(([r]) => r === ref)?.[1];
 
-  function changed() { ed.dirty = true; onchange() }
+  // -------------------------------------------------------- Rückgängig
+
+  const past = [], future = [], shot = () => JSON.stringify({ title: ed.title || '', desc: ed.desc || '', timeout: ed.timeout || null, blocks: ed.blocks });
+  let now = shot(), touched = 0, where;
+  /** Schnelles Tippen am selben Schritt zählt als eine Änderung, jeder Klick als eigene. */
+  function changed() {
+    const next = shot(), typing = document.activeElement?.matches('aside.right input, aside.right textarea');
+    if (next !== now) {
+      if (!typing || !past.length || Date.now() - touched > 900 || where !== ed.selected) past.push(now);
+      if (past.length > 100) past.shift();
+      future.length = 0;
+      now = next;
+      where = ed.selected;
+    }
+    touched = Date.now();
+    ed.dirty = true;
+    onchange();
+  }
+  function go(from, to) {
+    if (!from.length) return false;
+    to.push(now);
+    now = from.pop();
+    Object.assign(ed, JSON.parse(now), { dirty: true });
+    touched = 0;
+    bad.clear();
+    pick(place(ed.selected) ? ed.selected : null);
+    onchange();
+    return true;
+  }
+  ed.undo = () => go(past, future);
+  ed.redo = () => go(future, past);
+  ed.can = () => ({ undo: past.length > 0, redo: future.length > 0 });
+  /** Titel, Beschreibung oder Zeitgrenze des Ablaufs. */
+  ed.set = change => { Object.assign(ed, change); changed() };
   function pick(id, focus = false) {
     ed.selected = id;
     draw();
     onselect(id && place(id)?.b);
-    if (focus) (inline ? ed.el : document).querySelector(inline ? '.block.sel .edit input, .block.sel .edit select, .block.sel .edit textarea' : 'aside.right input, aside.right select, aside.right textarea')?.focus();
+    if (id) headOf(id)?.scrollIntoView({ block: 'nearest' });
+    const side = document.querySelector('aside.right');
+    if (focus) (side.querySelector('[data-param]:not([hidden])') || side.querySelector('input, select, textarea'))?.focus();
+    else if (id && ed.el.contains(document.activeElement) || document.activeElement === document.body) ed.el.querySelector(`[data-block="${CSS.escape(id ?? '')}"] .title`)?.focus({ preventScroll: true });
   }
   ed.select = pick;
 
@@ -161,7 +210,22 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
       };
       const area = h('textarea', { 'data-param': 'template', value: b.template, oninput: () => set(area.value) });
       fill();
-      return [field('Vorlage, Werte als {name}', area), values];
+      const known = refs(b.id);
+      /** Setzt {name} an die Schreibmarke und verbindet es mit dem Ergebnis. */
+      const put = (ref, text) => {
+        const base = text.replace(/ · Ergebnis/, '').replace(/^Start · /, '').replace(/\W+/g, '_').replace(/^(?=\d)|^_+|_+$/g, '') || 'wert', used = b.args || {};
+        let name = base, n = 2;
+        while (used[name] && used[name].ref !== ref) name = `${base}_${n++}`;
+        b.args = { ...used, [name]: { ref } };
+        area.setRangeText(`{${name}}`, area.selectionStart, area.selectionEnd, 'end');
+        b.template = area.value;
+        area.focus();
+        changed();
+        mark();
+        fill();
+      };
+      return [field('Vorlage, Werte als {name}', area),
+        known.length > 0 && h('div', {}, h('small', {}, 'Einfügen an der Schreibmarke'), h('div', { className: 'chips' }, known.map(([ref, text]) => button(text, () => put(ref, text), 'chip')))), values];
     }
     if (b.type === 'if') return [part(b, 'left', 'links'),
       field('Vergleich', select(OPS, b.op, v => { b.op = v; changed(); pick(b.id) })),
@@ -175,25 +239,67 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
   });
 
   ed.fields = b => {
-    const at = place(b.id);
-    const move = d => { at.list.splice(at.i, 1); at.list.splice(at.i + d, 0, b); changed(); pick(b.id) };
-    return h('div', {}, !inline && h('h2', { className: 'mono' }, label(b)), h('div', { className: 'fields' }, body(b)),
-      h('div', { className: 'row', style: 'margin-top:16px' },
-        button('Nach oben', () => move(-1), '', { disabled: at.i === 0 }),
-        button('Nach unten', () => move(1), '', { disabled: at.i === at.list.length - 1 }),
-        button('Löschen', () => { at.list.splice(at.i, 1); changed(); pick(null) })));
+    const at = place(b.id), run = ed.steps[b.id], item = b.target && find(b.type, b.target);
+    const name = h('input', { value: b.title || '', placeholder: label({ ...b, title: '' }), autocomplete: 'off', oninput: () => { if (name.value.trim()) b.title = name.value.trim(); else delete b.title; changed(); titles() } });
+    return h('div', {}, h('div', { className: 'side' }, icon(b.type), h('div', { className: 'grow' }, h('h2', {}, `Schritt ${number(b.id)}`), h('small', { className: 'mono' }, b.target || PARTS.find(p => p.type === b.type)?.title)),
+      button('✕', () => pick(null), 'quiet', { 'aria-label': 'Schritt abwählen', title: 'Zurück zum Ablauf' })),
+    h('div', { className: 'fields' }, field('Bezeichnung', name), body(b)),
+    run && h('div', {}, h('h3', {}, 'Letztes Ergebnis'), h('small', { className: run.status === 'error' ? 'bad' : '' }, ran(run)), run.preview != null && h('pre', { className: 'log' }, run.preview)),
+    h('div', { className: 'row', style: 'margin-top:16px' },
+      button('Kopieren', () => ed.copy(b.id)), button('Ausschneiden', () => ed.cut(b.id)), clipboard && button('Danach einsetzen', () => ed.paste(b.id)),
+      button('Löschen', () => ed.remove(b.id)),
+      item && ed.onsource && button(b.type === 'flow' ? 'Ablauf öffnen' : 'Funktion ansehen', () => ed.onsource(item), 'quiet')));
   };
+  ed.move = (id, d) => {
+    const { b, list, i } = place(id);
+    if (i + d < 0 || i + d >= list.length || b.type === 'start' || list[i + d].type === 'start') return;
+    list.splice(i, 1);
+    list.splice(i + d, 0, b);
+    changed();
+    pick(id);
+  };
+  ed.remove = id => { const { list, i } = place(id); list.splice(i, 1); changed(); pick(list[i]?.id ?? list[i - 1]?.id ?? null) };
+  /** Neue Kennungen für einen Schritt samt Inhalt; Bezüge nach innen ziehen mit, nach außen bleiben sie. */
+  function fresh(source) {
+    const b = JSON.parse(JSON.stringify(source)), ids = new Map(), used = new Set();
+    each(x => { used.add(x.id) });
+    each(x => { let n = 1; while (used.has(`b${n}`)) n++; used.add(`b${n}`); ids.set(x.id, `b${n}`) }, [b]);
+    each(x => {
+      for (const v of slotsOf(x)) if (v?.ref) { const [id, ...rest] = v.ref.split('.'); if (ids.has(id)) v.ref = [ids.get(id), ...rest].join('.') }
+    }, [b]);
+    const all = [];
+    each(x => { all.push(x) }, [b]);
+    for (const x of all) x.id = ids.get(x.id);
+    return b;
+  }
+  function put(source, list, at) {
+    if (source.type === 'start') return notice('Einen Start gibt es nur einmal.');
+    const b = fresh(source);
+    list.splice(at, 0, b);
+    changed();
+    pick(b.id);
+  }
+  ed.copy = id => { clipboard = JSON.parse(JSON.stringify(place(id).b)); draw(); onselect(place(id).b); notice(`„${label(clipboard)}“ kopiert. Einsetzen mit Strg+V, auch in einem anderen Ablauf.`) };
+  ed.cut = id => { ed.copy(id); ed.remove(id) };
+  ed.paste = id => {
+    if (!clipboard) return notice('Noch nichts kopiert.');
+    const at = id && place(id);
+    put(clipboard, at ? at.list : ed.blocks, at ? at.i + 1 : ed.blocks.length);
+  };
+  ed.duplicate = id => { const { b, list, i } = place(id); put(b, list, i + 1) };
+  ed.next = d => { const ids = []; each(b => { ids.push(b.id) }); const i = ids.indexOf(ed.selected); pick(ids[i < 0 ? 0 : Math.max(0, Math.min(ids.length - 1, i + d))] ?? null) };
 
+  const slotsOf = b => [b.left, b.right, b.list, b.content, ...Object.values(b.args || {})];
   function rename(from, to) {
     each(b => {
-      for (const x of [b.left, b.right, b.list, b.content, ...Object.values(b.args || {})]) if (x?.ref === from) x.ref = to;
+      for (const x of slotsOf(b)) if (x?.ref === from) x.ref = to;
     });
   }
 
   // -------------------------------------------------------- Zeichnen
 
   function lines(b) {
-    const val = x => x?.ref ? h('span', { className: 'val ref' }, refName(b.id, x.ref) || 'Quelle fehlt') : h('span', { className: 'val' }, plain(x?.value) || '…');
+    const val = x => x?.ref ? h('span', { className: `val ref${refName(b.id, x.ref) ? '' : ' bad'}` }, refName(b.id, x.ref) || 'Quelle fehlt') : h('span', { className: 'val' }, plain(x?.value) || '…');
     const line = (name, x) => h('div', { className: 'line' }, h('span', {}, name), val(x));
     if (b.type === 'start') return b.inputs.map(x => line(x.name, fixed(x.default ?? 'nötig')));
     if (b.type === 'value') return [line('Wert', b)];
@@ -206,53 +312,85 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
     return [...new Set([...params.filter(p => p.required).map(p => p.name), ...Object.keys(b.args || {})])]
       .map(k => line(k, secret.has(k) && b.args?.[k]?.value ? fixed('•••') : b.args?.[k]));
   }
-  const adder = (list, props) => button('+', () => choose(list, list.length), 'add', { 'aria-label': 'Block hinzufügen', title: 'Block hinzufügen', ...props });
+  /** „2“ oder „2.1“ für Schritte in einem anderen. */
+  function number(id, list = ed.blocks, before = '') {
+    let n = 0;
+    for (const b of list) {
+      const own = `${before}${++n}`;
+      if (b.id === id) return own;
+      const deep = number(id, inner(b).flat(), own + '.');
+      if (deep) return deep;
+    }
+    return '';
+  }
+  /** Schritte, die das Ergebnis dieses Schritts benutzen. */
+  function users(id) {
+    const out = [];
+    each(b => { if (slotsOf(b).some(x => x?.ref === id || x?.ref?.startsWith(id + '.') && x.ref !== id + '.item') && b.id !== id) out.push(number(b.id)) });
+    return out;
+  }
+  const adder = (list, main) => button(main ? '+ Schritt' : '+', () => choose(list, list.length), 'add', { 'aria-label': 'Block hinzufügen', title: 'Schritt am Ende hinzufügen' });
+  const gap = (list, i) => h('div', { className: 'gap' }, button('+', () => choose(list, i), 'add', { 'aria-label': 'Schritt hier einfügen', title: 'Schritt hier einfügen' }));
 
   function column(list, main) {
-    const el = h('div', {}, list.map(block), adder(list));
+    const el = h('div', { className: 'column' }, list.map((b, i) => [b.type !== 'start' && gap(list, i), block(b, list, i)]), h('div', { className: 'gap end' }, adder(list, main)));
     el.blocks = list;
     if (main) el.dataset.main = '';
     return el;
   }
-  function block(b) {
-    const message = [...bad].find(([k]) => k === b.id || k.startsWith(b.id + '/'))?.[1];
-    const sel = ed.selected === b.id;
-    const el = h('div', { className: `block k-${b.type}${sel ? ' sel' : ''}${message ? ' wrong' : ''}`, 'data-block': b.id },
-      h('div', { className: 'head' },
-        h('button', { type: 'button', className: 'title', 'aria-expanded': String(sel) }, label(b)), h('div', { className: 'lines' }, lines(b)),
-        message && h('p', { className: 'bad' }, message)),
-      inline && sel && h('div', { className: 'edit' }, ed.fields(b)));
-    el.firstChild.addEventListener('click', () => { if (!ed.dragged) pick(sel && inline ? null : b.id) });
-    drag(el.firstChild, () => ({ block: b, el }));
-    return [el, lists(b).map(([k, text]) => h('div', { className: 'nest', 'data-in': b.id }, h('small', {}, text), column(b[k])))];
+  const tool = (text, name, fn, off = false) => button(text, fn, 'quiet', { 'aria-label': name, title: name, disabled: off });
+  function note(b) {
+    const s = ed.steps[b.id];
+    return s && (b.type !== 'start' || s.status === 'error') && h('p', { className: `ran ${s.status}` }, ran(s));
   }
+  function uses(b) {
+    const n = users(b.id);
+    return n.length > 0 && h('p', { className: 'used' }, `→ benutzt in Schritt ${n.join(', ')}`);
+  }
+  function block(b, list, i) {
+    const message = [...bad].find(([k]) => k === b.id || k.startsWith(b.id + '/'))?.[1];
+    const sel = ed.selected === b.id, start = b.type === 'start';
+    const el = h('div', { className: `block k-${b.type}${sel ? ' sel' : ''}${message ? ' wrong' : ''}`, 'data-block': b.id },
+      h('div', { className: 'head' }, h('div', { className: 'top' }, icon(b.type), h('span', { className: 'num' }, number(b.id)),
+        h('button', { type: 'button', className: 'title', 'aria-expanded': String(sel) }, label(b)),
+        h('div', { className: 'tools' }, tool('↑', 'Nach oben', () => ed.move(b.id, -1), i === 0 || start || list[i - 1].type === 'start'), tool('↓', 'Nach unten', () => ed.move(b.id, 1), i === list.length - 1 || start),
+          tool('⧉', 'Duplizieren', () => ed.duplicate(b.id), start), tool('✕', 'Entfernen', () => ed.remove(b.id)))),
+      h('div', { className: 'lines' }, lines(b)), h('div', { className: 'foot' }, uses(b), note(b)), message && h('p', { className: 'bad' }, message)),
+      lists(b).length > 0 && h('div', { className: `nests n${lists(b).length}` }, lists(b).map(([k, text]) => h('div', { className: `nest in-${k}`, 'data-in': b.id }, h('small', {}, text), column(b[k])))));
+    el.firstChild.addEventListener('click', e => { if (!ed.dragged && !e.target.closest('.tools')) pick(b.id) });
+    drag(el.firstChild, () => ({ block: b, el }));
+    return el;
+  }
+  const headOf = id => ed.el.querySelector(`[data-block="${CSS.escape(id)}"] > .head`);
+  function titles() { each(b => { const t = headOf(b.id)?.querySelector('.title'); if (t) t.textContent = label(b) }); mark() }
+  /** Zwischenstand oder Ergebnis eines Laufs an den Schritten zeigen. */
+  ed.progress = steps => {
+    ed.steps = steps;
+    each(b => { headOf(b.id)?.querySelector('.foot').replaceChildren(...[uses(b), note(b)].filter(Boolean)); headOf(b.id)?.parentElement.classList.toggle('busy', steps[b.id]?.status === 'running') });
+  };
   function draw() { ed.el.replaceChildren(column(ed.blocks, true)) }
   /** Nur die Werte in den Köpfen erneuern, damit das Feld, in dem getippt wird, stehen bleibt. */
   function mark() {
     each(b => {
-      const el = ed.el.querySelector(`[data-block="${CSS.escape(b.id)}"]`);
-      el?.querySelector('.lines').replaceChildren(...lines(b).filter(Boolean));
+      const head = headOf(b.id);
+      head?.querySelector('.lines').replaceChildren(...lines(b).flat().filter(Boolean));
+      head?.querySelector('.foot').replaceChildren(...[uses(b), note(b)].filter(Boolean));
     });
   }
 
   // -------------------------------------------------------- Hinzufügen
 
-  function newId() {
-    const used = new Set();
-    each(b => { used.add(b.id) });
-    let n = 1;
-    while (used.has(`b${n}`)) n++;
-    return `b${n}`;
-  }
   /** what: Baustein aus PARTS oder Eintrag aus dem Katalog. */
-  function insert(what, list = ed.blocks, at = list.length) {
+  function insert(what, list, at) {
+    const after = !list && ed.selected && place(ed.selected);
+    list ??= after ? after.list : ed.blocks;
+    at ??= after ? after.i + 1 : list.length;
     if (what.type === 'start') {
       if (ed.blocks[0]?.type === 'start') return pick(ed.blocks[0].id, true);
       list = ed.blocks;
       at = 0;
     }
-    const b = { id: newId(), type: what.type || what.kind };
-    Object.assign(b, what.make ? what.make() : { target: what.name, args: {} });
+    const b = fresh({ id: 'neu', type: what.type || what.kind, ...(what.make ? what.make() : { target: what.name, args: {} }) });
     list.splice(at, 0, b);
     changed();
     pick(b.id, true);
@@ -305,7 +443,7 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
   }
   function drag(handle, source) {
     handle.addEventListener('pointerdown', down => {
-      if (down.button || down.target.closest('input,select,textarea')) return;
+      if (down.button || down.target.closest('input,select,textarea,.tools')) return;
       ed.dragged = false;
       const src = source(), line = h('div', { className: 'slot', hidden: true });
       let best = null;
@@ -316,9 +454,10 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
           document.body.append(line);
           src.el?.classList.add('drag');
         }
-        const area = ed.el.parentElement.getBoundingClientRect();
+        const area = ed.el.parentElement.getBoundingClientRect(), pane = ed.el.closest('#flows > *'), edge = pane.getBoundingClientRect();
+        if (e.clientY > edge.bottom - 40) pane.scrollBy(0, 14); else if (e.clientY < edge.top + 130) pane.scrollBy(0, -14);
         best = src.block || e.clientX > area.left && e.clientX < area.right
-          ? slots(src.block).reduce((a, s) => { s.d = Math.abs(e.clientY - s.y) + .3 * Math.abs(e.clientX - s.x); return !a || s.d < a.d ? s : a }, null) : null;
+          ? slots(src.block).reduce((a, s) => { s.d = Math.abs(e.clientY - s.y) + Math.max(s.x - e.clientX, e.clientX - s.x - s.w, 0); return !a || s.d < a.d ? s : a }, null) : null;
         line.hidden = !best;
         if (best) Object.assign(line.style, { left: `${best.x}px`, top: `${best.y}px`, width: `${best.w}px` });
       };
@@ -335,6 +474,7 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
         const from = place(src.block.id);
         if (src.block.type === 'start') return notice('Der Start bleibt oben.');
         from.list.splice(from.i, 1);
+        if (best.list === ed.blocks && best.at === 0 && ed.blocks[0]?.type === 'start') best.at = 1;
         best.list.splice(best.at - (best.list === from.list && from.i < best.at ? 1 : 0), 0, src.block);
         changed();
         pick(src.block.id);
@@ -354,7 +494,7 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
     if (local) { pick(local[0].split('/')[0]); throw new Error(local[1]) }
     bad.clear();
     try {
-      await api('flow/save', { name: ed.name, title: ed.title, blocks: ed.blocks });
+      await api('flow/save', { name: ed.name, title: ed.title, desc: ed.desc || '', timeout: ed.timeout || null, blocks: ed.blocks });
     } catch (e) {
       const m = /^Block (\S+): (.*)$/s.exec(e.message);
       if (!m || !place(m[1])) throw e;
@@ -363,9 +503,12 @@ export function editor(flow, { inline = false, onselect = () => {}, onchange = (
       throw new Error(`${label(place(m[1]).b)}: ${m[2]}`);
     }
     ed.dirty = false;
+    past.length = future.length = 0;  // ab hier hilft die gespeicherte Fassung
+    ed.versions++;
     draw();
     onchange();
   };
+  ed.label = id => { const at = place(id); return at && `${number(id)}. ${label(at.b)}` };
   ed.mark = (id, text) => { bad.set(id, text); draw() };
   draw();
   return ed;

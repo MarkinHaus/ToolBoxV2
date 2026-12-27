@@ -32,7 +32,7 @@ Kommt ein Befehl oder eine App dazu, steht sie nach dem Neuladen da.
 ## Module
 
 `app.py` Routen · `hub.py` Übersicht und Einstellungen · `vault.py` Notizen · `commands.py` und `cli_probe.py` CLI ·
-`service.py`, `runner.py`, `store.py` Läufe und Zustand · `static/`: `shell.js` Rahmen, `overview.js`, `studio.js`, `workshop.js`, `settings.js`.
+`service.py`, `runner.py`, `store.py` Läufe und Zustand · `outbox.py` bündelt Ausgaben, damit viele Zeilen die Seite nicht blockieren · `functions.py` neue Funktionen in eigenen Mods · `static/`: `shell.js` Rahmen, `overview.js`, `studio.js`, `workshop.js` Werkstatt, `grid.js` Schritte, `code.js` Quelltext, `settings.js`.
 
 ## Tests
 

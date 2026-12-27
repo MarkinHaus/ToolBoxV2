@@ -55,8 +55,10 @@ export async function loadCatalog() {
   Object.assign(S, { items: c.items, errors: c.errors, templates: c.templates });
 }
 export async function loadRuns() {
-  [S.recent, S.triggers] = [(await api('runs')).runs, (await api('triggers')).triggers];
+  [S.recent, S.triggers] = [(await api('runs?brief=1')).runs, (await api('triggers')).triggers];
 }
+/** Ein Lauf aus der Liste mit ganzem Ergebnis; lange Ausgaben lädt erst, wer sie ansieht. */
+export const whole = async r => r.cut ? api('result?id=' + encodeURIComponent(r.id)) : r;
 export const redraw = () => { for (const v of Object.values(S.views)) v.update?.() };
 export async function refresh() {
   const [state] = await Promise.all([api('state'), loadCatalog(), loadRuns()]);
@@ -94,14 +96,19 @@ export function search(text, items = S.items) {
 
 // ------------------------------------------------------------ Läufe
 
-const known = id => S.runs.get(id) || S.runs.set(id, { log: '', end: null, watch: new Set() }).get(id);
+const known = id => S.runs.get(id) || S.runs.set(id, { log: '', end: null, steps: {}, watch: new Set() }).get(id);
 const endListeners = new Set();
 export const onRunEnd = fn => endListeners.add(fn);
 
+/** Höchstens acht Mal in der Sekunde zeichnen, egal wie schnell ein Programm schreibt. */
+function soon(r) {
+  if (!r.end) r.later ??= setTimeout(() => { r.later = null; if (!r.end) for (const fn of r.watch) fn(r) }, 120);
+}
 function settle(id, e) {
   const r = known(id);
   if (r.end) return;
   r.end = e;
+  clearTimeout(r.later);
   for (const fn of r.watch) fn(r);
   for (const fn of endListeners) fn(id, e);
 }
@@ -111,12 +118,16 @@ export function connect() {
   es.onmessage = async m => {
     const e = JSON.parse(m.data);
     if (e.type === 'hello') {
-      if (!first) for (const r of (await api('runs')).runs) if (r.status !== 'running' && S.runs.has(r.id)) settle(r.id, r);
+      if (!first) for (const r of (await api('runs?brief=1')).runs) if (r.status !== 'running' && S.runs.has(r.id)) settle(r.id, await whole(r));
       first = false;
     } else if (e.type === 'output') {
       const r = known(e.run_id);
       r.log = (r.log + e.text).slice(-60000);
-      for (const fn of r.watch) fn(r);
+      soon(r);
+    } else if (e.type === 'step') {
+      const r = known(e.run_id);
+      r.steps[e.block] = { ...r.steps[e.block], ...e, preview: e.preview ?? r.steps[e.block]?.preview };
+      soon(r);
     } else if (e.run_id) settle(e.run_id, e);
   };
 }
@@ -210,7 +221,7 @@ const paramField = (p, value, raw) => {
 };
 
 /** Formular und Ergebnis. all: alle Parameter statt „Mehr“. last: Lauf aus dem Verlauf. */
-export function runner(item, { all = false, last = null, before = null, timeout = false } = {}) {
+export function runner(item, { all = false, last = null, before = null, onstart = null, timeout = false } = {}) {
   const box = h('div', { className: 'runner' }), out = h('div');
   const need = item.params.filter(p => p.required), rest = item.params.filter(p => !p.required);
   const given = p => last?.args?.[p.name] === '•••' ? null : last?.args?.[p.name];
@@ -221,15 +232,15 @@ export function runner(item, { all = false, last = null, before = null, timeout 
       !all && rest.length > 0 && h('details', {}, h('summary', {}, 'Mehr'), h('div', { className: 'fields' }, rest.map(p => paramField(p, given(p), all)))),
       limit && field('Zeitgrenze in Sekunden', limit), h('div', { className: 'row' }, go)));
   const watch = (id, note) => {
-    const panel = h('div', { 'data-run': id });
+    const log = h('pre', { hidden: true });
+    const panel = h('div', { 'data-run': id }, h('div', { className: 'row' }, h('span', { className: 'soft grow' }, 'läuft …'),
+      button('Stoppen', guard(() => api('stop', { run_id: id })))), log);
     out.replaceChildren(panel);
     const draw = r => {
-      go.textContent = 'Starten';
       if (!r.end) {
-        panel.replaceChildren(h('div', { className: 'row' }, h('span', { className: 'soft grow' }, 'läuft …'),
-          button('Stoppen', guard(() => api('stop', { run_id: id })))), r.log ? h('pre', {}, r.log) : '');
-        const pre = panel.querySelector('pre');
-        if (pre) pre.scrollTop = pre.scrollHeight;
+        log.hidden = !r.log;
+        log.textContent = r.log;
+        log.scrollTop = log.scrollHeight;
         return;
       }
       const e = r.end, [head, ...tail] = String(e.error || '').split('\n');
@@ -258,6 +269,7 @@ export function runner(item, { all = false, last = null, before = null, timeout 
       await before?.();
       const r = await api('run', { kind: item.kind, name: item.name, args, ...(limit && limit.value ? { timeout: Number(limit.value) } : {}) });
       watch(r.run_id);
+      onstart?.(r.run_id);
     } finally { go.disabled = false }
   });
   if (last) {

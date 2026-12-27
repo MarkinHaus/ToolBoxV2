@@ -1,5 +1,5 @@
 // CLI-Studio: jeder echte `tb`-Befehl als Formular. Felder, Hilfe und Sperren kommen vom Server, hier steht kein Befehl.
-import { S, STATUS, api, button, copy, ended, field, find, guard, h, notice, onRunEnd, select, watchRun, when } from './core.js';
+import { S, STATUS, api, button, copy, ended, field, find, guard, h, notice, onRunEnd, select, watchRun, when, whole } from './core.js';
 import { forgetCommands, loadCommands } from './shell.js';
 
 export function view() {
@@ -100,23 +100,42 @@ export function view() {
     return ended(run_id);
   }
   function output(id, old = null) {
-    const started = Date.now(), head = h('div', { className: 'row' }), view = h('div'), box = h('div', { 'data-run': id }, head, view);
+    const started = Date.now(), pill = h('span', { className: 'pill', 'data-status': 'running' }, 'läuft'), took = h('small', {}), acts = h('div', { className: 'row' });
     const find = h('input', { type: 'search', 'aria-label': 'Ausgabe filtern', placeholder: 'Ausgabe filtern', autocomplete: 'off', oninput: () => draw() });
     const answer = h('form', { className: 'row', onsubmit: guard(async e => { e.preventDefault(); await api('cli/input', { run_id: id, text: say.value }); say.value = '' }) });
     const say = h('input', { 'aria-label': 'Eingabe für den Befehl', placeholder: 'Eingabe, falls der Befehl etwas fragt', autocomplete: 'off' });
     answer.append(h('div', { className: 'grow' }, say), h('button', { type: 'submit' }, 'Senden'));
+    const live = h('pre', { className: 'log' }), view = h('div', {}, live);
+    const box = h('div', { 'data-run': id }, h('div', { className: 'row' }, pill, took, h('div', { className: 'grow' }, find), acts), view);
     let raw = false, run = old ? { log: '', end: old } : null, clock;
+    const filtered = text => { const words = find.value.toLowerCase(); return words ? text.split('\n').filter(l => l.toLowerCase().includes(words)).join('\n') : text };
+    const seconds = n => { took.textContent = `${n.toLocaleString('de', { maximumFractionDigits: 1 })} s` };
+    /** Solange es läuft, ändern sich nur Text und Zeit: Knöpfe und Felder bleiben stehen und bedienbar. */
     function draw() {
-      const end = run.end, text = end?.output?.value ?? run.log, words = find.value.toLowerCase();
-      const lines = words ? text.split('\n').filter(l => l.toLowerCase().includes(words)).join('\n') : text;
-      head.replaceChildren(...[h('span', { className: `pill ${!end ? '' : end.status === 'ok' ? 'good' : 'bad'}`, 'data-status': end?.status ?? 'running' }, end ? `${STATUS[end.status]}${end.code != null ? ` · Exit ${end.code}` : ''}` : 'läuft'),
-        h('small', {}, `${(end ? end.seconds : (Date.now() - started) / 1000).toLocaleString('de', { maximumFractionDigits: 1 })} s`), h('div', { className: 'grow' }, find),
-        end && button(raw ? 'Formatiert' : 'Roh', () => { raw = !raw; draw() }), end && button('Kopieren', () => copy(text)), !end && button('Stoppen', guard(() => api('stop', { run_id: id })))].filter(Boolean));
-      const down = view.firstChild && view.firstChild.scrollTop + view.firstChild.clientHeight >= view.firstChild.scrollHeight - 20;
-      view.replaceChildren(...[lines.trim() ? raw || !end ? h('pre', { className: 'log' }, lines) : pretty(lines) : h('p', { className: 'soft' }, end ? words ? 'Keine Zeile passt.' : 'Keine Ausgabe.' : 'Noch keine Ausgabe.')]);
-      if (!end) { if (down !== false) view.firstChild.scrollTop = 1e9; if (!box.contains(answer)) box.append(answer) } else { clearInterval(clock); answer.remove() }
+      const end = run.end;
+      if (!end) {
+        const down = live.scrollTop + live.clientHeight >= live.scrollHeight - 20;
+        seconds((Date.now() - started) / 1000);
+        live.textContent = filtered(run.log).trim() ? filtered(run.log) : 'Noch keine Ausgabe.';
+        if (down) live.scrollTop = live.scrollHeight;
+        return;
+      }
+      clearInterval(clock);
+      answer.remove();
+      const text = String(end.output?.value ?? run.log), lines = filtered(text);
+      seconds(end.seconds);
+      pill.className = `pill ${end.status === 'ok' ? 'good' : 'bad'}`;
+      pill.dataset.status = end.status;
+      pill.textContent = `${STATUS[end.status]}${end.code != null ? ` · Exit ${end.code}` : ''}`;
+      acts.replaceChildren(button(raw ? 'Formatiert' : 'Roh', () => { raw = !raw; draw() }), button('Kopieren', () => copy(text)));
+      view.replaceChildren(!lines.trim() ? h('p', { className: 'soft' }, find.value ? 'Keine Zeile passt.' : 'Keine Ausgabe.') : raw ? h('pre', { className: 'log' }, lines) : pretty(lines));
     }
-    if (old) draw(); else { run = watchRun(id, () => draw()); draw(); clock = setInterval(() => { if (!run.end && box.isConnected) draw(); else clearInterval(clock) }, 1000) }
+    if (old) { draw(); return box }
+    acts.append(button('Stoppen', guard(() => api('stop', { run_id: id }))));
+    box.append(answer);
+    run = watchRun(id, draw);
+    draw();
+    clock = setInterval(() => { if (!run.end && box.isConnected) seconds((Date.now() - started) / 1000); else clearInterval(clock) }, 1000);
     return box;
   }
   async function start() {
@@ -125,7 +144,7 @@ export function view() {
     if (!entry) {
       const past = S.recent.filter(r => r.kind === 'cli').slice(0, 12);
       right.replaceChildren(h('h1', {}, 'CLI-Studio'), h('p', { className: 'soft' }, `${data.entries.length} Befehle, direkt aus der installierten ToolBox gelesen. Wähle links einen aus oder drücke Strg+K.`),
-        past.length ? h('div', {}, h('h3', {}, 'Zuletzt ausgeführt'), past.map(r => h('details', {}, h('summary', {}, h('code', {}, r.name), h('small', {}, ` ${when(r.started)} · ${STATUS[r.status]}`)), output(r.id, r)))) : '');
+        past.length ? h('div', {}, h('h3', {}, 'Zuletzt ausgeführt'), past.map(r => { const d = h('details', { ontoggle: guard(async () => { if (d.open && !d.querySelector('[data-run]')) d.append(output(r.id, await whole(r))) }) }, h('summary', {}, h('code', {}, r.name), h('small', {}, ` ${when(r.started)} · ${STATUS[r.status]}`))); return d })) : '');
     }
   }
   const loading = start();
@@ -139,7 +158,7 @@ export function view() {
 const cells = line => { const c = line.split(/[│┃]/).map(x => x.trim()); return /^\s*[│┃]/.test(line) ? c.slice(1, c.at(-1) ? undefined : -1) : c };
 function tableOf(rows) {
   const width = Math.max(...rows.map(r => r.length)), [head, ...rest] = rows;
-  return h('div', { className: 'wide' }, h('table', {}, h('thead', {}, h('tr', {}, head.map(c => h('th', {}, c)))), h('tbody', {}, rest.map(r => h('tr', {}, Array.from({ length: width }, (_, n) => h('td', {}, badge(r[n] ?? ''))))))));
+  return h('div', { className: 'wide' }, h('table', {}, h('thead', {}, h('tr', {}, head.map(c => h('th', {}, c)))), h('tbody', {}, rest.slice(0, 1000).map(r => h('tr', {}, Array.from({ length: width }, (_, n) => h('td', {}, badge(r[n] ?? ''))))))), rest.length > 1000 && h('small', {}, `1000 von ${rest.length} Zeilen, alle unter „Roh“`));
 }
 const badge = t => /^(🟢|✅|ENABLED|running|online|ok|yes)(\s|$)/i.test(t) ? h('span', { className: 'pill good' }, t) : /^(🔴|❌|DISABLED|stopped|offline|error|failed)(\s|$)/i.test(t) ? h('span', { className: 'pill' }, t) : t;
 /** JSON, gerahmte Tabellen und „Name: Wert“ werden zu Tabellen, alles andere bleibt Text. */

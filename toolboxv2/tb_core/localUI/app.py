@@ -140,17 +140,19 @@ def create_app(prefix="main"):
     from toolboxv2.utils.workers.fast.wizard_api import register_wizard_routes
     register_wizard_routes(app)
 
+    later = asyncio.to_thread  # files, store and processes never on the event loop: one slow call would stop them all
+
     @route("GET", "ping")
     async def ping(q):
         return {"app": "localui"}
 
     @route("GET", "catalog")
     async def catalog(q):
-        return {**svc.catalog(), "templates": C.templates()}
+        return {**await later(svc.catalog), "templates": await later(C.templates)}
 
     @route("GET", "state")
     async def state(q):
-        s = {**svc.state(), "login": await later(_has_login)}
+        s = {**await later(svc.state), "login": await later(_has_login)}
         if s["settings"]["isaa"]:
             s["isaa_problem"] = C.isaa_problem()
         return s
@@ -158,7 +160,7 @@ def create_app(prefix="main"):
     @route("POST", "state")
     async def set_state(d):
         try:
-            svc.store.change_state(d)
+            await later(svc.store.change_state, d)
         except ValueError as e:
             raise Problem(400, str(e)) from None
         return {"ok": True}
@@ -167,29 +169,41 @@ def create_app(prefix="main"):
     async def run(d):
         if d.get("kind") == "app":
             return {"run_id": None, "url": _mount(svc.item("app", d.get("name")))}
-        return {"run_id": svc.run(d.get("kind"), d.get("name"), d.get("args"), d.get("timeout"))}
+        return {"run_id": await later(svc.run, d.get("kind"), d.get("name"), d.get("args"), d.get("timeout"))}
 
     @route("POST", "stop")
     async def stop(d):
-        svc.stop(d.get("run_id"))
+        await later(svc.stop, d.get("run_id"))
         return {"ok": True}
 
     @route("POST", "ask")
     async def ask(d):
-        return {"run_id": svc.ask(d.get("text"))}
+        return {"run_id": await later(svc.ask, d.get("text"))}
 
     @route("GET", "runs")
     async def runs(q):
-        return {"runs": svc.runs()}
+        return {"runs": await later(svc.brief_runs if q.get("brief") else svc.runs)}
+
+    @route("GET", "result")
+    async def result(q):
+        return await later(svc.run_of, q.get("id"))
 
     @route("GET", "source")
     async def source(q):
-        return svc.source(q.get("kind"), q.get("name"))
+        return await later(svc.source, q.get("kind"), q.get("name"), q.get("file"))
 
     @route("POST", "source")
     async def save_source(d):
-        svc.save_source(d.get("kind"), d.get("name"), d.get("text"))
+        await later(svc.save_source, d.get("kind"), d.get("name"), d.get("text"), d.get("file"))
         return {"ok": True}
+
+    @route("GET", "mod")
+    async def mod(q):
+        return await later(svc.mod, q.get("name"))
+
+    @route("POST", "function")
+    async def new_function(d):
+        return {"name": await later(svc.new_function, *(d.get(k) for k in ("mod", "name", "desc", "params", "code")))}
 
     @route("POST", "mod")
     async def new_mod(d):
@@ -197,38 +211,36 @@ def create_app(prefix="main"):
 
     @route("POST", "flow")
     async def new_flow(d):
-        return {"path": str(svc.new_flow(d.get("name"), bool(d.get("code")), str(d.get("title") or "")))}
+        return {"path": str(await later(svc.new_flow, d.get("name"), bool(d.get("code")), str(d.get("title") or ""), d.get("copy")))}
 
     @route("GET", "flow")
     async def get_flow(q):
-        return svc.get_flow(q.get("name"))
+        return await later(svc.flow_details if q.get("details") else svc.get_flow, q.get("name"))
 
     @route("POST", "flow/save")
     async def save_flow(d):
-        svc.save_flow(d.get("name"), d.get("title"), d.get("blocks"))
+        await later(svc.save_flow, d.get("name"), d.get("title"), d.get("blocks"), desc=d.get("desc"), timeout=d.get("timeout"))
         return {"ok": True}
 
     @route("POST", "flow/undo")
     async def undo_flow(d):
-        svc.undo_flow(check_name(d.get("name")))
+        await later(svc.undo_flow, check_name(d.get("name")))
         return {"ok": True}
 
     @route("POST", "flow/delete")
     async def delete_flow(d):
-        svc.delete_flow(d.get("name"))
+        await later(svc.delete_flow, d.get("name"))
         return {"ok": True}
 
     @route("GET", "triggers")
     async def triggers(q):
-        return {"triggers": svc.triggers()}
+        return {"triggers": await later(svc.triggers)}
 
     @route("POST", "trigger")
     async def trigger(d):
-        return {"id": svc.trigger(d.get("action"), d)}
+        return {"id": await later(svc.trigger, d.get("action"), d)}
 
-    # ------------------------------------------------ control shell: all file and process work runs in a thread
-
-    later = asyncio.to_thread
+    # ------------------------------------------------ control shell
 
     def is_admin(session):
         return bool(session and not session.anonymous and session.user_id and int(session.level) == -1)

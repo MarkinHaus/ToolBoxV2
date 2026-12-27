@@ -9,7 +9,7 @@ import threading
 import warnings
 from pathlib import Path
 
-from .blocks import to_bool, read_flow
+from .blocks import read_flow, to_bool, walk
 
 _SECRET = ("password", "token", "secret", "key")
 _TERMINAL = ("prompt_toolkit", "textual", "curses")
@@ -66,13 +66,13 @@ def _functions(tree, names, mod):
             flag = kw.get("request_as_kwarg")
             args = {a.arg for a in fn.args.args + fn.args.kwonlyargs}
             req = "request" in args or (isinstance(flag, ast.Constant) and flag.value is True)
-            yield _item("function", f"{owner}.{name or fn.name}", title=name or fn.name, mod=owner, desc=_doc(fn),
+            yield fn, _item("function", f"{owner}.{name or fn.name}", title=name or fn.name, mod=owner, desc=_doc(fn),
                         params=_params(fn, {"self", "app", "request"}), callable=not req,
                         reason="Braucht eine Web-Anfrage" if req else None)
             break
 
 
-def _names(tree):
+def constants(tree):
     return {n.targets[0].id: n.value.value for n in tree.body if isinstance(n, ast.Assign)
             and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Constant)
             and isinstance(n.value.value, str)}
@@ -124,19 +124,19 @@ def _cached(p, tag, make):
 
 def _mod_main(text):
     tree = parse(text)
-    return _names(tree), _doc(tree)
+    return constants(tree), _doc(tree)
 
 
 def _mod_file(names, mod, text):
     if "mod_name" not in text and "FastTB(" not in text:
         return [], None
     tree = parse(text)
-    return list(_functions(tree, {**names, **_names(tree)}, mod)), _web_app(tree)
+    return [i for _, i in _functions(tree, {**names, **constants(tree)}, mod)], _web_app(tree)
 
 
 def _flow_file(text):
     tree = parse(text)
-    names = _names(tree)
+    names = constants(tree)
     run = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "run"),
                None)
     if not names.get("NAME") or not run:
@@ -147,9 +147,54 @@ def _flow_file(text):
         params = [{"name": i["name"], "type": i["type"], "required": "default" not in i, "default": i.get("default"),
                    "secret": i["type"] == "str" and any(s in i["name"].lower() for s in _SECRET)}
                   for b in own["blocks"] if b.get("type") == "start" for i in b["inputs"]]
-    return _item("flow", name, title=names.get("TITLE") or name, desc="" if own else _doc(tree), params=params,
+    more = {} if not own else {"blocks": True, "by_isaa": own["by_isaa"], "timeout": own.get("timeout"),
+                               "steps": sum(1 for _ in walk(own["blocks"])),
+                               "uses": sorted({b["target"] for b in walk(own["blocks"]) if b.get("target")})}
+    return _item("flow", name, title=names.get("TITLE") or name, desc=own.get("desc", "") if own else _doc(tree), params=params,
                  callable=not term, terminal=term, reason="Braucht ein Terminal" if term else None,
-                 command=f"tb -m {name}", **({"blocks": True, "by_isaa": own["by_isaa"]} if own else {}))
+                 command=f"tb -m {name}", **more)
+
+
+def _full_doc(node):
+    return (ast.get_docstring(node) or "").strip()
+
+
+def _described(names, mod, text):
+    """{function: full docstring, return type, place}; line and end count from 1 and include the decorators."""
+    out = {}
+    if "mod_name" not in text:
+        return out
+    tree = parse(text)
+    for fn, item in _functions(tree, {**names, **constants(tree)}, mod):
+        out[item["name"]] = {"doc": _full_doc(fn), "returns": ast.unparse(fn.returns) if fn.returns else "",
+                             "is_async": isinstance(fn, ast.AsyncFunctionDef),
+                             "line": min([fn.lineno, *(d.lineno for d in fn.decorator_list)]), "end": fn.end_lineno}
+    return out
+
+
+def files(item):
+    """{relative name: path} of everything that belongs to a mod."""
+    main = Path(item["path"])
+    if main.name != "__init__.py":
+        return {main.name: main}
+    rest = [f for f in sorted(main.parent.rglob("*.py")) if f != main and "tests" not in f.parts]
+    return {f.relative_to(main.parent).as_posix(): f for f in [main, *rest]}
+
+
+def detail(cat, item):
+    """What a mod offers, with whole docstrings: read on demand, the catalog only holds first lines."""
+    found, places, main = {}, files(item), Path(item["path"])
+    names = _cached(main, "mod", _mod_main)[0]
+    for rel, f in places.items():
+        try:
+            for name, d in _cached(f, ("doc", item["name"], tuple(sorted(names.items()))),
+                                   functools.partial(_described, names, item["name"])).items():
+                found.setdefault(name, {**d, "file": rel})
+        except (OSError, ValueError):  # the catalog already lists files that do not parse
+            continue
+    known = [i for i in cat["items"] if i["kind"] == "function" and i["load"] == item["load"] and i["name"] in found]
+    return {"doc": _cached(main, "maindoc", lambda text: _full_doc(parse(text))), "files": list(places),
+            "functions": [{"name": i["name"], **found[i["name"]]} for i in known]}
 
 
 def read(roots):
@@ -228,10 +273,11 @@ def load():
     from toolboxv2.utils.system.user_apps import all_user_apps
     with _lock:
         cat = read(roots())
+    mounted = [a for a in all_user_apps() if a["mount"]]
     apps = [{**_item("app", a["name"], title=a["label"], desc=a["description"], mod=a["name"]),
              "source": "package", "editable": False, "path": "", "rel": a["name"], "registry": True}
-            for a in all_user_apps() if a["mount"]]
-    known = {str(a["mount"]["module"]) for a in all_user_apps() if a["mount"]}
+            for a in mounted]
+    known = {str(a["mount"]["module"]) for a in mounted}
     cat["items"] = apps + [i for i in cat["items"]
                            if i["kind"] != "app" or f"toolboxv2.mods.{i['module']}" not in known]
     return cat
@@ -299,5 +345,7 @@ def hide_isaa(cat):
 
     def keep(i):
         return i["source"] == "home" and i["mod"] != "isaa" or "isaa" not in text(i)
-    return {"items": [i for i in cat["items"] if keep(i)],
+    def clean(i):
+        return {**i, "uses": [u for u in i["uses"] if "isaa" not in u.lower()]} if "uses" in i else i
+    return {"items": [clean(i) for i in cat["items"] if keep(i)],
             "errors": [e for e in cat["errors"] if "isaa" not in str(e).lower()]}
