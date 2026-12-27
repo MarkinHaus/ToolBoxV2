@@ -1482,6 +1482,11 @@ class FlowAgentBuilder:
                 if self.config.enable_jobs:
                     self._init_job_tools(agent)
 
+                # Step 5.7: Ablaeufe der localUI anlegen und aendern (localUI specs §4a)
+                from toolboxv2.tb_core.localUI.flow_tools import get_tools as get_flow_tools
+                for tool_func, tool_name, tool_desc, tool_category in get_flow_tools():
+                    agent.add_tool(tool_func, name=tool_name, description=tool_desc, category=tool_category)
+
                 # Step 6: Add custom tools
                 tools_added = 0
                 for tool_name, (

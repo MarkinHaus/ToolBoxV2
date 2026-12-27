@@ -64,6 +64,9 @@ toolboxv2 = [
     "*.yaml",
     "*.toml",
 
+    # ── localUI ──
+    "tb_core/localUI/static/*",
+
     # ── Welcome (mini) ──
     "mods/welcome.py",
 
@@ -98,6 +101,7 @@ exclude = [
     "toolboxv2.tests*",
     "toolboxv2.tb_manifest.tests*",
     "toolboxv2.tb_logger.tests*",
+    "toolboxv2.tb_core.localUI.tests*",
     "toolboxv2.tb_data.tests*",  # Fixtures enthalten ein bösartiges pickle (P5 F4)
 
     # ── Exclude external projects ──

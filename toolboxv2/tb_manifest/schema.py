@@ -307,6 +307,7 @@ class PathsConfig(BaseModel):
     logs_dir: str = Field(default="./logs")
     # Module directories
     mods_dir: str = Field(default="./mods")
+    flows_dir: str = Field(default="./flows")
     mods_dev_dir: str = Field(default="./mods_dev")
     mods_storage_dir: str = Field(default="./mods_sto")
     # Build/Distribution - IMPORTANT for nginx static_root!

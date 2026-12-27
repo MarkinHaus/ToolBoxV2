@@ -1,0 +1,485 @@
+"""Laeufe, Verlauf, Ausloeser und Dateien: die Logik hinter den Routen, auch fuer das Terminal-Menue."""
+import collections
+import json
+import keyword
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from toolboxv2.tb_logger import get_logger
+from toolboxv2.tb_manifest._fileio import atomic_write_text
+
+from . import blocks as B
+from . import catalog as C
+from . import tips, triggers as T
+from .store import Store, new_id
+
+TIMEOUT, GRACE = 300, 3
+MASK = "•••"
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_RESERVED = {"con", "prn", "aux", "nul", *(f"{d}{i}" for d in ("com", "lpt") for i in range(1, 10))}  # Windows
+FLOW_CODE = '''"""{title}"""
+NAME = "{name}"
+
+
+async def run(app, args_sto=None, wer: str = "Welt", **kwargs):
+    # Rückgabe: Text, Zahl, Liste oder HTML. Parameter erscheinen als Formular.
+    return f"Hallo {{wer}}"
+'''
+
+
+class Problem(Exception):
+    """Fehler mit HTTP-Status und einem Satz fuer Menschen (specs §12)."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def check_name(name):
+    if not isinstance(name, str) or not _NAME.fullmatch(name) or keyword.iskeyword(name) or name.lower() in _RESERVED:
+        raise Problem(400, "Name: Buchstaben, Ziffern und _, höchstens 64 Zeichen, nicht mit einer Ziffer beginnend")
+    return name
+
+
+def now():
+    return datetime.now()
+
+
+def store_id(prefix):
+    """Dieselbe id wie die App mit diesem Namen, damit Browser, Terminal und Desktop dasselbe zeigen."""
+    from toolboxv2.tb_data.cli import default_app_id
+    from toolboxv2.tb_manifest import data_root
+    f = data_root() / "last-app-prefix.txt"
+    last = (f.read_text(encoding="utf-8").strip() if f.is_file() else "") or "main"
+    return prefix + default_app_id().removeprefix(last)
+
+
+class Files:
+    """Katalog, Mods und Ablaeufe auf der Platte. Laeuft auch ohne Server (isaa-Tools)."""
+
+    def __init__(self, prefix="main"):
+        self.prefix = prefix
+        self.store = Store(store_id(prefix))
+
+    def isaa_on(self):
+        return self.store.state()["settings"]["isaa"]
+
+    def catalog(self):
+        """Fuer die Anzeige: ohne isaa, wenn es aus ist (E22)."""
+        cat = C.load()
+        if self.isaa_on():
+            return cat
+        cat = C.hide_isaa(cat)
+        return {**cat, "items": [{k: v for k, v in i.items() if k != "by_isaa"} for i in cat["items"]]}
+
+    def item(self, kind, name):
+        i = C.find(C.load(), kind, name) if isinstance(kind, str) and isinstance(name, str) else None
+        if i is None:
+            raise Problem(404, f"{name!r} gibt es nicht")
+        return i
+
+    def _taken(self, kind, name):
+        from toolboxv2.flows import normalize_flow_name as norm
+        same = norm if kind == "flow" else str.lower
+        return any(i["kind"] == kind and same(i["name"]) == same(name) for i in C.load()["items"])
+
+    def _new_path(self, kind, name):
+        from toolboxv2.utils.system.code_paths import home_dirs
+        check_name(name)
+        folder = home_dirs()[kind == "flow"]
+        path = folder / f"{name}.py"
+        if self._taken(kind, name) or path.exists() or (folder / name).exists():
+            raise Problem(409, f"{name!r} gibt es schon")
+        return path
+
+    def new_flow(self, name, code, title=""):
+        path = self._new_path("flow", name)
+        text = FLOW_CODE.format(name=name, title=title or name) if code else B.render_flow(name, [], title)
+        atomic_write_text(path, text)
+        return path
+
+    async def new_mod(self, name, template, description):
+        path = self._new_path("mod", name)
+        if template not in {t["name"] for t in C.templates()}:
+            raise Problem(400, f"Vorlage {template!r} gibt es nicht")
+        from toolboxv2 import get_app
+        from toolboxv2.mods.CloudM.ModManager import create_module_from_blueprint
+        r = await create_module_from_blueprint(app=get_app("localUI"), module_name=name, module_type=template,
+                                               description=str(description or ""), location=str(path.parent),
+                                               create_config=False)
+        if r.is_error():
+            raise Problem(400, r.info.help_text)
+        return path if path.exists() else path.with_suffix("") / "__init__.py"
+
+    def _own_flow(self, name):
+        i = self.item("flow", name)
+        if not (i["editable"] and i.get("blocks")):
+            raise Problem(403, f"{name!r} wurde nicht hier erstellt und bleibt unverändert")
+        return i
+
+    def get_flow(self, name):
+        i = self.item("flow", name)
+        own = B.read_flow(Path(i["path"]).read_text(encoding="utf-8-sig"))
+        if own is None:
+            raise Problem(400, f"{name!r} besteht aus Code, nicht aus Blöcken")
+        return own
+
+    def save_flow(self, name, title, blocks, by_isaa=False, create=None):
+        """create: True = nur neu, False = nur vorhandene, None = beides."""
+        check_name(name)
+        cat = C.load()
+        old = C.find(cat, "flow", name)
+        if old and create is not True:
+            path = Path(self._own_flow(name)["path"])
+        elif create is False:
+            raise Problem(404, f"{name!r} gibt es nicht")
+        else:
+            path = self._new_path("flow", name)
+        errors = B.validate(blocks, name=name,
+                            functions={i["name"]: i["params"] for i in cat["items"]
+                                       if i["kind"] == "function" and i["callable"]},
+                            flows={i["name"] for i in cat["items"] if i["kind"] == "flow" and i["callable"]})
+        if errors:
+            e = errors[0]
+            raise Problem(400, f"Block {e['block']}: {e['message']}" if e["block"] else e["message"])
+        try:
+            text = B.render_flow(name, json.loads(json.dumps(blocks)), str(title or ""), by_isaa)
+        except (TypeError, ValueError) as e:
+            raise Problem(400, str(e)) from None
+        if path.exists():
+            before = path.read_text(encoding="utf-8")
+            if before == text:
+                return path
+            self.store.push_version(name, before)
+        atomic_write_text(path, text)
+        return path
+
+    def undo_flow(self, name):
+        i = self._own_flow(name)
+        text = self.store.pop_version(name)
+        if text is None:
+            raise Problem(404, "Es gibt keine ältere Fassung")
+        atomic_write_text(Path(i["path"]), text)
+
+    def delete_flow(self, name):
+        Path(self._own_flow(name)["path"]).unlink()
+        self.store.forget_versions(name)
+        self.store.change_triggers(lambda ts: [t for t in ts if name not in (t["flow"], t.get("after"))])
+        coll = [c for c in self.store.state()["collection"] if (c["kind"], c["name"]) != ("flow", name)]
+        self.store.change_state({"collection": coll})
+
+    def source(self, kind, name):
+        i = self.item(kind, name)
+        if not i["path"]:
+            raise Problem(404, "Dazu gibt es keinen Quelltext")
+        return {"text": Path(i["path"]).read_text(encoding="utf-8-sig"), "path": i["path"], "editable": i["editable"]}
+
+    def save_source(self, kind, name, text):
+        i = self.item(kind, name)
+        if not i["editable"]:
+            raise Problem(403, f"{name!r} gehört zum Paket und ist nur lesbar")
+        if not isinstance(text, str):
+            raise Problem(400, "Text fehlt")
+        try:
+            C.parse(text)
+        except ValueError as e:
+            raise Problem(400, str(e)) from None
+        path = Path(i["path"])
+        if kind == "flow":
+            self.store.push_version(name, path.read_text(encoding="utf-8-sig"))
+        atomic_write_text(path, text)
+
+
+class Service(Files):
+    """Dazu: Laeufe im Kindprozess, Verlauf, Ausloeser."""
+
+    def __init__(self, prefix="main", schedule=False):
+        super().__init__(prefix)
+        self.live, self.listeners = {}, []
+        self.lock = threading.RLock()
+        self.proc, self.log = None, collections.deque(maxlen=60)
+        self.closed = threading.Event()
+        self.schedule = schedule and self._only_one()
+        self.base, self.missed = {}, {}
+        if self.schedule:
+            seen = self.store.seen()
+            for t in self.store.triggers():
+                since = datetime.fromisoformat(max(seen or t["since"], t["since"]))
+                self.missed[t["id"]] = T.missed(t, since, now())
+        self._ticker = threading.Thread(target=self._tick, daemon=True, name="localui-tick")
+        self._ticker.start()
+
+    def _only_one(self):
+        """Zeitplaene laufen nur in einem Prozess je TB_HOME, auch wenn zwei Oberflaechen offen sind."""
+        from toolboxv2.tb_manifest import info_dir
+        from toolboxv2.tb_manifest._fileio import _try_lock
+        info_dir().mkdir(parents=True, exist_ok=True)
+        self._lockfile = open(info_dir() / "localui.lock", "a+b")
+        try:
+            _try_lock(self._lockfile)
+            return True
+        except OSError:
+            get_logger().warning("localUI: Zeitpläne laufen schon in einem anderen Fenster")
+            return False
+
+    # ------------------------------------------------------------ Laeufe
+
+    def run(self, kind, name, args=None, timeout=None, trigger="button", depth=0):
+        if kind == "ask":
+            item = {"kind": "ask", "name": name, "params": [{"name": "text", "type": "str", "secret": False}]}
+        else:
+            item = self.item(kind, name)
+            if kind not in ("function", "flow"):
+                raise Problem(400, "Nur Funktionen und Abläufe lassen sich ausführen")
+            if not item["callable"]:
+                raise Problem(400, item["reason"])
+            try:
+                args = C.arguments(item, args or {})
+            except ValueError as e:
+                raise Problem(400, str(e)) from None
+        if timeout is not None and (type(timeout) not in (int, float) or not 0 < timeout <= 86400):
+            raise Problem(400, "Zeitgrenze: 1 bis 86400 Sekunden")
+        secret = {p["name"] for p in item["params"] if p["secret"]}
+        r = {"id": new_id(), "kind": kind, "name": name, "status": "running", "output": None, "error": None,
+             "args": {k: MASK if k in secret else v for k, v in args.items()}, "block": None, "seconds": 0,
+             "trigger": trigger, "started": now().isoformat(timespec="seconds"),
+             "_t": time.monotonic(), "_limit": timeout or TIMEOUT, "_depth": depth, "_end": None,
+             "_secrets": [str(args[k]) for k in secret if len(str(args.get(k) or "")) > 3]}
+        with self.lock:
+            if self.closed.is_set():
+                raise Problem(400, "localUI wird gerade beendet")
+            self.live[r["id"]] = r
+            self._send({"cmd": "run", "run_id": r["id"], "item": item, "args": args})
+            r["_proc"] = self.proc
+        return r["id"]
+
+    def stop(self, run_id):
+        with self.lock:
+            r = self.live.get(run_id)
+            if r is None:
+                raise Problem(404, "Dieser Lauf ist schon beendet")
+            self._abort(r, "stopped", "Gestoppt")
+
+    def runs(self):
+        with self.lock:
+            live = [self._public(r) for r in self.live.values()]
+        ids = {r["id"] for r in live}
+        rows = sorted(live + [r for r in self.store.runs() if r["id"] not in ids], key=lambda r: r["id"], reverse=True)
+        if not self.isaa_on():
+            rows = [r for r in rows if r["kind"] != "ask" and not r["name"].lower().startswith("isaa")]
+        return rows[:200]
+
+    @staticmethod
+    def _public(r):
+        return {k: v for k, v in r.items() if not k.startswith("_")}
+
+    def _abort(self, r, status, message):
+        """Erst bitten; laeuft der Code nach GRACE Sekunden noch, wird der Prozess beendet."""
+        if r["_end"] is None:
+            r["_end"] = status, message, time.monotonic() + GRACE
+            self._send({"cmd": "stop", "run_id": r["id"]})
+
+    def _finish(self, r, status, output=None, error=None, block=None):
+        with self.lock:
+            if self.live.pop(r["id"], None) is None:
+                return
+            for s in r["_secrets"]:  # auch in Ergebnis oder Meldung nicht verraten
+                enc = json.dumps(s)[1:-1]
+                output = output and json.loads(json.dumps(output).replace(enc, MASK))
+                error = error and error.replace(s, MASK)
+            r.update(status=status, output=output, error=error, block=block, seconds=round(time.monotonic() - r["_t"], 2))
+            run = self._public(r)
+        self.store.save_run(run)
+        self._emit({"type": "result" if status == "ok" else "error", "run_id": r["id"], "status": status,
+                    "output": output, "error": error, "block": block})
+        if self.schedule and r["kind"] == "flow" and not self.closed.is_set():
+            for t in T.followers(self.store.triggers(), r["name"], status, r["_depth"]):
+                self._fire(t, "after", r["_depth"] + 1)
+
+    # ------------------------------------------------------------ Kindprozess
+
+    def _send(self, msg):
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()
+            try:
+                self.proc.stdin.write(json.dumps(msg) + "\n")
+                self.proc.stdin.flush()
+            except OSError:
+                pass  # gerade gestorben: _read() meldet jedem offenen Lauf den Absturz
+
+    def _start(self):
+        # Ohne den aktuellen Ordner im Suchpfad: dort liegende Dateien duerfen keine Module verdecken.
+        root = str(Path(__file__).resolve().parents[3])
+        code = (f"import sys; sys.path.pop(0); sys.path.append({root!r}); "
+                f"from toolboxv2.tb_core.localUI.runner import main; main({self.prefix!r})")
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+        self.proc = p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                                         env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **flags)
+        self.log = log = collections.deque(maxlen=60)
+        err = threading.Thread(target=lambda: log.extend(p.stderr), daemon=True)
+        err.start()
+        threading.Thread(target=self._read, args=(p, err, log), daemon=True).start()
+
+    def _read(self, p, err, log):
+        for line in p.stdout:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue  # halbe Zeile eines abgestuerzten Prozesses
+            with self.lock:
+                r = self.live.get(m["run_id"])
+            if r is None:
+                continue
+            if m["type"] == "started":
+                r["_t0"] = time.monotonic()
+            elif m["type"] == "output":
+                self._emit(m)
+            elif r["_end"]:
+                self._finish(r, r["_end"][0], error=r["_end"][1])
+            elif m["type"] == "result":
+                self._finish(r, "ok", output=m["output"])
+            else:
+                self._finish(r, "error", error=m.get("error"), block=m.get("block"))
+        code = p.wait()
+        err.join(2)
+        with self.lock:
+            if self.proc is p:
+                self.proc = None
+            left = [r for r in self.live.values() if r.get("_proc") is p]
+        if not left:
+            return
+        planned = any(r["_end"] for r in left)
+        tail = "\n".join(line.rstrip() for line in list(log)[-8:])
+        for r in left:
+            if r["_end"]:
+                self._finish(r, r["_end"][0], error=r["_end"][1])
+            elif planned or self.closed.is_set():
+                self._finish(r, "stopped", error="Mit abgebrochen, weil ein anderer Lauf hing")
+            else:
+                self._finish(r, "error", error=f"Der Prozess ist abgestürzt (Exit-Code {code}).\n{tail}".strip())
+
+    def subscribe(self, fn):
+        self.listeners.append(fn)
+        return lambda: self.listeners.remove(fn) if fn in self.listeners else None
+
+    def _emit(self, event):
+        for fn in list(self.listeners):
+            fn(event)
+
+    # ------------------------------------------------------------ Uhr
+
+    def _tick(self):
+        seen = 0
+        while not self.closed.wait(0.25):
+            try:
+                t = time.monotonic()
+                with self.lock:
+                    for r in list(self.live.values()):
+                        if r["_end"] is None and t - r.get("_t0", t) > r["_limit"]:
+                            self._abort(r, "error", f"Zeitgrenze von {r['_limit']:g} s überschritten")
+                        elif r["_end"] and t > r["_end"][2] and self.proc:
+                            self.proc.kill()
+                if self.schedule:
+                    self._due(now())
+                    if t - seen > 60 or not seen:
+                        seen = t
+                        self.store.seen(now().isoformat())
+            except Exception:  # eine Stoerung (Speicher belegt) darf die Uhr nicht anhalten
+                get_logger().exception("localUI: Uhr")
+
+    def _due(self, at):
+        for t in self.store.triggers():
+            due = T.next_run(t, self.base.setdefault(t["id"], at))
+            if due is None or due > at:
+                continue
+            self.base[t["id"]] = at
+            if (at - due).total_seconds() > 90:  # Rechner schlief: anzeigen, nicht nachholen (E13)
+                self.missed[t["id"]] = self.missed.get(t["id"], 0) + 1 + T.missed(t, due, at)
+            elif not any(r["name"] == t["flow"] and r["trigger"] == "schedule" for r in list(self.live.values())):
+                self._fire(t, "schedule")
+
+    def _fire(self, t, trigger, depth=0):
+        try:
+            self.run("flow", t["flow"], {}, trigger=trigger, depth=depth)
+        except Problem as e:  # Ablauf geloescht oder braucht jetzt eine Eingabe: im Verlauf zeigen
+            stamp = now().isoformat(timespec="seconds")
+            self.store.save_run({"id": new_id(), "kind": "flow", "name": t["flow"], "args": {}, "status": "error",
+                                 "output": None, "error": str(e), "block": None, "seconds": 0, "trigger": trigger,
+                                 "started": stamp})
+
+    def triggers(self):
+        at, out = now(), []
+        for t in self.store.triggers():
+            due = T.next_run(t, self.base.get(t["id"], at)) if self.schedule else None
+            out.append({**t, "next": due.isoformat(timespec="seconds") if due else None,
+                        "missed": self.missed.get(t["id"], 0)})
+        return out
+
+    def trigger(self, action, data):
+        if action == "set":
+            t = {k: data[k] for k in ("flow", "type", "minutes", "time", "days", "after", "on") if k in data}
+            if msg := T.validate(t):
+                raise Problem(400, msg)
+            for name in [t["flow"], *([t["after"]] if t["type"] == "after" else [])]:
+                self.item("flow", name)
+            item = self.item("flow", t["flow"])
+            if need := [p["name"] for p in item["params"] if p["required"]]:
+                raise Problem(400, f"Der Ablauf braucht {need[0]!r}. Gib der Eingabe eine Vorgabe, dann geht es von allein")
+            if not item["callable"]:
+                raise Problem(400, item["reason"])
+            t.update(id=new_id(), paused=False, since=now().isoformat())
+            self.store.change_triggers(lambda ts: [*ts, t])
+            self.base[t["id"]] = now()
+            return t["id"]
+        tid = data.get("id")
+        if action not in ("pause", "resume", "delete"):
+            raise Problem(400, f"{action!r} gibt es nicht")
+        if not any(t["id"] == tid for t in self.store.triggers()):
+            raise Problem(404, "Diesen Auslöser gibt es nicht")
+        if action == "delete":
+            self.store.change_triggers(lambda ts: [t for t in ts if t["id"] != tid])
+        else:
+            self.store.change_triggers(lambda ts: [
+                {**t, "paused": action == "pause", "since": now().isoformat()} if t["id"] == tid else t for t in ts])
+        self.base[tid] = now()
+        self.missed.pop(tid, None)
+        return tid
+
+    # ------------------------------------------------------------ Uebersicht
+
+    def state(self):
+        s = self.store.state()
+        on = s["settings"]["isaa"]
+        runs = [r for r in self.runs() if r["kind"] != "ask"]
+        s["tip"] = tips.pick({"collection": s["collection"], "runs": runs, "triggers": self.store.triggers(),
+                              "dismissed": s.pop("dismissed"), "isaa": on and not C.isaa_problem(), "now": now()})
+        return s
+
+    def ask(self, text):
+        s = self.store.state()["settings"]
+        if not s["isaa"]:
+            raise Problem(403, "Das ist abgeschaltet")
+        if not isinstance(text, str) or not text.strip():
+            raise Problem(400, "Schreib erst eine Frage")
+        if problem := C.isaa_problem():
+            raise Problem(400, problem)
+        return self.run("ask", s["agent"], {"text": text.strip()}, trigger="ask")
+
+    def close(self):
+        self.closed.set()
+        with self.lock:
+            p = self.proc
+        if p:
+            p.stdin.close()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()

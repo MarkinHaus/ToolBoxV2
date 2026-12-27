@@ -1,6 +1,6 @@
 # localUI — Specs (OODA 2, **vom Owner freigegeben am 2026-12-27**)
 
-Grundlage: `OODA1_analyse.md`. Diese Datei ist die Source of Truth. §12 (Formate) kam in OODA 3 dazu. Ansehen: `mockup.html` (nur Optik, wird in OODA 4 gelöscht).
+Grundlage: `OODA1_analyse.md`. Diese Datei ist die Source of Truth. §12 (Formate) kam in OODA 3 dazu.
 
 ## 1. Entscheidungen
 
@@ -90,7 +90,8 @@ Enter starten · Tab Details · + sammeln · F2 Dienste · F3 Browser · Esc End
 | `triggers.py` | Zeitplan und „nach anderem Ablauf“ |
 | `flow_tools.py` | isaa-Tools §4a |
 | `tips.py` | Regeln für Tipps |
-| `static/` | `index.html`, `app.css`, `app.js`, `grid.js`, `frame.js` |
+| `service.py` | Läufe, Verlauf, Auslöser, Dateien: die Logik hinter den Routen, auch für das Terminal-Menü |
+| `static/` | `index.html`, `app.css`, `core.js` (API, Läufe, Formulare), `app.js` (Ansichten), `grid.js` (Raster), `frame.js` (im iframe) |
 
 | `../localCLI/menu.py` | Terminal-Menü §2b |
 
@@ -167,7 +168,7 @@ Die Tools stehen in `localUI/flow_tools.py` und werden wie `jobs/job_tools.py` b
 | Zugriff | Peer **und** Host Loopback (`_ensure_local`), CSRF-Prüfung von FastTB |
 | Namen | Mods und Flows: `[A-Za-z_][A-Za-z0-9_]*`, höchstens 64 Zeichen, kein Python-Schlüsselwort |
 | HTML-Ausgabe | iframe mit `sandbox="allow-scripts allow-forms"` ohne `allow-same-origin`, CSP ohne Netzzugriff. Grund: HTML aus dem Internet oder von einem Agenten darf nicht im Namen der UI Code starten |
-| Interaktives HTML | `hx-get`, `hx-post`, `hx-target`, `hx-swap`, `hx-trigger`, `hx-vals` laufen über `frame.js`. Erlaubt sind nur Funktionen **desselben** Mods bzw. derselbe Flow |
+| Interaktives HTML | `hx-get`, `hx-post`, `hx-target`, `hx-swap`, `hx-trigger`, `hx-vals` laufen über `frame.js`. Erlaubt sind nur Funktionen **desselben** Mods (`/api/<Mod>/<fn>`) bzw. derselbe Flow (`/api/flow/<name>` oder leer) |
 | Geheimfelder | Parameter mit `password`, `token`, `secret`, `key` im Namen: verdeckte Eingabe, nie im Verlauf |
 
 ## 7. Verhalten
@@ -238,7 +239,7 @@ isaa wird mit einem Modell-Double geprüft. Ein Lauf mit echtem Modell braucht e
 | Anfrage | Antwort |
 |---|---|
 | Fehler, überall | HTTP 4xx mit `{"error": "<Satz>"}`: 400 ungültig, 403 nicht erlaubt, 404 unbekannt, 409 gibt es schon |
-| `catalog` | `{"items": […], "errors": [{"path", "message"}]}` |
+| `catalog` | `{"items": […], "errors": [{"path", "message"}], "templates": [{"name", "desc"}]}` |
 | Eintrag | `kind` (`function`, `flow`, `mod`, `app`), `name` (Funktion: `Mod.fn`), `title`, `desc`, `mod`, `source` (`package`, `home`, `extern`), `params` (`name`, `type`, `required`, `default`, `secret`), `callable`, `reason`, `terminal`, `command`, `editable` |
 | `state` | `{"view", "collection": [{"kind","name"}], "tip": {"id","text"} oder null, "settings": {"isaa": true, "agent": "self"}}`; POST ändert nur genannte Schlüssel, `{"dismiss_tip": id}` blendet einen Tipp aus |
 | `run` `{"kind","name","args","timeout"?}` | `{"run_id"}` |

@@ -62,7 +62,7 @@ AREAS = {
     # tb_data (specs §16): eigener Prozess (Regel 11), App startet tb_data mit
     "data": ("toolboxv2/tb_data/tests", "toolboxv2/tests/test_data_umstellung"),
     # tb_core/localUI (specs §10): lokale Oberflaeche + Terminal-Menue
-    "localui": ("toolboxv2/tb_core/localUI/tests",),
+    "localui": ("toolboxv2/tb_core/localUI/tests", "toolboxv2/tests/test_localui"),
     "container": ("toolboxv2/mods/ContainerManager/tests",),
     "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
     "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
@@ -108,6 +108,7 @@ EXCLUDED = {
 # Stufen: Nodeid-Praefixe (Ordner, Datei, Datei::Klasse, ganze Nodeid). Ohne Eintrag: fast.
 # Erstbefuellung aus der Messung in OODA 1 (Aufruf-Phase >= 2 s).
 ONLINE = frozenset({
+    'toolboxv2/tests/test_localui/test_ui_more.py',
     # isaa bench: echter Browser
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',
@@ -155,6 +156,8 @@ SLOW = frozenset({
     'toolboxv2/tb_core/localUI/tests/test_paths.py',
     'toolboxv2/tb_core/localUI/tests/test_isaa.py',
     'toolboxv2/tb_core/localUI/tests/test_menu.py::TerminalTest',
+    'toolboxv2/tests/test_localui/test_menu_more.py',
+    'toolboxv2/tests/test_localui/test_ask_lock.py',
     # isaa bench: Befehl und Web-UI als echte Unterprozesse
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_laeufe.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',

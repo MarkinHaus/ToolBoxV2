@@ -145,20 +145,20 @@ def _local_ui_alive(timeout: float = 1.5) -> bool:
         return False
 
 
-def _workers_start_cmd() -> list[str]:
-    """Command-Vektor fuer `workers start` - tb.exe wenn findbar, sonst -m."""
+def _local_ui_cmd() -> list[str]:
+    """Command-Vektor fuer `local-ui` - tb.exe wenn findbar, sonst -m."""
     import shutil
 
     tb = shutil.which("tb")
     if tb:
-        return [tb, "workers", "start"]
+        return [tb, "local-ui", "--no-browser"]
     # Dev-Setup ohne PATH-Hit: Modul-Spawn aus Paket-Root (CWD-fuehrend).
     import toolboxv2
 
-    return [sys.executable, "-m", "toolboxv2", "workers", "start"]
+    return [sys.executable, "-m", "toolboxv2", "local-ui", "--no-browser"]
 
 
-def _workers_popen_kwargs() -> dict:
+def _local_ui_popen_kwargs() -> dict:
     """Popen-Extras: cwd=Install-Root + echtes Detach + Log-Redirect."""
     import toolboxv2
 
@@ -166,7 +166,7 @@ def _workers_popen_kwargs() -> dict:
     log_dir = os.path.join(pkg_root, ".info")
     try:
         os.makedirs(log_dir, exist_ok=True)
-        lf = open(os.path.join(log_dir, "workers_start.log"), "ab")  # noqa: SIM115
+        lf = open(os.path.join(log_dir, "local_ui_start.log"), "ab")  # noqa: SIM115
     except OSError:
         lf = subprocess.DEVNULL
     kw: dict = {"cwd": pkg_root, "stdout": lf, "stderr": lf,
@@ -181,11 +181,11 @@ def _workers_popen_kwargs() -> dict:
 
 
 def _start_local_ui() -> None:
-    """Spawn the worker stack (owns the live UI) detached; non-blocking."""
+    """Spawn localUI detached; non-blocking."""
     try:
-        subprocess.Popen(_workers_start_cmd(), **_workers_popen_kwargs())
+        subprocess.Popen(_local_ui_cmd(), **_local_ui_popen_kwargs())
     except Exception as exc:  # noqa: BLE001
-        log.error("could not start local ui workers: %s", exc)
+        log.error("could not start local ui: %s", exc)
 
 
 def open_dashboard(icon=None, item=None) -> None:

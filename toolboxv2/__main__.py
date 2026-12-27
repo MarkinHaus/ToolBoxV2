@@ -471,7 +471,8 @@ RUNNER_KEYS = [
     "ytss",
     "LiveSync",
     "tray",
-    "local-cli"
+    "local-cli",
+    "local-ui"
 ]
 
 DEFAULT_MODI = "local-cli"
@@ -850,7 +851,8 @@ def show_interactive_guide():
     │    gui           Desktop GUI (feature: desktop)                            │
     │    http_worker   Single HTTP worker (feature: web)                         │
     │    jsx           JSX dev server                                            │
-    │    local-cli     Main tb local cli enty point                              │
+    │    local-cli     Terminal menu (same as `tb` without arguments)            │
+    │    local-ui      Local UI in the browser (--port N, --no-browser)          │
     │    LiveSync      Real-time file synchronization                            │
     │    llm-gateway   LLM gateway proxy                                         │
     │    login         Login to ToolBoxV2                                        │
@@ -2546,6 +2548,13 @@ def runner_setup():
         app = get_app("CloudM.RegistryServer")
         await app.a_run_any("CloudM.RegistryServer", "start")
 
+    def _run_local_ui():
+        from toolboxv2.tb_core.localUI.app import main as local_ui_main
+        rc = local_ui_main()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(rc)
+
     async def _run_docksh():
         from toolboxv2.mods.ContainerManager.cli import main as d_cli
         await d_cli()
@@ -2560,8 +2569,9 @@ def runner_setup():
         "db": cli_db_runner,
         "gui": helper_gui,
         "local-cli": lambda: __import__(
-            "toolboxv2.utils.clis.local_cli", fromlist=["main"]
+            "toolboxv2.tb_core.localCLI.menu", fromlist=["main"]
         ).main(),
+        "local-ui": _run_local_ui,
         "p2p": cli_tcm_runner,
         "status": status_helper,
         "analyze": lambda: __import__(
