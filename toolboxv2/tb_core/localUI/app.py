@@ -35,6 +35,13 @@ def _setup_page():
     return next((p for p in found if p.is_file()), None)
 
 
+def _has_login():
+    """Is the sign-in page really there? A dist folder alone may be empty."""
+    from toolboxv2.utils.workers.fast.endpoint import dist_dir
+    d = dist_dir()
+    return bool(d and (d / "web" / "assets" / "login.html").is_file())
+
+
 def _mount(item):
     """FastTB-App in diesen Server haengen; zurueck kommt ihre Adresse."""
     from toolboxv2 import mods
@@ -80,7 +87,8 @@ def create_app(prefix="main"):
     app.serving_port = None
     app.ws_server = lambda: _ensure_ws(app)
     app.mount_static("/localui", str(STATIC))  # eigener Pfad: "/static" gehoert den Apps
-    has_dist, seen = app.mount_dist(), {}
+    seen = {}
+    app.mount_dist()
     svc.app = app
 
     def route(method, path):
@@ -142,7 +150,7 @@ def create_app(prefix="main"):
 
     @route("GET", "state")
     async def state(q):
-        s = {**svc.state(), "dashboard": "/mainPagen.html" if has_dist else None}
+        s = {**svc.state(), "login": await later(_has_login)}
         if s["settings"]["isaa"]:
             s["isaa_problem"] = C.isaa_problem()
         return s

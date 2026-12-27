@@ -60,15 +60,15 @@ export function account() {
     h('dl', { className: 'pairs' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
     h('p', { className: 'soft' }, 'Die ToolBox läuft auch ohne Konto. Admin-Rechte brauchst du nur für Benutzerverwaltung und Löschbefehle.'),
     h('div', { className: 'row', style: 'margin-top:14px' },
-      !p.signed_in && S.state.dashboard && h('a', { className: 'button main', href: onLocalhost('/web/assets/login.html?next=/') }, 'Anmelden oder Passkey anlegen'),
-      p.signed_in && !a.linked && S.state.dashboard && h('a', { className: 'button', href: onLocalhost('/web/mainContent.html') }, 'Konto verwalten'),
+      !p.signed_in && S.state.login && h('a', { className: 'button main', href: onLocalhost('/web/assets/login.html?next=/') }, 'Anmelden oder Passkey anlegen'),
+      p.signed_in && !a.linked && S.state.login && h('a', { className: 'button', href: onLocalhost('/web/mainContent.html') }, 'Konto verwalten'),
       !a.linked && h('a', { className: 'button', href: '/account' }, 'Gerät verknüpfen'),
       p.signed_in && !a.linked && button('Abmelden', guard(async () => { await signOut(); d.close(); await reload(); notice('Abgemeldet.') }))),
-    !p.signed_in && !S.state.dashboard && h('p', { className: 'bad' }, 'Die Anmeldeseite fehlt, weil die Web-Oberfläche nicht gebaut ist. „Gerät verknüpfen“ geht trotzdem.')));
+    !p.signed_in && !S.state.login && h('p', { className: 'bad' }, 'Die Anmeldeseite fehlt, weil die Web-Oberfläche nicht gebaut ist. „Gerät verknüpfen“ geht trotzdem.')));
 }
 async function signOut() {
-  const r = await fetch('/web/logoutS', { method: 'POST' });
-  if (!r.ok) throw new Error(`Abmelden ging nicht (Fehler ${r.status})`);
+  const r = await fetch('/web/logoutS', { method: 'POST', redirect: 'manual' });
+  if (!r.ok && r.type !== 'opaqueredirect') throw new Error(`Abmelden ging nicht (Fehler ${r.status})`);
   for (const k of Object.keys(localStorage)) if (/^tbjs_.*(user|session|token)/i.test(k)) localStorage.removeItem(k);
 }
 

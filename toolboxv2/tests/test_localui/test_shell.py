@@ -1,9 +1,13 @@
 """Control shell: argument lists, vault, focus card, HTTP guards and the pages in a real browser."""
+import http.cookiejar
 import json
 import os
+import shutil
 import tempfile
 import time
 import unittest
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -183,6 +187,39 @@ class ServerTest(UICase):
         self.assertNotEqual(0, r["code"])
         self.assertIn("--since", r["output"]["value"])
 
+    def test_sign_in_is_offered_only_when_its_page_is_there(self):
+        page = self.home.path / "dist" / "web" / "assets" / "login.html"
+        page.parent.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.home.path / "dist")
+        self.assertIs(False, self.ui.get("state")["login"], "an empty build is no sign-in page")
+        page.write_text("<p>login")
+        self.assertIs(True, self.ui.get("state")["login"])
+
+    def test_sign_up_sign_in_and_out_again(self):
+        """Through HTTP with real keys: after signing out the browser holds no session any more."""
+        from toolboxv2.tests.test_mini.test_cloudm.test_passkey import SoftKey
+        base, jar = f"http://localhost:{self.ui.port}", http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
+
+        def call(path, data=None, token=None):
+            head = {"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})}
+            try:
+                with opener.open(urllib.request.Request(base + path, data and json.dumps(data).encode(), head), timeout=30) as r:
+                    return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read()
+
+        def passkey(step, **data):
+            return json.loads(call("/api/CloudM.Auth/passkey_" + step, data)[1])["result"]["data"]
+        key = SoftKey()
+        passkey("register_finish", credential=key.create(passkey("register_start", username="marie"), base))
+        token = passkey("login_finish", credential=key.get(passkey("login_start", username="marie"), base))["access_token"]
+        self.assertEqual(200, call("/validateSession", {"session_token": token}, token)[0])
+        self.assertEqual(200, call("/IsValidSession")[0])
+        call("/web/logoutS", {})
+        self.assertEqual([], [c.name for c in jar])
+        self.assertEqual(401, call("/IsValidSession")[0])
+
     def test_function_of_a_mod(self):
         r = self.finish(function="Probe.add", values={"a": "4711", "b": "10000"})
         self.assertEqual(["tb", "-c", "Probe", "add", "--kwargs", "a=4711", "b=10000"], r["name"].split())
@@ -304,6 +341,11 @@ class ShellPageTest(Browser):
         page.goto(f"http://127.0.0.1:{self.ui.port}/#{tab}")
         page.locator("footer .pill").first.wait_for()
         return page
+
+    def test_the_font_comes_with_the_shell(self):
+        page = self.page()
+        fonts = "document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/\"/g, '')))"
+        self.assertIn("IBM Plex Sans", page.evaluate(fonts))
 
     def test_first_contact_is_calm_then_unlocks(self):
         page = self.open()

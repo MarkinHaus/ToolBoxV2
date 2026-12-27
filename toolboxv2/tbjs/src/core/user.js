@@ -731,6 +731,12 @@ const user = {
             } catch (e) {
                 TB.logger.warn('[User] Failed to notify backend of sign-out:', e);
             }
+            // The browser session is an httpOnly cookie: only the server can clear it.
+            try {
+                await fetch(`${this._getApiBaseUrl()}/web/logoutS`, { method: 'POST', credentials: 'include', redirect: 'manual' });
+            } catch (e) {
+                TB.logger.warn('[User] Session cookie was not cleared:', e);
+            }
         }
 
         // Clear local state

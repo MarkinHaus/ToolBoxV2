@@ -163,6 +163,10 @@ class BrowserTest(UICase):
         self.view(page, "Einstellungen")
         page.get_by_role("checkbox", name="isaa").uncheck()
         wait_for(lambda: self.ui.get("state")["settings"]["isaa"] is False, 5, "gespeichert")
+        with self.subTest("sofort, ohne Neuladen"):
+            self.view(page, "Übersicht")
+            page.wait_for_timeout(500)
+            self.assertNotIn("isaa", page.evaluate(READABLE).lower())
         page = self.page()
         for name, ready in (("Übersicht", "footer .pill"), ("CLI-Studio", ".commands summary"), ("Werkstatt", ".catalog summary")):
             with self.subTest(name):
