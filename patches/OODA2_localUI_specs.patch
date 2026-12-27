@@ -1,6 +1,6 @@
 diff --git a/toolboxv2/tb_core/localUI/OODA1_analyse.md b/toolboxv2/tb_core/localUI/OODA1_analyse.md
 new file mode 100644
-index 0000000..1747ecd
+index 0000000..ebe7c15
 --- /dev/null
 +++ b/toolboxv2/tb_core/localUI/OODA1_analyse.md
 @@ -0,0 +1,92 @@
@@ -95,13 +95,13 @@ index 0000000..1747ecd
 +
 +Tipps (fester Regelsatz, lokal) hat der Agent entschieden → E14.
 +
-+Runde 3 (W1–W5, Stil, Terminal-Menü): `specs.md` §11.
++Runden 3 und 4 (W1–W7: Stil, Terminal-Menü, isaa): `specs.md` §11.
 diff --git a/toolboxv2/tb_core/localUI/mockup.html b/toolboxv2/tb_core/localUI/mockup.html
 new file mode 100644
-index 0000000..2799c45
+index 0000000..1bc1ba8
 --- /dev/null
 +++ b/toolboxv2/tb_core/localUI/mockup.html
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,49 @@
 +<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>localUI – Mockup</title><style>
 +/* Tokens: tbjs-main.css */
 +:root{--bg:#08080d;--sf:rgba(255,255,255,.035);--pan:#0d0d15;--gb:rgba(255,255,255,.09);--sk:rgba(0,0,0,.3);--ib:rgba(255,255,255,.14);--ink:rgba(255,255,255,.88);--mut:rgba(255,255,255,.6);--line:rgba(255,255,255,.08);--p:oklch(52% .17 230);--ac:oklch(72% .12 230);--pt:#fff;--ok:oklch(65% .2 145);--wa:oklch(75% .18 85);--hi:inset 0 1px 0 rgba(255,255,255,.05);--sh:0 2px 4px rgba(0,0,0,.5);--sun:#404060;color-scheme:dark}
@@ -115,6 +115,7 @@ index 0000000..2799c45
 +#simple{max-width:940px;margin:0 auto;padding:48px 24px}.find{display:flex;gap:10px;margin:20px 0 28px}.find input{flex:1;min-width:0;padding:11px 16px;background:var(--sk);font-size:16px}
 +.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}.card{background:var(--sf);border:1px solid var(--gb);border-radius:12px;box-shadow:var(--hi),var(--sh);padding:18px;display:flex;flex-direction:column;gap:4px}
 +.card p{margin:0;color:var(--mut);font-size:15px;flex:1}.card div{display:flex;justify-content:space-between;align-items:center;margin-top:12px}small{color:var(--mut);font-size:13px}
++.ans{border-left:3px solid var(--ac);padding:2px 0 2px 16px;margin:0 0 32px}.ans p{margin:4px 0 12px;max-width:62ch}.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.row small{margin-right:auto}
 +.tip{margin-top:28px;display:flex;align-items:center;color:var(--mut);font-size:14px;border-top:1px solid var(--line);padding-top:10px}.tip span{flex:1}
 +#pro{display:grid;grid-template-columns:256px minmax(0,1fr) 296px;height:calc(100vh - 63px)}#pro>*{overflow:auto}aside{padding:16px;border-right:1px solid var(--line);background:color-mix(in srgb,var(--pan) 75%,transparent)}aside.r{border-right:0;border-left:1px solid var(--line)}
 +aside input,aside select{width:100%;margin-bottom:10px;background-color:var(--sk)}.li{padding:7px 0;border-bottom:1px solid var(--line);font-size:13.5px;display:flex;justify-content:space-between;gap:8px}.grp{margin:16px 0 2px;font-weight:600;font-size:14px}
@@ -122,11 +123,12 @@ index 0000000..2799c45
 +.st{position:absolute;width:370px;touch-action:none}.b{background:var(--pan);border:1px solid var(--gb);border-left:3px solid var(--k,var(--mut));border-radius:6px;box-shadow:var(--hi),var(--sh);margin-bottom:4px;padding:9px 12px;font-size:14px;cursor:grab}.b>b{font-weight:500}
 +.b.sel{border-color:var(--ac);background:color-mix(in oklch,var(--p) 14%,var(--pan))}.b label{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--mut)}.v{margin-left:auto;background:var(--sk);border:1px solid var(--line);border-radius:4px;padding:1px 8px;font-size:13px;color:var(--ink)}.v.ref{border-color:color-mix(in oklch,var(--ac) 45%,transparent);color:var(--ac)}
 +.in{border-left:3px solid var(--k);border-radius:0 0 0 6px;padding:2px 0 2px 14px;margin:0 0 4px}.plus{display:block;margin:10px auto;padding:2px 16px;min-height:30px;border-style:dashed}
-+aside label{display:block;font-size:13px;color:var(--mut)}[hidden]{display:none!important}
++aside label{display:block;font-size:13px;color:var(--mut)}details{margin-top:18px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}summary{cursor:pointer;font-weight:600}aside .ck{display:flex;align-items:center;gap:8px;margin:10px 0;color:var(--ink)}.ck input{width:auto;min-height:0;margin:0;accent-color:var(--p)}[hidden]{display:none!important}
 +@media(max-width:900px){#pro{grid-template-columns:1fr;height:auto}#pro aside{border:0;border-bottom:1px solid var(--line)}#pro aside:first-child{max-height:210px}#c{height:700px}.bar{flex-wrap:wrap}.bar b{flex-basis:100%}.st{left:10px!important;top:130px!important;width:calc(100vw - 24px)}header{padding:12px 16px}#simple{padding:28px 16px}}
 +</style></head><body>
 +<header><b class="mono">ToolBox</b><div class="sw" role="group" aria-label="Ansicht"><button aria-pressed="true" data-m="simple">Einfach</button><button aria-pressed="false" data-m="pro">Profi</button></div></header>
-+<main id="simple"><h1>Meine Sammlung</h1><div class="find"><input aria-label="Suchen" placeholder="Was möchtest du tun?"><button class="p">Neu</button></div>
++<main id="simple"><h1>Meine Sammlung</h1><div class="find"><input aria-label="Suchen" placeholder="Suchen oder isaa fragen"><button>Neu</button></div>
++<section class="ans" aria-label="Antwort von isaa"><small>Sag mir jeden Freitag, welche Gewohnheiten offen geblieben sind</small><p>Ich habe dafür einen Ablauf angelegt. Er liest deine Gewohnheiten und listet die offenen auf. Als Zeitplan schlage ich freitags 17:00 vor.</p><div class="row"><b>Offene Gewohnheiten</b><small>Von isaa</small><button>Ansehen</button><button>Zeitplan einschalten</button><button class="p">Starten</button></div></section>
 +<div class="cards">
 +<div class="card"><h2>Nachrichten-Überblick</h2><p>Sucht Neues zu einem Thema und fasst es zusammen.</p><div><small>Täglich 08:00</small><button class="p">Starten</button></div></div>
 +<div class="card"><h2>Version prüfen</h2><p>Zeigt, welche ToolBox-Version läuft.</p><div><small>Funktion</small><button class="p">Starten</button></div></div>
@@ -136,7 +138,7 @@ index 0000000..2799c45
 +<main id="pro" hidden><aside><input aria-label="Katalog durchsuchen" placeholder="Suchen"><select aria-label="Art"><option>Alles</option><option>Funktionen</option><option>Flows</option><option>Mods</option><option>Apps</option></select>
 +<div class="grp">Bausteine</div><div class="li">Wenn / Sonst</div><div class="li">Für jedes</div><div class="li">Text</div><div class="li">Ausgabe</div>
 +<div class="grp">isaa</div><div class="li">mini_task_completion <small>Text</small></div><div class="li">listAllAgents <small>Liste</small></div><div class="grp">DB</div><div class="li">get</div><div class="li">set</div>
-+<div class="grp">Eigene Mods</div><div class="li">news <small>HTML</small></div><button style="margin-top:14px;width:100%">Neuer Mod oder Flow</button></aside>
++<div class="grp">Eigene Mods</div><div class="li">news <small>HTML</small></div><button style="margin-top:14px;width:100%">Neuer Mod oder Flow</button><details open><summary>Einstellungen</summary><label class="ck"><input type="checkbox" checked>isaa im einfachen Modus</label><label>Agent<select><option>self</option></select></label></details></aside>
 +<section id="c" aria-label="Raster"><div class="bar"><b class="mono">nachrichten_ueberblick</b><button>Speichern</button><button class="p">Ausführen</button></div>
 +<div class="st" style="left:60px;top:100px"><div class="b" style="--k:var(--mut)"><b>Start</b><label>thema <span class="v">ToolBox</span></label></div>
 +<div class="b sel" style="--k:var(--ac)"><b>news.suchen</b><label>thema <span class="v ref">Start · thema</span></label><label>anzahl <span class="v">5</span></label></div>
@@ -151,11 +153,11 @@ index 0000000..2799c45
 +</script></body></html>
 diff --git a/toolboxv2/tb_core/localUI/specs.md b/toolboxv2/tb_core/localUI/specs.md
 new file mode 100644
-index 0000000..1e0a992
+index 0000000..87edb5b
 --- /dev/null
 +++ b/toolboxv2/tb_core/localUI/specs.md
-@@ -0,0 +1,190 @@
-+# localUI — Specs (OODA 2, **Entwurf 2, wartet auf Freigabe**)
+@@ -0,0 +1,228 @@
++# localUI — Specs (OODA 2, **Entwurf 3, wartet auf Freigabe**)
 +
 +Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of Truth. Ansehen: `mockup.html` (nur Optik, wird in OODA 4 gelöscht).
 +
@@ -182,6 +184,8 @@ index 0000000..1e0a992
 +| E17 | Stil: tbjs „Glass“ aus `tbjs/src/styles/tbjs-main.css`, mit denselben Token-Namen und -Werten, dunkel (Vorgabe) und hell „Water Machine“. Ein Test vergleicht die Tokens mit der Quelle, außer den Abweichungen in §2a | Owner, Runde 3 |
 +| E18 | Eigener Code kommt in einen Mod **oder einen Flow**. Im Profi-Modus legt „Neu“ beides an und öffnet den Quelltext zum Bearbeiten. Nur Dateien unter `TB_HOME`; Syntaxfehler werden gemeldet, nicht gespeichert | Owner W3 |
 +| E19 | Das Terminal-Menü (`tb` ohne Argument) wird neu gebaut und zieht nach `tb_core/localCLI/` um, siehe §2b. Es nutzt Katalog, Sammlung und Runner von localUI: Was du im Browser sammelst, steht auch im Terminal | Owner W2 |
++| E20 | isaa bekommt Tools, um Abläufe anzulegen und zu ändern (§4a). Sie nutzen dasselbe Blockmodell und dieselbe Prüfung wie das Raster | Owner, Runde 4 |
++| E21 | Im einfachen Modus spricht man isaa direkt im Suchfeld an (§4b). Abschaltbar unter Einstellungen, die nur der Profi-Modus zeigt | Owner, Runde 4 |
 +
 +## 2. Die zwei Ansichten
 +
@@ -191,6 +195,7 @@ index 0000000..1e0a992
 +| Hinzufügen | ein Suchfeld über Funktionen, Flows, Mods, Apps | dazu Filter: Mod, Art, API, Quelle, Zustand |
 +| Erstellen | „Neu“ → Mod aus Vorlage oder Ablauf aus Schritten (Liste) | dazu Raster, Auslöser, alle Vorlagen, Quelltext ansehen |
 +| Ausführen | Formular nur mit Pflichtfeldern, Rest hinter „Mehr“ | alle Parameter, Rohausgabe, Verlauf, Log |
++| isaa | im Suchfeld fragen, Antwort darunter (E21) | dazu Einstellungen: isaa an/aus, Agent wählen, Web-Dashboard, Konto |
 +| Nicht direkt aufrufbar (153 mit `request`) | ausgeblendet | sichtbar, mit Grund |
 +
 +Der Umschalter sitzt oben rechts. Er wechselt ohne Neuladen, behält Auswahl und Eingaben und merkt sich die Wahl.
@@ -241,6 +246,7 @@ index 0000000..1e0a992
 +| `runner.py` | Kindprozess: laden, ausführen, Ausgabe streamen, stoppen |
 +| `blocks.py` | Blockmodell prüfen, ausführen, als Flow speichern und lesen |
 +| `triggers.py` | Zeitplan und „nach anderem Ablauf“ |
++| `flow_tools.py` | isaa-Tools §4a |
 +| `tips.py` | Regeln für Tipps |
 +| `static/` | `index.html`, `app.css`, `app.js`, `grid.js`, `frame.js` |
 +
@@ -263,6 +269,33 @@ index 0000000..1e0a992
 +
 +Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf; der Block wird markiert und zeigt die Meldung. Eigener Code gehört in einen Mod oder Flow (E18).
 +
++## 4a. isaa-Tools für Abläufe (E20)
++
++| Tool | Tut |
++|---|---|
++| `list_flows` · `get_flow` | Abläufe auflisten, Blöcke lesen |
++| `search_functions` | Katalog durchsuchen, damit isaa nur vorhandene Funktionen einsetzt |
++| `create_flow` · `edit_flow` | Blöcke schreiben. Unbekannte Funktion oder falscher Parameter → Fehlertext an isaa, nichts wird gespeichert |
++
++| Grenze | Grund |
++|---|---|
++| Nur von localUI erstellte Abläufe, nie Löschen, nie fremde `.py` | Bestand bleibt sicher |
++| Vor jeder Änderung wird die alte Fassung behalten (letzte 10), „Rückgängig“ in der UI | isaa kann sich irren |
++| Von isaa Erstelltes trägt „Von isaa“ und läuft erst, wenn du es startest. Auslöser schlägt isaa nur vor, du schaltest sie ein | Text aus dem Internet darf keinen Dauerauftrag anlegen |
++
++Die Tools stehen in `localUI/flow_tools.py` und werden wie `jobs/job_tools.py` beim Bau des Agenten registriert. Damit gibt es sie auch in `icli`.
++
++## 4b. isaa im einfachen Modus (E21)
++
++| Fall | Verhalten |
++|---|---|
++| Tippen | Treffer aus Sammlung und Katalog wie bisher; letzte Zeile „isaa fragen: …“. Ohne Treffer ist sie vorausgewählt |
++| Antwort | läuft unter dem Suchfeld ein, mit Stopp und Nachfrage. Ein erstellter Ablauf erscheint als Karte mit **Ansehen**, **Starten**, **Sammeln** |
++| Agent | `self`, im Profi-Modus wählbar; eigene Session `localui` |
++| Laden | isaa wird erst bei der ersten Frage geladen (3,6 s, mit Anzeige) |
++| isaa fehlt oder kein Modell eingerichtet | einfacher Modus: Zeile erscheint nicht. Profi-Einstellungen: Grund und nächster Schritt |
++| Abgeschaltet | keine isaa-Zeile, keine isaa-Tipps, isaa wird nicht geladen. Auch `/ask` lehnt ab. Blöcke mit isaa-Funktionen laufen weiter |
++
 +## 5. API (alle Routen nur Loopback, Schreiben nur per POST)
 +
 +| Route | Zweck |
@@ -273,6 +306,8 @@ index 0000000..1e0a992
 +| `GET /api/local/source?kind=&name=` | Quelltext, nur für Einträge aus dem Katalog |
 +| `POST /api/local/source` | Quelltext speichern, nur unter `TB_HOME` (E18) |
 +| `GET /api/local/state` · `POST …/state` | Sammlung, Ansicht, Tipps |
++| `POST /api/local/ask` | Frage an isaa; Antwort über `events` |
++| `POST /api/local/flow/undo` | vorige Fassung |
 +| `POST /api/local/run` · `…/stop` | starten → `run_id`; stoppen |
 +| `GET /api/local/events` | SSE: Ausgabe, Ergebnis, Fehler |
 +| `GET /api/local/runs` | Verlauf, letzte 200, ohne Werte von Geheimfeldern |
@@ -321,6 +356,7 @@ index 0000000..1e0a992
 +| `mods/CloudM/ModManager.py` | E7 |
 +| `utils/toolbox.py`, `flows/__init__.py` | E6, eine gemeinsame Pfadliste |
 +| `tb_manifest/schema.py` | Feld `paths.flows_dir` (Vorgabe `./flows`) |
++| `mods/isaa` (Bau des Agenten) | E20: Tool-Liste registrieren |
 +| `__main__.py` | Runner `local-ui` |
 +| `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py` | E2 |
 +| `utils/clis/local_cli.py` | E19 |
@@ -330,13 +366,15 @@ index 0000000..1e0a992
 +
 +## 10. Abnahme
 +
++isaa wird mit einem Modell-Double geprüft. Ein Lauf mit echtem Modell braucht einen API-Schlüssel; ohne ihn steht er in OODA 5 als „blockiert“.
++
 +| OODA | Nachweis |
 +|---|---|
 +| 3 | Tests je E-Punkt, erst rot, mit Gegenprobe; danach eingefroren |
 +| 4 | Tests grün; Baseline: neu rot 0 |
 +| 5 | Wheel in frischer venv, Browser hell/dunkel/360 px, Tastatur, Absturz und Neustart, Zeitplan echt gelaufen, vorhandenes `TB_HOME`. Tauri und Windows, soweit hier möglich, sonst „blockiert“ mit Grund |
 +
-+## 11. Runde 3 (Owner, 2026-12-27)
++## 11. Runden 3 und 4 (Owner, 2026-12-27)
 +
 +| # | Punkt | Entscheidung |
 +|---|---|---|
@@ -345,3 +383,5 @@ index 0000000..1e0a992
 +| W3 | Freier Code im Raster | nein; Code kommt in einen Mod oder Flow → E18 |
 +| W4 | `paths.flows_dir` in `tb_manifest` | ja |
 +| W5 | Stil | an `tbjs-main.css` annähern → E17 |
++| W6 | isaa erstellt und ändert Abläufe | E20 |
++| W7 | isaa im einfachen Modus, abschaltbar im Profi-Modus | E21 |
