@@ -122,7 +122,7 @@ export function show(out, item) {
   return h('div', { className: 'result' }, String(v));
 }
 
-const frameCode = () => frameCode.text ??= fetch('/static/frame.js').then(r => r.text());
+const frameCode = () => frameCode.text ??= fetch('/localui/frame.js').then(r => r.text());
 const frames = new Map();
 addEventListener('message', e => {
   const f = [...frames.keys()].find(f => f.contentWindow === e.source);

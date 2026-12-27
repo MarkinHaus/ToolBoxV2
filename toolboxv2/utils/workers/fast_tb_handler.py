@@ -858,9 +858,14 @@ class FastTBHandler:
 
         Called by as_wsgi_app() when WebSocket routes are registered.
         """
-        import threading
-
         logger.info("[FastTB] Starting WebSocket infrastructure...")
+        self._start_ws_server(config)
+        # 3. Start event manager + WS bridge on the FastTB event loop
+        self._start_ws_bridge(config, app, worker, get_loop_fn)
+
+    def _start_ws_server(self, config):
+        """ZMQ broker + WS worker in background threads (without the bridge)."""
+        import threading
 
         # 1. Start ZMQ broker in background
         def _run_broker():
@@ -897,9 +902,6 @@ class FastTBHandler:
             loop.run_until_complete(ws.start())
 
         threading.Thread(target=_run_ws_worker, daemon=True, name="fasttb-ws-worker").start()
-
-        # 3. Start event manager + WS bridge on the FastTB event loop
-        self._start_ws_bridge(config, app, worker, get_loop_fn)
 
     def _start_ws_bridge(self, config, app, worker, get_loop_fn):
         """Subscribe this process to an EXISTING ZMQ broker and handle WS events.

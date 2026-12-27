@@ -5,6 +5,7 @@ import json
 import socket
 import sys
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from .service import Problem, Service, check_name
 
 STATIC = Path(__file__).parent / "static"
 HOST = "127.0.0.1"
+_WS_LOCK = threading.Lock()
 # Fremdes HTML laeuft im iframe; frame-src haelt es davon ab, von dort ins Netz zu springen.
 PAGE_HEADERS = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache",
                 "Content-Security-Policy": "frame-src 'none'; frame-ancestors 'self'; connect-src 'self'; "
@@ -44,7 +46,28 @@ def _mount(item):
                                     prefix=item["name"].replace(".", "-"), source="app:" + item["name"])
     if not r.get("merged"):
         raise Problem(400, "Die App startet nicht: " + str(r.get("error") or f"belegte Adressen {r.get('conflicts')}"))
+    if r.get("ws_error"):
+        raise Problem(500, "Die App ist da, aber ohne Live-Verbindung: " + r["ws_error"])
     return r["prefix"]
+
+
+def _ensure_ws(app):
+    """WebSocket-Server starten, falls keiner laeuft (`tb workers` und der Desktop bringen ihren eigenen mit)."""
+    handler, config = app._ws_ctx[:2]
+
+    def up():
+        with socket.socket() as s:
+            s.settimeout(0.3)
+            return s.connect_ex((HOST, config.ws_worker.port)) == 0
+    with _WS_LOCK:
+        if up():
+            return
+        handler._start_ws_server(config)
+        end = time.monotonic() + 10
+        while not up():
+            if time.monotonic() > end:
+                raise RuntimeError(f"Der WebSocket-Server startet nicht (Port {config.ws_worker.port})")
+            time.sleep(0.1)
 
 
 def create_app(prefix="main"):
@@ -52,7 +75,8 @@ def create_app(prefix="main"):
     app, svc = FastTB(title="ToolBox lokal"), Service(prefix, schedule=True)
     app.hot_reload = app.inject_style = False
     app.require_device_account = False
-    app.mount_static("/static", str(STATIC))
+    app.ws_server = lambda: _ensure_ws(app)
+    app.mount_static("/localui", str(STATIC))  # eigener Pfad: "/static" gehoert den Apps
     has_dist, seen = app.mount_dist(), {}
 
     def route(method, path):
