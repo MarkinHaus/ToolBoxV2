@@ -15,13 +15,13 @@ from typing import Optional
 
 from toolboxv2 import App
 
+from .caller import ADMIN_ONLY_SETTINGS
 from .config import LOCAL_ADMIN_EMAIL
 from .models import UserData
 from .user_store import _find_user_by_email, _load_user, _save_user
 from .db_helpers import _db_delete
 
 DEFAULT_BASE_URL = "https://simplecore.app"
-_ADMIN_ONLY_SETTINGS = ("anonymous", "local_admin")
 
 
 def device_owner_file(app: App) -> Path:
@@ -103,7 +103,7 @@ async def link_account(app: App, payload: dict) -> UserData:
     admin = await _find_user_by_email(app, LOCAL_ADMIN_EMAIL)
     if admin is not None and admin.user_id != user_id:
         for k, v in admin.settings.items():
-            if k not in _ADMIN_ONLY_SETTINGS and k not in user.settings:
+            if k not in ADMIN_ONLY_SETTINGS and k not in user.settings:
                 user.settings[k] = v
         for k, v in admin.mod_data.items():
             if k not in user.mod_data:
