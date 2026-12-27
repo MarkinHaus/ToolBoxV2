@@ -1,4 +1,4 @@
-# localUI — Specs (OODA 2, **Entwurf 2, wartet auf Freigabe**)
+# localUI — Specs (OODA 2, **Entwurf 3, wartet auf Freigabe**)
 
 Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of Truth. Ansehen: `mockup.html` (nur Optik, wird in OODA 4 gelöscht).
 
@@ -25,6 +25,8 @@ Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of T
 | E17 | Stil: tbjs „Glass“ aus `tbjs/src/styles/tbjs-main.css`, mit denselben Token-Namen und -Werten, dunkel (Vorgabe) und hell „Water Machine“. Ein Test vergleicht die Tokens mit der Quelle, außer den Abweichungen in §2a | Owner, Runde 3 |
 | E18 | Eigener Code kommt in einen Mod **oder einen Flow**. Im Profi-Modus legt „Neu“ beides an und öffnet den Quelltext zum Bearbeiten. Nur Dateien unter `TB_HOME`; Syntaxfehler werden gemeldet, nicht gespeichert | Owner W3 |
 | E19 | Das Terminal-Menü (`tb` ohne Argument) wird neu gebaut und zieht nach `tb_core/localCLI/` um, siehe §2b. Es nutzt Katalog, Sammlung und Runner von localUI: Was du im Browser sammelst, steht auch im Terminal | Owner W2 |
+| E20 | isaa bekommt Tools, um Abläufe anzulegen und zu ändern (§4a). Sie nutzen dasselbe Blockmodell und dieselbe Prüfung wie das Raster | Owner, Runde 4 |
+| E21 | Im einfachen Modus spricht man isaa direkt im Suchfeld an (§4b). Abschaltbar unter Einstellungen, die nur der Profi-Modus zeigt | Owner, Runde 4 |
 
 ## 2. Die zwei Ansichten
 
@@ -34,6 +36,7 @@ Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of T
 | Hinzufügen | ein Suchfeld über Funktionen, Flows, Mods, Apps | dazu Filter: Mod, Art, API, Quelle, Zustand |
 | Erstellen | „Neu“ → Mod aus Vorlage oder Ablauf aus Schritten (Liste) | dazu Raster, Auslöser, alle Vorlagen, Quelltext ansehen |
 | Ausführen | Formular nur mit Pflichtfeldern, Rest hinter „Mehr“ | alle Parameter, Rohausgabe, Verlauf, Log |
+| isaa | im Suchfeld fragen, Antwort darunter (E21) | dazu Einstellungen: isaa an/aus, Agent wählen, Web-Dashboard, Konto |
 | Nicht direkt aufrufbar (153 mit `request`) | ausgeblendet | sichtbar, mit Grund |
 
 Der Umschalter sitzt oben rechts. Er wechselt ohne Neuladen, behält Auswahl und Eingaben und merkt sich die Wahl.
@@ -84,6 +87,7 @@ Enter starten · Tab Details · + sammeln · F2 Dienste · F3 Browser · Esc End
 | `runner.py` | Kindprozess: laden, ausführen, Ausgabe streamen, stoppen |
 | `blocks.py` | Blockmodell prüfen, ausführen, als Flow speichern und lesen |
 | `triggers.py` | Zeitplan und „nach anderem Ablauf“ |
+| `flow_tools.py` | isaa-Tools §4a |
 | `tips.py` | Regeln für Tipps |
 | `static/` | `index.html`, `app.css`, `app.js`, `grid.js`, `frame.js` |
 
@@ -106,6 +110,33 @@ Kein `pyproject.toml`: localUI ist Teil von `tb_core`, nicht ein eigener Baustei
 
 Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf; der Block wird markiert und zeigt die Meldung. Eigener Code gehört in einen Mod oder Flow (E18).
 
+## 4a. isaa-Tools für Abläufe (E20)
+
+| Tool | Tut |
+|---|---|
+| `list_flows` · `get_flow` | Abläufe auflisten, Blöcke lesen |
+| `search_functions` | Katalog durchsuchen, damit isaa nur vorhandene Funktionen einsetzt |
+| `create_flow` · `edit_flow` | Blöcke schreiben. Unbekannte Funktion oder falscher Parameter → Fehlertext an isaa, nichts wird gespeichert |
+
+| Grenze | Grund |
+|---|---|
+| Nur von localUI erstellte Abläufe, nie Löschen, nie fremde `.py` | Bestand bleibt sicher |
+| Vor jeder Änderung wird die alte Fassung behalten (letzte 10), „Rückgängig“ in der UI | isaa kann sich irren |
+| Von isaa Erstelltes trägt „Von isaa“ und läuft erst, wenn du es startest. Auslöser schlägt isaa nur vor, du schaltest sie ein | Text aus dem Internet darf keinen Dauerauftrag anlegen |
+
+Die Tools stehen in `localUI/flow_tools.py` und werden wie `jobs/job_tools.py` beim Bau des Agenten registriert. Damit gibt es sie auch in `icli`.
+
+## 4b. isaa im einfachen Modus (E21)
+
+| Fall | Verhalten |
+|---|---|
+| Tippen | Treffer aus Sammlung und Katalog wie bisher; letzte Zeile „isaa fragen: …“. Ohne Treffer ist sie vorausgewählt |
+| Antwort | läuft unter dem Suchfeld ein, mit Stopp und Nachfrage. Ein erstellter Ablauf erscheint als Karte mit **Ansehen**, **Starten**, **Sammeln** |
+| Agent | `self`, im Profi-Modus wählbar; eigene Session `localui` |
+| Laden | isaa wird erst bei der ersten Frage geladen (3,6 s, mit Anzeige) |
+| isaa fehlt oder kein Modell eingerichtet | einfacher Modus: Zeile erscheint nicht. Profi-Einstellungen: Grund und nächster Schritt |
+| Abgeschaltet | keine isaa-Zeile, keine isaa-Tipps, isaa wird nicht geladen. Auch `/ask` lehnt ab. Blöcke mit isaa-Funktionen laufen weiter |
+
 ## 5. API (alle Routen nur Loopback, Schreiben nur per POST)
 
 | Route | Zweck |
@@ -116,6 +147,8 @@ Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf
 | `GET /api/local/source?kind=&name=` | Quelltext, nur für Einträge aus dem Katalog |
 | `POST /api/local/source` | Quelltext speichern, nur unter `TB_HOME` (E18) |
 | `GET /api/local/state` · `POST …/state` | Sammlung, Ansicht, Tipps |
+| `POST /api/local/ask` | Frage an isaa; Antwort über `events` |
+| `POST /api/local/flow/undo` | vorige Fassung |
 | `POST /api/local/run` · `…/stop` | starten → `run_id`; stoppen |
 | `GET /api/local/events` | SSE: Ausgabe, Ergebnis, Fehler |
 | `GET /api/local/runs` | Verlauf, letzte 200, ohne Werte von Geheimfeldern |
@@ -164,6 +197,7 @@ Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf
 | `mods/CloudM/ModManager.py` | E7 |
 | `utils/toolbox.py`, `flows/__init__.py` | E6, eine gemeinsame Pfadliste |
 | `tb_manifest/schema.py` | Feld `paths.flows_dir` (Vorgabe `./flows`) |
+| `mods/isaa` (Bau des Agenten) | E20: Tool-Liste registrieren |
 | `__main__.py` | Runner `local-ui` |
 | `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py` | E2 |
 | `utils/clis/local_cli.py` | E19 |
@@ -173,13 +207,15 @@ Nicht angefasst, nur gemeldet: F5, F6, F9, F13, F14.
 
 ## 10. Abnahme
 
+isaa wird mit einem Modell-Double geprüft. Ein Lauf mit echtem Modell braucht einen API-Schlüssel; ohne ihn steht er in OODA 5 als „blockiert“.
+
 | OODA | Nachweis |
 |---|---|
 | 3 | Tests je E-Punkt, erst rot, mit Gegenprobe; danach eingefroren |
 | 4 | Tests grün; Baseline: neu rot 0 |
 | 5 | Wheel in frischer venv, Browser hell/dunkel/360 px, Tastatur, Absturz und Neustart, Zeitplan echt gelaufen, vorhandenes `TB_HOME`. Tauri und Windows, soweit hier möglich, sonst „blockiert“ mit Grund |
 
-## 11. Runde 3 (Owner, 2026-12-27)
+## 11. Runden 3 und 4 (Owner, 2026-12-27)
 
 | # | Punkt | Entscheidung |
 |---|---|---|
@@ -188,3 +224,5 @@ Nicht angefasst, nur gemeldet: F5, F6, F9, F13, F14.
 | W3 | Freier Code im Raster | nein; Code kommt in einen Mod oder Flow → E18 |
 | W4 | `paths.flows_dir` in `tb_manifest` | ja |
 | W5 | Stil | an `tbjs-main.css` annähern → E17 |
+| W6 | isaa erstellt und ändert Abläufe | E20 |
+| W7 | isaa im einfachen Modus, abschaltbar im Profi-Modus | E21 |

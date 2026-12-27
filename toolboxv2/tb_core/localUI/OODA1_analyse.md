@@ -89,4 +89,4 @@ Eine lokale UI, nur mit FastTB, zwei Ansichten, oben ein Umschalter:
 
 Tipps (fester Regelsatz, lokal) hat der Agent entschieden → E14.
 
-Runde 3 (W1–W5, Stil, Terminal-Menü): `specs.md` §11.
+Runden 3 und 4 (W1–W7: Stil, Terminal-Menü, isaa): `specs.md` §11.
