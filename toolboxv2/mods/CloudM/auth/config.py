@@ -3,6 +3,7 @@ Environment and configuration for the auth system.
 """
 
 import os
+from urllib.parse import urlsplit
 
 # =================== Constants ===================
 
@@ -64,15 +65,21 @@ def get_google_config() -> dict:
     }
 
 
-def get_passkey_config() -> dict:
-    rp_id = os.getenv("PASSKEY_RP_ID")
-    if not rp_id:
-        base = get_base_url()
-        rp_id = base.replace("https://", "").replace("http://", "").split(":")[0]
+def get_passkey_config(host: str = None) -> dict:
+    """WebAuthn relying party. `host` is the Host header of the current request.
+
+    The local UI takes the next free port when 8467 is busy, so outside production a
+    `localhost` request defines its own origin. An IP address can never be an RP ID
+    (WebAuthn spec), therefore 127.0.0.1 is not accepted here.
+    """
+    rp_id, origin = os.getenv("PASSKEY_RP_ID"), os.getenv("PASSKEY_ORIGIN") or get_base_url()
+    name, _, port = (host or "").lower().partition(":")
+    if name == "localhost" and not is_production() and not rp_id and not os.getenv("PASSKEY_ORIGIN"):
+        rp_id, origin = "localhost", "http://localhost" + (f":{port}" if port else "")
     return {
-        "rp_id": rp_id,
+        "rp_id": rp_id or urlsplit(origin).hostname,
         "rp_name": os.getenv("PASSKEY_RP_NAME", "ToolBoxV2"),
-        "origin": os.getenv("PASSKEY_ORIGIN", get_base_url()),
+        "origin": origin,
     }
 
 # =================== Local Admin (zero-friction local root) ===================

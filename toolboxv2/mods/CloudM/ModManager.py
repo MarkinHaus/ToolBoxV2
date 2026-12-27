@@ -6,6 +6,7 @@ Version: 0.1.0
 
 import fnmatch
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -4743,6 +4744,12 @@ def cleanup(app: App) -> Result:
 
 # =================== Blueprint Generator Function ===================
 
+def _render_template(text: str, **values: str) -> str:
+    """Setzt nur die Platzhalter ein. str.format scheitert an den f-Strings der Vorlagen ({Name}, {param})."""
+    return re.sub(r"\{\{|\}\}|\{(" + "|".join(values) + r")\}",
+                  lambda m: values[m[1]] if m[1] else m[0][0], text)
+
+
 @export(mod_name=Name, name="create_module", test=False)
 async def create_module_from_blueprint(
     app: Optional[App] = None,
@@ -4809,11 +4816,13 @@ async def create_module_from_blueprint(
             print(f"✓ Using directory: {module_path}")
 
         # Generate module content
-        content = template["content"].format(
+        content = _render_template(
+            template["content"],
             MODULE_NAME=module_name,
             MODULE_NAME_LOWER=module_name.lower(),
             VERSION=version,
-            DESCRIPTION=description or template["description"]
+            # steht im Docstring: Anfuehrungszeichen und Backslash duerfen ihn nicht beenden
+            DESCRIPTION=(description or template["description"]).replace("\\", "\\\\").replace('"', '\\"')
         )
 
         # Write module file

@@ -468,13 +468,14 @@ const user = {
         }
 
         try {
+            this._requirePasskeyHost();
             // Step 1: Get challenge from server
             const startResponse = await fetch(`${this._getApiBaseUrl()}/api/CloudM.Auth/passkey_login_start`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ username })
             });
-            if (!startResponse.ok) throw new Error(`HTTP ${startResponse.status}`);
+            if (!startResponse.ok) throw await this._httpError(startResponse);
 
             const startJson = await startResponse.json();
             const options = startJson.result?.data || startJson.data || startJson.result || startJson;
@@ -499,7 +500,7 @@ const user = {
                     username
                 })
             });
-            if (!finishResponse.ok) throw new Error(`HTTP ${finishResponse.status}`);
+            if (!finishResponse.ok) throw await this._httpError(finishResponse);
 
             const finishJson = await finishResponse.json();
             const data = finishJson.result?.data || finishJson.data || finishJson.result || finishJson;
@@ -511,7 +512,10 @@ const user = {
                     userId: data.user_id || data.user?.user_id,
                     username: data.username || data.user?.username || username,
                     email: data.email || null
-                });
+                }, false);
+                // The signed session cookie is set by /validateSession.
+                if (!await this.validateBackendSession()) throw new Error('Session was not accepted');
+                TB.events.emit('user:signedIn', { username: this.getUsername(), userId: this.getUserId() });
             }
 
             return data;
@@ -537,6 +541,7 @@ const user = {
         const token = this.getToken();
 
         try {
+            this._requirePasskeyHost();
             const startResponse = await fetch(`${this._getApiBaseUrl()}/api/CloudM.Auth/passkey_register_start`, {
                 method: 'POST',
                 headers: {
@@ -545,7 +550,7 @@ const user = {
                 },
                 body: JSON.stringify({ username, displayName })
             });
-            if (!startResponse.ok) throw new Error(`HTTP ${startResponse.status}`);
+            if (!startResponse.ok) throw await this._httpError(startResponse);
 
             const startJson = await startResponse.json();
             const options = startJson.result?.data || startJson.data || startJson.result || startJson;
@@ -573,7 +578,7 @@ const user = {
                     displayName
                 })
             });
-            if (!finishResponse.ok) throw new Error(`HTTP ${finishResponse.status}`);
+            if (!finishResponse.ok) throw await this._httpError(finishResponse);
 
             const finishJson = await finishResponse.json();
             const data = finishJson.result?.data || finishJson.data || finishJson.result || finishJson;
@@ -586,7 +591,10 @@ const user = {
                     userId: data.user_id || data.user?.user_id,
                     username: username,
                     email: data.email || null
-                });
+                }, false);
+                // The signed session cookie is set by /validateSession.
+                if (!await this.validateBackendSession()) throw new Error('Session was not accepted');
+                TB.events.emit('user:signedIn', { username: this.getUsername(), userId: this.getUserId() });
             }
 
             return data;
@@ -598,6 +606,22 @@ const user = {
     },
 
     // =================== WebAuthn Helpers ===================
+
+    /** Browsers reject IP addresses as WebAuthn domain: 127.0.0.1 has to be opened as localhost. */
+    _requirePasskeyHost() {
+        const host = window.location.hostname;
+        if (/^[\d.]+$/.test(host) || host.startsWith('[')) {
+            const error = new Error('Passkeys do not work on an IP address. Open ' +
+                window.location.origin.replace(host, 'localhost'));
+            error.name = 'PasskeyHostError';
+            throw error;
+        }
+    },
+
+    async _httpError(response) {
+        const body = await response.json().catch(() => ({}));
+        return new Error(body.message || `HTTP ${response.status}`);
+    },
 
     /**
      * Convert base64url string (from py_webauthn) to ArrayBuffer.
@@ -706,6 +730,12 @@ const user = {
                 });
             } catch (e) {
                 TB.logger.warn('[User] Failed to notify backend of sign-out:', e);
+            }
+            // The browser session is an httpOnly cookie: only the server can clear it.
+            try {
+                await fetch(`${this._getApiBaseUrl()}/web/logoutS`, { method: 'POST', credentials: 'include', redirect: 'manual' });
+            } catch (e) {
+                TB.logger.warn('[User] Session cookie was not cleared:', e);
             }
         }
 
@@ -1170,7 +1200,7 @@ const user = {
 
     // =================== Auth Data Setter ===================
 
-    setAuthData({ token, refreshToken, userId, username, email }) {
+    setAuthData({ token, refreshToken, userId, username, email }, announce = true) {
         this._updateUserState({
             isAuthenticated: true,
             token: token,
@@ -1181,7 +1211,7 @@ const user = {
         });
 
         this._startTokenRefreshTimer();
-        TB.events.emit('user:signedIn', { username, userId });
+        if (announce) TB.events.emit('user:signedIn', { username, userId });
     }
 };
 

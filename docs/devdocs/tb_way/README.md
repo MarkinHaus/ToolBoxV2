@@ -35,6 +35,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 11. **Prozesszustand isolieren.** Tests eines Bausteins, den die App beim Start mitstartet (z. B. `tb_logger`), laufen in einem eigenen pytest-Prozess. Sonst wirkt der Zustand aus anderen Tests hinein. (tb_logger, D1)
 12. **Echte Umgebung schlägt Annahmen.** Docker mit Nicht-root-User und root-eigenem Mount, `python -I`, eigenes `HOME`: So fand OODA 5 von tb_logger zwei Crashes und eine zu offene `.env`.
 13. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(umgesetzt in OODA 4: [Specs](testen/specs.md), [OODA 4](testen/OODA4_bericht.md), [OODA 5](testen/OODA5_bericht.md), abgeschlossen)*.
+14. **Oberflächen ziehen mit.** Was in `tb_core` umzieht oder dort erweitert wird, ist erst fertig, wenn es in localUI, localCLI und (sobald gebaut) als MCP-Tool für Agenten benutzbar und dort getestet ist. Details und Checkliste: [`oberflaechen.md`](oberflaechen.md).
 
 ## 4. Rollen
 
@@ -50,6 +51,8 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 |---|---|---|
 | `tb_manifest` | `TB_HOME`, alle Zustandspfade, Manifest laden/speichern, Instanzen, Converter | [Aufbau](tb_manifest/01_aufbau.md) · [Entwickeln & Testen](tb_manifest/02_entwickeln.md) · [Verwendung](tb_manifest/03_verwendung.md) |
 | `tb_logger` | System- und Audit-Log in `TB_HOME/logs`, Anonymisierung, Senden an OpenObserve, `tb logs` | [Aufbau](tb_logger/01_aufbau.md) · [Entwickeln & Testen](tb_logger/02_entwickeln.md) · [Verwendung](tb_logger/03_verwendung.md) |
+| `isaa bench` | Modelle, FlowAgent, pi und hermes mit denselben Aufgaben vergleichen; Judge mit Handbewertung, Web-UI | [Specs](isaa_bench/specs.md) · [Aufbau](isaa_bench/OODA4_bericht.md) · [Bedienung](../../../toolboxv2/mods/isaa/base/bench/Readme.md) |
+| `localUI` | Lokale Oberfläche: Übersicht, CLI-Studio, Werkstatt für Abläufe und Mods | [Specs](../../../toolboxv2/tb_core/localUI/specs.md) · [Aufbau](../../../toolboxv2/tb_core/localUI/OODA1c_shell.md) · [Oberflächen-Regel](oberflaechen.md) |
 
 **Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
 

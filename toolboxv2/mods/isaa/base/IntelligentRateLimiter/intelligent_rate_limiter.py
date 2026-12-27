@@ -478,8 +478,9 @@ class ModelFallbackManager:
             cooldown_check_interval: Wie oft wird Primary gecheckt
             auto_recover: Automatisch zu Primary zurück wenn verfügbar
         """
+        # Nur der Schluessel ist normalisiert: Anbieter unterscheiden Gross- und Kleinschreibung
         primary_model = self._normalize_model(primary_model)
-        fallback_models = [self._normalize_model(m) for m in fallback_models]
+        fallback_models = [m.strip() for m in fallback_models]
 
         self._configs[primary_model] = ModelFallbackConfig(
             primary_model=primary_model,
@@ -492,7 +493,7 @@ class ModelFallbackManager:
     def add_fallback_model(self, primary_model: str, fallback_model: str) -> None:
         """Füge ein einzelnes Fallback-Model hinzu"""
         primary_model = self._normalize_model(primary_model)
-        fallback_model = self._normalize_model(fallback_model)
+        fallback_model = fallback_model.strip()
 
         if primary_model not in self._configs:
             self._configs[primary_model] = ModelFallbackConfig(
@@ -500,7 +501,8 @@ class ModelFallbackManager:
                 fallback_models=[fallback_model],
             )
         else:
-            if fallback_model not in self._configs[primary_model].fallback_models:
+            known = [self._normalize_model(m) for m in self._configs[primary_model].fallback_models]
+            if self._normalize_model(fallback_model) not in known:
                 self._configs[primary_model].fallback_models.append(fallback_model)
 
         logger.info(f"Added fallback: {primary_model} -> {fallback_model}")
@@ -516,13 +518,14 @@ class ModelFallbackManager:
         Returns:
             (active_model, is_fallback)
         """
-        requested_model = self._normalize_model(requested_model)
+        requested_model = requested_model.strip()
+        key = self._normalize_model(requested_model)
 
-        if requested_model not in self._configs:
+        if key not in self._configs:
             return requested_model, False
 
-        config = self._configs[requested_model]
-        state = self._states[requested_model]
+        config = self._configs[key]
+        state = self._states[key]
 
         async with state.lock:
             now = time.time()
@@ -1003,6 +1006,20 @@ class IntelligentRateLimiter:
             fallback_duration=fallback_duration,
         )
 
+    def blocked_for(self, model: str) -> float:
+        """Sekunden, bis das Modell nach einem Fehler wieder gefragt werden darf. 0 = frei."""
+        key = self._get_key(*self._extract_provider_from_model_string(model))
+        return max(0.0, self.states[key].backoff_until - time.time())
+
+    def candidates(self, model: str) -> List[str]:
+        """Das Modell und seine Fallbacks, in dieser Reihenfolge."""
+        chain = self.fallback_manager.get_fallback_chain(model) if self.enable_model_fallback else None
+        return [model, *(chain or [])]
+
+    def next_free_in(self, model: str) -> float:
+        """Sekunden, bis das Modell oder einer seiner Fallbacks frei ist."""
+        return min(self.blocked_for(m) for m in self.candidates(model))
+
     async def acquire(
         self,
         model: str,
@@ -1025,6 +1042,10 @@ class IntelligentRateLimiter:
         # Check Model Fallback
         if self.enable_model_fallback:
             model, is_fallback = await self.fallback_manager.get_active_model(model)
+            if self.blocked_for(model):
+                # Auch der Fallback ist gesperrt: ein freies Modell der Kette geht vor Warten
+                model = min([model, *self.candidates(original_model)], key=self.blocked_for)
+                is_fallback = model != original_model
             if is_fallback:
                 logger.debug(f"Using fallback model: {model} (original: {original_model})")
 

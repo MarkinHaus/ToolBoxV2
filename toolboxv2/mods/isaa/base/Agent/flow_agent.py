@@ -3222,6 +3222,8 @@ class FlowAgent:
         if isinstance(persona, str) and persona and vfs is not None \
                 and getattr(vfs, "_persona_section", "") != persona and hasattr(vfs, "set_persona_section"):
             vfs.set_persona_section(persona)
+        if hasattr(session, "sync_vault"):
+            session.sync_vault()
 
         if session.tools_initialized:
             return

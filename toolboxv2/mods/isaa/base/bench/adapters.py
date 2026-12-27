@@ -1,364 +1,224 @@
 """
-Adapters for different execution targets.
-Recycled from old benchmark system, adapted for new Task-based runner.
+Adapter: was gemessen wird. Jeder liefert `_call(prompt) -> (antwort, info)` und wirft bei technischen Fehlern.
+
+    row     Modell direkt ueber den CompletionRouter
+    agent   FlowAgent.a_run      (V3-Engine)
+    stream  FlowAgent.a_stream   (V3-Engine)
+    page    FlowAgent.a_stream   (Page-Engine)
+    pi, hermes, eigene           externes Programm, siehe harness.py
 """
 
 from __future__ import annotations
 
-import asyncio
-import time
+import uuid
 from pathlib import Path
 from typing import Callable
 
-from toolboxv2.mods.isaa.base.bench.core import Report, Task
-from toolboxv2.mods.isaa.base.bench.loader import filter_by_modality, load_suite, load_tasks_from_dir, resolve_suite
+from toolboxv2.mods.isaa.base.bench import llm
+from toolboxv2.mods.isaa.base.bench.core import JudgeProfile, Report, Task
+from toolboxv2.mods.isaa.base.bench.judge import Judge, use_judge
+from toolboxv2.mods.isaa.base.bench.loader import filter_by_modality, load_suite, load_tasks_checked, resolve_suite
 from toolboxv2.mods.isaa.base.bench.runner import run_tasks
+from toolboxv2.mods.isaa.base.bench.validators import _REGISTRY
+
+BUILTIN = ("row", "agent", "stream", "page")
+AGENT_ADAPTERS = ("agent", "stream", "page")
 
 
-def _extract_agent_context(agent) -> dict:
-    """Extract tool_calls and working_history from agent's ExecutionEngine context.
+class BenchError(RuntimeError):
+    """Technischer Fehler im gemessenen System: 0 Punkte, `error` im Bericht."""
 
-    Returns {"tool_calls": [...], "working_history": [...]}.
-    tool_calls: [{"name": str, "args": dict, "result": Any}]
-    working_history: [{"role": str, "content": str/list}] — full conversation trace
-    """
-    result = {"tool_calls": [], "working_history": []}
-    try:
-        engine = agent._get_execution_engine()
-        if engine and engine._active_executions:
-            ctx = engine._active_executions[-1]
-            result["tool_calls"] = list(getattr(ctx, "tools_dict", []))
-            result["working_history"] = list(getattr(ctx, "working_history", []))
-    except Exception:
-        pass
-    return result
+
+def needs_tools(task: Task) -> bool:
+    return any(c.type in _REGISTRY and _REGISTRY[c.type].needs_tools for c in task.checks)
+
+
+def needs_judge(task: Task) -> bool:
+    return any(c.type in ("judge", "judge_compare") for c in task.checks)
+
+
+def select_tasks(task_dir, suite_path="", modalities=None, reports_tools=True) -> tuple[list[Task], list[str]]:
+    """Returns (Aufgaben fuer diesen Adapter, IDs der ausgelassenen)."""
+    tasks = load_tasks_checked(task_dir) if task_dir else []
+    if suite_path:
+        tasks = resolve_suite(load_suite(Path(suite_path)), tasks)
+    chosen = [t for t in filter_by_modality(tasks, modalities or ["text"]) if reports_tools or not needs_tools(t)]
+    return chosen, [t.id for t in tasks if t not in chosen]
 
 
 class _BaseAdapter:
-    """Common adapter logic."""
+    default_id = "unknown"
+    reports_tools = True
 
-    def __init__(
-        self,
-        task_dir: str | Path = "",
-        suite_path: str | Path = "",
-        model_modalities: list[str] | None = None,
-        on_progress: Callable | None = None,
-    ):
+    def __init__(self, task_dir: str | Path = "", suite_path: str | Path = "",
+                 model_modalities: list[str] | None = None, on_progress: Callable | None = None,
+                 timeout: float = 120.0, judge_profile: JudgeProfile | None = None,
+                 on_judge: Callable | None = None):
         self.task_dir = Path(task_dir) if task_dir else None
         self.suite_path = Path(suite_path) if suite_path else None
         self.model_modalities = model_modalities or ["text"]
         self.on_progress = on_progress
+        self.timeout = timeout
+        self.judge_profile = judge_profile
+        self.on_judge = on_judge
 
-    def _load_tasks(self) -> list[Task]:
-        """Load and filter tasks."""
-        if self.task_dir:
-            all_tasks = load_tasks_from_dir(self.task_dir)
-        else:
-            all_tasks = []
+    async def _call(self, prompt: str) -> tuple[str, dict]:
+        raise NotImplementedError
 
-        if self.suite_path and self.suite_path.exists():
-            suite = load_suite(self.suite_path)
-            tasks = resolve_suite(suite, all_tasks)
-        else:
-            tasks = all_tasks
+    async def _answer(self, prompt: str) -> tuple[str, dict]:
+        text, info = await self._call(prompt)
+        if not (text or "").strip():
+            raise BenchError("leere Antwort")
+        return text, info
 
-        # Filter by model capabilities
-        tasks = filter_by_modality(tasks, self.model_modalities)
-        return tasks
+    async def benchmark(self, model_id: str | None = None, mode: str = "standard") -> Report:
+        tasks, skipped = select_tasks(self.task_dir, self.suite_path, self.model_modalities, self.reports_tools)
+        judge = Judge(profile=self.judge_profile)
+        info = await judge.preflight() if any(needs_judge(t) for t in tasks) else None
+        if info and self.on_judge:
+            self.on_judge(info)
+        with use_judge(judge):
+            report = await run_tasks(
+                tasks, self._answer, model_id=model_id or self.default_id,
+                suite_id=self.suite_path.stem if self.suite_path else "all",
+                mode=mode, timeout=self.timeout, on_progress=self.on_progress)
+        report.judge = info
+        report.judge_profile = self.judge_profile
+        if skipped:
+            report.metadata["skipped_tasks"] = skipped
+        return report
 
 
 class RowModelAdapter(_BaseAdapter):
-    """Direct LiteLLM model testing — no agent, just prompt → response."""
+    """Prompt → Modell → Antwort, ohne Agent."""
+    reports_tools = False
 
-    def __init__(
-        self,
-        model_name: str,
-        task_dir: str | Path = "",
-        suite_path: str | Path = "",
-        model_modalities: list[str] | None = None,
-        timeout: float = 90.0,
-        on_progress: Callable | None = None,
-    ):
-        super().__init__(task_dir, suite_path, model_modalities, on_progress)
-        self.model_name = model_name
-        self.timeout = timeout
+    def __init__(self, model_name: str, *args, timeout: float = 90.0, **kw):
+        super().__init__(*args, timeout=timeout, **kw)
+        self.model_name = self.default_id = model_name
 
-    async def benchmark(
-        self,
-        model_id: str | None = None,
-        mode: str = "standard",
-        seed: int | None = None,
-    ) -> Report:
-        tasks = self._load_tasks()
-
-        async def model_fn(prompt: str) -> tuple[str, dict]:
-            import litellm
-            litellm.suppress_debug_info = True
-            t0 = time.perf_counter()
-            try:
-                r = await asyncio.wait_for(
-                    litellm.acompletion(
-                        model=self.model_name,
-                        messages=[{"role": "user", "content": prompt}],
-                    ),
-                    timeout=self.timeout,
-                )
-            except asyncio.TimeoutError:
-                return f"Error: timeout {self.timeout}s", {}
-            except Exception as e:
-                return f"Error: {type(e).__name__}: {e}", {}
-
-            exec_time = time.perf_counter() - t0
-            content = ""
-            if r.choices:
-                content = r.choices[0].message.content or ""
-            tokens_in = getattr(r.usage, "prompt_tokens", 0) if r.usage else 0
-            tokens_out = getattr(r.usage, "completion_tokens", 0) if r.usage else 0
-
-            total_cost = 0.0
-            try:
-                from litellm import completion_cost
-                total_cost = completion_cost(r)
-            except Exception:
-                pass
-
-            # Fallback: OpenRouter includes cost in response headers/metadata
-            if total_cost == 0.0:
-                try:
-                    # litellm wraps openrouter cost in _hidden_params
-                    hidden = getattr(r, "_hidden_params", {}) or {}
-                    additional = hidden.get("additional_headers", {}) or {}
-                    # OpenRouter sends x-openrouter-cost header
-                    or_cost = additional.get("x-openrouter-cost")
-                    if or_cost:
-                        total_cost = float(or_cost)
-                except Exception:
-                    pass
-
-            # Last fallback: estimate from token count if model pricing known
-            if total_cost == 0.0 and (tokens_in or tokens_out):
-                try:
-                    from litellm import model_cost
-                    pricing = model_cost.get(self.model_name, {})
-                    if pricing:
-                        cost_in = pricing.get("input_cost_per_token", 0) * tokens_in
-                        cost_out = pricing.get("output_cost_per_token", 0) * tokens_out
-                        total_cost = cost_in + cost_out
-                except Exception:
-                    pass
-
-            return content, {
-                "tokens_in": tokens_in,
-                "tokens_out": tokens_out,
-                "total_cost": total_cost,
-                "execution_time_s": exec_time,
-            }
-
-        return await run_tasks(
-            tasks, model_fn,
-            model_id=model_id or self.model_name,
-            suite_id=self.suite_path.stem if self.suite_path else "all",
-            mode=mode,
-            timeout=self.timeout,
-                    on_progress=self.on_progress,
-        )
+    async def _call(self, prompt: str) -> tuple[str, dict]:
+        r = await llm.complete(self.model_name, prompt)
+        return r.content or "", {"tokens_in": r.usage.prompt_tokens, "tokens_out": r.usage.completion_tokens,
+                                 "total_cost": llm.reported_cost(r)}
 
 
-class AgentAdapter(_BaseAdapter):
-    """Adapter for ISAA FlowAgent — uses agent.a_run()."""
-
-    def __init__(
-        self,
-        agent,
-        task_dir: str | Path = "",
-        suite_path: str | Path = "",
-        model_modalities: list[str] | None = None,
-        probe_timeout: float = 120.0,
-        on_progress: Callable | None = None,
-    ):
-        super().__init__(task_dir, suite_path, model_modalities, on_progress)
-        self.agent = agent
-        self.probe_timeout = probe_timeout
-        self._counter = 0
-
-    async def benchmark(
-        self,
-        model_id: str = "agent",
-        mode: str = "standard",
-        seed: int | None = None,
-    ) -> Report:
-        tasks = self._load_tasks()
-
-        async def model_fn(prompt: str) -> tuple[str, dict]:
-            self._counter += 1
-            sid = f"bench_{self._counter}"
-            t0 = time.perf_counter()
-            try:
-                start_cost = getattr(self.agent, "total_cost_accumulated", 0) or 0
-                start_tin = getattr(self.agent, "total_tokens_in", 0) or 0
-                start_tout = getattr(self.agent, "total_tokens_out", 0) or 0
-
-                try:
-                    r = await asyncio.wait_for(
-                        self.agent.a_run(query=prompt, session_id=sid),
-                        timeout=self.probe_timeout,
-                    )
-                except asyncio.TimeoutError:
-                    r = f"Error: timeout {self.probe_timeout}s"
-
-                agent_ctx = _extract_agent_context(self.agent)
-                cost_info = {
-                    "total_cost": float(getattr(self.agent, "total_cost_accumulated", 0) or 0) - float(start_cost),
-                    "tokens_in": int(getattr(self.agent, "total_tokens_in", 0) or 0) - int(start_tin),
-                    "tokens_out": int(getattr(self.agent, "total_tokens_out", 0) or 0) - int(start_tout),
-                    "execution_time_s": time.perf_counter() - t0,
-                    "tool_calls": agent_ctx["tool_calls"],
-                    "working_history": agent_ctx["working_history"],
-                }
-                try:
-                    self.agent.clear_session_history(sid)
-                except Exception:
-                    pass
-                return (r if isinstance(r, str) else str(r)), cost_info
-            except Exception as e:
-                return f"Error: {type(e).__name__}: {e}", {
-                    "total_cost": 0, "tokens_in": 0, "tokens_out": 0,
-                    "execution_time_s": time.perf_counter() - t0,
-                }
-
-        return await run_tasks(
-            tasks, model_fn,
-            model_id=model_id,
-            suite_id=self.suite_path.stem if self.suite_path else "all",
-            mode=mode,
-            timeout=self.probe_timeout,
-                    on_progress=self.on_progress,
-        )
-
-
-class AgentStreamAdapter(_BaseAdapter):
-    """Adapter for FlowAgent streaming — uses agent.a_stream()."""
-
-    def __init__(
-        self,
-        agent,
-        zen_callback=None,
-        task_dir: str | Path = "",
-        suite_path: str | Path = "",
-        model_modalities: list[str] | None = None,
-        probe_timeout: float = 120.0,
-        on_progress: Callable | None = None,
-    ):
-        super().__init__(task_dir, suite_path, model_modalities, on_progress)
-        self.agent = agent
-        self.zen_callback = zen_callback
-        self.probe_timeout = probe_timeout
-        self._counter = 0
-
-    async def benchmark(
-        self,
-        model_id: str = "agent_stream",
-        mode: str = "standard",
-        seed: int | None = None,
-    ) -> Report:
-        tasks = self._load_tasks()
-
-        async def model_fn(prompt: str) -> tuple[str, dict]:
-            self._counter += 1
-            sid = f"bench_st_{self._counter}"
-            t0 = time.perf_counter()
-            try:
-                start_cost = getattr(self.agent, "total_cost_accumulated", 0) or 0
-                start_tin = getattr(self.agent, "total_tokens_in", 0) or 0
-                start_tout = getattr(self.agent, "total_tokens_out", 0) or 0
-                r = ""
-
-                async def _consume():
-                    nonlocal r
-                    async for chunk in self.agent.a_stream(
-                        query=prompt, wait_for_hard=True, session_id=sid
-                    ):
-                        if self.zen_callback:
-                            try:
-                                self.zen_callback(chunk)
-                            except Exception:
-                                pass
-                        if chunk.get("type") in ("done", "final_answer"):
-                            r = chunk.get("final_answer", chunk.get("answer", ""))
-
-                try:
-                    await asyncio.wait_for(_consume(), timeout=self.probe_timeout)
-                except asyncio.TimeoutError:
-                    if not r:
-                        r = f"Error: timeout {self.probe_timeout}s"
-                except (GeneratorExit, StopAsyncIteration):
-                    pass
-
-                agent_ctx = _extract_agent_context(self.agent)
-                cost_info = {
-                    "total_cost": float(getattr(self.agent, "total_cost_accumulated", 0) or 0) - float(start_cost),
-                    "tokens_in": int(getattr(self.agent, "total_tokens_in", 0) or 0) - int(start_tin),
-                    "tokens_out": int(getattr(self.agent, "total_tokens_out", 0) or 0) - int(start_tout),
-                    "execution_time_s": time.perf_counter() - t0,
-                    "tool_calls": agent_ctx["tool_calls"],
-                    "working_history": agent_ctx["working_history"],
-                }
-                try:
-                    self.agent.clear_session_history(sid)
-                except Exception:
-                    pass
-                return r or "", cost_info
-            except Exception as e:
-                return f"Error: {type(e).__name__}: {e}", {
-                    "total_cost": 0, "tokens_in": 0, "tokens_out": 0,
-                    "execution_time_s": time.perf_counter() - t0,
-                }
-
-        return await run_tasks(
-            tasks, model_fn,
-            model_id=model_id,
-            suite_id=self.suite_path.stem if self.suite_path else "all",
-            mode=mode,
-            timeout=self.probe_timeout,
-                    on_progress=self.on_progress,
-        )
-
-
-class MAKERAdapter(_BaseAdapter):
-    """Adapter for FlowAgent accomplish."""
-
-    def __init__(
-        self,
-        agent,
-        task_dir: str | Path = "",
-        suite_path: str | Path = "",
-        model_modalities: list[str] | None = None,
-        on_progress: Callable | None = None,
-    ):
-        super().__init__(task_dir, suite_path, model_modalities, on_progress)
+class _AgentBase(_BaseAdapter):
+    def __init__(self, agent, *args, probe_timeout: float = 120.0, **kw):
+        kw.setdefault("timeout", probe_timeout)
+        super().__init__(*args, **kw)
         self.agent = agent
 
-    async def benchmark(
-        self,
-        model_id: str = "maker",
-        mode: str = "standard",
-        seed: int | None = None,
-    ) -> Report:
-        tasks = self._load_tasks()
+    async def _run(self, prompt: str, session_id: str) -> tuple[str, dict]:
+        raise NotImplementedError
 
-        async def model_fn(prompt: str) -> tuple[str, dict]:
+    async def _call(self, prompt: str) -> tuple[str, dict]:
+        before = self.agent.total_tokens_in, self.agent.total_tokens_out
+        # neue Session je Aufgabe: keine Erinnerung an die vorige
+        text, info = await self._run(prompt, f"bench_{uuid.uuid4().hex[:12]}")
+        if (text or "").startswith(("Error:", "Execution failed", "Execution cancelled", "Stream aborted")):
+            raise BenchError(text[:500])
+        # Kosten bleiben offen: FlowAgent rechnet mit einem Pauschalpreis, nicht mit dem Modellpreis
+        return text or "", {**info, "tokens_in": self.agent.total_tokens_in - before[0],
+                            "tokens_out": self.agent.total_tokens_out - before[1]}
+
+
+class AgentAdapter(_AgentBase):
+    default_id = "agent"
+
+    async def _run(self, prompt, session_id):
+        text, ctx = await self.agent.a_run(query=prompt, session_id=session_id, get_ctx=True)
+        return text, {"tool_calls": _plain(getattr(ctx, "tools_dict", [])),
+                      "working_history": _plain(getattr(ctx, "working_history", []))}
+
+
+class AgentStreamAdapter(_AgentBase):
+    default_id = "agent_stream"
+
+    async def _run(self, prompt, session_id):
+        text, error, calls = "", "", []
+        async for c in self.agent.a_stream(query=prompt, session_id=session_id, wait_for_hard=True):
+            kind = c.get("type")
+            if kind == "tool_start":
+                calls.append({"name": c.get("name"), "args": c.get("args"), "id": c.get("id"), "result": None})
+            elif kind == "tool_result":
+                for tc in reversed(calls):
+                    if tc["result"] is None and tc["name"] == c.get("name") and c.get("id") in (None, tc["id"]):
+                        tc["result"] = c.get("result")
+                        break
+            elif kind == "error":
+                error = str(c.get("error"))
+            elif kind in ("final_answer", "max_iterations", "paused"):
+                text = c.get("answer") or text
+            elif kind == "done":
+                text = c.get("final_answer") or text
+                if not c.get("success", True) and error:
+                    raise BenchError(error)
+        if error and not text:
+            raise BenchError(error)
+        return text, {"tool_calls": _plain(calls)}
+
+
+def _plain(items) -> list[dict]:
+    """JSON-fest und mit Argumenten als dict (die Engine liefert sie teils als JSON-Text)."""
+    import json
+    out = []
+    for it in items or []:
+        d = dict(it) if isinstance(it, dict) else {"content": str(it)}
+        if isinstance(d.get("args"), str):
             try:
-                r = await self.agent.a_accomplish(task=prompt, min_complexity=3, max_parallel=3)
-                cost_info = r.get("cost_info", {}) if isinstance(r, dict) else {}
-                result = r.get("result", str(r)) if isinstance(r, dict) else str(r)
-                return result, cost_info
-            except Exception as e:
-                return f"Error: {type(e).__name__}: {e}", {}
+                d["args"] = json.loads(d["args"] or "{}")
+            except ValueError:
+                d["args"] = {"raw": d["args"]}
+        if "name" in d and "args" in d:
+            d = {"name": d["name"], "args": d["args"] or {}, "result": str(d.get("result") or "")}
+        out.append(json.loads(json.dumps(d, default=str)))
+    return out
 
-        return await run_tasks(
-            tasks, model_fn,
-            model_id=model_id,
-            suite_id=self.suite_path.stem if self.suite_path else "all",
-            mode=mode,
-                    on_progress=self.on_progress,
-        )
+
+async def _bench_agent(model: str, engine: str):
+    """FlowAgent nur fuer diesen Prozess. Der Aufrufer setzt vorher ein frisches TB_HOME (runs.py)."""
+    from toolboxv2 import get_app
+    isaa = get_app("isaa-bench").get_mod("isaa")
+    agent = await isaa.get_agent("self", model_override=model)
+    agent.amd.fast_llm_model = agent.amd.complex_llm_model = model
+    agent.amd.engine = engine
+    handler = agent.llm_handler
+    limiter = getattr(handler, "rate_limiter", None)
+    if limiter is not None:  # Specs S2: nie still ein anderes Modell messen
+        handler.enable_model_fallback = limiter.enable_model_fallback = False
+        limiter.fallback_manager = type(limiter.fallback_manager)(use_defaults=False)
+    return agent
+
+
+async def create_adapter(kind: str, model: str, **kw) -> _BaseAdapter:
+    if kind == "row":
+        return RowModelAdapter(model, **kw)
+    if kind in AGENT_ADAPTERS:
+        agent = await _bench_agent(model, "page" if kind == "page" else "v3")
+        return (AgentAdapter if kind == "agent" else AgentStreamAdapter)(agent, **kw)
+    from toolboxv2.mods.isaa.base.bench.harness import HarnessAdapter, get_harness
+    return HarnessAdapter(get_harness(kind), model, **kw)
+
+
+def adapter_names() -> list[str]:
+    from toolboxv2.mods.isaa.base.bench.harness import load_harnesses
+    return [*BUILTIN, *load_harnesses()]
+
+
+def adapter_reports_tools(kind: str) -> bool:
+    if kind in BUILTIN:
+        return kind != "row"
+    from toolboxv2.mods.isaa.base.bench.harness import get_harness
+    return get_harness(kind).output == "pi-json"
+
+
+def check_target(kind: str, model: str) -> None:
+    """Vor dem Lauf: Adapter bekannt, Anbieter im Router, Programm installiert? Sonst ValueError mit Grund."""
+    if kind not in adapter_names():
+        raise ValueError(f"Adapter '{kind}' gibt es nicht. Bekannt: {', '.join(adapter_names())}")
+    if kind in BUILTIN:
+        llm.check_model(model)
+    else:
+        from toolboxv2.mods.isaa.base.bench.harness import get_harness
+        get_harness(kind).resolve()

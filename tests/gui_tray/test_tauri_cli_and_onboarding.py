@@ -72,43 +72,30 @@ def test_run_app_faellt_auf_local_ui_zurueck(tauri_cli, monkeypatch):
 
 # --- init_onboarding: Web-Fallback --------------------------------------------
 
-def test_serve_local_ui_mountet_tray_api(init_onboarding, monkeypatch):
-    """Ohne mount_tray_api ist /tray/state 404 und das Tray-Menü bleibt leer."""
-    mounted = []
-    served = []
-
-    waitress = types.ModuleType("waitress")
-    waitress.serve = lambda app, host=None, port=None: served.append((host, port))
-
-    local_ui = types.ModuleType("toolboxv2.utils.workers.fast.local_ui")
-    local_ui.app = object()
-
-    tray_api = types.ModuleType("toolboxv2.utils.workers.fast.tray_api")
-    tray_api.mount_tray_api = lambda app: mounted.append(app)
-
-    handler_mod = types.ModuleType("toolboxv2.utils.workers.fast_tb_handler")
-
-    class _Handler:
-        def __init__(self, app):
-            self.app = app
-
-        def as_wsgi_app(self, enable_ws=False):
-            return "wsgi"
-
-    handler_mod.FastTBHandler = _Handler
-
+def test_serve_local_ui_mountet_tray_api(tmp_path):
+    """Ohne Tray-Schnittstelle ist /tray/state 404 und das Tray-Menü bleibt leer. launch_ui -> localUI.serve."""
+    import os
+    import subprocess
     import sys
-    for name, mod in {
-        "waitress": waitress,
-        "toolboxv2.utils.workers.fast.local_ui": local_ui,
-        "toolboxv2.utils.workers.fast.tray_api": tray_api,
-        "toolboxv2.utils.workers.fast_tb_handler": handler_mod,
-    }.items():
-        monkeypatch.setitem(sys.modules, name, mod)
-
-    assert init_onboarding._serve_local_ui("127.0.0.1", 5000) is True
-    assert mounted == [local_ui.app], "tray_api wurde nicht gemountet"
-    assert served == [("127.0.0.1", 5000)]
+    code = """
+import threading, urllib.request, waitress
+from toolboxv2 import init_onboarding
+real = waitress.create_server
+def create(*a, **k):
+    server = real(*a, **k)
+    def ask():
+        url = f"http://127.0.0.1:{server.effective_port}/tray/state"
+        print("STATUS", urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=20).status, flush=True)
+        import os; os._exit(0)
+    threading.Thread(target=ask).start()
+    return server
+waitress.create_server = create
+import webbrowser; webbrowser.open = lambda url: True
+init_onboarding._serve_local_ui(48467)
+"""
+    env = {**os.environ, "TB_HOME": str(tmp_path), "PYTHONPATH": os.getcwd()}
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=90, env=env)
+    assert "STATUS 200" in p.stdout, p.stderr[-2000:]
 
 
 def test_start_tray_setzt_tb_tray_url(init_onboarding, monkeypatch):

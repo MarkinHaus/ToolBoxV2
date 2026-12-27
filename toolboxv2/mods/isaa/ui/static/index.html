@@ -57,10 +57,21 @@
     <div id="view" class="isaa-view"></div>
     <!-- Input bubble (always at bottom for chat, centered for welcome) -->
     <div id="input-bar" class="isaa-input-bar">
+      <div id="omni-bar" class="omni-bar" hidden>
+        <span class="omni-dot"></span>
+        <span id="omni-phase" role="status"></span>
+        <span id="omni-text" class="omni-text"></span>
+        <select id="omni-mode" title="Sprachweg" aria-label="Sprachweg"></select>
+        <button id="omni-interrupt" class="omni-btn">Unterbrechen</button>
+        <button id="omni-go" class="omni-btn">Starten</button>
+      </div>
       <div class="bubble" id="bubble">
         <textarea id="prompt" placeholder="Frag oder mach…" rows="1"></textarea>
         <div class="bubble-actions">
           <span class="attachments" id="attachments"></span>
+          <button class="btn-icon" id="btn-omni" title="Mit dem Agenten sprechen (Omni)" aria-label="Mit dem Agenten sprechen" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          </button>
           <button class="btn-icon" id="btn-cancel" title="Abbrechen" hidden>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="6" width="12" height="12"/></svg>
           </button>
@@ -112,6 +123,7 @@
   <script src="/static/sidebar.js"></script>
 <script src="/static/widgets.js"></script>
   <script src="/static/md-render.js"></script>
+  <script src="/static/voice.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

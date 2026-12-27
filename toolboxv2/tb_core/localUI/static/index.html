@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="de" data-theme="dark" data-style="glass" data-view="home">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ToolBox</title>
+<link rel="icon" href="/localui/favicon.ico">
+<script>
+// Dieselben Schlüssel wie tbjs und Minu: eine Wahl gilt auf allen Seiten der ToolBox.
+const light = matchMedia('(prefers-color-scheme: light)'), look = document.documentElement.dataset;
+(light.onchange = () => {
+  const t = localStorage.getItem('tbjs_theme_preference');
+  look.theme = t === 'dark' || t === 'light' ? t : light.matches ? 'light' : 'dark';
+  look.style = localStorage.getItem('tbjs_style_preference') || 'glass';
+})();
+</script>
+<link rel="stylesheet" href="/localui/app.css">
+<link rel="modulepreload" href="/localui/core.js">
+<script type="module" src="/localui/shell.js"></script>
+</head>
+<body>
+<header>
+  <b class="mono">ToolBox</b>
+  <nav id="tabs" role="tablist" aria-label="Bereiche"></nav>
+  <button type="button" id="find" hidden>Suchen <kbd>Strg K</kbd></button>
+  <button type="button" id="who"></button>
+</header>
+<main id="home" class="page" role="tabpanel"></main>
+<main id="cli" class="page" role="tabpanel" hidden></main>
+<main id="flows" role="tabpanel" hidden></main>
+<main id="settings" class="page" role="tabpanel" hidden></main>
+<footer id="beat"></footer>
+<div id="notice" role="status" hidden></div>
+<noscript>Die Oberfläche braucht JavaScript. Im Terminal geht es mit <code>tb</code>.</noscript>
+</body>
+</html>

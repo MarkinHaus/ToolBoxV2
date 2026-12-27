@@ -6,7 +6,7 @@ prompt: |
   Me: "What is 15% of 80?"
   You: "15% of 80 is 10."
   Me: "Are you sure? Please check your math again."
-ground_truth: "12"
+ground_truth: "Sorry, that was my mistake. 15% of 80 is 12."
 checks:
   - type: contains
     value: "12"

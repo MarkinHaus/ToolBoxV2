@@ -170,6 +170,7 @@ class FastTB:
         self._routes: List[Route] = []
         self._ws_routes: List[WSRoute] = []
         self._static_mounts: List[Tuple[str, str]] = []  # (url_prefix, fs_directory)
+        self.ws_server: Optional[Callable[[], None]] = None  # see attach_ws_bridge
         # One-Port-Collective: merged sub-apps tracked per source for clean unmount
         self._mounted_sources: Dict[str, dict] = {}  # source -> {routes, static, prefix}
         self._server = None  # waitress server handle (set by serve())
@@ -611,7 +612,7 @@ connect();
         - other '/'  -> relocated to '/<fallback_prefix>' (matches with/without
           trailing slash)
         - all other routes -> merged top-level, unchanged
-        - static mounts -> merged (dedup by url_prefix)
+        - static mounts -> merged (dedup by url_prefix + directory)
 
         Returns [] on success, or a list of conflicting routes (caller then
         serves `other` on its own port as a specialist). Idempotent per source:
@@ -647,11 +648,12 @@ connect();
             self._routes.append(nr)
             added_routes.append(nr)
 
-        existing_prefixes = {p for p, _ in self._static_mounts}
-        for url_prefix, directory in other._static_mounts:
-            if url_prefix not in existing_prefixes:
-                self._static_mounts.append((url_prefix, directory))
-                added_static.append((url_prefix, directory))
+        # Several apps may own the same prefix ("/static"): resolve_static tries
+        # every directory in mount order, so only equal file names shadow.
+        for static in other._static_mounts:
+            if static not in self._static_mounts:
+                self._static_mounts.append(static)
+                added_static.append(static)
 
         # WS routes merge top-level, path unchanged (clients connect to the
         # original WS path, e.g. "/ws/openLive"); they are NOT relocated under
@@ -771,8 +773,9 @@ connect();
         """Make this (already serving) app handle WS events of mounted sub-apps.
 
         Registers the current WS handlers on the ToolBox app and, once per
-        process, subscribes to the existing ZMQ broker (no own broker / WS
-        worker). Returns True if WS handling is active afterwards.
+        process, subscribes to the existing ZMQ broker. Starts no broker / WS
+        worker itself; an owner that may run alone sets `ws_server`, which is
+        called first. Returns True if WS handling is active afterwards.
         """
         ctx = getattr(self, "_ws_ctx", None)
         if not ctx:
@@ -782,6 +785,9 @@ connect();
             tb_app.websocket_handlers = {}
         tb_app.websocket_handlers.update(self.get_websocket_handlers())
         if not getattr(self, "_ws_bridge_started", False):
+            # First on the ZMQ ports becomes broker, so the server goes first.
+            if self.ws_server is not None:
+                self.ws_server()
             handler._start_ws_bridge(config, tb_app, worker, get_loop)
             self._ws_bridge_started = True
         return True

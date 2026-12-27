@@ -9,3 +9,4 @@ ground_truth: "34650"
 checks:
   - type: contains
     value: "34650"
+wrong_answer: "34560"

@@ -77,10 +77,21 @@ class ChatWSHandler:
         self._channels: dict[str, set[str]] = {}
         # conn_id -> WebSocketContext (set on connect)
         self._contexts: dict[str, Any] = {}
+        # conn_id -> voice session of this connection
+        self._voices: dict[str, Any] = {}
+        self._tasks: set[asyncio.Task] = set()
+        self.tb_app: Any = None
 
-    def attach(self, bridge: StreamBridge, store: ChatStore) -> None:
+    def attach(self, bridge: StreamBridge, store: ChatStore, tb_app: Any = None) -> None:
         self.bridge = bridge
         self.store = store
+        self.tb_app = tb_app
+
+    def _later(self, coro) -> None:
+        """Run a slow step beside the message loop, which handles one message at a time."""
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def on_connect(self, ctx) -> None:
         self._contexts[ctx.conn_id] = ctx
@@ -89,9 +100,56 @@ class ChatWSHandler:
     async def on_disconnect(self, ctx) -> None:
         cid = self._connections.pop(ctx.conn_id, None)
         if cid:
-            self._channels.get(cid, set()).discard(ctx.conn_id)
+            self._leave(ctx.conn_id, cid)
         self._contexts.pop(ctx.conn_id, None)
+        if ctx.conn_id in self._voices:
+            self._later(self._voice_end(ctx.conn_id))
         logger.info("[ws] disconnect %s (chat=%s)", ctx.conn_id, cid)
+
+    def _leave(self, conn_id: str, chat_id: str) -> None:
+        conns = self._channels.get(chat_id)
+        if conns is not None:
+            conns.discard(conn_id)
+            if not conns:
+                del self._channels[chat_id]
+
+    async def _voice_begin(self, ctx, chat_id: str, mode: str) -> None:
+        from .voice import ChatVoice
+        meta = self.store.get_meta(chat_id)
+        voice = None
+        try:
+            voice = ChatVoice(self.tb_app, self.bridge, chat_id, (meta.agent if meta else "") or "self", ctx.send)
+            self._voices[ctx.conn_id] = voice
+            await voice.start(mode)
+            if ctx.conn_id not in self._contexts:  # the page was closed while it started
+                await self._voice_end(ctx.conn_id)
+        except Exception as e:
+            logger.exception("[voice] start failed")
+            self._voices.pop(ctx.conn_id, None)
+            if voice is not None:
+                await voice.close()
+            await ctx.send({"type": "omni", "active": False, "phase": "aus", "error": str(e) or type(e).__name__})
+
+    async def _voice_end(self, conn_id: str) -> None:
+        voice = self._voices.pop(conn_id, None)
+        if voice is not None:
+            await voice.close()
+
+    async def _voice_op(self, op: str, payload: dict, ctx, chat_id: str) -> None:
+        voice = self._voices.get(ctx.conn_id)
+        if op == "omni_audio":
+            if voice is not None:
+                await voice.feed(payload.get("data"))
+        elif op == "omni_start":
+            if voice is None:
+                self._voices[ctx.conn_id] = None  # reserved: a double click starts one session
+                self._later(self._voice_begin(ctx, chat_id, str(payload.get("mode") or "")))
+        elif voice is None:
+            return
+        elif op == "omni_stop":
+            self._later(self._voice_end(ctx.conn_id))
+        elif op == "omni_interrupt":
+            self._later(voice.interrupt())
 
     async def on_message(self, payload, ctx) -> None:
         op = payload.get("op", "")
@@ -101,11 +159,19 @@ class ChatWSHandler:
             if not chat_id or not self.store or not self.store.exists(chat_id):
                 await ctx.send({"type": "error", "error": "unknown chat_id"})
                 return
+            before = self._connections.get(ctx.conn_id)
+            if before:
+                self._leave(ctx.conn_id, before)  # one connection shows one chat
             self._connections[ctx.conn_id] = chat_id
+            # Replay first, subscribe after: a live frame sent in between would arrive
+            # twice or out of order. There is no await between the last read and subscribing.
+            while frames := list(self.store.replay(chat_id, after_seq=last_seq)):
+                for frame in frames:
+                    await ctx.send(frame)
+                last_seq = int(frames[-1]["seq"])
+            if self._connections.get(ctx.conn_id) != chat_id:
+                return
             self._channels.setdefault(chat_id, set()).add(ctx.conn_id)
-            # Replay all frames > last_seq
-            for frame in self.store.replay(chat_id, after_seq=last_seq):
-                await ctx.send(frame)
             await ctx.send({
                 "type": "resync_done",
                 "is_running": self.bridge.is_running(chat_id) if self.bridge else False,
@@ -145,18 +211,14 @@ class ChatWSHandler:
         elif op == "ping":
             await ctx.send({"type": "pong"})
 
+        elif op.startswith("omni_"):
+            await self._voice_op(op, payload, ctx, chat_id)
+
         elif op == "rollback":
             step_id = payload.get("step_id")
             if not step_id or not self.store:
                 return
-            if self.bridge and self.bridge.is_running(chat_id):
-                await self.bridge.cancel(chat_id)
-            new_last = self.store.truncate_after(chat_id, step_id)
-            self.store.update_meta(chat_id, run_id=None)
-            await self.broadcast(chat_id, {
-                "type": "rollback_done",
-                "new_last_seq": new_last,
-            })
+            self._later(self._rollback(chat_id, step_id))
 
         elif op == "widget_action":
             # Widget emitted an action back to us. Three sub-actions:
@@ -191,6 +253,16 @@ class ChatWSHandler:
                 if self.store:
                     self.store.append(chat_id, frame)
                 await self.broadcast(chat_id, frame)
+
+    async def _rollback(self, chat_id: str, step_id: str) -> None:
+        if self.bridge:
+            await self.bridge.cancel(chat_id, wait=True)  # else the run writes on behind the cut
+        new_last = self.store.truncate_after(chat_id, step_id)
+        self.store.update_meta(chat_id, run_id=None)
+        await self.broadcast(chat_id, {
+            "type": "rollback_done",
+            "new_last_seq": new_last,
+        })
 
     async def broadcast(self, chat_id: str, frame: dict) -> None:
         """Send a frame to every WS connection subscribed to this chat."""
@@ -231,7 +303,7 @@ def build_app(tb_app=None) -> FastTB:
         await ws_handler.broadcast(chat_id, frame)
 
     bridge = StreamBridge(isaa, store, BridgeBroadcaster(send=_broadcast))
-    ws_handler.attach(bridge, store)
+    ws_handler.attach(bridge, store, tb_app)
 
     app = FastTB(title="ISAA UI", app_instance=tb_app)
     app.inject_style = False
@@ -253,6 +325,11 @@ def build_app(tb_app=None) -> FastTB:
     skills_routes.register(app, ctx)
     running_routes.register(app, ctx)
     tools_routes.register(app, ctx)
+
+    @app.get("/api/omni")
+    async def omni_modes():
+        from .voice import modes
+        return modes(tb_app)
 
     # Welcome (greeting + agent list)
     @app.get("/api/welcome")

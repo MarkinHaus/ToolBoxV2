@@ -2,31 +2,36 @@
 Running executions — multi-agent live footer feed.
 
 Aggregates two sources:
-  1. `bridge._running` — streams attached to UI chats (top-level user-facing runs)
+  1. `bridge.running()` — streams attached to UI chats (top-level user-facing runs)
   2. `JobLiveStateReader` — sub-agent jobs spawned via ISAA's job scheduler
 
 Polled by the UI footer every ~1s.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+
+logger = logging.getLogger("isaa.ui.running")
 
 
 def register(app, ctx):
     isaa = ctx["isaa"]
     bridge = ctx["bridge"]
+    store = ctx["store"]
+    problems: set[str] = set()  # the footer polls: log each problem once
 
     @app.get("/api/running")
     async def running():
         items = []
 
         # 1. UI-attached streams
-        for chat_id, rs in bridge._running.items():
-            if rs.task is None or rs.task.done():
-                continue
+        for rs in bridge.running():
+            meta = store.get_meta(rs.chat_id)
             items.append({
                 "kind": "chat",
-                "chat_id": chat_id,
+                "chat_id": rs.chat_id,
+                "name": meta.title if meta else "",
                 "agent": rs.agent_name,
                 "run_id": rs.run_id,
                 "iteration": rs.current_iter,
@@ -56,10 +61,10 @@ def register(app, ctx):
                         "last_thought": entry.last_thought,
                         "started_at": entry.started_at,
                     })
-        except ImportError:
-            pass
-        except Exception:
-            # Don't let job-state errors block the footer
-            pass
+        except Exception as e:
+            # Job-state errors must not hide the chats, but they must be visible.
+            if str(e) not in problems:
+                problems.add(str(e))
+                logger.exception("[running] job state not readable")
 
         return items

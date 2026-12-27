@@ -308,6 +308,7 @@ class AgentSessionV2:
                 f"[{self.session_id}] Error during VFS global mount initialization: {e}"
             )
 
+        self.sync_vault()
         self.tools_initialized = False
         self._initialized = True
 
@@ -325,6 +326,25 @@ class AgentSessionV2:
         except Exception as e:
             logger.warning(f"[{self.session_id}] VFS memory bridge init failed: {e}")
             self.vfs_indexer = None
+
+    def sync_vault(self) -> None:
+        """Mount the notes folder chosen in the local UI (manifest `paths.vault_dir`) at /vault.
+        Called before every run, so a changed choice also reaches sessions that already exist."""
+        from toolboxv2.tb_core.localUI.vault import current
+        try:
+            chosen = current()
+        except (OSError, ValueError) as e:  # unreadable manifest: keep what is mounted
+            logger.warning(f"[{self.session_id}] vault folder not readable: {e}")
+            return
+        mounted = self.vfs.mounts.get("/vault")
+        if mounted is not None and (chosen is None or mounted.local_path != str(chosen)):
+            self.vfs.unmount("/vault")
+            mounted = None
+        if chosen is not None and mounted is None:
+            result = self.vfs.mount(local_path=str(chosen), vfs_path="/vault", readonly=False, auto_sync=True,
+                                    exclude_patterns=[".obsidian", ".trash", ".git", "node_modules"], brief=True)
+            if not result.get("success"):
+                logger.warning(f"[{self.session_id}] vault not mounted: {result.get('error')}")
 
     def _ensure_initialized(self):
         """Ensure session is initialized"""

@@ -205,7 +205,6 @@ class VoiceMixin:
             return await self._omni_stop()
         from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
         from toolboxv2.mods.isaa.base.audio_io.omni import JobManager, OmniSession
-        from toolboxv2.mods.isaa.base.audio_io.audio_recorder import LocalMicRecorder
         from .omni_track import OmniTrack, omni_prompt
         agent = await self._agent()
         self._v_live = {"phase": "kontext", "in": "", "out": "", "tool": ""}
@@ -230,7 +229,7 @@ class VoiceMixin:
             player = self._omni_player(stream)
             # on_phase/on_text ersetzen omni.PhaseCallback: der druckt Spinner ins Terminal (zerstoert die TUI)
             sess = OmniSession(
-                backend, backend_factory=make_backend, recorder=LocalMicRecorder(device=self._v_dev_in),
+                backend, backend_factory=make_backend, recorder=self._omni_recorder(),
                 player=player, tools=tools, jobs=jobs,
                 output_sample_rate=24000 if stream else None, buffer_audio=not stream,
                 vad=self._omni_vad(mode), summarizer_agent=agent,
@@ -275,6 +274,10 @@ class VoiceMixin:
                     self.app.logger.warning(f"omni handover: {e}")
             self._omni_emit(active=False, phase="aus")
         return {"text": "Omni-Session beendet" + (f" · Übergabe: {path}" if path else "")}
+
+    def _omni_recorder(self):
+        from toolboxv2.mods.isaa.base.audio_io.audio_recorder import LocalMicRecorder
+        return LocalMicRecorder(device=self._v_dev_in)
 
     def _omni_player(self, stream: bool):
         from toolboxv2.mods.isaa.base.audio_io.audioIo import LocalPlayer, StreamingLocalPlayer

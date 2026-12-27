@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>{{TITLE}}</title><style>{{CSS}}</style></head>
+<body><main>
+<h1>{{TITLE}}</h1><p class="muted" id="sub"></p>
+<div id="hinweise"></div>
+<section class="card"><h2>Rangliste</h2><p class="muted small" id="basis"></p><div class="scroll" id="rang"></div></section>
+<section id="bewerten"></section>
+<section class="card"><h2>Nach Bereich</h2><div class="scroll" id="tags"></div></section>
+<section class="card"><h2>Nach Aufgabe</h2><p class="muted small">Ein Feld anklicken zeigt Antwort und Checks.</p>
+ <label id="diffl"><input type="checkbox" id="diff">nur Unterschiede zeigen</label>
+ <div class="scroll" id="aufgaben"></div><div id="detail"></div></section>
+</main>
+<script>{{COMMON}}</script>
+<script>
+const D = {{DATA}}, R = D.reports, $ = id => document.getElementById(id);
+const verdicts = {};
+let alle = false, sel = null;
+
+// dieselbe Regel wie TaskResult.score: Fehler = 0, offene Checks zaehlen nicht
+function score(res) {
+  const c = res.checks.filter(c => !c.skipped);
+  return res.error || !c.length ? 0 : c.filter(c => c.passed).length / c.length;
+}
+const openChecks = res => res.error ? 0 : res.checks.filter(c => c.skipped).length;
+const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+const complete = r => !r.error && !r.metadata.aborted;
+const allTasks = [...new Set(R.flatMap(r => r.results.map(x => x.task_id)))];
+const base = R.filter(complete).length ? R.filter(complete) : R;
+const common = new Set(allTasks.filter(t => base.every(r => r.results.some(x => x.task_id === t))));
+
+function setVerdict(tok, v) {
+  const [ri, ti, ci] = D.positions[tok], c = R[ri].results[ti].checks[ci];
+  if (v === null) { if (c.llm_verdict) { Object.assign(c, c.llm_verdict); c.llm_verdict = null; } }
+  else {
+    c.llm_verdict = c.llm_verdict || {passed: c.passed, skipped: c.skipped, judged_by: c.judged_by || "", detail: c.detail};
+    Object.assign(c, {passed: v, skipped: false, judged_by: "human", detail: "von Hand bewertet"});
+  }
+  verdicts[tok] = v;
+  for (const it of D.review) for (const a of it.answers) if (a.token === tok) a.verdict = v;
+  draw();
+}
+function exportVerdicts() {
+  const a = h("a", {href: URL.createObjectURL(new Blob([JSON.stringify(verdicts, null, 2)], {type: "application/json"})),
+    download: "reviews.json"});
+  document.body.append(a); a.click(); a.remove();
+}
+function rows() {
+  return R.map((r, i) => {
+    const res = r.results.filter(x => common.has(x.task_id));
+    const s = mean(res.map(score));
+    return {r, i, s: s == null ? null : s * 100, open: res.reduce((n, x) => n + openChecks(x), 0),
+      errors: r.results.filter(x => x.error).length};
+  }).sort((a, b) => complete(b.r) - complete(a.r) || (b.s ?? -1) - (a.s ?? -1));
+}
+const table = (head, body) => h("table", {}, h("thead", {}, h("tr", {}, head)), h("tbody", {}, body));
+const th = (t, num) => h("th", {class: num && "num", scope: "col"}, t);
+
+// Eine Frage, bei der Modelle verschieden bewertet wurden (Mensch hier, LLM dort), ist kein fairer Vergleich
+function mixed() {
+  const by = {};
+  for (const r of base) for (const x of r.results) for (const c of x.checks)
+    if (c.judged_by) (by[x.task_id + "|" + c.question] ??= new Set()).add(c.judged_by);
+  return Object.values(by).filter(s => s.size > 1).length;
+}
+const differs = t => new Set(R.map(r => { const x = r.results.find(y => y.task_id === t); return x ? score(x) : null; })).size > 1;
+$("diff").onchange = draw;
+$("diffl").hidden = R.length < 2;
+function draw() {
+  const rs = rows(), m = mixed(), dead = R.filter(r => r.judge && !r.judge.ok);
+  $("sub").textContent = `${R.length} Berichte · ${allTasks.length} Aufgaben`;
+  $("hinweise").replaceChildren(...[
+    dead.length && h("div", {class: "card"}, mark("crit", "✗", "Judge ausgefallen. "),
+      "Die betroffenen Checks sind offen. Unten von Hand bewerten, dann sind die Scores endgültig.",
+      h("details", {}, h("summary", {}, "Grund"), h("pre", {}, dead.map(r => r.model + ": " + r.judge.detail).join("\n")))),
+    m && h("div", {class: "card"}, mark("warnc", "⚠", `${m} Fragen haben verschiedene Prüfer. `),
+      "Nicht bei allen Modellen hat derselbe Judge oder ein Mensch entschieden. Fair wird es, wenn du sie für alle bewertest."),
+  ].filter(Boolean));
+  $("basis").textContent = !common.size ? "Keine gemeinsame Aufgabe: Diese Berichte sind nicht vergleichbar."
+    : common.size === allTasks.length ? `Score über alle ${common.size} Aufgaben.`
+    : `Score nur über die ${common.size} Aufgaben, die alle vollständigen Läufe gemeinsam haben (von ${allTasks.length}).`;
+  $("rang").replaceChildren(table(
+    [th("#"), th("Modell"), th("Score", 1), th(""), th("Status"), th("Kosten", 1), th("Tokens", 1), th("Zeit", 1)],
+    rs.map((x, n) => h("tr", {"data-model": x.r.model},
+      h("td", {class: "muted"}, complete(x.r) ? n + 1 : "–"),
+      h("td", {}, h("strong", {}, x.r.model), h("div", {class: "muted small"},
+        [x.r.metadata.adapter, x.r.metadata.model].filter(Boolean).join(" · "))),
+      h("td", {class: "num score"}, pct(x.s)), h("td", {}, bar(x.s)),
+      h("td", {}, h("div", {},
+        x.r.error ? mark("crit", "✗", "nicht gelaufen: " + x.r.error)
+          : x.r.metadata.aborted ? mark("crit", "✗", "abgebrochen, nicht vergleichbar")
+          : x.open ? h("span", {class: "vorl"}, mark("warnc", "⚠", "vorläufig")) : mark("good", "✓", "endgültig"),
+        x.open > 0 && h("div", {class: "muted small"}, `${x.open} × Check offen`),
+        x.errors > 0 && h("div", {class: "muted small"}, `${x.errors} × technischer Fehler`))),
+      h("td", {class: "num"}, usd(x.r.cost.total_cost)), h("td", {class: "num"}, int(x.r.cost.total_tokens)),
+      h("td", {class: "num"}, secs(x.r.cost.total_time_s))))));
+
+  const partial = it => { const d = it.answers.map(a => a.verdict != null); return d.some(Boolean) && !d.every(Boolean); };
+  const isOpen = it => it.answers.some(a => { const [r, t, c] = D.positions[a.token], k = R[r].results[t].checks[c];
+    return k.skipped || (k.llm_verdict && k.llm_verdict.skipped); });
+  const items = D.review.filter(it => alle || isOpen(it) || partial(it));
+  $("bewerten").replaceChildren(...(D.review.length ? [h("section", {class: "card"},
+    h("h2", {}, "Von Hand bewerten"),
+    h("p", {class: "muted"}, items.length
+      ? "Die Antworten sind gemischt und ohne Modellnamen. Bewerte je Frage alle Antworten, sonst ist der Vergleich nicht fair."
+      : "Der Judge hat alle Fragen beantwortet."),
+    h("div", {class: "row"},
+      h("button", {type: "button", class: "main", disabled: !Object.keys(verdicts).length, onclick: exportVerdicts}, "Urteile speichern"),
+      h("label", {}, h("input", {type: "checkbox", ...(alle ? {checked: true} : {}), onchange: e => { alle = e.target.checked; draw(); }}),
+        "auch vom Judge bewertete Fragen zeigen")),
+    h("p", {class: "muted small"}, "In der Web-UI wird jedes Urteil sofort gespeichert. Hier speicherst du sie als reviews.json und übernimmst sie mit: python -m toolboxv2.mods.isaa.base.bench review reviews.json <berichte.json>. Den Judge auf offene Fragen ansetzen: … judge <berichte.json>")),
+    ...reviewCards(items, setVerdict)] : []));
+
+  const tags = [...new Set(R.flatMap(r => r.results.flatMap(x => x.tags)))].sort();
+  $("tags").replaceChildren(table([th("Bereich"), ...rs.map(x => th(x.r.model, 1))], tags.map(t => h("tr", {}, h("td", {}, t),
+    rs.map(x => { const s = mean(x.r.results.filter(y => common.has(y.task_id) && y.tags.includes(t)).map(score));
+      return h("td", {class: "num"}, pct(s == null ? null : s * 100)); })))));
+  $("aufgaben").replaceChildren(table([th("Aufgabe"), ...rs.map(x => th(x.r.model, 1))], allTasks.filter(t => !$("diff").checked || differs(t)).map(t => h("tr", {},
+    h("td", {}, t), rs.map(x => {
+      const res = x.r.results.find(y => y.task_id === t);
+      if (!res) return h("td", {class: "num muted"}, "—");
+      const s = score(res), [c, i] = res.error ? ["crit", "!"] : s === 1 ? ["good", "✓"] : s === 0 ? ["crit", "✗"] : ["warnc", "◐"];
+      return h("td", {class: "num"}, h("button", {class: "cell", type: "button",
+        "aria-pressed": String(!!sel && sel[0] === x.i && sel[1] === t), "aria-label": `${t}, ${x.r.model}: ${pct(s * 100)}`,
+        onclick: () => { sel = [x.i, t]; draw(); $("detail").scrollIntoView({behavior: "smooth", block: "nearest"}); }},
+        mark(c, i, res.error ? "Fehler" : Math.round(s * 100) + " %" + (openChecks(res) ? " ?" : "")))); })))));
+  drawDetail();
+}
+function drawDetail() {
+  if (!sel) return;
+  const r = R[sel[0]], x = r.results.find(y => y.task_id === sel[1]);
+  $("detail").replaceChildren(h("div", {}, h("h3", {style: "margin-top:18px"}, `${x.task_id} · ${r.model}`),
+    x.error && h("p", {class: "err"}, x.error),
+    x.checks.length > 0 && h("div", {class: "scroll"}, table([th("Check"), th("Ergebnis"), th("Grund"), th("Prüfer")], x.checks.map(c => h("tr", {},
+      h("td", {}, c.name, c.question && h("div", {class: "muted small"}, c.question)),
+      h("td", {}, c.skipped ? mark("warnc", "?", "offen") : c.passed ? mark("good", "✓", "bestanden") : mark("crit", "✗", "nicht bestanden")),
+      h("td", {class: "small"}, c.detail),
+      h("td", {class: "small"}, c.judged_by === "human" ? "Mensch" : (c.judged_by || (c.skipped ? "—" : "Regel")).replace("judge:", "")))))),
+    h("details", {}, h("summary", {}, "Aufgabe"), h("pre", {}, x.prompt)),
+    h("details", {open: true}, h("summary", {}, "Antwort"), h("pre", {}, x.response)),
+    x.tool_calls.length > 0 && h("details", {}, h("summary", {}, `${x.tool_calls.length} Tool-Aufrufe`),
+      h("pre", {}, x.tool_calls.map(t => `${t.name}(${JSON.stringify(t.args)})\n→ ${t.result}`).join("\n\n")))));
+}
+draw();
+</script></body></html>

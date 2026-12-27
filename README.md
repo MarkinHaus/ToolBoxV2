@@ -163,6 +163,13 @@ You can also use our [**Interactive Web Installer Page**](https://simplecore.app
 
 ToolBoxV2 uses a Python-based worker infrastructure instead of a Rust server. For production deployments:
 
+#### Local UI
+
+```bash
+tb local-ui   # browser: collect, run and combine mods and flows
+tb            # the same in the terminal
+```
+
 #### Start Worker System
 
 ```bash

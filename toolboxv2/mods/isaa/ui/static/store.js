@@ -143,7 +143,7 @@
       if (frame.type === 'status' || frame.type === 'iteration_start') {
         this.isRunning = true;
       }
-      if (frame.type === 'done' || frame.type === 'max_iterations' || frame.type === 'cancelled' || frame.type === 'error') {
+      if (['done', 'max_iterations', 'cancelled', 'paused', 'error'].includes(frame.type)) {
         this.isRunning = false;
       }
       if (frame.run_id) this.runId = frame.run_id;
@@ -157,7 +157,7 @@
       // Reapply running detection from tail
       for (let i = this.frames.length - 1; i >= 0; i--) {
         const t = this.frames[i].type;
-        if (t === 'done' || t === 'max_iterations' || t === 'cancelled' || t === 'error') break;
+        if (['done', 'max_iterations', 'cancelled', 'paused', 'error'].includes(t)) break;
         if (t === 'status' || t === 'iteration_start' || t === 'content') {
           this.isRunning = true;
           break;

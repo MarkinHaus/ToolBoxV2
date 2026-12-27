@@ -3,8 +3,8 @@
 toolboxv2/utils/workers/tauri_integration.py - Tauri Worker
 
 Owns three pieces in one process, mirroring the original architecture but
-replacing HTTPWorker with our FastTB local_ui:
-  • FastTB server (local_ui + tray-API) — serves UI + API on http://127.0.0.1:8467
+replacing HTTPWorker with tb_core/localUI (FastTB):
+  • FastTB server (localUI + tray-API) — serves UI + API on http://127.0.0.1:8467
   • ZMQ broker                          — internal bus, like the original
   • WS worker                            — realtime channel on 127.0.0.1:8468
 
@@ -105,6 +105,7 @@ class TauriWorker:
         self.ws_enabled = ws_enabled
 
         self._http_server = None              # waitress server (FastTB)
+        self._local_ui = None                  # localUI service (runner, triggers)
         self._fasttb_thread: Optional[threading.Thread] = None
 
         self._app = None                       # ToolBox app shared across components
@@ -121,19 +122,14 @@ class TauriWorker:
     # ------------------------------------------------------------------
 
     def _run_fasttb(self):
-        from toolboxv2.utils.workers.fast.local_ui import app as local_ui_app
-        from toolboxv2.utils.workers.fast.tray_api import (
-            mount_tray_api, register_command_handler, TrayClient, register_collective_commands
-        )
-        from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
+        from toolboxv2.tb_core.localUI.app import make_wsgi
+        from toolboxv2.utils.workers.fast.tray_api import register_command_handler, TrayClient
         from waitress import create_server
 
-        # 1) Mount tray API onto local_ui's FastTB app
-        mount_tray_api(local_ui_app)
+        # 1) localUI with the tray API mounted
+        wsgi_app, self._local_ui = make_wsgi()
 
         # 2) Register tray commands
-
-        register_collective_commands(local_ui_app)
         register_command_handler("start_worker", _cmd_start_worker)
         register_command_handler("stop_worker", _cmd_stop_worker)
         register_command_handler("open_url", _cmd_open_url)
@@ -154,12 +150,9 @@ class TauriWorker:
         )
         self._self_tray.report(running=True, url=base_url)
 
-        handler = FastTBHandler(local_ui_app)
-        wsgi_app = handler.as_wsgi_app(enable_ws=False)
-
         logger.info(f"[tauri-worker] FastTB on http://{self.host}:{self.port}")
         self._http_server = create_server(
-            wsgi_app, host=self.host, port=self.port, ident="ToolBoxTauri"
+            wsgi_app, host=self.host, port=self.port, ident="ToolBoxTauri", threads=32
         )
         try:
             self._http_server.run()
@@ -321,6 +314,8 @@ class TauriWorker:
             try: self._loop.call_soon_threadsafe(self._loop.stop)
             except Exception: pass
         # Stop FastTB
+        if self._local_ui:
+            self._local_ui.close()
         if self._http_server:
             try: self._http_server.close()
             except Exception: pass

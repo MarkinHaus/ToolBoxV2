@@ -6,10 +6,28 @@ All scoring is binary (pass/fail). No scales, no vibes.
 from __future__ import annotations
 
 import json
+import os
+import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+
+def write_atomic(path: str | Path, text: str) -> None:
+    """Erst daneben schreiben, dann ersetzen: nie eine halbe Datei. Unter Windows sperrt ein Leser
+    das Ziel kurz, deshalb ein paar Versuche."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for attempt in range(20):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
 
 
 @dataclass
@@ -34,7 +52,9 @@ class Task:
     checks: list[Check]
     tags: list[str] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
-    ground_truth: str | None = None  # for judge calibration
+    ground_truth: str | None = None  # Musterloesung: Kalibrierung, `bench validate`, Bewertung von Hand
+    wrong_answer: str | None = None  # knapp falsche Antwort fuer die Kalibrierung
+    source: str = ""  # Herkunft (Benchmark, URL, Lizenz)
 
     @property
     def is_multimodal(self) -> bool:
@@ -69,7 +89,28 @@ class CheckResult:
     validator_name: str
     passed: bool
     detail: str = ""
-    skipped: bool = False  # judge infra failure etc. — excluded from scoring (3/3 -> 2/2)
+    skipped: bool = False  # offen: Judge ausgefallen. Zaehlt nicht mit (3/3 -> 2/2), Bericht ist vorlaeufig
+    question: str = ""  # nur Judge-Checks
+    truth: str = ""  # Musterloesung, die der Judge bekam (judge_compare): fuer das Nachholen
+    judged_by: str = ""  # "judge:<modell>" | "human" | "" (Regel-Check oder offen)
+    llm_verdict: dict | None = None  # Urteil des Judge, bevor ein Mensch entschieden hat
+
+    @property
+    def is_judge(self) -> bool:
+        return self.validator_name in ("judge", "judge_compare")
+
+    def to_dict(self) -> dict:
+        d = {"name": self.validator_name, "passed": self.passed, "detail": self.detail, "skipped": self.skipped}
+        for k in ("question", "truth", "judged_by", "llm_verdict"):
+            if getattr(self, k):
+                d[k] = getattr(self, k)
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> CheckResult:
+        return cls(d.get("name") or d.get("validator", "?"), bool(d.get("passed")), d.get("detail", ""),
+                   bool(d.get("skipped")), d.get("question", ""), d.get("truth", ""), d.get("judged_by", ""),
+                   d.get("llm_verdict"))
 
 
 @dataclass
@@ -83,21 +124,26 @@ class TaskResult:
     latency_ms: int = 0
     tokens_in: int = 0
     tokens_out: int = 0
-    cost: float = 0.0
-    judge_cost: float = 0.0
+    cost: float | None = None  # None = vom Anbieter nicht gemeldet
     tool_calls: list[dict] = field(default_factory=list)  # [{"name","args","result"}]
     working_history: list[dict] = field(default_factory=list)  # [{"role","content"}]
+    error: str = ""  # technischer Fehler: 0 Punkte, keine Checks
+    ground_truth: str = ""
 
     @property
     def _scored_checks(self) -> list:
         """Checks that count toward scoring (skipped ones drop out entirely)."""
-        return [c for c in self.checks if not getattr(c, "skipped", False)]
+        return [c for c in self.checks if not c.skipped]
+
+    @property
+    def open_checks(self) -> int:
+        return 0 if self.error else sum(1 for c in self.checks if c.skipped)
 
     @property
     def score(self) -> float:
         """passed / total over non-skipped checks. A skipped judge turns 3/3 into 2/2."""
         scored = self._scored_checks
-        if not scored:
+        if self.error or not scored:
             return 0.0
         return sum(1 for c in scored if c.passed) / len(scored)
 
@@ -112,23 +158,35 @@ class TaskResult:
     def to_dict(self) -> dict:
         return {
             "task_id": self.task_id,
+            "probe_id": self.task_id,
             "complexity": self.complexity,
             "tags": self.tags,
             "score": self.score,
             "passed": self.passed,
             "total_checks": self.total_checks,
-            "checks": [
-                {"validator": c.validator_name, "passed": c.passed, "detail": c.detail,
-                 "skipped": getattr(c, "skipped", False)}
-                for c in self.checks
-            ],
+            "error": self.error,
+            "checks": [c.to_dict() for c in self.checks],
+            "prompt": self.prompt,
             "response": self.response,
+            "ground_truth": self.ground_truth,
             "latency_ms": self.latency_ms,
             "tokens_in": self.tokens_in,
             "tokens_out": self.tokens_out,
             "cost": self.cost,
             "tool_calls": self.tool_calls,
+            "working_history": self.working_history,
         }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> TaskResult:
+        return cls(
+            task_id=d.get("task_id") or d.get("probe_id", "?"),
+            complexity=d.get("complexity", ""),
+            tags=d.get("tags") or list(d.get("scores") or {}),  # Altformat: Tags nur als Schluessel
+            checks=[CheckResult.from_dict(c) for c in d.get("checks", [])],
+            **{k: d[k] for k in ("prompt", "response", "ground_truth", "latency_ms", "tokens_in", "tokens_out",
+                                 "cost", "tool_calls", "working_history", "error") if k in d},
+        )
 
 
 @dataclass
@@ -137,6 +195,8 @@ class JudgeProfile:
     disqualified: bool = False
     batch_sizes: dict[str, int] = field(default_factory=dict)  # complexity → max batch
     accuracy: dict[str, float] = field(default_factory=dict)  # complexity → accuracy
+    unreachable: bool = False  # Judge hat nicht geantwortet: sagt nichts ueber seine Qualitaet
+    detail: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -144,6 +204,8 @@ class JudgeProfile:
             "disqualified": self.disqualified,
             "batch_sizes": self.batch_sizes,
             "accuracy": self.accuracy,
+            "unreachable": self.unreachable,
+            "detail": self.detail,
         }
 
     @classmethod
@@ -153,6 +215,8 @@ class JudgeProfile:
             disqualified=d.get("disqualified", False),
             batch_sizes=d.get("batch_sizes", {}),
             accuracy=d.get("accuracy", {}),
+            unreachable=d.get("unreachable", False),
+            detail=d.get("detail", ""),
         )
 
 
@@ -163,13 +227,30 @@ class Report:
     mode: str = "standard"
     results: list[TaskResult] = field(default_factory=list)
     total_time_s: float = 0.0
-    total_cost: float = 0.0
+    total_cost: float | None = None
     total_tokens_in: int = 0
     total_tokens_out: int = 0
     judge_profile: JudgeProfile | None = None
-    judge_cost: float = 0.0
+    judge: dict | None = None  # Vorpruefung: {"ok", "model", "detail"}
     timestamp: datetime = field(default_factory=datetime.now)
     metadata: dict = field(default_factory=dict)
+    error: str = ""  # Lauf kam gar nicht zustande
+    uid: str = field(default_factory=lambda: uuid.uuid4().hex)
+
+    @property
+    def open_checks(self) -> int:
+        return sum(r.open_checks for r in self.results)
+
+    @property
+    def judge_state(self) -> dict | None:
+        """Vorpruefung, korrigiert um das, was der Judge danach geschafft hat oder nicht."""
+        if self.judge is None:
+            return None
+        checks = [c for r in self.results if not r.error for c in r.checks if c.is_judge]
+        if still_open := [c for c in checks if c.skipped]:
+            return {**self.judge, "ok": False, "detail": still_open[-1].detail.removeprefix("offen: ")}
+        by = [c.judged_by for c in checks if c.judged_by.startswith("judge:")]
+        return {**self.judge, "ok": True, "model": by[-1][6:]} if by else self.judge
 
     @property
     def total_score(self) -> float:
@@ -197,115 +278,63 @@ class Report:
         return {c: sum(s) / len(s) for c, s in by_c.items() if s}
 
     def to_dict(self) -> dict:
-        """Dashboard-compatible output format."""
-        tag_scores = self.scores_by_tag()
-        # Convert 0-1 scores to 0-100 for dashboard
-        dimensions = {t: round(s * 100, 1) for t, s in tag_scores.items()}
-
-        num_results = len(self.results) or 1
-
-        # Build probe details list — used by both "results" and "probe_details"
-        # Dashboard score scale: >=1 positive, 0..1 neutral, <0 negative
-        # We map task score 0-1 → -1..+1 so: 100% checks → +1, 50% → 0, 0% → -1
-        _probe_list = [
-            {
-                "probe_id": r.task_id,
-                "complexity": r.complexity,
-                "prompt": r.prompt[:1000],
-                "response": r.response[:500],
-                "scores": {t: round(r.score * 2 - 1, 2) for t in r.tags},
-                "score": round(r.score * 2 - 1, 2),
-                "latency_ms": r.latency_ms,
-                "tokens_in": r.tokens_in,
-                "tokens_out": r.tokens_out,
-                "cost": r.cost,
-                "flags": [],
-                "checks": [
-                    {"name": c.validator_name, "passed": c.passed, "detail": c.detail,
-                     "skipped": getattr(c, "skipped", False)}
-                    for c in r.checks
-                ],
-                "tool_calls": [
-                    {
-                        "name": tc.get("name", "?"),
-                        "args": {k: str(v)[:200] for k, v in (tc.get("args") or {}).items()},
-                        "result": str(tc.get("result", ""))[:300],
-                    }
-                    for tc in r.tool_calls
-                ],
-                "working_history": [
-                    {
-                        "role": msg.get("role", "?"),
-                        "content": (str(msg.get("content", ""))[:500]
-                                    if isinstance(msg.get("content"), str)
-                                    else str(msg.get("content", ""))[:500]),
-                    }
-                    for msg in r.working_history
-                ] if r.working_history else [],
-            }
-            for r in self.results
-        ]
-
+        n = len(self.results) or 1
         return {
+            "uid": self.uid,
             "model": self.model_id,
+            "suite": self.suite_id,
             "mode": self.mode,
+            "timestamp": self.timestamp.isoformat(),
+            "error": self.error,
             "total": round(self.total_score * 100, 1),
-            "total_raw": round(self.total_score * 100, 1),
-            "flag_penalty": 0,
-            "dimensions": dimensions,
-            "persona": {},  # no persona in new system
-            "flags": [],
-            "flag_details": [],
+            "provisional": self.open_checks > 0,
+            "open_checks": self.open_checks,
             "probes": len(self.results),
+            "dimensions": {t: round(s * 100, 1) for t, s in self.scores_by_tag().items()},
+            "complexity_scores": {c: round(s * 100, 1) for c, s in self.scores_by_complexity().items()},
+            "flags": ["aborted"] if self.metadata.get("aborted") else [],
             "cost": {
                 "total_cost": self.total_cost,
                 "total_tokens": self.total_tokens,
                 "tokens_in": self.total_tokens_in,
                 "tokens_out": self.total_tokens_out,
                 "total_time_s": self.total_time_s,
-                "cost_per_probe": self.total_cost / num_results,
-                "time_per_probe_s": self.total_time_s / num_results,
-                "tokens_per_probe": self.total_tokens / num_results,
+                "cost_per_probe": (self.total_cost or 0) / n,
+                "time_per_probe_s": self.total_time_s / n,
+                "tokens_per_probe": self.total_tokens / n,
             },
-            "results": _probe_list,
-            # Dashboard reads probe_details for the detail view
-            "probe_details": _probe_list,
-            "timestamp": self.timestamp.isoformat(),
-            "suite": self.suite_id,
+            "judge": self.judge_state,
             "judge_profile": self.judge_profile.to_dict() if self.judge_profile else None,
-            "judge_cost": self.judge_cost,
-            "complexity_scores": {
-                c: round(s * 100, 1) for c, s in self.scores_by_complexity().items()
-            },
+            "metadata": self.metadata,
+            "results": [r.to_dict() for r in self.results],
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> Report:
-        """Reconstruct from serialized dict (for loading saved reports)."""
+        cost = d.get("cost") or {}
         r = cls(
             model_id=d.get("model", ""),
             suite_id=d.get("suite", ""),
             mode=d.get("mode", ""),
-            total_time_s=d.get("cost", {}).get("total_time_s", 0),
-            total_cost=d.get("cost", {}).get("total_cost", 0),
-            total_tokens_in=d.get("cost", {}).get("tokens_in", 0),
-            total_tokens_out=d.get("cost", {}).get("tokens_out", 0),
-            judge_cost=d.get("judge_cost", 0),
+            results=[TaskResult.from_dict(x) for x in d.get("results") or d.get("probe_details") or []],
+            total_time_s=cost.get("total_time_s", 0),
+            total_cost=cost.get("total_cost"),
+            total_tokens_in=cost.get("tokens_in", 0),
+            total_tokens_out=cost.get("tokens_out", 0),
+            judge=d.get("judge"),
+            judge_profile=JudgeProfile.from_dict(d["judge_profile"]) if d.get("judge_profile") else None,
+            metadata=d.get("metadata") or {},
+            error=d.get("error", ""),
         )
-        ts = d.get("timestamp")
-        if ts:
-            try:
-                r.timestamp = datetime.fromisoformat(ts)
-            except (ValueError, TypeError):
-                pass
-        jp = d.get("judge_profile")
-        if jp:
-            r.judge_profile = JudgeProfile.from_dict(jp)
+        if d.get("timestamp"):
+            r.timestamp = datetime.fromisoformat(d["timestamp"])
+        # Altberichte haben keine uid: aus dem Inhalt ableiten, damit sie bei jedem Laden gleich bleibt
+        r.uid = d.get("uid") or uuid.uuid5(uuid.NAMESPACE_OID, f"{r.model_id}|{d.get('timestamp')}").hex
         return r
 
     def save(self, path: str | Path):
-        Path(path).write_text(json.dumps(self.to_dict(), indent=2, default=str))
+        write_atomic(path, json.dumps(self.to_dict(), indent=2, default=str, ensure_ascii=False))
 
     @classmethod
     def load(cls, path: str | Path) -> Report:
-        return cls.from_dict(json.loads(Path(path).read_text()))
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))

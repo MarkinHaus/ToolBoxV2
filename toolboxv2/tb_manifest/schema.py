@@ -307,11 +307,14 @@ class PathsConfig(BaseModel):
     logs_dir: str = Field(default="./logs")
     # Module directories
     mods_dir: str = Field(default="./mods")
+    flows_dir: str = Field(default="./flows")
     mods_dev_dir: str = Field(default="./mods_dev")
     mods_storage_dir: str = Field(default="./mods_sto")
     # Build/Distribution - IMPORTANT for nginx static_root!
     dist_dir: str = Field(default="./dist")
     web_dir: str = Field(default="./web")
+    # The user's notes (Obsidian vault). Used by the local UI and mounted as /vault in isaa.
+    vault_dir: str = Field(default="", description="Absolute path of the notes folder, empty = none")
     # Registry cache
     registry_cache_dir: str = Field(default="./.tb-registry/cache")
 

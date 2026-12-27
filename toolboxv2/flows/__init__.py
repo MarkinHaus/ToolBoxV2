@@ -5,7 +5,9 @@ import re
 
 from toolboxv2 import Spinner
 
+from ..tb_logger import get_logger
 from ..utils.extras.gist_control import GistLoader
+from ..utils.system.code_paths import roots
 
 def normalize_flow_name(name: str) -> str:
     """myFlow, my-flow, my_flow, MyFlow → 'my_flow'"""
@@ -23,11 +25,18 @@ def flows_dict(s='.py', remote=False, dir_path=None, flows_dict_=None, ui=False)
     with Spinner("Loading flows"):
         # Erhalte den Pfad zum aktuellen Verzeichnis
         if dir_path is None:
-            for ex_path in os.getenv("EXTERNAL_PATH_RUNNABLE", '').split(','):
-                if not ex_path or len(ex_path) == 0:
+            # Paket -> TB_HOME -> EXTERNAL_PATH_RUNNABLE; bei gleichem Namen gewinnt der erste Ort.
+            found = {}
+            for r in roots():
+                if not os.path.isdir(r["flows"]):
                     continue
-                flows_dict(s,remote,ex_path,flows_dict_, ui)
-            dir_path = os.path.dirname(os.path.realpath(__file__))
+                for name, flow in flows_dict(s, remote, str(r["flows"]), {}, ui).items():
+                    if name in found:
+                        get_logger().warning(f"Flow {name!r} aus {r['flows']} wird nicht benutzt, den Namen gibt es schon")
+                    else:
+                        found[name] = flow
+            flows_dict_.update(found)
+            return flows_dict_
 
         # subordner-priorität: erst mini/, dann rekursiv die restlichen
         entries = os.listdir(dir_path)

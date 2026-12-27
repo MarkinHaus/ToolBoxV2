@@ -25,6 +25,7 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 - Vergleich immer gegen die Baseline: dieselbe Suite, derselbe Befehl, Ergebnis „neu rot: 0“.
 - Tests nur über `tb --test` ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Bereich wählen: `tb --test manifest`; pytest-Optionen nach `--`. Details: [`testen/konvention.md`](testen/konvention.md).
 - Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
+- Umbau nach `tb_core` oder Erweiterung dort: localUI und localCLI (später auch das MCP-Tool) im selben Auftrag nachziehen und über die Oberfläche testen. Checkliste: [`oberflaechen.md`](oberflaechen.md).
 - Tests eines Bausteins, den die App mitstartet, im eigenen pytest-Prozess ausführen.
 
 ## Bausteine
@@ -33,6 +34,8 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 |---|---|
 | `tb_manifest` | [Aufbau](tb_manifest/01_aufbau.md) → [Entwickeln & Testen](tb_manifest/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_manifest/03_verwendung.md) |
 | `tb_logger` | [Aufbau](tb_logger/01_aufbau.md) → [Entwickeln & Testen](tb_logger/02_entwickeln.md) → [Verwendung + Lebenszyklus](tb_logger/03_verwendung.md) |
+| `isaa bench` | [Specs](isaa_bench/specs.md) → [Aufbau](isaa_bench/OODA4_bericht.md) → [Betrieb](isaa_bench/OODA5_bericht.md) |
+| `localUI` | [Specs](../../../toolboxv2/tb_core/localUI/specs.md) → [Aufbau](../../../toolboxv2/tb_core/localUI/OODA1c_shell.md) → [Oberflächen-Regel](oberflaechen.md) |
 
 ## Weitere Regeln
 
