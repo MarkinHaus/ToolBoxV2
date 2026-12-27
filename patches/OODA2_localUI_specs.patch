@@ -1,0 +1,298 @@
+diff --git a/toolboxv2/tb_core/localUI/OODA1_analyse.md b/toolboxv2/tb_core/localUI/OODA1_analyse.md
+new file mode 100644
+index 0000000..fc1b7d7
+--- /dev/null
++++ b/toolboxv2/tb_core/localUI/OODA1_analyse.md
+@@ -0,0 +1,89 @@
++# OODA 1 — Ist-Analyse tb_core/localUI
++
++Stand: `58667b8` · Sprint 1 (Planning) und Sprint 2 (QA) abgeschlossen am 2026-12-27.
++
++| Sprint (Auftrag) | TB-Weg | Ergebnis | Stand |
++|---|---|---|---|
++| 1 Planning + 2 QA | OODA 1 | diese Datei | fertig |
++| 3 Spec-Finalisierung | OODA 2 | `specs.md` | **wartet auf Freigabe** |
++| 4 Tests | OODA 3 | `tests/` | offen |
++| 5 Implementierung | OODA 4 | Code + Bericht | offen |
++| 6 Vollvalidierung | OODA 5 | Bericht | offen |
++
++## 1. Auftrag
++
++Eine lokale UI, nur mit FastTB, zwei Ansichten, oben ein Umschalter:
++
++| | Einfach (Standard) | Profi |
++|---|---|---|
++| Ziel | auf den Punkt, nicht überwältigend | alles, was TB, Mods, Flows und Funktionen können |
++| Kann | Funktion aufrufen, Mod/Flow erstellen, vorhandene hinzufügen, ausführen, ansehen | dazu: direkt nutzen, kombinieren, darauf aufbauen, eigene Seiten integrieren |
++| Prinzip | Nutzer **sammelt**, was er braucht; Tipps, die nicht stören | Übersicht und Tiefe |
++
++## 2. Bestand (gemessen mit frischem `TB_HOME`)
++
++| Was | Wert | Folge für die UI |
++|---|---|---|
++| Mods | 35, davon 6 ohne registrierte Funktion | leere Mods erklären statt leer zeigen |
++| Funktionen | 403 | ungefiltert zu viel für „Einfach“ → Sammlung |
++| Beschreibung | 255 mit Docstring, 11 mit `helper` | 1/3 ohne Text → ehrlicher Ersatztext aus der Signatur |
++| Request nötig | 153 (`request_as_kwarg`) | nicht direkt aus einem Formular aufrufbar → kennzeichnen |
++| Beispiele | 2 mit `samples` | Formulare müssen aus der Signatur kommen |
++| Flows | 19 Dateien, 18 mit `NAME`, 0 mit `ui()` | viele sind Terminalprogramme und brauchen einen eigenen Prozess |
++| `isaa` laden | 3,6 s | nichts beim Start laden |
++
++## 3. Was schon da ist und genutzt wird
++
++| Baustein | Aufgabe |
++|---|---|
++| `utils/workers/fast_tb.py` | FastTB: Routen, `mount_static`, `mount_app`, SSE |
++| `utils/workers/fast/local_ui.py` | liefert heute `/` auf 8467: Setup, Konto, Web-Dashboard |
++| `fast/live_proxy._ensure_local` | Loopback-Prüfung (Peer **und** Host, gegen DNS-Rebinding) |
++| `server_worker.csrf_rejection` | blockt fremde POSTs, greift in `FastTBHandler` |
++| `utils/system/user_apps.py` | Apps aus `feature.yaml`, Start über `/tray/command` `start_app` |
++| `App.a_run_any`, `App.run_flows`, `App.functions` | Aufruf und Registry |
++| `ModManager.create_module_from_blueprint` | 7 Mod-Vorlagen, **defekt** (F1) |
++
++## 4. Funde
++
++| # | Fund | Beleg | Vorschlag |
++|---|---|---|---|
++| F1 | Alle 7 Mod-Vorlagen scheitern: `KeyError 'Name'`, weil `{Name}` im Text nicht für `.format` escaped ist. Auch `tb mods create` ist betroffen | alle 7 ausgeführt | Frage 7 |
++| F2 | Mod **laden** führt fremden Code aus und kann `pip install` starten (real: `playwright`, 55 MB, ins System-Python) | Probelauf, `isaa/…/web_agent.py:38` | Ansehen liest per `ast`, geladen wird erst auf Klick |
++| F3 | `save_load` meldet Ladefehler nicht an den Aufrufer (real: `WebSocketManager`) | `toolbox.py:1418` | UI prüft selbst und zeigt den Fehler |
++| F4 | `flows_dict()` führt **jede** Flow-Datei aus, nur um sie aufzulisten | `flows/__init__.py` | Liste per `ast` |
++| F5 | FastTB kennt `{x:path}` nicht. Das Muster trifft nur den wörtlichen Text; `/live/mgr/…` und der SPA-Fallback greifen nie | `resolve_route` → `None` | melden; localUI nutzt keine solchen Pfade |
++| F6 | `_auto_mount_features` mountet nie etwas: sucht `mount` oben in der YAML, es steht unter `user_facing`; Fehler gehen in `except: continue` unter | `list_mounted()` → `[]` | melden |
++| F7 | Mods außerhalb von `toolboxv2/mods` lädt `load_mod` nicht. Im Wheel liegt der Ordner in `site-packages` und geht beim Update verloren | `toolbox.py:400` | Frage 6 |
++| F9 | `tb workers stop` findet den laufenden Manager nicht („Kein laufender Manager gefunden“), 5 Prozesse blieben stehen | gleiches `TB_HOME`, Start und Stopp getestet | melden |
++| F10 | `EXTERNAL_PATH_RUNNABLE`: Flows laden, **Mods nicht** („is not valid“). `load_external_mods` listet sie auf, `inplace_load_instance` sucht aber nur in `start_dir/mods` | Testmod und Testflow | Frage 6 |
++| F11 | `manifest.paths.mods_dir` löst auf `TB_HOME/mods` auf, wird aber nirgends gelesen. Ein `flows_dir` fehlt | `tm.resolve`, grep | Frage 6 |
++| F12 | Ohne das Extra `[web]` startet keine lokale UI (`waitress` fehlt); der Nutzer sieht nur einen Traceback | `tb workers start` auf Grundinstallation | localUI meldet den Befehl zum Nachinstallieren |
++| F13 | `tb workers start` ohne gebautes `dist` zeigt kein Dashboard (`login.html` → 404) | ausgeführt | melden |
++| F8 | Im Wheel fehlen `Minu`, `ContainerManager`, `flows/isaa` u. a. | `pyproject.toml` | UI darf keinen bestimmten Mod voraussetzen |
++
++## 5. Vom Agenten entschieden (Einspruch jederzeit)
++
++| # | Entscheidung | Grund |
++|---|---|---|
++| A1 | Ordner `toolboxv2/tb_core/localUI/`, FastTB + reines HTML/CSS/JS, kein Build-Schritt, keine neue Abhängigkeit | Auftrag „FastTB only“ |
++| A2 | Nur Loopback, jede Route mit `_ensure_local`; Schreiben nur per POST (CSRF-Schutz) | die UI führt Code aus |
++| A3 | Ansehen lädt nie. Laden und Ausführen sind ausdrückliche Klicks | F2, F4 |
++| A4 | Sammlung und Kombinationen liegen in `tb_data`, nicht im Browser | überlebt den Neustart |
++| A5 | Umschalter behält Auswahl und Eingaben; beide Ansichten nutzen dieselbe API | ein Kern, zwei Sichten |
++
++## 6. Fragen und Antworten (Sprint 2, 2 Runden)
++
++| # | Frage | Antwort Owner → `specs.md` |
++|---|---|---|
++| 1 | Wo erscheint die UI? | Ersetzt die heutige lokale UI. Was fehlt, kann über FastTB aus `dist` nachgezogen werden → E1, E3 |
++| 2 | Wie wird kombiniert? | Raster mit Blöcken, eher wie Thunkable, dennoch professionell und schlicht. Alle Abläufe und Automatisierungen erstellen, verwalten, erweitern → E8–E10 |
++| 3 | Welche eigenen Seiten? | FastTB-Apps, in beiden Ansichten. Im Profi-Modus erstellte Mods/Flows (z. B. mit isaa und Internet) geben HTML zurück und sind im einfachen Modus nutzbar („htmx-Funktion“) → E11, E12 |
++| 4 | Freigaben? | je Schritt |
++| 5 | Ist lokal eine Anmeldung nötig? | Nein, Konto freiwillig → E4 |
++| 6 | Auslöser | Knopf, Zeitplan, nach anderem Ablauf → E13 |
++| 7 | Speicherort | `TB_HOME`; die vorhandenen Envs analysieren → F10, F11, E6 |
++| 8 | Vorlagen (F1) im ModManager beheben? | Ja → E7 |
++| 9 | Klarstellung des Owners | `tb workers start` ist der **Server** und startet SimpleCore Web (Erstkontakt, wie der Online-Hub für ausgewählte Mods). Das ist nicht die lokale UI → E1, E2 |
++
++Tipps (fester Regelsatz, lokal) hat der Agent entschieden → E14.
+diff --git a/toolboxv2/tb_core/localUI/mockup.html b/toolboxv2/tb_core/localUI/mockup.html
+new file mode 100644
+index 0000000..9549442
+--- /dev/null
++++ b/toolboxv2/tb_core/localUI/mockup.html
+@@ -0,0 +1,46 @@
++<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>localUI – Mockup</title><style>
++:root{--bg:#f4f1ea;--sf:#fff;--sk:#ebe7dc;--ink:#111;--mut:#555;--line:#cfc9ba;--ac:#0b62a8;--ok:#1d7a3c;color-scheme:light}
++@media(prefers-color-scheme:dark){:root{--bg:#111;--sf:#1e1e1e;--sk:#080808;--ink:#d4d0c8;--mut:#9a968c;--line:#3a3833;--ac:#6cb2ee;--ok:#6fcf8d;color-scheme:dark}}
++*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif}
++h1,h2,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}h1{font-size:26px;margin:0}h2{font-size:14px;margin:0 0 8px}
++button,input,select{font:inherit;color:inherit;background:var(--sf);border:1.5px solid var(--ink);padding:7px 12px;min-height:38px}button{cursor:pointer}
++button.p{background:var(--ink);color:var(--bg)}button.q{border-color:transparent;background:none;color:var(--mut)}:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
++header{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:2px solid var(--ink)}header b{margin-right:auto}
++.sw{display:flex}.sw button+button{border-left:0}.sw [aria-pressed=true]{background:var(--ink);color:var(--bg)}
++#simple{max-width:920px;margin:0 auto;padding:40px 24px}.find{display:flex;gap:10px;margin:18px 0 28px}.find input{flex:1;min-width:0;padding:10px 14px}
++.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}.card{background:var(--sf);border:2px solid var(--ink);padding:16px;display:flex;flex-direction:column;gap:6px}
++.card p{margin:0;color:var(--mut);font-size:15px;flex:1}.card div{display:flex;justify-content:space-between;align-items:center;margin-top:8px}small{color:var(--mut);font-size:13px}
++.tip{margin-top:28px;display:flex;align-items:center;color:var(--mut);font-size:14px;border-top:1px solid var(--line);padding-top:10px}.tip span{flex:1}
++#pro{display:grid;grid-template-columns:250px minmax(0,1fr) 290px;height:calc(100vh - 66px)}#pro>*{overflow:auto}aside{padding:16px;border-right:2px solid var(--ink)}aside.r{border-right:0;border-left:2px solid var(--ink)}
++aside input,aside select{width:100%;margin-bottom:10px}.li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px;display:flex;justify-content:space-between;gap:8px}.grp{margin:14px 0 2px;font-weight:600;font-size:14px}
++#c{position:relative;background-color:var(--bg);background-image:radial-gradient(var(--line) 1.2px,transparent 1.2px);background-size:20px 20px}.bar{position:sticky;left:0;top:0;z-index:2;display:flex;gap:8px;align-items:center;padding:10px 14px;background:var(--bg);border-bottom:1px solid var(--line)}.bar b{margin-right:auto}
++.st{position:absolute;width:360px;touch-action:none}.b{background:var(--sf);border:1.5px solid var(--ink);border-left:7px solid var(--k,var(--ink));margin-top:-1.5px;padding:8px 12px;font-size:14px;cursor:grab}
++.b.sel{outline:3px solid var(--ac);outline-offset:-1px;position:relative;z-index:1}.b label{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--mut)}.v{margin-left:auto;background:var(--sk);border:1px solid var(--line);padding:1px 8px;color:var(--ink)}.v.ref{border:1.5px solid var(--ac);color:var(--ac)}
++.in{border-left:7px solid var(--k);padding:8px 0 8px 14px}.plus{display:block;margin:8px auto;padding:2px 14px;min-height:30px;border-style:dashed}
++aside label{display:block;font-size:13px;color:var(--mut)}[hidden]{display:none!important}
++@media(max-width:900px){#pro{grid-template-columns:1fr;height:auto}#pro aside{border:0;border-bottom:2px solid var(--ink)}#pro aside:first-child{max-height:210px}#c{height:640px}.bar{flex-wrap:wrap}.bar b{flex-basis:100%}.st{left:10px!important;top:130px!important;width:calc(100vw - 24px)}header{padding:12px 16px}#simple{padding:24px 16px}}
++</style></head><body>
++<header><b class="mono">ToolBox</b><div class="sw" role="group" aria-label="Ansicht"><button aria-pressed="true" data-m="simple">Einfach</button><button aria-pressed="false" data-m="pro">Profi</button></div></header>
++<main id="simple"><h1>Meine Sammlung</h1><div class="find"><input aria-label="Suchen" placeholder="Was möchtest du tun?"><button class="p">Neu</button></div>
++<div class="cards">
++<div class="card"><h2>Nachrichten-Überblick</h2><p>Sucht Neues zu einem Thema und fasst es zusammen.</p><div><small>Täglich 08:00</small><button class="p">Starten</button></div></div>
++<div class="card"><h2>Version prüfen</h2><p>Zeigt, welche ToolBox-Version läuft.</p><div><small>Funktion</small><button class="p">Starten</button></div></div>
++<div class="card"><h2>ISAA</h2><p>Mit Agenten chatten und Dateien bearbeiten.</p><div><small>App</small><button class="p">Öffnen</button></div></div>
++<div class="card"><h2>Gewohnheiten</h2><p>Heute erledigte Gewohnheiten eintragen.</p><div><small>Mod</small><button class="p">Öffnen</button></div></div></div>
++<div class="tip"><span>„Version prüfen“ startest du oft von Hand. Ein Zeitplan kann das übernehmen.</span><button class="q">Zeigen</button><button class="q" aria-label="Tipp ausblenden">×</button></div></main>
++<main id="pro" hidden><aside><input aria-label="Katalog durchsuchen" placeholder="Suchen"><select aria-label="Art"><option>Alles</option><option>Funktionen</option><option>Flows</option><option>Mods</option><option>Apps</option></select>
++<div class="grp">Bausteine</div><div class="li">Wenn / Sonst</div><div class="li">Für jedes</div><div class="li">Text</div><div class="li">Ausgabe</div>
++<div class="grp">isaa</div><div class="li">mini_task_completion <small>Text</small></div><div class="li">listAllAgents <small>Liste</small></div><div class="grp">DB</div><div class="li">get</div><div class="li">set</div>
++<div class="grp">Eigene Mods</div><div class="li">news <small>HTML</small></div><button style="margin-top:14px;width:100%">Neuer Mod</button></aside>
++<section id="c" aria-label="Raster"><div class="bar"><b class="mono">nachrichten_ueberblick</b><button>Speichern</button><button class="p">Ausführen</button></div>
++<div class="st" style="left:60px;top:100px"><div class="b" style="--k:#777"><b>Start</b><label>thema <span class="v">ToolBox</span></label></div>
++<div class="b sel" style="--k:var(--ac)"><b>news.suchen</b><label>thema <span class="v ref">Start · thema</span></label><label>anzahl <span class="v">5</span></label></div>
++<div class="b" style="--k:#a8690b"><b>Wenn</b><label><span class="v ref" style="margin:0">suchen · Ergebnis</span> nicht leer</label></div>
++<div class="in" style="--k:#a8690b"><div class="b" style="--k:var(--ac)"><b>isaa.mini_task_completion</b><label>mini_task <span class="v ref">suchen · Ergebnis</span></label></div><div class="b" style="--k:var(--ok)"><b>Ausgabe als HTML</b><label>inhalt <span class="v ref">isaa · Ergebnis</span></label></div></div>
++<div class="b" style="--k:#a8690b"><b>Sonst</b></div><div class="in" style="--k:#a8690b"><div class="b" style="--k:var(--ok)"><b>Ausgabe als Text</b><label>inhalt <span class="v">Nichts Neues</span></label></div></div><button class="plus" aria-label="Block einfügen">+</button></div></section>
++<aside class="r"><h2>news.suchen</h2><small>Sucht aktuelle Meldungen zu einem Thema.</small><p></p><label>thema (Text, nötig)<select><option>Start · thema</option><option>Fester Wert …</option></select></label><label>anzahl (Zahl)<input value="5"></label>
++<div class="grp">Letztes Ergebnis</div><div class="li"><span>5 Einträge</span><small>1,2 s</small></div><div class="grp">Auslöser</div><div class="li">Täglich 08:00 <small>an</small></div><div class="li">Nach „backup“, bei Erfolg <small>an</small></div><button style="margin-top:10px;width:100%">Auslöser hinzufügen</button></aside></main>
++<script>
++document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{for(const x of document.querySelectorAll('[data-m]')){const on=x===b;x.setAttribute('aria-pressed',on);document.getElementById(x.dataset.m).hidden=!on}});
++const s=document.querySelector('.st');s.onpointerdown=e=>{if(e.target.closest('button'))return;const x=e.clientX-s.offsetLeft,y=e.clientY-s.offsetTop;s.setPointerCapture(e.pointerId);s.onpointermove=m=>{s.style.left=Math.max(0,Math.round((m.clientX-x)/20)*20)+'px';s.style.top=Math.max(80,Math.round((m.clientY-y)/20)*20)+'px'}};s.onpointerup=()=>s.onpointermove=null;
++</script></body></html>
+diff --git a/toolboxv2/tb_core/localUI/specs.md b/toolboxv2/tb_core/localUI/specs.md
+new file mode 100644
+index 0000000..b0ba425
+--- /dev/null
++++ b/toolboxv2/tb_core/localUI/specs.md
+@@ -0,0 +1,145 @@
++# localUI — Specs (OODA 2, **Entwurf, wartet auf Freigabe**)
++
++Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of Truth. Ansehen: `mockup.html` (nur Optik, wird in OODA 4 gelöscht).
++
++## 1. Entscheidungen
++
++| # | Entscheidung | Quelle |
++|---|---|---|
++| E1 | Zwei getrennte Oberflächen. **Server:** `tb workers start` → SimpleCore Web (`fast/local_ui.py`), bleibt unverändert. **Lokal:** localUI, ersetzt SimpleCore Web überall, wo ein Nutzer lokal arbeitet | Owner 1, 9 |
++| E2 | Neuer Befehl `tb local-ui`: startet localUI und öffnet den Browser. Umgestellt werden auch `launch_ui` (`tb -init web`, Rückfall von `tb gui`), der Desktop-Sidecar (`tauri_integration`), das Tray und „Open web UI“ in `local-cli` | E1 |
++| E3 | Ist `dist` gebaut, bietet localUI im Profi-Modus einen Link „Web-Dashboard“ (`mount_dist`). Ohne `dist` fehlt der Link; sonst ändert sich nichts | Owner 1 |
++| E4 | Lokal ohne Anmeldung (`require_device_account=False`). Verknüpfen geht freiwillig unter Einstellungen über die vorhandene Seite `/account`. Beim ersten Start erscheint weiter `/setup` | Owner 5 |
++| E5 | Technik: FastTB, HTML/CSS/JS ohne Build, keine neue Abhängigkeit, nichts aus dem Internet. Optik: Paper-Stil aus tbjs, hell und dunkel. Texte Deutsch | Auftrag, A1 |
++| E6 | Neues liegt in `TB_HOME/mods` und `TB_HOME/flows` (`manifest.paths.mods_dir`, neu `flows_dir`). Suchreihenfolge überall gleich, auch im Terminal: Paket → `TB_HOME` → `EXTERNAL_PATH_RUNNABLE`. Behebt F10. Bei gleichem Namen gewinnt der erste, mit Warnung | Owner 7 |
++| E7 | F1 wird im `ModManager` behoben. localUI nutzt dieselben 7 Vorlagen | Owner 8 |
++| E8 | Kombinieren auf einem Raster: Blöcke rasten untereinander ein; „Wenn“ und „Für jedes“ umschließen andere. Jeder Eingang nimmt einen festen Wert oder das Ergebnis eines früheren Blocks | Owner 2 |
++| E9 | Ein gespeicherter Ablauf **ist** ein echter Flow: eine `.py` mit `NAME`, `BLOCKS` (reine Daten) und `run()`. Startbar mit `tb -m <name>`. Kein erzeugter Code, der von den Blöcken abweichen kann | Owner 2 |
++| E10 | Tastatur und Touch: Jeder Block lässt sich auch ohne Ziehen über „+“ einfügen und verschieben | A5 |
++| E11 | FastTB-Apps lassen sich in beiden Ansichten in die Sammlung legen und öffnen. Quelle ist nur die Registry (`feature.yaml`) sowie Mods mit einer FastTB-`app` | Owner 3 |
++| E12 | Gibt eine Funktion oder ein Flow HTML zurück, zeigt localUI es an, abgeschottet nach §6 | Owner 3 |
++| E13 | Auslöser: Knopf · Zeitplan (alle n Minuten oder Uhrzeit + Wochentage) · nach anderem Ablauf (Erfolg/Fehler/immer). Läuft nur, solange localUI läuft; Verpasstes wird angezeigt, nicht nachgeholt. Kettentiefe höchstens 10 | Owner 6 |
++| E14 | Tipps kommen aus festen lokalen Regeln. Höchstens einer sichtbar, eine Zeile, nie als Popup; einmal weggeklickt kommt er nicht wieder | Auftrag |
++| E15 | Ansehen führt nie Code aus: Mods und Flows werden per `ast` gelesen. Geladen wird erst beim Ausführen (F2, F4) | A3 |
++| E16 | Ausgeführt wird in **einem** eigenen Kindprozess (`runner`). Absturz, Hänger oder `pip install` eines Mods treffen die UI nicht | F2 |
++
++## 2. Die zwei Ansichten
++
++| | Einfach (Standard) | Profi |
++|---|---|---|
++| Startseite | „Meine Sammlung“: Karten mit Name, einem Satz, Knopf **Starten** | links Katalog, Mitte Raster, rechts Details |
++| Hinzufügen | ein Suchfeld über Funktionen, Flows, Mods, Apps | dazu Filter: Mod, Art, API, Quelle, Zustand |
++| Erstellen | „Neu“ → Mod aus Vorlage oder Ablauf aus Schritten (Liste) | dazu Raster, Auslöser, alle Vorlagen, Quelltext ansehen |
++| Ausführen | Formular nur mit Pflichtfeldern, Rest hinter „Mehr“ | alle Parameter, Rohausgabe, Verlauf, Log |
++| Nicht direkt aufrufbar (153 mit `request`) | ausgeblendet | sichtbar, mit Grund |
++
++Der Umschalter sitzt oben rechts. Er wechselt ohne Neuladen, behält Auswahl und Eingaben und merkt sich die Wahl.
++
++## 3. Dateien
++
++| Datei | Inhalt |
++|---|---|
++| `app.py` | FastTB-App, Routen §5, `main()` für `tb local-ui` |
++| `catalog.py` | Bestand per `ast` lesen: Mods, Funktionen, Flows, Apps |
++| `store.py` | Sammlung, Verlauf, Auslöser, Tipps, Ansicht in `tb_data` (Namespace `localui`) |
++| `runner.py` | Kindprozess: laden, ausführen, Ausgabe streamen, stoppen |
++| `blocks.py` | Blockmodell prüfen, ausführen, als Flow speichern und lesen |
++| `triggers.py` | Zeitplan und „nach anderem Ablauf“ |
++| `tips.py` | Regeln für Tipps |
++| `static/` | `index.html`, `app.css`, `app.js`, `grid.js`, `frame.js` |
++
++Kein `pyproject.toml`: localUI ist Teil von `tb_core`, nicht ein eigener Baustein.
++
++## 4. Blöcke
++
++| Block | Felder |
++|---|---|
++| Start | Eingaben des Ablaufs: Name, Typ, Vorgabe |
++| Funktion | `Mod.funktion`, Parameter (auch isaa) |
++| Flow | Name, Parameter |
++| Wert | Name, Wert |
++| Text | Vorlage mit `{name}` |
++| Wenn / Sonst | Vergleich: gleich, ungleich, größer, kleiner, enthält, leer |
++| Für jedes | Liste; Ergebnis ist die Liste der Einzelergebnisse; höchstens 1000 |
++| Ausgabe | Text, Tabelle oder HTML |
++
++Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf; der Block wird markiert und zeigt die Meldung. Eigener Code gehört in einen Mod.
++
++## 5. API (alle Routen nur Loopback, Schreiben nur per POST)
++
++| Route | Zweck |
++|---|---|
++| `GET /` · `/setup` · `/account` | UI, Einrichtung, Konto |
++| `GET /api/local/ping` | `{"app": "localui"}`; `tb local-ui` erkennt damit eine laufende Instanz |
++| `GET /api/local/catalog` | alles, was es gibt; mit `errors` statt stillem Weglassen |
++| `GET /api/local/source?kind=&name=` | Quelltext, nur für Einträge aus dem Katalog |
++| `GET /api/local/state` · `POST …/state` | Sammlung, Ansicht, Tipps |
++| `POST /api/local/run` · `…/stop` | starten → `run_id`; stoppen |
++| `GET /api/local/events` | SSE: Ausgabe, Ergebnis, Fehler |
++| `GET /api/local/runs` | Verlauf, letzte 200, ohne Werte von Geheimfeldern |
++| `POST /api/local/mod` · `…/flow` | erstellen; vorhandene Namen → Fehler, nie überschreiben |
++| `POST /api/local/flow/save` · `…/delete` | nur Abläufe, die localUI erstellt hat |
++| `POST /api/local/trigger` | Auslöser setzen, pausieren, löschen |
++
++## 6. Sicherheit
++
++| Regel | Verhalten |
++|---|---|
++| Zugriff | Peer **und** Host Loopback (`_ensure_local`), CSRF-Prüfung von FastTB |
++| Namen | Mods und Flows: `[A-Za-z_][A-Za-z0-9_]*`, höchstens 64 Zeichen, kein Python-Schlüsselwort |
++| HTML-Ausgabe | iframe mit `sandbox="allow-scripts allow-forms"` ohne `allow-same-origin`, CSP ohne Netzzugriff. Grund: HTML aus dem Internet oder von einem Agenten darf nicht im Namen der UI Code starten |
++| Interaktives HTML | `hx-get`, `hx-post`, `hx-target`, `hx-swap`, `hx-trigger`, `hx-vals` laufen über `frame.js`. Erlaubt sind nur Funktionen **desselben** Mods bzw. derselbe Flow |
++| Geheimfelder | Parameter mit `password`, `token`, `secret`, `key` im Namen: verdeckte Eingabe, nie im Verlauf |
++
++## 7. Verhalten
++
++| Fall | Ergebnis |
++|---|---|
++| Port 8467 frei | localUI startet dort |
++| localUI läuft schon | `tb local-ui` öffnet nur den Browser |
++| 8467 von etwas anderem belegt (z. B. Server) | nächster freier Port, URL steht im Terminal |
++| `waitress` fehlt | eine Zeile mit `pip install "toolboxv2[web]"`, Exit-Code 1 |
++| Mod mit Syntax- oder Ladefehler | bleibt sichtbar, mit der Meldung |
++| Flow braucht ein Terminal (`input()`, `prompt_toolkit`) | kein Start-Knopf, stattdessen der Befehl zum Kopieren |
++| Stopp | erst Abbruch; nach 3 s wird der Runner neu gestartet, mitbetroffene Läufe werden als „abgebrochen“ geführt |
++| Runner stürzt ab | Lauf zeigt den Fehler, Runner startet beim nächsten Lauf neu |
++| Zeitgrenze | 300 s je Lauf, im Profi-Modus je Ablauf änderbar |
++
++## 8. Grenzwerte (gemessen in OODA 5)
++
++| Was | Ziel |
++|---|---|
++| Startseite nach Serverstart nutzbar | < 1 s |
++| Katalog über alle Mods | < 2 s, danach aus dem Zwischenspeicher < 100 ms |
++| Umschalten der Ansicht | < 100 ms |
++| Kleinste Breite | 360 px, ohne seitliches Scrollen (Raster scrollt in sich) |
++
++## 9. Änderungen außerhalb von localUI
++
++| Datei | Änderung |
++|---|---|
++| `mods/CloudM/ModManager.py` | E7 |
++| `utils/toolbox.py`, `flows/__init__.py` | E6, eine gemeinsame Pfadliste |
++| `tb_manifest/schema.py` | Feld `paths.flows_dir` (Vorgabe `./flows`) |
++| `__main__.py` | Runner `local-ui` |
++| `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py`, `local_cli.py` | E2 |
++| `conftest.py`, `pyproject.toml` | Testbereich `localui`; `static/` ins Wheel, `tests/` nicht |
++
++Nicht angefasst, nur gemeldet: F5, F6, F9, F13.
++
++## 10. Abnahme
++
++| OODA | Nachweis |
++|---|---|
++| 3 | Tests je E-Punkt, erst rot, mit Gegenprobe; danach eingefroren |
++| 4 | Tests grün; Baseline: neu rot 0 |
++| 5 | Wheel in frischer venv, Browser hell/dunkel/360 px, Tastatur, Absturz und Neustart, Zeitplan echt gelaufen, vorhandenes `TB_HOME`. Tauri und Windows, soweit hier möglich, sonst „blockiert“ mit Grund |
++
++## 11. Bitte ausdrücklich bestätigen
++
++| # | Punkt | Vorschlag |
++|---|---|---|
++| W1 | Name des Befehls | `tb local-ui`, passend zu `tb local-cli`. Nicht `tb ui`: Die CLI erkennt Befehle an jeder Stelle, `tb -c isaa ui` würde abgefangen |
++| W2 | `tb` ohne Argument | bleibt das Terminal-Menü |
++| W3 | Kein freier Code-Block im Raster | eigener Code nur als Mod |
++| W4 | Neues Feld `paths.flows_dir` in `tb_manifest`, einem abgeschlossenen Baustein | ja |
