@@ -1,9 +1,9 @@
 diff --git a/toolboxv2/tb_core/localUI/OODA1_analyse.md b/toolboxv2/tb_core/localUI/OODA1_analyse.md
 new file mode 100644
-index 0000000..fc1b7d7
+index 0000000..1747ecd
 --- /dev/null
 +++ b/toolboxv2/tb_core/localUI/OODA1_analyse.md
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,92 @@
 +# OODA 1 — Ist-Analyse tb_core/localUI
 +
 +Stand: `58667b8` · Sprint 1 (Planning) und Sprint 2 (QA) abgeschlossen am 2026-12-27.
@@ -66,6 +66,7 @@ index 0000000..fc1b7d7
 +| F11 | `manifest.paths.mods_dir` löst auf `TB_HOME/mods` auf, wird aber nirgends gelesen. Ein `flows_dir` fehlt | `tm.resolve`, grep | Frage 6 |
 +| F12 | Ohne das Extra `[web]` startet keine lokale UI (`waitress` fehlt); der Nutzer sieht nur einen Traceback | `tb workers start` auf Grundinstallation | localUI meldet den Befehl zum Nachinstallieren |
 +| F13 | `tb workers start` ohne gebautes `dist` zeigt kein Dashboard (`login.html` → 404) | ausgeführt | melden |
++| F14 | Die Remote-Anmeldung druckt Zugangs- und Refresh-Token ins Terminal: `print(payload) #TODO remove debuggig` | `local_cli.py`, `login_screen` | **melden, bitte bald beheben** |
 +| F8 | Im Wheel fehlen `Minu`, `ContainerManager`, `flows/isaa` u. a. | `pyproject.toml` | UI darf keinen bestimmten Mod voraussetzen |
 +
 +## 5. Vom Agenten entschieden (Einspruch jederzeit)
@@ -93,33 +94,36 @@ index 0000000..fc1b7d7
 +| 9 | Klarstellung des Owners | `tb workers start` ist der **Server** und startet SimpleCore Web (Erstkontakt, wie der Online-Hub für ausgewählte Mods). Das ist nicht die lokale UI → E1, E2 |
 +
 +Tipps (fester Regelsatz, lokal) hat der Agent entschieden → E14.
++
++Runde 3 (W1–W5, Stil, Terminal-Menü): `specs.md` §11.
 diff --git a/toolboxv2/tb_core/localUI/mockup.html b/toolboxv2/tb_core/localUI/mockup.html
 new file mode 100644
-index 0000000..9549442
+index 0000000..2799c45
 --- /dev/null
 +++ b/toolboxv2/tb_core/localUI/mockup.html
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,47 @@
 +<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>localUI – Mockup</title><style>
-+:root{--bg:#f4f1ea;--sf:#fff;--sk:#ebe7dc;--ink:#111;--mut:#555;--line:#cfc9ba;--ac:#0b62a8;--ok:#1d7a3c;color-scheme:light}
-+@media(prefers-color-scheme:dark){:root{--bg:#111;--sf:#1e1e1e;--sk:#080808;--ink:#d4d0c8;--mut:#9a968c;--line:#3a3833;--ac:#6cb2ee;--ok:#6fcf8d;color-scheme:dark}}
-+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif}
-+h1,h2,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}h1{font-size:26px;margin:0}h2{font-size:14px;margin:0 0 8px}
-+button,input,select{font:inherit;color:inherit;background:var(--sf);border:1.5px solid var(--ink);padding:7px 12px;min-height:38px}button{cursor:pointer}
-+button.p{background:var(--ink);color:var(--bg)}button.q{border-color:transparent;background:none;color:var(--mut)}:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
-+header{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:2px solid var(--ink)}header b{margin-right:auto}
-+.sw{display:flex}.sw button+button{border-left:0}.sw [aria-pressed=true]{background:var(--ink);color:var(--bg)}
-+#simple{max-width:920px;margin:0 auto;padding:40px 24px}.find{display:flex;gap:10px;margin:18px 0 28px}.find input{flex:1;min-width:0;padding:10px 14px}
-+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}.card{background:var(--sf);border:2px solid var(--ink);padding:16px;display:flex;flex-direction:column;gap:6px}
-+.card p{margin:0;color:var(--mut);font-size:15px;flex:1}.card div{display:flex;justify-content:space-between;align-items:center;margin-top:8px}small{color:var(--mut);font-size:13px}
++/* Tokens: tbjs-main.css */
++:root{--bg:#08080d;--sf:rgba(255,255,255,.035);--pan:#0d0d15;--gb:rgba(255,255,255,.09);--sk:rgba(0,0,0,.3);--ib:rgba(255,255,255,.14);--ink:rgba(255,255,255,.88);--mut:rgba(255,255,255,.6);--line:rgba(255,255,255,.08);--p:oklch(52% .17 230);--ac:oklch(72% .12 230);--pt:#fff;--ok:oklch(65% .2 145);--wa:oklch(75% .18 85);--hi:inset 0 1px 0 rgba(255,255,255,.05);--sh:0 2px 4px rgba(0,0,0,.5);--sun:#404060;color-scheme:dark}
++@media(prefers-color-scheme:light){:root{--bg:#d8e8ec;--sf:rgba(236,246,250,.85);--pan:#e3eff4;--gb:rgba(100,150,170,.35);--sk:rgba(0,0,0,.05);--ib:rgba(100,150,170,.55);--ink:#0a1a1f;--mut:#43545b;--line:rgba(100,150,170,.3);--p:oklch(48% .18 230);--ac:oklch(41% .15 230);--ok:oklch(50% .16 145);--wa:oklch(60% .15 85);--hi:inset 0 1px 0 rgba(255,255,255,.6);--sh:0 2px 8px rgba(50,100,120,.15);--sun:#d0f0ff;color-scheme:light}}
++*{box-sizing:border-box}body{margin:0;min-height:100vh;color:var(--ink);background:radial-gradient(900px 500px at 75% -10%,color-mix(in oklch,var(--sun) 45%,transparent),transparent) var(--bg);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
++.mono,h2,.b>b,.v,.li{font-family:"IBM Plex Mono",ui-monospace,monospace}h1{font-size:28px;letter-spacing:-.02em;margin:0}h2{font-size:15px;margin:0 0 6px}#simple h2{font-family:inherit;font-size:17px}
++button,input,select{font:inherit;font-size:15px;color:inherit;background:var(--sf);border:1px solid var(--ib);border-radius:6px;padding:7px 14px;min-height:38px}button{cursor:pointer;box-shadow:var(--hi)}button:hover{border-color:var(--ac)}
++button.p{background:var(--p);border-color:transparent;color:var(--pt);font-weight:500}button.q{border-color:transparent;background:none;box-shadow:none;color:var(--mut)}:focus-visible{outline:2px solid var(--ac);outline-offset:2px}select option{background:var(--pan)}
++header{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--pan) 70%,transparent)}header b{margin-right:auto}
++.sw{display:flex;border:1px solid var(--ib);border-radius:8px;padding:2px}.sw button{border:0;background:none;box-shadow:none;min-height:32px;color:var(--mut)}.sw [aria-pressed=true]{background:color-mix(in oklch,var(--p) 30%,transparent);color:var(--ink)}
++#simple{max-width:940px;margin:0 auto;padding:48px 24px}.find{display:flex;gap:10px;margin:20px 0 28px}.find input{flex:1;min-width:0;padding:11px 16px;background:var(--sk);font-size:16px}
++.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}.card{background:var(--sf);border:1px solid var(--gb);border-radius:12px;box-shadow:var(--hi),var(--sh);padding:18px;display:flex;flex-direction:column;gap:4px}
++.card p{margin:0;color:var(--mut);font-size:15px;flex:1}.card div{display:flex;justify-content:space-between;align-items:center;margin-top:12px}small{color:var(--mut);font-size:13px}
 +.tip{margin-top:28px;display:flex;align-items:center;color:var(--mut);font-size:14px;border-top:1px solid var(--line);padding-top:10px}.tip span{flex:1}
-+#pro{display:grid;grid-template-columns:250px minmax(0,1fr) 290px;height:calc(100vh - 66px)}#pro>*{overflow:auto}aside{padding:16px;border-right:2px solid var(--ink)}aside.r{border-right:0;border-left:2px solid var(--ink)}
-+aside input,aside select{width:100%;margin-bottom:10px}.li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px;display:flex;justify-content:space-between;gap:8px}.grp{margin:14px 0 2px;font-weight:600;font-size:14px}
-+#c{position:relative;background-color:var(--bg);background-image:radial-gradient(var(--line) 1.2px,transparent 1.2px);background-size:20px 20px}.bar{position:sticky;left:0;top:0;z-index:2;display:flex;gap:8px;align-items:center;padding:10px 14px;background:var(--bg);border-bottom:1px solid var(--line)}.bar b{margin-right:auto}
-+.st{position:absolute;width:360px;touch-action:none}.b{background:var(--sf);border:1.5px solid var(--ink);border-left:7px solid var(--k,var(--ink));margin-top:-1.5px;padding:8px 12px;font-size:14px;cursor:grab}
-+.b.sel{outline:3px solid var(--ac);outline-offset:-1px;position:relative;z-index:1}.b label{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--mut)}.v{margin-left:auto;background:var(--sk);border:1px solid var(--line);padding:1px 8px;color:var(--ink)}.v.ref{border:1.5px solid var(--ac);color:var(--ac)}
-+.in{border-left:7px solid var(--k);padding:8px 0 8px 14px}.plus{display:block;margin:8px auto;padding:2px 14px;min-height:30px;border-style:dashed}
++#pro{display:grid;grid-template-columns:256px minmax(0,1fr) 296px;height:calc(100vh - 63px)}#pro>*{overflow:auto}aside{padding:16px;border-right:1px solid var(--line);background:color-mix(in srgb,var(--pan) 75%,transparent)}aside.r{border-right:0;border-left:1px solid var(--line)}
++aside input,aside select{width:100%;margin-bottom:10px;background-color:var(--sk)}.li{padding:7px 0;border-bottom:1px solid var(--line);font-size:13.5px;display:flex;justify-content:space-between;gap:8px}.grp{margin:16px 0 2px;font-weight:600;font-size:14px}
++#c{position:relative;background-image:radial-gradient(var(--gb) 1px,transparent 1.2px);background-size:20px 20px}.bar{position:sticky;left:0;top:0;z-index:2;display:flex;gap:8px;align-items:center;padding:10px 16px;background:var(--pan);border-bottom:1px solid var(--line)}.bar b{margin-right:auto}
++.st{position:absolute;width:370px;touch-action:none}.b{background:var(--pan);border:1px solid var(--gb);border-left:3px solid var(--k,var(--mut));border-radius:6px;box-shadow:var(--hi),var(--sh);margin-bottom:4px;padding:9px 12px;font-size:14px;cursor:grab}.b>b{font-weight:500}
++.b.sel{border-color:var(--ac);background:color-mix(in oklch,var(--p) 14%,var(--pan))}.b label{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--mut)}.v{margin-left:auto;background:var(--sk);border:1px solid var(--line);border-radius:4px;padding:1px 8px;font-size:13px;color:var(--ink)}.v.ref{border-color:color-mix(in oklch,var(--ac) 45%,transparent);color:var(--ac)}
++.in{border-left:3px solid var(--k);border-radius:0 0 0 6px;padding:2px 0 2px 14px;margin:0 0 4px}.plus{display:block;margin:10px auto;padding:2px 16px;min-height:30px;border-style:dashed}
 +aside label{display:block;font-size:13px;color:var(--mut)}[hidden]{display:none!important}
-+@media(max-width:900px){#pro{grid-template-columns:1fr;height:auto}#pro aside{border:0;border-bottom:2px solid var(--ink)}#pro aside:first-child{max-height:210px}#c{height:640px}.bar{flex-wrap:wrap}.bar b{flex-basis:100%}.st{left:10px!important;top:130px!important;width:calc(100vw - 24px)}header{padding:12px 16px}#simple{padding:24px 16px}}
++@media(max-width:900px){#pro{grid-template-columns:1fr;height:auto}#pro aside{border:0;border-bottom:1px solid var(--line)}#pro aside:first-child{max-height:210px}#c{height:700px}.bar{flex-wrap:wrap}.bar b{flex-basis:100%}.st{left:10px!important;top:130px!important;width:calc(100vw - 24px)}header{padding:12px 16px}#simple{padding:28px 16px}}
 +</style></head><body>
 +<header><b class="mono">ToolBox</b><div class="sw" role="group" aria-label="Ansicht"><button aria-pressed="true" data-m="simple">Einfach</button><button aria-pressed="false" data-m="pro">Profi</button></div></header>
 +<main id="simple"><h1>Meine Sammlung</h1><div class="find"><input aria-label="Suchen" placeholder="Was möchtest du tun?"><button class="p">Neu</button></div>
@@ -132,13 +136,13 @@ index 0000000..9549442
 +<main id="pro" hidden><aside><input aria-label="Katalog durchsuchen" placeholder="Suchen"><select aria-label="Art"><option>Alles</option><option>Funktionen</option><option>Flows</option><option>Mods</option><option>Apps</option></select>
 +<div class="grp">Bausteine</div><div class="li">Wenn / Sonst</div><div class="li">Für jedes</div><div class="li">Text</div><div class="li">Ausgabe</div>
 +<div class="grp">isaa</div><div class="li">mini_task_completion <small>Text</small></div><div class="li">listAllAgents <small>Liste</small></div><div class="grp">DB</div><div class="li">get</div><div class="li">set</div>
-+<div class="grp">Eigene Mods</div><div class="li">news <small>HTML</small></div><button style="margin-top:14px;width:100%">Neuer Mod</button></aside>
++<div class="grp">Eigene Mods</div><div class="li">news <small>HTML</small></div><button style="margin-top:14px;width:100%">Neuer Mod oder Flow</button></aside>
 +<section id="c" aria-label="Raster"><div class="bar"><b class="mono">nachrichten_ueberblick</b><button>Speichern</button><button class="p">Ausführen</button></div>
-+<div class="st" style="left:60px;top:100px"><div class="b" style="--k:#777"><b>Start</b><label>thema <span class="v">ToolBox</span></label></div>
++<div class="st" style="left:60px;top:100px"><div class="b" style="--k:var(--mut)"><b>Start</b><label>thema <span class="v">ToolBox</span></label></div>
 +<div class="b sel" style="--k:var(--ac)"><b>news.suchen</b><label>thema <span class="v ref">Start · thema</span></label><label>anzahl <span class="v">5</span></label></div>
-+<div class="b" style="--k:#a8690b"><b>Wenn</b><label><span class="v ref" style="margin:0">suchen · Ergebnis</span> nicht leer</label></div>
-+<div class="in" style="--k:#a8690b"><div class="b" style="--k:var(--ac)"><b>isaa.mini_task_completion</b><label>mini_task <span class="v ref">suchen · Ergebnis</span></label></div><div class="b" style="--k:var(--ok)"><b>Ausgabe als HTML</b><label>inhalt <span class="v ref">isaa · Ergebnis</span></label></div></div>
-+<div class="b" style="--k:#a8690b"><b>Sonst</b></div><div class="in" style="--k:#a8690b"><div class="b" style="--k:var(--ok)"><b>Ausgabe als Text</b><label>inhalt <span class="v">Nichts Neues</span></label></div></div><button class="plus" aria-label="Block einfügen">+</button></div></section>
++<div class="b" style="--k:var(--wa)"><b>Wenn</b><label><span class="v ref" style="margin:0">suchen · Ergebnis</span> nicht leer</label></div>
++<div class="in" style="--k:var(--wa)"><div class="b" style="--k:var(--ac)"><b>isaa.mini_task_completion</b><label>mini_task <span class="v ref">suchen · Ergebnis</span></label></div><div class="b" style="--k:var(--ok)"><b>Ausgabe als HTML</b><label>inhalt <span class="v ref">isaa · Ergebnis</span></label></div></div>
++<div class="b" style="--k:var(--wa)"><b>Sonst</b></div><div class="in" style="--k:var(--wa)"><div class="b" style="--k:var(--ok)"><b>Ausgabe als Text</b><label>inhalt <span class="v">Nichts Neues</span></label></div></div><button class="plus" aria-label="Block einfügen">+</button></div></section>
 +<aside class="r"><h2>news.suchen</h2><small>Sucht aktuelle Meldungen zu einem Thema.</small><p></p><label>thema (Text, nötig)<select><option>Start · thema</option><option>Fester Wert …</option></select></label><label>anzahl (Zahl)<input value="5"></label>
 +<div class="grp">Letztes Ergebnis</div><div class="li"><span>5 Einträge</span><small>1,2 s</small></div><div class="grp">Auslöser</div><div class="li">Täglich 08:00 <small>an</small></div><div class="li">Nach „backup“, bei Erfolg <small>an</small></div><button style="margin-top:10px;width:100%">Auslöser hinzufügen</button></aside></main>
 +<script>
@@ -147,11 +151,11 @@ index 0000000..9549442
 +</script></body></html>
 diff --git a/toolboxv2/tb_core/localUI/specs.md b/toolboxv2/tb_core/localUI/specs.md
 new file mode 100644
-index 0000000..b0ba425
+index 0000000..1e0a992
 --- /dev/null
 +++ b/toolboxv2/tb_core/localUI/specs.md
-@@ -0,0 +1,145 @@
-+# localUI — Specs (OODA 2, **Entwurf, wartet auf Freigabe**)
+@@ -0,0 +1,190 @@
++# localUI — Specs (OODA 2, **Entwurf 2, wartet auf Freigabe**)
 +
 +Grundlage: `OODA1_analyse.md`. Nach der Freigabe ist diese Datei die Source of Truth. Ansehen: `mockup.html` (nur Optik, wird in OODA 4 gelöscht).
 +
@@ -163,7 +167,7 @@ index 0000000..b0ba425
 +| E2 | Neuer Befehl `tb local-ui`: startet localUI und öffnet den Browser. Umgestellt werden auch `launch_ui` (`tb -init web`, Rückfall von `tb gui`), der Desktop-Sidecar (`tauri_integration`), das Tray und „Open web UI“ in `local-cli` | E1 |
 +| E3 | Ist `dist` gebaut, bietet localUI im Profi-Modus einen Link „Web-Dashboard“ (`mount_dist`). Ohne `dist` fehlt der Link; sonst ändert sich nichts | Owner 1 |
 +| E4 | Lokal ohne Anmeldung (`require_device_account=False`). Verknüpfen geht freiwillig unter Einstellungen über die vorhandene Seite `/account`. Beim ersten Start erscheint weiter `/setup` | Owner 5 |
-+| E5 | Technik: FastTB, HTML/CSS/JS ohne Build, keine neue Abhängigkeit, nichts aus dem Internet. Optik: Paper-Stil aus tbjs, hell und dunkel. Texte Deutsch | Auftrag, A1 |
++| E5 | Technik: FastTB, HTML/CSS/JS ohne Build, keine neue Abhängigkeit, nichts aus dem Internet. Texte Deutsch. Optik: E17 | Auftrag, A1 |
 +| E6 | Neues liegt in `TB_HOME/mods` und `TB_HOME/flows` (`manifest.paths.mods_dir`, neu `flows_dir`). Suchreihenfolge überall gleich, auch im Terminal: Paket → `TB_HOME` → `EXTERNAL_PATH_RUNNABLE`. Behebt F10. Bei gleichem Namen gewinnt der erste, mit Warnung | Owner 7 |
 +| E7 | F1 wird im `ModManager` behoben. localUI nutzt dieselben 7 Vorlagen | Owner 8 |
 +| E8 | Kombinieren auf einem Raster: Blöcke rasten untereinander ein; „Wenn“ und „Für jedes“ umschließen andere. Jeder Eingang nimmt einen festen Wert oder das Ergebnis eines früheren Blocks | Owner 2 |
@@ -175,6 +179,9 @@ index 0000000..b0ba425
 +| E14 | Tipps kommen aus festen lokalen Regeln. Höchstens einer sichtbar, eine Zeile, nie als Popup; einmal weggeklickt kommt er nicht wieder | Auftrag |
 +| E15 | Ansehen führt nie Code aus: Mods und Flows werden per `ast` gelesen. Geladen wird erst beim Ausführen (F2, F4) | A3 |
 +| E16 | Ausgeführt wird in **einem** eigenen Kindprozess (`runner`). Absturz, Hänger oder `pip install` eines Mods treffen die UI nicht | F2 |
++| E17 | Stil: tbjs „Glass“ aus `tbjs/src/styles/tbjs-main.css`, mit denselben Token-Namen und -Werten, dunkel (Vorgabe) und hell „Water Machine“. Ein Test vergleicht die Tokens mit der Quelle, außer den Abweichungen in §2a | Owner, Runde 3 |
++| E18 | Eigener Code kommt in einen Mod **oder einen Flow**. Im Profi-Modus legt „Neu“ beides an und öffnet den Quelltext zum Bearbeiten. Nur Dateien unter `TB_HOME`; Syntaxfehler werden gemeldet, nicht gespeichert | Owner W3 |
++| E19 | Das Terminal-Menü (`tb` ohne Argument) wird neu gebaut und zieht nach `tb_core/localCLI/` um, siehe §2b. Es nutzt Katalog, Sammlung und Runner von localUI: Was du im Browser sammelst, steht auch im Terminal | Owner W2 |
 +
 +## 2. Die zwei Ansichten
 +
@@ -188,6 +195,42 @@ index 0000000..b0ba425
 +
 +Der Umschalter sitzt oben rechts. Er wechselt ohne Neuladen, behält Auswahl und Eingaben und merkt sich die Wahl.
 +
++## 2a. Stil (E17)
++
++| Punkt | Regel |
++|---|---|
++| Flächen | `--glass-bg`, 1 px `--glass-border`, `--radius-lg`, `--highlight-inset` + `--shadow-micro`; kein Leuchten, keine Verläufe |
++| Schrift | IBM Plex Sans; Mono nur für Namen, IDs, Werte, Code |
++| Akzent | `--primary`, nur für die Hauptaktion, Auswahl und Verweise |
++| Abweichung 1 | keine Schriften und Symbole von Google laden (E5); IBM Plex, falls installiert, sonst Systemschrift |
++| Abweichung 2 | `--text-label` und `--text-muted` sind für Lesetext zu blass. localUI nutzt für jeden lesbaren Text mindestens 4,5 : 1 Kontrast. Deshalb ist `--primary` auf Knöpfen etwas dunkler (52 % statt 55 %; hell 48 %) |
++| Abweichung 3 | Schriftgröße 15–16 px statt 18 px, weil der Profi-Modus dicht ist |
++
++## 2b. Terminal-Menü (E19)
++
++```
++ToolBox · lokal                                      Dienste 1/3 aktiv
++
++> nachr_
++
++  Sammlung
++❯ Nachrichten-Überblick   Flow       Sucht Neues zu einem Thema
++  Version prüfen          Funktion   Zeigt die ToolBox-Version
++  Mehr Treffer (12)
++  nachrichten.suchen      Funktion   nachrichten
++
++Enter starten · Tab Details · + sammeln · F2 Dienste · F3 Browser · Esc Ende
++```
++
++| Punkt | Verhalten |
++|---|---|
++| Start | keine Anmeldung, keine Infotafel; oben die Sammlung |
++| Tippen | sucht sofort über Sammlung, Flows, Funktionen, Mods, Apps und Befehle |
++| Enter | fragt nur Pflichtwerte ab, führt aus, zeigt das Ergebnis, zurück ins Menü. Terminal-Flows (z. B. `icli`) starten direkt |
++| Bleibt erhalten | Apps, Dienste (Start/Stopp, Autostart, eigener Befehl), Web-UI, Passkey, An-/Abmelden bei Remote |
++| Technik | `prompt_toolkit` (ist schon Abhängigkeit); ohne Terminal: kurze Hilfe statt Menü, Exit-Code 0 |
++| Alt | Menüteil von `utils/clis/local_cli.py` wird gelöscht; `login()` bleibt dort, `LogInSystem` nutzt es. `tb local-cli` bleibt als Name |
++
 +## 3. Dateien
 +
 +| Datei | Inhalt |
@@ -200,6 +243,8 @@ index 0000000..b0ba425
 +| `triggers.py` | Zeitplan und „nach anderem Ablauf“ |
 +| `tips.py` | Regeln für Tipps |
 +| `static/` | `index.html`, `app.css`, `app.js`, `grid.js`, `frame.js` |
++
++| `../localCLI/menu.py` | Terminal-Menü §2b |
 +
 +Kein `pyproject.toml`: localUI ist Teil von `tb_core`, nicht ein eigener Baustein.
 +
@@ -216,7 +261,7 @@ index 0000000..b0ba425
 +| Für jedes | Liste; Ergebnis ist die Liste der Einzelergebnisse; höchstens 1000 |
 +| Ausgabe | Text, Tabelle oder HTML |
 +
-+Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf; der Block wird markiert und zeigt die Meldung. Eigener Code gehört in einen Mod.
++Kein `eval`, keine freien Ausdrücke. Schlägt ein Block fehl, stoppt der Ablauf; der Block wird markiert und zeigt die Meldung. Eigener Code gehört in einen Mod oder Flow (E18).
 +
 +## 5. API (alle Routen nur Loopback, Schreiben nur per POST)
 +
@@ -226,6 +271,7 @@ index 0000000..b0ba425
 +| `GET /api/local/ping` | `{"app": "localui"}`; `tb local-ui` erkennt damit eine laufende Instanz |
 +| `GET /api/local/catalog` | alles, was es gibt; mit `errors` statt stillem Weglassen |
 +| `GET /api/local/source?kind=&name=` | Quelltext, nur für Einträge aus dem Katalog |
++| `POST /api/local/source` | Quelltext speichern, nur unter `TB_HOME` (E18) |
 +| `GET /api/local/state` · `POST …/state` | Sammlung, Ansicht, Tipps |
 +| `POST /api/local/run` · `…/stop` | starten → `run_id`; stoppen |
 +| `GET /api/local/events` | SSE: Ausgabe, Ergebnis, Fehler |
@@ -265,6 +311,7 @@ index 0000000..b0ba425
 +| Startseite nach Serverstart nutzbar | < 1 s |
 +| Katalog über alle Mods | < 2 s, danach aus dem Zwischenspeicher < 100 ms |
 +| Umschalten der Ansicht | < 100 ms |
++| Terminal-Menü: Reaktion auf eine Taste | < 50 ms |
 +| Kleinste Breite | 360 px, ohne seitliches Scrollen (Raster scrollt in sich) |
 +
 +## 9. Änderungen außerhalb von localUI
@@ -275,10 +322,11 @@ index 0000000..b0ba425
 +| `utils/toolbox.py`, `flows/__init__.py` | E6, eine gemeinsame Pfadliste |
 +| `tb_manifest/schema.py` | Feld `paths.flows_dir` (Vorgabe `./flows`) |
 +| `__main__.py` | Runner `local-ui` |
-+| `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py`, `local_cli.py` | E2 |
++| `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py` | E2 |
++| `utils/clis/local_cli.py` | E19 |
 +| `conftest.py`, `pyproject.toml` | Testbereich `localui`; `static/` ins Wheel, `tests/` nicht |
 +
-+Nicht angefasst, nur gemeldet: F5, F6, F9, F13.
++Nicht angefasst, nur gemeldet: F5, F6, F9, F13, F14.
 +
 +## 10. Abnahme
 +
@@ -288,11 +336,12 @@ index 0000000..b0ba425
 +| 4 | Tests grün; Baseline: neu rot 0 |
 +| 5 | Wheel in frischer venv, Browser hell/dunkel/360 px, Tastatur, Absturz und Neustart, Zeitplan echt gelaufen, vorhandenes `TB_HOME`. Tauri und Windows, soweit hier möglich, sonst „blockiert“ mit Grund |
 +
-+## 11. Bitte ausdrücklich bestätigen
++## 11. Runde 3 (Owner, 2026-12-27)
 +
-+| # | Punkt | Vorschlag |
++| # | Punkt | Entscheidung |
 +|---|---|---|
-+| W1 | Name des Befehls | `tb local-ui`, passend zu `tb local-cli`. Nicht `tb ui`: Die CLI erkennt Befehle an jeder Stelle, `tb -c isaa ui` würde abgefangen |
-+| W2 | `tb` ohne Argument | bleibt das Terminal-Menü |
-+| W3 | Kein freier Code-Block im Raster | eigener Code nur als Mod |
-+| W4 | Neues Feld `paths.flows_dir` in `tb_manifest`, einem abgeschlossenen Baustein | ja |
++| W1 | Befehl | `tb local-ui`. Nicht `tb ui`: Die CLI erkennt Befehle an jeder Stelle, `tb -c isaa ui` würde abgefangen |
++| W2 | `tb` ohne Argument | bleibt das Terminal-Menü, wird überarbeitet und liegt in `tb_core` → E19 |
++| W3 | Freier Code im Raster | nein; Code kommt in einen Mod oder Flow → E18 |
++| W4 | `paths.flows_dir` in `tb_manifest` | ja |
++| W5 | Stil | an `tbjs-main.css` annähern → E17 |
