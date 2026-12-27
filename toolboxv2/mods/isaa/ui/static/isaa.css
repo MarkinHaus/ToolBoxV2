@@ -378,7 +378,7 @@ textarea.dlg-input { resize: vertical; min-height: 80px; }
 .worker-status .ws-row { white-space: nowrap; padding: 1px 0; }
 
 @media (max-width: 767px) {
-  .worker-status { left: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); }
+  .worker-status { left: 12px; bottom: calc(64px + env(safe-area-inset-bottom)); }
   .toast-host { left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); }
   .toast { max-width: none; }
 }
@@ -985,6 +985,39 @@ body.is-running .isa-logo,
 .rf-item .rf-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary, #4a9eff); animation: blink 1.5s infinite; }
 .rf-item[data-kind="subagent"] .rf-dot { background: var(--warning, #f59e0b); }
 
+button.rf-item { background: none; border-width: 0 1px 0 0; font: inherit; color: inherit; height: 100%; cursor: pointer; }
+button.rf-item:hover .rf-agent { text-decoration: underline; }
+
+/* ============================================================================
+   VOICE (Omni)
+   ============================================================================ */
+
+.omni-bar {
+  display: flex; align-items: center; gap: var(--space-2, 8px); flex-wrap: wrap;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  margin-bottom: var(--space-2, 8px);
+  background: var(--bg-surface, #14141c);
+  border: 1px solid var(--border-subtle, rgba(255,255,255,0.08));
+  border-radius: var(--radius-md, 6px);
+  font-size: 13px;
+}
+.omni-bar[hidden] { display: none; }
+.omni-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted, rgba(255,255,255,0.5)); }
+.omni-bar[data-phase="hoert"] .omni-dot, .omni-bar[data-phase="spricht"] .omni-dot { background: var(--success, #22c55e); }
+.omni-bar[data-phase="denkt"] .omni-dot, .omni-bar[data-phase="tool"] .omni-dot, .omni-bar[data-phase="antwortet"] .omni-dot { background: var(--primary, #4a9eff); animation: blink 1.5s infinite; }
+.omni-text { flex: 1 1 120px; min-width: 0; color: var(--text-muted, rgba(255,255,255,0.6)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.omni-bar select, .omni-btn {
+  font: inherit; color: inherit; padding: 4px 8px; max-width: 100%;
+  background: transparent; border: 1px solid var(--border-subtle, rgba(255,255,255,0.15)); border-radius: var(--radius-sm, 4px);
+}
+.omni-bar select option { background: var(--bg-surface, #14141c); }
+.omni-btn { cursor: pointer; }
+.omni-btn[hidden] { display: none; }
+.omni-btn:disabled { opacity: 0.5; cursor: default; }
+#btn-omni[aria-pressed="true"] { color: var(--success, #22c55e); }
+.msg-voice { align-self: flex-start; white-space: pre-wrap; max-width: 75%; padding: 6px 12px; margin: 6px 0; border-left: 2px solid var(--border-subtle, rgba(255,255,255,0.2)); color: var(--text-muted, rgba(255,255,255,0.7)); font-style: italic; }
+.msg-voice[data-role="user"] { align-self: flex-end; border-left: none; border-right: 2px solid var(--primary, #4a9eff); text-align: right; }
+
 /* ============================================================================
    MOBILE BOTTOM-NAV — task 13b
    ============================================================================ */
@@ -1027,14 +1060,14 @@ body.is-running .isa-logo,
     width: calc(100% - 24px);
     max-width: calc(100% - 24px);
   }
-  /* Mobile chat: bottom anchored above mobile-nav (56px + safe area) */
+  /* Mobile chat: above mobile-nav and the row with status, running chats and widget button */
   .isaa-body[data-view="chat"] .isaa-input-bar {
-    transform: translate(-50%, calc(50vh - 80px - env(safe-area-inset-bottom) - 100%)) scale(0.95);
+    transform: translate(-50%, calc(50vh - 104px - env(safe-area-inset-bottom) - 100%)) scale(0.95);
     width: calc(100% - 24px);
     max-width: calc(100% - 24px);
   }
-  .running-footer { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: calc(130px + env(safe-area-inset-bottom)); font-size: 9px; padding: 0 8px; height: 36px; max-width: calc(100% - 24px); overflow-x: auto; }
-  .isaa-view { padding: var(--space-3, 12px); padding-bottom: 200px; }
+  .running-footer { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: calc(60px + env(safe-area-inset-bottom)); font-size: 9px; padding: 0 8px; height: 36px; max-width: calc(100% - 232px); overflow-x: auto; }
+  .isaa-view { padding: var(--space-3, 12px); padding-bottom: 240px; }
   .chat-stream { max-width: 100%; }
   .welcome { padding-top: 10vh; }
   .welcome .isa-logo { width: 96px; height: 96px; }
@@ -1101,7 +1134,7 @@ body.is-running .isa-logo,
 .isaa-body[data-view="widgets"] .widget-toggle { color: var(--primary, #4a9eff); }
 /* On mobile, lift above the bottom-nav */
 @media (max-width: 767px) {
-  .widget-toggle { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .widget-toggle { bottom: calc(60px + env(safe-area-inset-bottom)); right: 12px; width: 36px; height: 36px; font-size: 16px; }
 }
 
 /* §8 streaming logo spinner (inline at current stream position) */
@@ -1285,7 +1318,7 @@ body.is-running .isa-logo,
 }
 .scroll-bottom-badge[hidden] { display: none; }
 @media (max-width: 767px) {
-  .scroll-bottom-badge { bottom: calc(150px + env(safe-area-inset-bottom)); }
+  .scroll-bottom-badge { bottom: calc(190px + env(safe-area-inset-bottom)); }
 }
 
 /* ---- Settings panel: session section ---- */

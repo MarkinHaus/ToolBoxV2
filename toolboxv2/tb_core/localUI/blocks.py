@@ -3,6 +3,9 @@ import ast
 import operator
 import pprint
 import re
+import time
+
+from . import webrequest as W
 
 MAX_EACH = 1000
 FORMATS = ("text", "table", "html")
@@ -73,6 +76,8 @@ def validate(blocks, functions=None, flows=None, name=None):
                 err(b, f"id {b['id']!r} ist doppelt")
             ids.add(b["id"])
             t = b.get("type")
+            if not isinstance(b.get("title", ""), str):
+                err(b, "Bezeichnung muss Text sein")
             if t == "start":
                 for i in b.get("inputs", []):
                     if not isinstance(i, dict) or not i.get("name") or i.get("type") not in TYPES:
@@ -96,6 +101,9 @@ def validate(blocks, functions=None, flows=None, name=None):
             elif t == "value":
                 if "value" not in b:
                     err(b, "Wert fehlt")
+            elif t == "request":
+                for k in args(b, seen).keys() - W.FIELDS.keys():
+                    err(b, f"{k!r} gibt es in einer Web-Anfrage nicht")
             elif t == "text":
                 a = args(b, seen)
                 if not isinstance(b.get("template"), str):
@@ -126,8 +134,21 @@ def validate(blocks, functions=None, flows=None, name=None):
     return errors
 
 
-async def run(blocks, args, call, on_block=None):
+def walk(blocks):
+    """Every block, outer before inner."""
+    for b in blocks:
+        yield b
+        for k in ("then", "else", "do"):
+            yield from walk(b.get(k) or [])
+
+
+async def run(blocks, args, call, on_block=None, on_step=None):
+    """on_step(id, status, value, seconds): "running" before a block, then "ok" or "error"."""
     out = {}
+
+    def tell(*step):
+        if on_step:
+            on_step(*step)
 
     def val(x, env):
         return env[x["ref"]] if "ref" in x else x["value"]
@@ -148,6 +169,8 @@ async def run(blocks, args, call, on_block=None):
             return await call(t, b["target"], {k: val(x, env) for k, x in b.get("args", {}).items()})
         if t == "value":
             return b["value"]
+        if t == "request":
+            return W.check({k: val(x, env) for k, x in b.get("args", {}).items()})
         if t == "text":
             a = {k: val(x, env) for k, x in b.get("args", {}).items()}
             return _VAR.sub(lambda m: str(a[m[1]]) if m[1] in a else m[0], b["template"])
@@ -170,11 +193,16 @@ async def run(blocks, args, call, on_block=None):
         for b in items:
             if on_block:
                 on_block(b["id"])
+            t = time.monotonic()
+            tell(b["id"], "running", None, 0)
             try:
                 last = env[b["id"]] = await one(b, env)
-            except BlockError:
+                tell(b["id"], "ok", last, time.monotonic() - t)
+            except BlockError:  # a step inside this one failed and has told so
+                tell(b["id"], "error", None, time.monotonic() - t)
                 raise
             except Exception as e:
+                tell(b["id"], "error", None, time.monotonic() - t)
                 raise BlockError(b["id"], str(e) or type(e).__name__) from e
         return last
 
@@ -182,10 +210,12 @@ async def run(blocks, args, call, on_block=None):
     return out or {"type": "json", "value": last}
 
 
-def render_flow(name, blocks, title="", by_isaa=False):
+def render_flow(name, blocks, title="", by_isaa=False, desc="", timeout=None):
     data = pprint.pformat(blocks, width=110, sort_dicts=False)
     return (f'"""Ablauf aus localUI. Ändern in der Oberfläche: `tb local-ui`."""\n'
-            f"NAME = {name!r}\nTITLE = {title!r}\nBY_ISAA = {by_isaa!r}\nBLOCKS = {data}\n\n\n"
+            f"NAME = {name!r}\nTITLE = {title!r}\nBY_ISAA = {by_isaa!r}\n"
+            + (f"DESC = {desc!r}\n" if desc else "") + (f"TIMEOUT = {timeout!r}\n" if timeout else "") +
+            f"BLOCKS = {data}\n\n\n"
             "async def run(app, args_sto=None, **kwargs):\n"
             "    from toolboxv2.tb_core.localUI.blocks import run_flow\n"
             "    return await run_flow(app, NAME, BLOCKS, kwargs)\n")
@@ -204,8 +234,8 @@ def read_flow(source):
     try:
         found = {n.targets[0].id: ast.literal_eval(n.value) for n in ast.parse(source).body
                  if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)
-                 and n.targets[0].id in ("NAME", "TITLE", "BY_ISAA", "BLOCKS")}
+                 and n.targets[0].id in ("NAME", "TITLE", "BY_ISAA", "DESC", "TIMEOUT", "BLOCKS")}
         return {"name": found["NAME"], "title": found["TITLE"], "blocks": found["BLOCKS"],
-                "by_isaa": found["BY_ISAA"]}
+                "by_isaa": found["BY_ISAA"], **{k.lower(): found[k] for k in ("DESC", "TIMEOUT") if k in found}}
     except (SyntaxError, ValueError, KeyError):
         return None

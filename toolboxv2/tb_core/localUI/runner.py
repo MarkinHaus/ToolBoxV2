@@ -1,6 +1,6 @@
 """Kindprozess: laedt Mods und Flows, fuehrt sie aus, streamt Ausgabe (specs E16, §7).
 
-Protokoll, je Zeile ein JSON. Hinein: {"cmd": "run", "run_id", "item", "args"}, {"cmd": "stop", "run_id"}.
+Protokoll, je Zeile ein JSON. Hinein: {"cmd": "run", "run_id", "item", "args", "who"}, {"cmd": "stop", "run_id"}.
 Heraus: {"type": "started" | "output" | "result" | "error" | "stopped", "run_id", …}.
 Endet stdin, beendet sich der Prozess: er ueberlebt den Server nie.
 
@@ -8,6 +8,7 @@ Endet stdin, beendet sich der Prozess: er ueberlebt den Server nie.
 """
 import asyncio
 import contextvars
+import functools
 import importlib
 import importlib.util
 import json
@@ -15,6 +16,7 @@ import os
 import re
 import sys
 import threading
+import time
 import types
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -22,9 +24,11 @@ from pathlib import Path
 
 from . import blocks as B
 from . import catalog as C
+from . import webrequest as W
 
 MAX_DEPTH = 10  # Ablauf ruft Ablauf
 _run = contextvars.ContextVar("localui_run", default=None)
+_who = contextvars.ContextVar("localui_who", default=None)  # signed-in person who started the run
 _depth = contextvars.ContextVar("localui_depth", default=0)
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _HTML = re.compile(r"\s*<(!doctype|[a-z][a-z0-9]*)[\s>/]", re.I)
@@ -108,10 +112,33 @@ async def _ensure_mod(app, owner, item=None):
         _owners[load], _stamps[load] = set(app.functions) - before | {load}, _stamp(load)
 
 
+@functools.lru_cache(512)
+def _asks(rid, name):
+    """What the function wants from a request. Read once per run: a loop calls it many times."""
+    return (C.find(C.load(), "function", name) or {}).get("request")
+
+
+def _with_request(name, args, item):
+    """args with a real request object where the function takes one."""
+    rid = _run.get()
+    asks = item["request"] if item else _asks(rid, name) if rid else _asks.__wrapped__(rid, name)
+    if not asks:
+        return args
+    if not W.allowed(asks["level"], _who.get()):
+        raise RuntimeError(f"{name} braucht eine Anmeldung ab Level {asks['level']}")
+    given = args.get("request")
+    rest = {k: x for k, x in args.items() if k != "request"}
+    if given is None and not asks["needed"]:
+        return rest
+    return {**rest, "request": W.build(given, _who.get(), "/api/" + name.replace(".", "/"))}
+
+
 async def _function(app, name, args, item=None):
     owner, _, fn = name.rpartition(".")
     await _ensure_mod(app, owner, item)
     entry = app.functions.get(owner, {}).get(fn) or {}
+    if "request" in args or not entry or "request" in (entry.get("params") or ()):  # no entry: loaded by the call
+        args = _with_request(name, args, item)
 
     def go():
         return app.a_run_any((owner, fn), get_results=True, kwargs_=args)
@@ -136,7 +163,7 @@ def _flow_path(name):
     return Path(item["path"])
 
 
-async def _flow(app, name, args, item=None):
+async def _flow(app, name, args, item=None, on_step=None):
     """Immer frisch aus der Datei. Bloecke liefern {"type", "value"}, Code seinen Rueckgabewert."""
     if _depth.get() >= MAX_DEPTH:
         raise RuntimeError(f"Abläufe rufen sich mehr als {MAX_DEPTH}-mal ineinander auf")
@@ -145,7 +172,8 @@ async def _flow(app, name, args, item=None):
     text = path.read_text(encoding="utf-8-sig")
     own = B.read_flow(text)
     if own:
-        return await B.run(own["blocks"], args, lambda kind, target, a: call(app, kind, target, a))
+        return await B.run(own["blocks"], args, lambda kind, target, a: call(app, kind, target, a),
+                           on_step=on_step)
     module = types.ModuleType(path.stem)
     module.__file__ = str(path)
     exec(compile(text, str(path), "exec"), module.__dict__)
@@ -199,6 +227,43 @@ def output(res):
         return {"type": "json", "value": value}
     except (TypeError, ValueError):
         return {"type": "text", "value": str(value)}
+
+
+class Steps:
+    """What each block of a run did. A loop reports at most five times a second, the end always counts."""
+    PREVIEW = 4000
+
+    def __init__(self, send):
+        self.send, self.all, self.told = send, {}, {}
+
+    def __call__(self, block, status, value, seconds):
+        s = self.all.setdefault(block, {"status": status, "seconds": 0, "count": 0, "kind": None, "size": None})
+        s["status"] = status
+        if status != "running":
+            s["seconds"], s["count"] = round(s["seconds"] + seconds, 3), s["count"] + 1
+            s["kind"], s["size"] = self.kind(value) if status == "ok" else (None, None)
+        now = time.monotonic()
+        if status == "error" or s["count"] < 2 or now - self.told.get(block, 0) > 0.2:
+            self.told[block] = now
+            self.send(type="step", block=block, preview=self.preview(value) if status == "ok" else None, **s)
+
+    @staticmethod
+    def kind(x):
+        if x is None:
+            return "none", None
+        for types_, name in ((bool, "bool"), ((int, float), "number"), (str, "text"), ((list, tuple), "list"), (dict, "dict")):
+            if isinstance(x, types_):
+                return name, len(x) if name in ("text", "list", "dict") else None
+        return "object", None
+
+    @classmethod
+    def preview(cls, x):
+        if not isinstance(x, str):
+            try:
+                x = json.dumps(x, ensure_ascii=False)
+            except (TypeError, ValueError):
+                x = str(x)
+        return x if len(x) <= cls.PREVIEW else x[:cls.PREVIEW] + " …"
 
 
 # ---------------------------------------------------------------- isaa
@@ -274,14 +339,16 @@ async def _serve(prefix, lines, send, tee):
     async def one(m):
         rid, item = m["run_id"], m["item"]
         _run.set(rid)
+        _who.set(m.get("who"))
         send(type="started", run_id=rid)
+        steps = Steps(lambda **m: send(run_id=rid, **m))
         try:
             if item["kind"] == "ask":
                 res = await ask(app, item["name"], m["args"]["text"])
             elif item["kind"] == "function":
                 res = await _function(app, item["name"], m["args"], item)
             else:
-                res = await _flow(app, item["name"], m["args"], item)
+                res = await _flow(app, item["name"], m["args"], item, steps)
             end = {"type": "result", "output": output(res)}
         except asyncio.CancelledError:
             while _busy[rid]:  # erst melden, wenn wirklich nichts mehr laeuft; sonst beendet der Server uns
@@ -291,7 +358,7 @@ async def _serve(prefix, lines, send, tee):
             end = {"type": "error", "error": str(e) or type(e).__name__, "block": getattr(e, "block", None)}
         _busy.pop(rid, None)
         tee.finish(rid)
-        send(run_id=rid, **end)
+        send(run_id=rid, steps=steps.all, **end)
 
     while (m := await queue.get()) is not None:
         if m["cmd"] == "run":

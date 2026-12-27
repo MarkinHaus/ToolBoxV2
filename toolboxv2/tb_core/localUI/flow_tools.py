@@ -11,6 +11,7 @@ from .service import Files, Problem
 _FORMAT = """blocks: JSON list. Every block has "id" and "type". A value is {"value": x} or {"ref": "<id of an earlier block>"}.
 start: inputs [{"name","type": str|int|float|bool,"default"?}], referenced as {"ref": "<id>.<name>"}
 function / flow: target (from search_functions / list_flows), args {param: value}
+request: args method, path, query, form, body, headers (all optional); pass it as {"ref"} to the "request" parameter of a function
 value: value | text: template "Hi {x}", args {x: value}
 if: left, op (eq ne gt lt contains empty not_empty), right, then [blocks], else [blocks]
 each: list, do [blocks]; the item is {"ref": "<id>.item"}

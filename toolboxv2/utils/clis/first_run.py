@@ -36,6 +36,9 @@ def _read_device_owner(app=None):
     """Best-effort device owner lookup (WP1 K1 marker, no tokens)."""
     try:
         from toolboxv2.mods.CloudM.auth.device_account import read_device_owner
+        if app is None:  # without an app the file would be looked for in the current folder
+            from toolboxv2 import get_app
+            app = get_app("first_run.device_owner")
         return read_device_owner(app)
     except Exception:
         return None

@@ -649,7 +649,11 @@ class AuthHandler:
             self._logger.debug(f"Auth logout call failed: {e}")
 
         self.session_manager.delete_session(session_id)
-        return redirect_response("/web/logout", status=302)
+        # The session lives in the cookie: without this header the browser stays signed in.
+        status, headers, body = redirect_response("/web/assets/logout.html", status=302)
+        headers["Set-Cookie"] = self.session_manager.invalidate_session(session)
+        session._dirty = False  # else the response would write the cookie again
+        return status, headers, body
 
     async def get_user_data(self, request: ParsedRequest) -> Tuple:
         """Get user data from CloudM.Auth."""

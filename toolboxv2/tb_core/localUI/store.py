@@ -4,7 +4,10 @@ import secrets
 import time
 
 RUNS, VERSIONS, MAX_VALUE = 200, 10, 256_000
-DEFAULT = {"view": "simple", "collection": [], "dismissed": [], "settings": {"isaa": True, "agent": "self"}}
+DEFAULT = {"view": "simple", "collection": [], "dismissed": [], "settings": {"isaa": True, "agent": "self", "style": "glass", "theme": "system",
+                                                                       "advanced": "auto"}}
+CHOICES = {"style": ("glass", "paper", "terminal"), "theme": ("system", "dark", "light"),
+           "advanced": ("auto", "on", "off")}
 
 
 class Store:
@@ -28,7 +31,8 @@ class Store:
                       isinstance(e, dict) and e.keys() == {"kind", "name"} and all(isinstance(s, str) for s in e.values())
                       for e in x),
                   "settings": lambda: isinstance(x, dict) and all(
-                      k in DEFAULT["settings"] and type(v) is type(DEFAULT["settings"][k]) for k, v in x.items()),
+                      k in DEFAULT["settings"] and type(v) is type(DEFAULT["settings"][k])
+                      and v in CHOICES.get(k, (v,)) for k, v in x.items()),
                   }.get(k)
             if ok is None or not ok():
                 raise ValueError(f"{k}: ungültiger Wert" if ok else f"{k!r} gibt es nicht")
@@ -41,6 +45,19 @@ class Store:
                 s["dismissed"] = [*s.get("dismissed", []), str(tip)]
             return s
         self.ns.update_json("state", apply)
+
+    # Kompass: die eine angefangene Karte und was erledigt oder verworfen ist
+    def focus(self):
+        return {"started": None, "dropped": [], **(self.ns.get_json("focus") or {})}
+
+    def set_focus(self, started=None, drop=None):
+        def apply(old):
+            old = {"started": None, "dropped": [], **(old or {})}
+            if drop:
+                return {"started": None if old["started"] == drop else old["started"],
+                        "dropped": [*old["dropped"], drop][-500:]}
+            return {**old, "started": started}
+        self.ns.update_json("focus", apply)
 
     # Verlauf: ein Schluessel je Lauf, damit Terminal und Browser zugleich schreiben koennen
     def save_run(self, run):

@@ -1,5 +1,7 @@
 """Was man sieht und klickt (specs §2, §2a, §6, §8, E10, E12, E22). Stufe online: echter Browser.
 
+Seit der Neuausrichtung (OODA1c_shell.md) sind Übersicht und Werkstatt Reiter einer Hülle; der Chat steht nur noch in isaa.
+
 Browser: `python -m playwright install chromium` oder PW_CHROMIUM=<Pfad>.
 Feste Marken im HTML: data-view, data-kind + data-name (Karte, Katalogzeile), data-block, data-param, data-run.
 """
@@ -43,7 +45,7 @@ class BrowserTest(UICase):
         cls.ui.post("state", collection=[{"kind": "flow", "name": "summe"}, {"kind": "function", "name": "Probe.page"}])
 
     def setUp(self):
-        self.ui.post("state", view="simple", settings={"isaa": True})
+        self.ui.post("state", view="simple", settings={"isaa": True, "advanced": "on"})
 
     def page(self, width=1360, height=820, scheme="dark"):
         page = self.browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme)
@@ -59,7 +61,7 @@ class BrowserTest(UICase):
         return page
 
     def view(self, page, name):
-        page.get_by_role("button", name=name, exact=True).click()
+        page.get_by_role("tab", name=name, exact=True).click()
 
     def test_simple_run_with_form(self):
         page = self.page()
@@ -74,30 +76,27 @@ class BrowserTest(UICase):
 
     def test_search_and_collect(self):
         page = self.page()
-        page.get_by_role("searchbox").fill("zahlen zusammen")
-        hit = page.locator("[data-kind=function][data-name='Probe.add']")
-        hit.wait_for()
-        self.assertEqual(0, page.locator("[data-name='Probe.needs_request']").count())
-        hit.get_by_role("button", name="Sammeln").click()
+        self.view(page, "Werkstatt")
+        page.locator("#flows").get_by_role("searchbox").fill("zahlen zusammen")
+        page.locator("#flows [data-kind=function][data-name='Probe.add']").click()
+        page.get_by_role("button", name="Sammeln", exact=True).click()
         wait_for(lambda: {"kind": "function", "name": "Probe.add"} in self.ui.get("state")["collection"], 5, "gesammelt")
+        self.view(page, "Übersicht")
+        page.locator("#home [data-name='Probe.add']").wait_for()
 
-    def test_toggle_is_fast_keeps_input_and_is_remembered(self):
+    def test_switching_keeps_input(self):
         page = self.page()
         page.locator("[data-name=summe]").first.get_by_role("button", name="Starten").click()
         page.locator("[data-param=zahl]").fill("77")
-        ms = page.evaluate("""async () => {const b=[...document.querySelectorAll('button')].find(b=>b.innerText=='Profi');
-            const t=performance.now(); b.click(); document.body.offsetHeight; return performance.now()-t}""")
-        self.assertLess(ms, 100)
-        self.assertEqual("pro", page.locator("[data-view]").first.get_attribute("data-view"))
-        self.view(page, "Einfach")
+        self.view(page, "Werkstatt")
+        self.assertEqual("flows", page.locator("[data-view]").first.get_attribute("data-view"))
+        self.view(page, "Übersicht")
         self.assertEqual("77", page.locator("[data-param=zahl]").input_value())
-        self.view(page, "Profi")
-        wait_for(lambda: self.ui.get("state")["view"] == "pro", 5, "gespeichert")
 
     def test_build_flow_without_mouse_drag(self):
         """E10: nur mit Tastatur und „+“ einen Ablauf bauen, speichern, ausfuehren."""
-        self.ui.post("state", view="pro")
         page = self.page()
+        self.view(page, "Werkstatt")
         page.get_by_role("button", name="Neuer Ablauf").click()
         page.get_by_label("Name").fill("getippt")
         page.keyboard.press("Enter")
@@ -115,10 +114,10 @@ class BrowserTest(UICase):
         """E8: Block im Raster ziehen; er rastet unter dem Ziel ein, die Reihenfolge aendert sich."""
         two = [{"id": i, "type": "value", "name": i, "value": i} for i in ("eins", "zwei", "drei")]
         self.ui.post("flow/save", name="ziehen", title="", blocks=two)
-        self.ui.post("state", view="pro")
         page = self.page()
-        page.get_by_role("searchbox").fill("ziehen")
-        page.locator("[data-kind=flow][data-name=ziehen]").click()
+        self.view(page, "Werkstatt")
+        page.locator("#flows").get_by_role("searchbox").fill("ziehen")
+        page.locator("#flows [data-kind=flow][data-name=ziehen]").click()
         a, b = (page.locator(f"[data-block={i}]").bounding_box() for i in ("eins", "drei"))
         page.mouse.move(a["x"] + 20, a["y"] + 10)
         page.mouse.down()
@@ -151,40 +150,45 @@ class BrowserTest(UICase):
                                 'onerror=document.title=1337>")\n')
         wait_for(lambda: self.ui.item("flow", "boese"), 10, "im Katalog")
         page = self.page()
-        page.get_by_role("searchbox").fill("boese")
-        page.locator("[data-name=boese]").get_by_role("button", name="Starten").click()
+        self.view(page, "Werkstatt")
+        page.locator("#flows").get_by_role("searchbox").fill("boese")
+        page.locator("#flows [data-name=boese]").click()
+        page.locator("#flows").get_by_role("button", name="Starten").click()
         page.locator("[data-run]").get_by_text("onerror").first.wait_for()
         self.assertNotEqual("1337", page.title())
 
     def test_isaa_off_is_gone_everywhere(self):
-        """E22: ausschalten, neu laden, beide Ansichten lesen; nur der Schalter nennt es noch."""
+        """E22: ausschalten, neu laden, alle Bereiche lesen; nur der Schalter nennt es noch."""
         page = self.page()
-        self.assertIn("isaa", page.evaluate(READABLE).lower())
-        self.view(page, "Profi")
-        page.get_by_text("Einstellungen").first.click()
+        self.view(page, "Einstellungen")
         page.get_by_role("checkbox", name="isaa").uncheck()
         wait_for(lambda: self.ui.get("state")["settings"]["isaa"] is False, 5, "gespeichert")
         with self.subTest("sofort, ohne Neuladen"):
-            self.view(page, "Einfach")
+            self.view(page, "Übersicht")
+            page.wait_for_timeout(500)
             self.assertNotIn("isaa", page.evaluate(READABLE).lower())
         page = self.page()
-        self.assertNotIn("isaa", page.evaluate(READABLE).lower())
-        page.get_by_role("searchbox").fill("agent")
-        page.wait_for_timeout(500)
-        self.assertNotIn("isaa", page.evaluate(READABLE).lower())
-        self.view(page, "Profi")
-        page.get_by_text("Einstellungen").first.click()
+        for name, ready in (("Übersicht", "footer .pill"), ("CLI-Studio", ".commands summary"), ("Werkstatt", ".catalog summary")):
+            with self.subTest(name):
+                self.view(page, name)
+                page.locator(ready).first.wait_for()
+                page.evaluate("document.querySelectorAll('main:not([hidden]) details').forEach(d => d.open = true)")
+                page.wait_for_timeout(300)
+                self.assertNotIn("isaa", page.evaluate(READABLE).lower())
+        self.view(page, "Einstellungen")
         box = page.get_by_role("checkbox", name="isaa")
+        page.locator("#advanced").wait_for()
         self.assertTrue(box.is_visible(), "sonst liesse es sich nie wieder einschalten")
         box.evaluate("e => (e.closest('label') || e).remove()")
         self.assertNotIn("isaa", page.evaluate(READABLE).lower())
 
     def test_readable_and_no_sideways_scroll(self):
         for scheme, width in (("dark", 1360), ("light", 1360), ("dark", 360), ("light", 360)):
-            for view in ("Einfach", "Profi"):
+            for view in ("Übersicht", "CLI-Studio", "Werkstatt", "Einstellungen"):
                 with self.subTest(scheme=scheme, width=width, view=view):
                     page = self.page(width, 800, scheme)
                     self.view(page, view)
+                    page.wait_for_timeout(400)
                     self.assertEqual([], page.evaluate(CONTRAST))
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
 

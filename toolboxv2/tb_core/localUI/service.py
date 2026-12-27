@@ -3,6 +3,7 @@ import collections
 import json
 import keyword
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -16,7 +17,11 @@ from toolboxv2.tb_manifest._fileio import atomic_write_text
 
 from . import blocks as B
 from . import catalog as C
+from . import functions as F
 from . import tips, triggers as T
+from .commands import Commands
+from .outbox import Outbox
+from .problem import Problem
 from .store import Store, new_id
 
 TIMEOUT, GRACE = 300, 3
@@ -33,18 +38,16 @@ async def run(app, args_sto=None, wer: str = "Welt", **kwargs):
 '''
 
 
-class Problem(Exception):
-    """Fehler mit HTTP-Status und einem Satz fuer Menschen (specs §12)."""
-
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
-
-
 def check_name(name):
     if not isinstance(name, str) or not _NAME.fullmatch(name) or keyword.iskeyword(name) or name.lower() in _RESERVED:
         raise Problem(400, "Name: Buchstaben, Ziffern und _, höchstens 64 Zeichen, nicht mit einer Ziffer beginnend")
     return name
+
+
+def check_timeout(seconds):
+    if seconds is not None and (type(seconds) not in (int, float) or not 0 < seconds <= 86400):
+        raise Problem(400, "Zeitgrenze: 1 bis 86400 Sekunden")
+    return seconds
 
 
 def now():
@@ -98,8 +101,13 @@ class Files:
             raise Problem(409, f"{name!r} gibt es schon")
         return path
 
-    def new_flow(self, name, code, title=""):
+    def new_flow(self, name, code, title="", copy=None):
         path = self._new_path("flow", name)
+        if copy is not None:
+            old = self.get_flow(copy)
+            text = B.render_flow(name, old["blocks"], title, desc=old.get("desc", ""), timeout=old.get("timeout"))
+            atomic_write_text(path, text)
+            return path
         text = FLOW_CODE.format(name=name, title=title or name) if code else B.render_flow(name, [], title)
         atomic_write_text(path, text)
         return path
@@ -117,26 +125,32 @@ class Files:
             raise Problem(400, r.info.help_text)
         return path if path.exists() else path.with_suffix("") / "__init__.py"
 
-    def _own_flow(self, name):
-        i = self.item("flow", name)
+    def _own_flow(self, name, item=None):
+        i = item or self.item("flow", name)
         if not (i["editable"] and i.get("blocks")):
             raise Problem(403, f"{name!r} wurde nicht hier erstellt und bleibt unverändert")
         return i
 
-    def get_flow(self, name):
-        i = self.item("flow", name)
+    def get_flow(self, name, item=None):
+        i = item or self.item("flow", name)
         own = B.read_flow(Path(i["path"]).read_text(encoding="utf-8-sig"))
         if own is None:
             raise Problem(400, f"{name!r} besteht aus Code, nicht aus Blöcken")
         return own
 
-    def save_flow(self, name, title, blocks, by_isaa=False, create=None):
-        """create: True = nur neu, False = nur vorhandene, None = beides."""
+    def flow_details(self, name):
+        return {"desc": "", "timeout": None, **self.get_flow(name), "versions": self.store.versions(name)}
+
+    def save_flow(self, name, title, blocks, by_isaa=False, create=None, desc=None, timeout=None):
+        """create: True = nur neu, False = nur vorhandene, None = beides. desc/timeout None: bleibt, wie es ist."""
         check_name(name)
+        check_timeout(timeout)
         cat = C.load()
         old = C.find(cat, "flow", name)
         if old and create is not True:
-            path = Path(self._own_flow(name)["path"])
+            path = Path(self._own_flow(name, old)["path"])
+            kept = self.get_flow(name, old)
+            desc, timeout = kept.get("desc") if desc is None else desc, timeout or kept.get("timeout")
         elif create is False:
             raise Problem(404, f"{name!r} gibt es nicht")
         else:
@@ -149,7 +163,8 @@ class Files:
             e = errors[0]
             raise Problem(400, f"Block {e['block']}: {e['message']}" if e["block"] else e["message"])
         try:
-            text = B.render_flow(name, json.loads(json.dumps(blocks)), str(title or ""), by_isaa)
+            text = B.render_flow(name, json.loads(json.dumps(blocks)), str(title or ""), by_isaa,
+                                 str(desc or ""), timeout)
         except (TypeError, ValueError) as e:
             raise Problem(400, str(e)) from None
         if path.exists():
@@ -174,13 +189,46 @@ class Files:
         coll = [c for c in self.store.state()["collection"] if (c["kind"], c["name"]) != ("flow", name)]
         self.store.change_state({"collection": coll})
 
-    def source(self, kind, name):
-        i = self.item(kind, name)
+    def mod(self, name):
+        i = self.item("mod", name)
+        return C.detail(C.load(), i)
+
+    def _source_path(self, i, file):
         if not i["path"]:
             raise Problem(404, "Dazu gibt es keinen Quelltext")
-        return {"text": Path(i["path"]).read_text(encoding="utf-8-sig"), "path": i["path"], "editable": i["editable"]}
+        if not file:
+            return Path(i["path"])
+        path = C.files(i).get(file) if i["kind"] == "mod" else None  # only names from the list, never a path
+        if path is None:
+            raise Problem(404, f"{file!r} gehört nicht zu {i['name']!r}")
+        return path
 
-    def save_source(self, kind, name, text):
+    def source(self, kind, name, file=None):
+        i = self.item(kind, name)
+        path = self._source_path(i, file)
+        return {"text": path.read_text(encoding="utf-8-sig"), "path": str(path), "editable": i["editable"]}
+
+    def new_function(self, mod, name, desc, params, code):
+        """Append an exported function to an own mod; a mod that does not exist yet is created."""
+        check_name(name)
+        cat = C.load()
+        old = C.find(cat, "mod", mod) if isinstance(mod, str) else None
+        if old and not old["editable"]:
+            raise Problem(403, f"{mod!r} gehört zum Paket und ist nur lesbar")
+        path = Path(old["path"]) if old else self._new_path("mod", mod)
+        if C.find(cat, "function", f"{mod}.{name}"):
+            raise Problem(409, f"{mod}.{name} gibt es schon")
+        before = path.read_text(encoding="utf-8-sig") if old else F.new_mod(mod)
+        try:
+            text = F.add_function(before, mod, name, str(desc or ""), params, code)
+        except F.Taken as e:
+            raise Problem(409, str(e)) from None
+        except ValueError as e:
+            raise Problem(400, str(e)) from None
+        atomic_write_text(path, text)
+        return f"{mod}.{name}"
+
+    def save_source(self, kind, name, text, file=None):
         i = self.item(kind, name)
         if not i["editable"]:
             raise Problem(403, f"{name!r} gehört zum Paket und ist nur lesbar")
@@ -190,7 +238,7 @@ class Files:
             C.parse(text)
         except ValueError as e:
             raise Problem(400, str(e)) from None
-        path = Path(i["path"])
+        path = self._source_path(i, file)
         if kind == "flow":
             self.store.push_version(name, path.read_text(encoding="utf-8-sig"))
         atomic_write_text(path, text)
@@ -202,6 +250,8 @@ class Service(Files):
     def __init__(self, prefix="main", schedule=False):
         super().__init__(prefix)
         self.live, self.listeners = {}, []
+        self.outbox = Outbox(self._deliver)
+        self.cli = Commands(self.store, self._emit)
         self.lock = threading.RLock()
         self.proc, self.log = None, collections.deque(maxlen=60)
         self.closed = threading.Event()
@@ -230,7 +280,8 @@ class Service(Files):
 
     # ------------------------------------------------------------ Laeufe
 
-    def run(self, kind, name, args=None, timeout=None, trigger="button", depth=0):
+    def run(self, kind, name, args=None, timeout=None, trigger="button", depth=0, quiet=None, who=None):
+        """who: webrequest.person(session) of the signed-in person who starts it, never from the request body."""
         if kind == "ask":
             item = {"kind": "ask", "name": name, "params": [{"name": "text", "type": "str", "secret": False}]}
         else:
@@ -243,23 +294,37 @@ class Service(Files):
                 args = C.arguments(item, args or {})
             except ValueError as e:
                 raise Problem(400, str(e)) from None
-        if timeout is not None and (type(timeout) not in (int, float) or not 0 < timeout <= 86400):
-            raise Problem(400, "Zeitgrenze: 1 bis 86400 Sekunden")
+        timeout = check_timeout(timeout) or item.get("timeout")
         secret = {p["name"] for p in item["params"] if p["secret"]}
         r = {"id": new_id(), "kind": kind, "name": name, "status": "running", "output": None, "error": None,
              "args": {k: MASK if k in secret else v for k, v in args.items()}, "block": None, "seconds": 0,
-             "trigger": trigger, "started": now().isoformat(timespec="seconds"),
-             "_t": time.monotonic(), "_limit": timeout or TIMEOUT, "_depth": depth, "_end": None,
+             "steps": {}, "trigger": trigger, "started": now().isoformat(timespec="seconds"),
+             "_t": time.monotonic(), "_limit": timeout or TIMEOUT, "_depth": depth, "_end": None, "_quiet": quiet,
              "_secrets": [str(args[k]) for k in secret if len(str(args.get(k) or "")) > 3]}
         with self.lock:
             if self.closed.is_set():
                 raise Problem(400, "localUI wird gerade beendet")
             self.live[r["id"]] = r
-            self._send({"cmd": "run", "run_id": r["id"], "item": item, "args": args})
+            self._send({"cmd": "run", "run_id": r["id"], "item": item, "args": args, "who": who})
             r["_proc"] = self.proc
         return r["id"]
 
+    def value_of(self, kind, name, args, timeout):
+        """Run something the page itself needs and wait for it: no entry in the history, no events."""
+        known = {p["name"] for p in self.item(kind, name)["params"]}
+        done = queue.SimpleQueue()
+        self.run(kind, name, {k: v for k, v in args.items() if k in known}, timeout, quiet=done.put)
+        try:
+            r = done.get(timeout=timeout + 2 * GRACE)
+        except queue.Empty:
+            raise Problem(504, "Keine Antwort vom Ablauf") from None
+        if r["status"] != "ok":
+            raise Problem(400, r["error"] or "Der Ablauf ist fehlgeschlagen")
+        return r["output"]["value"]
+
     def stop(self, run_id):
+        if run_id in self.cli.live:
+            return self.cli.stop(run_id)
         with self.lock:
             r = self.live.get(run_id)
             if r is None:
@@ -268,12 +333,26 @@ class Service(Files):
 
     def runs(self):
         with self.lock:
-            live = [self._public(r) for r in self.live.values()]
+            live = [self._public(r) for r in self.live.values() if not r["_quiet"]] + self.cli.runs()
         ids = {r["id"] for r in live}
         rows = sorted(live + [r for r in self.store.runs() if r["id"] not in ids], key=lambda r: r["id"], reverse=True)
         if not self.isaa_on():
             rows = [r for r in rows if r["kind"] != "ask" and not r["name"].lower().startswith("isaa")]
         return rows[:200]
+
+    def brief_runs(self):
+        """The list without long results: 200 runs with full logs are tens of megabytes. run_of() has the rest."""
+        def short(r):
+            value = (r.get("output") or {}).get("value")
+            long = value is not None and len(value if isinstance(value, str) else json.dumps(value)) > 2000
+            return {**r, "output": None, "cut": True} if long else r
+        return [short(r) for r in self.runs()]
+
+    def run_of(self, run_id):
+        r = next((r for r in self.runs() if r["id"] == run_id), None)
+        if r is None:
+            raise Problem(404, "Diesen Lauf gibt es nicht mehr")
+        return r
 
     @staticmethod
     def _public(r):
@@ -285,19 +364,25 @@ class Service(Files):
             r["_end"] = status, message, time.monotonic() + GRACE
             self._send({"cmd": "stop", "run_id": r["id"]})
 
-    def _finish(self, r, status, output=None, error=None, block=None):
+    @staticmethod
+    def _mask(r, x):
+        """Secret arguments must not show up in a result, a message or a step."""
+        for s in r["_secrets"]:
+            x = json.loads(json.dumps(x).replace(json.dumps(s)[1:-1], MASK))
+        return x
+
+    def _finish(self, r, status, output=None, error=None, block=None, steps=None):
         with self.lock:
             if self.live.pop(r["id"], None) is None:
                 return
-            for s in r["_secrets"]:  # auch in Ergebnis oder Meldung nicht verraten
-                enc = json.dumps(s)[1:-1]
-                output = output and json.loads(json.dumps(output).replace(enc, MASK))
-                error = error and error.replace(s, MASK)
-            r.update(status=status, output=output, error=error, block=block, seconds=round(time.monotonic() - r["_t"], 2))
+            output, error = self._mask(r, output), self._mask(r, error)
+            r.update(status=status, output=output, error=error, block=block, steps=steps or r["steps"], seconds=round(time.monotonic() - r["_t"], 2))
             run = self._public(r)
+        if r["_quiet"]:
+            return r["_quiet"](run)
         self.store.save_run(run)
         self._emit({"type": "result" if status == "ok" else "error", "run_id": r["id"], "status": status,
-                    "output": output, "error": error, "block": block})
+                    "output": output, "error": error, "block": block, "steps": r["steps"]})
         if self.schedule and r["kind"] == "flow" and not self.closed.is_set():
             for t in T.followers(self.store.triggers(), r["name"], status, r["_depth"]):
                 self._fire(t, "after", r["_depth"] + 1)
@@ -340,14 +425,19 @@ class Service(Files):
                 continue
             if m["type"] == "started":
                 r["_t0"] = time.monotonic()
+            elif m["type"] in ("output", "step") and r["_quiet"]:
+                continue
             elif m["type"] == "output":
                 self._emit(m)
+            elif m["type"] == "step":  # the preview goes to open pages only, the history keeps status, time and size
+                r["steps"][m["block"]] = {k: m[k] for k in ("status", "seconds", "count", "kind", "size")}
+                self._emit({**m, "preview": self._mask(r, m["preview"])})
             elif r["_end"]:
                 self._finish(r, r["_end"][0], error=r["_end"][1])
             elif m["type"] == "result":
-                self._finish(r, "ok", output=m["output"])
+                self._finish(r, "ok", output=m["output"], steps=m.get("steps"))
             else:
-                self._finish(r, "error", error=m.get("error"), block=m.get("block"))
+                self._finish(r, "error", error=m.get("error"), block=m.get("block"), steps=m.get("steps"))
         code = p.wait()
         err.join(2)
         with self.lock:
@@ -371,6 +461,13 @@ class Service(Files):
         return lambda: self.listeners.remove(fn) if fn in self.listeners else None
 
     def _emit(self, event):
+        if event["type"] == "output":
+            return self.outbox.add(event["run_id"], event["text"])
+        if event["type"] != "step":  # everything printed comes before the end of the run
+            self.outbox.flush(event["run_id"])
+        self._deliver(event)
+
+    def _deliver(self, event):
         for fn in list(self.listeners):
             fn(event)
 
@@ -380,6 +477,7 @@ class Service(Files):
         seen = 0
         while not self.closed.wait(0.25):
             try:
+                self.outbox.flush()
                 t = time.monotonic()
                 with self.lock:
                     for r in list(self.live.values()):
@@ -475,6 +573,7 @@ class Service(Files):
 
     def close(self):
         self.closed.set()
+        self.cli.close()
         with self.lock:
             p = self.proc
         if p:

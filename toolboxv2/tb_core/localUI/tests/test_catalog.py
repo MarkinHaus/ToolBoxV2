@@ -59,8 +59,8 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(["wort"], [p["name"] for p in self.item(cat, "function", "M.anders")["params"]])
         self.assertIsNone(self.item(cat, "function", "M.intern"))
         req = self.item(cat, "function", "Probe.needs_request")
-        self.assertFalse(req["callable"])
-        self.assertTrue(req["reason"])
+        self.assertTrue(req["callable"])  # owner, December 2026: a local request takes the place of the web
+        self.assertEqual({"needed": True, "level": 0}, req["request"])
 
     def test_package_mod_and_submodules(self):
         """Mod als Ordner; Name kommt aus der Datei, nicht aus dem Ordner allein."""
