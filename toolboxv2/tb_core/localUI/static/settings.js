@@ -19,7 +19,7 @@ export function view({ go, reload }) {
       list.replaceChildren(...[f.parent && h('button', { type: 'button', className: 'item', onclick: () => open(f.parent) }, h('span', {}, '↑ Übergeordneter Ordner')),
         ...f.folders.map(n => h('button', { type: 'button', className: 'item', onclick: () => open(f.path.replace(/[\\/]$/, '') + sep + n) }, h('span', {}, n)))].filter(Boolean));
     });
-    dialog('Vault-Ordner wählen', h('div', {}, where, hint, list), 'Diesen Ordner nehmen', async () => { await api('vault', { path: where.value }); await reload(); notice('Ordner gespeichert.') });
+    dialog('Vault-Ordner wählen', h('div', {}, where, hint, list), 'Diesen Ordner nehmen', async () => { await api('vault', { folder: where.value }); await reload(); notice('Ordner gespeichert.') });
     open(S.settings.vault);
   }
 
@@ -27,7 +27,7 @@ export function view({ go, reload }) {
     const s = S.settings, p = s.prefs, pro = s.advanced;
     page.replaceChildren(h('h1', {}, 'Einstellungen'),
       part('Vault-Ordner', h('p', { className: 'soft' }, 'Deine Notizen. Impulse landen hier, der Kompass liest hier offene Aufgaben', p.isaa && ', und isaa sieht denselben Ordner unter /vault', '.'),
-        h('div', { className: 'row' }, h('code', { className: 'grow', id: 'vault' }, s.vault || 'noch keiner gewählt'), s.vault && button('Entfernen', guard(async () => { await api('vault', { path: '' }); await reload() }), 'quiet'), button('Ordner wählen', chooseFolder, 'main'))),
+        h('div', { className: 'row' }, h('code', { className: 'grow', id: 'vault' }, s.vault || 'noch keiner gewählt'), s.vault && button('Entfernen', guard(async () => { await api('vault', { folder: '' }); await reload() }), 'quiet'), button('Ordner wählen', chooseFolder, 'main'))),
       part('Profil', h('p', { className: 'soft' }, 'Bestimmt, womit die ToolBox startet und was sie zeigt.'),
         pick('Profil', s.profiles.map(x => [x.id, x.title, x.desc]), s.profile, guard(async id => { await api('profile', { profile: id }); await reload(); await go('home'); notice('Profil gewechselt.') })),
         h('label', { className: 'check' }, h('input', { type: 'checkbox', id: 'advanced', checked: pro, onchange: e => save({ advanced: e.target.checked ? 'on' : 'off' })() }), 'Profi-Werkzeuge zeigen: CLI-Studio, Werkstatt, Dienste und Features')),

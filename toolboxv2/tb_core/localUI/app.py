@@ -290,7 +290,7 @@ def create_app(prefix="main"):
 
     @route("POST", "vault")
     async def set_vault(d):
-        await later(vault.choose, d.get("path"))
+        await later(vault.choose, d.get("folder"))
         return {"ok": True}
 
     @route("GET", "settings")
