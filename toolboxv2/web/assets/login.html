@@ -396,18 +396,7 @@
                 try {
                     await TB.user.loginWithPasskey(null);
                 } catch (error) {
-                    if (error.name === 'NotAllowedError') {
-                        showError('Passkey Login abgebrochen.');
-                    } else {
-                        const uname = prompt("Passkey Usernamen eingeben (falls benötigt):");
-                        if (uname) {
-                            try {
-                                await TB.user.loginWithPasskey(uname);
-                            } catch(e) { showError('Passkey Login final fehlgeschlagen.'); }
-                        } else {
-                            showError('Login abgebrochen.');
-                        }
-                    }
+                    showError(error.name === 'NotAllowedError' ? 'Passkey Login abgebrochen.' : error.message);
                     toggleLoad(false);
                 }
             };
