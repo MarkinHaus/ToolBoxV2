@@ -11,7 +11,7 @@ PKG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__import__("toolboxv2
 def test_start_local_ui_cwd_and_logfile():
     """Popen bekommt Install-Root als cwd + Logfile statt geerbter Handles."""
     with mock.patch.object(ft.subprocess, "Popen") as p, \
-         mock.patch.object(ft, "_workers_start_cmd", return_value=["tb", "workers", "start"]):
+         mock.patch.object(ft, "_local_ui_cmd", return_value=["tb", "local-ui"]):
         ft._start_local_ui()
     assert p.call_count == 1
     kw = p.call_args.kwargs
@@ -24,22 +24,22 @@ def test_start_local_ui_cwd_and_logfile():
         assert kw.get("start_new_session") is True
 
 
-def test_workers_start_cmd_prefers_tb_exe():
-    """shutil.which('tb')-Hit -> [tb, workers, start] statt Modul-Spawn."""
+def test_local_ui_cmd_prefers_tb_exe():
+    """shutil.which('tb')-Hit -> [tb, local-ui] statt Modul-Spawn."""
     with mock.patch("shutil.which", return_value=r"C:\fake\bin\tb.exe"):
-        assert ft._workers_start_cmd() == [r"C:\fake\bin\tb.exe", "workers", "start"]
+        assert ft._local_ui_cmd() == [r"C:\fake\bin\tb.exe", "local-ui", "--no-browser"]
 
 
-def test_workers_start_cmd_fallback_module_spawn():
+def test_local_ui_cmd_fallback_module_spawn():
     """Kein tb auf PATH -> sys.executable -m toolboxv2 (Dev-Setup)."""
     with mock.patch("shutil.which", return_value=None):
-        cmd = ft._workers_start_cmd()
-    assert cmd == [sys.executable, "-m", "toolboxv2", "workers", "start"]
+        cmd = ft._local_ui_cmd()
+    assert cmd == [sys.executable, "-m", "toolboxv2", "local-ui", "--no-browser"]
 
 
 def test_popen_failure_is_logged_not_raised():
     """Startfehler darf den Tray-Thread nicht killen."""
     with mock.patch.object(ft.subprocess, "Popen",
                            side_effect=OSError("boom")), \
-         mock.patch.object(ft, "_workers_start_cmd", return_value=["tb"]):
+         mock.patch.object(ft, "_local_ui_cmd", return_value=["tb"]):
         ft._start_local_ui()  # darf nicht raisen

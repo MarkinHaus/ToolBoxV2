@@ -398,10 +398,11 @@ class App(AppType, metaclass=Singleton):
         # e.g., "CloudM.AuthHelper" -> "CloudM/AuthHelper"
         mod_path = mod_name.replace('.', '/')
 
-        if (os.path.exists(self.start_dir + '/mods/' + mod_path) or os.path.exists(
-            self.start_dir + '/mods/' + mod_path + '.py')) and (
-            os.path.isdir(self.start_dir + '/mods/' + mod_path) or os.path.isfile(
-            self.start_dir + '/mods/' + mod_path + '.py')):
+        from .. import mods as mods_package
+        from .system.code_paths import link_mods, roots
+        if any(os.path.isdir(os.path.join(r["mods"], mod_path)) or os.path.isfile(
+                os.path.join(r["mods"], mod_path + '.py')) for r in roots()):
+            link_mods(mods_package)
             try:
                 if mfo is None:
                     modular_file_object = import_module(loc + mod_name)
@@ -960,9 +961,11 @@ class App(AppType, metaclass=Singleton):
         return Result.default_internal_error(info="info's in logs.")
 
     async def load_external_mods(self):
-        for mod_path in os.getenv("EXTERNAL_PATH_RUNNABLE", '').split(','):
-            if mod_path:
-                await self.load_all_mods_in_file(mod_path)
+        """Mods ausserhalb des Pakets: TB_HOME und EXTERNAL_PATH_RUNNABLE."""
+        from .system.code_paths import roots
+        for r in roots()[1:]:
+            if os.path.isdir(r["mods"]):
+                await self.load_all_mods_in_file(str(r["mods"]))
 
     async def load_all_mods_in_file(self, working_dir="mods"):
         """

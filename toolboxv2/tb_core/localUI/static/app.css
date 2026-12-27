@@ -1,0 +1,207 @@
+/* Tokens: Werte aus tbjs/src/styles/tbjs-main.css, tests/test_style.py vergleicht sie. */
+:root {
+  --bg-base: #08080d;
+  --text-main: rgba(255, 255, 255, 0.85);
+  --success: oklch(65% 0.2 145);
+  --warning: oklch(75% 0.18 85);
+  --error:   oklch(55% 0.22 25);
+  --radius-md:   6px;
+  --radius-lg:   12px;
+  --border-width: 1px;
+  --glass-bg: rgba(255, 255, 255, 0.02);
+  --glass-border: rgba(255, 255, 255, 0.05);
+  --glass-blur: 12px;
+  --highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-micro: 0 2px 4px rgba(0, 0, 0, 0.5);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --input-bg: rgba(0, 0, 0, 0.3);
+  --input-border: rgba(255, 255, 255, 0.1);
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Consolas, monospace;
+  --ease-default: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-fast:   150ms;
+}
+[data-theme="light"] {
+  --bg-base: #d8e8ec;
+  --text-main: #0a1a1f;
+  --glass-bg: rgba(215, 235, 245, 0.7);
+  --glass-border: rgba(100, 150, 170, 0.15);
+  --highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --shadow-micro: 0 2px 8px rgba(50, 100, 120, 0.15);
+  --border-subtle: rgba(100, 150, 170, 0.2);
+  --input-bg: rgba(255, 255, 255, 0.85);
+  --input-border: rgba(100, 150, 170, 0.25);
+}
+
+/* Eigenes: lesbarer Zweittext, Akzent mit 4,5:1, deckende Fläche für das Raster (specs §2a). */
+:root {
+  --soft: rgba(255, 255, 255, 0.62);
+  --accent: oklch(74% 0.12 230);
+  --fill: oklch(52% 0.17 230);
+  --bad: oklch(74% 0.15 25);
+  --pane: #0e0e16;
+  --edge: color-mix(in srgb, var(--soft) 28%, transparent);
+  --lift: rgba(255, 255, 255, 0.045);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --soft: #3f5057;
+  --accent: oklch(41% 0.15 230);
+  --fill: oklch(48% 0.18 230);
+  --bad: oklch(45% 0.19 25);
+  --pane: #e6f1f5;
+  --edge: rgba(70, 115, 135, 0.5);
+  --lift: rgba(255, 255, 255, 0.5);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html { height: 100% }
+body { margin: 0; min-height: 100%; display: flex; flex-direction: column; background: var(--bg-base);
+  color: var(--text-main); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; overflow-wrap: anywhere }
+h1 { font-size: 28px; line-height: 1.2; letter-spacing: -.02em; margin: 0; text-wrap: balance }
+h2 { font-size: 17px; line-height: 1.35; margin: 0 }
+h3 { font-size: 14px; margin: 22px 0 6px }
+p { margin: 0 }
+a { color: var(--accent) }
+code, pre, .mono { font-family: var(--font-mono); font-size: .92em }
+small, .soft { color: var(--soft); font-size: 14px }
+.bad { color: var(--bad) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+
+button, input, select, textarea { font: inherit; font-size: 15px; color: inherit; border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--edge); min-height: 38px; padding: 6px 12px }
+button { cursor: pointer; background: var(--lift); box-shadow: var(--highlight-inset); white-space: nowrap;
+  transition: border-color var(--duration-fast) var(--ease-default) }
+button:hover { border-color: var(--accent) }
+button:disabled { cursor: default; opacity: .5 }
+button.main { background: var(--fill); border-color: transparent; color: #fff; font-weight: 500 }
+button.main:hover { border-color: var(--text-main) }
+button.quiet { background: none; border-color: transparent; box-shadow: none; color: var(--soft); padding-inline: 8px }
+button.quiet:hover { color: var(--text-main) }
+input, select, textarea { width: 100%; background-color: var(--input-bg) }
+input::placeholder, textarea::placeholder { color: var(--soft); opacity: 1 }
+input[type=checkbox] { width: 18px; min-height: 18px; margin: 0; flex: none; accent-color: var(--fill) }
+input[aria-invalid=true] { border-color: var(--bad) }
+select option { background: var(--pane) }
+textarea { min-height: 76px; resize: vertical }
+label { display: block; font-size: 14px; color: var(--soft) }
+label > input, label > select, label > textarea { margin-top: 4px; color: var(--text-main) }
+label.check { display: flex; align-items: center; gap: 10px; min-height: 38px; color: var(--text-main) }
+label.check > input { margin: 0 }
+summary { cursor: pointer; min-height: 32px; padding: 4px 0; font-size: 15px }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.grow { flex: 1; min-width: 0 }
+.fields { display: grid; gap: 12px; margin: 14px 0 0 }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 24px;
+  border-bottom: 1px solid var(--border-subtle); background: var(--pane) }
+header b { font-size: 17px }
+.switch { display: flex; border: 1px solid var(--edge); border-radius: 8px; padding: 2px }
+.switch button { border: 0; background: none; box-shadow: none; min-height: 34px; color: var(--soft) }
+.switch button[aria-pressed=true] { background: color-mix(in oklch, var(--fill) 26%, transparent); color: var(--text-main) }
+
+/* Einfach */
+#simple { width: 100%; max-width: 940px; margin: 0 auto; padding: 44px 24px 64px }
+.find { display: flex; gap: 10px; margin: 20px 0 26px }
+.find input { padding: 10px 16px; font-size: 16px; min-height: 46px }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 16px; align-items: start }
+.card { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 18px; border-radius: var(--radius-lg);
+  border: var(--border-width) solid var(--edge); background: var(--lift);
+  box-shadow: var(--highlight-inset), var(--shadow-micro) }
+.card.open { grid-column: 1 / -1 }
+.card > p { color: var(--soft); font-size: 15px }
+.card > .foot > .row { margin-left: auto }
+.card > .foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px }
+.empty { color: var(--soft); max-width: 60ch }
+.askline { width: 100%; text-align: left; margin-top: 16px; padding: 12px 16px; white-space: normal }
+.askline.on { border-color: var(--accent) }
+.answer { border-left: 3px solid var(--accent); padding: 2px 0 2px 16px; margin: 0 0 30px; display: grid; gap: 12px }
+.answer .text { max-width: 68ch; white-space: pre-wrap }
+.tip { display: flex; align-items: center; gap: 8px; margin-top: 32px; padding-top: 10px;
+  border-top: 1px solid var(--border-subtle); color: var(--soft); font-size: 14px }
+
+/* Lauf */
+[data-run] { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-subtle); min-width: 0 }
+[data-run] pre { margin: 8px 0 0; white-space: pre-wrap; max-height: 420px; overflow: auto }
+[data-run] iframe { width: 100%; border: 0; display: block; height: 60px }
+.result { white-space: pre-wrap }
+.wide { overflow-x: auto; max-width: 100% }
+table { border-collapse: collapse; font-size: 14px; min-width: 100% }
+th, td { text-align: left; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--border-subtle); vertical-align: top }
+th { color: var(--soft); font-weight: 500 }
+td { font-variant-numeric: tabular-nums }
+
+/* Profi */
+#pro { flex: 1; display: grid; grid-template-columns: 280px minmax(0, 1fr) 320px; min-height: 0; height: calc(100vh - 65px) }
+#pro > * { overflow: auto; min-width: 0 }
+aside { padding: 16px; background: var(--pane) }
+aside.left { border-right: 1px solid var(--border-subtle) }
+aside.right { border-left: 1px solid var(--border-subtle) }
+aside details { border-top: 1px solid var(--border-subtle); margin-top: 10px; padding-top: 6px }
+aside details details { margin-top: 0; padding-left: 10px }
+aside summary { font-weight: 600 }
+.item { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 34px; padding: 5px 8px; border: 0;
+  border-radius: 4px; background: none; box-shadow: none; text-align: left; white-space: normal; touch-action: pan-y }
+.item > span:first-child { font-family: var(--font-mono); font-size: 13.5px }
+.item small { font-size: 13px; flex: none }
+.item:hover { background: var(--lift) }
+.item[aria-current=true] { background: color-mix(in oklch, var(--fill) 22%, transparent) }
+.tabs { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 16px;
+  background: var(--pane); border-bottom: 1px solid var(--border-subtle) }
+.tabs button { background: none; border-color: transparent; box-shadow: none; color: var(--soft); min-height: 34px }
+.tabs button[aria-selected=true] { background: color-mix(in oklch, var(--fill) 22%, transparent); color: var(--text-main) }
+.pane { padding: 16px 20px 40px }
+.pane.dots { background-image: radial-gradient(var(--edge) 1px, transparent 1.2px); background-size: 20px 20px; min-height: calc(100% - 55px) }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 20px }
+.toolbar h2 { flex: 1; min-width: 140px }
+.code { min-height: 60vh; font: 13.5px/1.55 var(--font-mono); tab-size: 4; white-space: pre; overflow: auto }
+
+/* Raster */
+.stack { max-width: 460px }
+.block { background: var(--pane); border: 1px solid var(--edge); border-left: 3px solid var(--hue, var(--soft));
+  border-radius: var(--radius-md); box-shadow: var(--highlight-inset), var(--shadow-micro); margin-bottom: 6px }
+.block > .head { width: 100%; padding: 9px 12px; cursor: grab; touch-action: none; user-select: none }
+.block.sel { border-color: var(--accent); background: color-mix(in oklch, var(--fill) 13%, var(--pane)) }
+.block.wrong { border-color: var(--bad) }
+.block.drag { opacity: .45 }
+.block .title { font: 500 14.5px var(--font-mono); background: none; border: 0; box-shadow: none; padding: 0; min-height: 0;
+  white-space: normal; text-align: left; cursor: inherit }
+.block .line { display: flex; justify-content: space-between; gap: 10px; margin-top: 5px; font-size: 14px; color: var(--soft) }
+.block .val { font: 13px var(--font-mono); color: var(--text-main); background: var(--input-bg); border-radius: 4px;
+  border: 1px solid var(--border-subtle); padding: 1px 8px; min-width: 0; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.block .val.ref { color: var(--accent); border-color: color-mix(in oklch, var(--accent) 45%, transparent) }
+.block > .edit { padding: 0 12px 12px }
+.nest { border-left: 3px solid var(--warning); border-radius: 0 0 0 6px; padding: 4px 0 2px 14px; margin: 0 0 6px }
+.nest > small { display: block; margin-bottom: 4px }
+.add { border-style: dashed; margin: 2px 0 8px }
+.slot { position: fixed; height: 3px; border-radius: 2px; background: var(--accent); z-index: 9; pointer-events: none }
+.k-function, .k-flow { --hue: var(--accent) }
+.k-if, .k-each { --hue: var(--warning) }
+.k-output { --hue: var(--success) }
+
+dialog { width: min(520px, calc(100vw - 24px)); max-height: 86vh; border: 1px solid var(--edge); border-radius: var(--radius-lg);
+  background: var(--pane); color: var(--text-main); padding: 20px }
+dialog::backdrop { background: rgba(0, 0, 0, .55) }
+dialog form > .row { justify-content: flex-end; margin-top: 18px }
+.options { margin: 10px 0 0; max-height: 46vh; overflow: auto }
+.options .item[aria-selected=true] { background: color-mix(in oklch, var(--fill) 26%, transparent) }
+#notice { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; max-width: min(620px, calc(100vw - 24px));
+  padding: 10px 16px; border: 1px solid var(--edge); border-radius: var(--radius-md); background: var(--pane); box-shadow: var(--shadow-micro) }
+
+@media (max-width: 1000px) {
+  #pro { display: block; height: auto }
+  aside.left, aside.right { border: 0; border-bottom: 1px solid var(--border-subtle) }
+  .catalog { max-height: 260px; overflow: auto }
+  .pane.dots { min-height: 0 }
+}
+@media (max-width: 600px) {
+  header { padding: 10px 14px }
+  #simple { padding: 28px 14px 48px }
+  .pane { padding: 14px }
+  .tabs { padding: 8px 10px; gap: 0 }
+  .tabs button { padding-inline: 9px }
+  .nest { padding-left: 8px }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }

@@ -191,12 +191,6 @@ def prepare_mini_failsafe() -> bool:
     return True
 
 
-def _open_browser_later(url: str, delay: float = 1.2) -> None:
-    """Open the browser shortly after the server starts (best-effort)."""
-    import threading, webbrowser
-    threading.Timer(delay, lambda: webbrowser.open(url)).start()
-
-
 def _start_tray(app, url: str) -> bool:
     """Start the system-tray icon if pystray is available. Best-effort."""
     try:
@@ -214,28 +208,16 @@ def _start_tray(app, url: str) -> bool:
         return False
 
 
-def _serve_local_ui(host: str = "127.0.0.1", port: int = 8467) -> bool:
-    """Serve the local web UI (FastTB) on a loopback port. Blocks. Returns
-    False immediately if its deps are missing so the caller can fall through.
+def _serve_local_ui(port: int = 8467) -> bool:
+    """Serve localUI (tb_core/localUI) on a loopback port. Blocks. Returns
+    False immediately if waitress is missing so the caller can fall through.
     """
-    try:
-        from waitress import serve
-        from toolboxv2.utils.workers.fast.local_ui import app as local_ui_app
-        from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-    except Exception:
+    import importlib.util
+    if importlib.util.find_spec("waitress") is None:
         return False
-    # /tray/* must be mounted here too: without it the fallback tray polls a
-    # 404 and never shows any instance, and the Tauri SSE subscriber gets
-    # nothing from this surface.
-    try:
-        from toolboxv2.utils.workers.fast.tray_api import mount_tray_api
-        mount_tray_api(local_ui_app)
-    except Exception:
-        pass
-
-    handler = FastTBHandler(local_ui_app)
-    serve(handler.as_wsgi_app(enable_ws=False), host=host, port=port)
-    return True
+    from toolboxv2 import get_app
+    from toolboxv2.tb_core.localUI.app import serve
+    return serve(get_app("launch_ui"), port, browser=True) == 0
 
 
 def launch_ui(app, prefer: str = "auto", host: str = "127.0.0.1",
@@ -267,16 +249,14 @@ def launch_ui(app, prefer: str = "auto", host: str = "127.0.0.1",
 
     # 2) Local web UI + tray + browser.
     if prefer in ("auto", "web", "browser"):
-        url = f"http://{host}:{port}"
-        _start_tray(app, url)
-        _open_browser_later(url)
-        if _serve_local_ui(host, port):   # blocks until Ctrl+C
+        _start_tray(app, f"http://{host}:{port}")
+        if _serve_local_ui(port):   # opens the browser, blocks until Ctrl+C
             return "web"
         # waitress missing -> fall through to CLI.
 
     # 3) Local CLI dashboard -- always works.
     try:
-        from toolboxv2.utils.clis.local_cli import main as cli_main
+        from toolboxv2.tb_core.localCLI.menu import main as cli_main
         import asyncio
         res = cli_main()
         if asyncio.iscoroutine(res):
@@ -284,10 +264,6 @@ def launch_ui(app, prefer: str = "auto", host: str = "127.0.0.1",
     except Exception:
         pass
     return "cli"
-
-
-def _open_browser_later_noop():  # kept for symmetry / future tests
-    pass
 
 
 def init(profile: str = "mini",

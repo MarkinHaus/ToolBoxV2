@@ -78,7 +78,7 @@ never runs with zero brokers).
 | `fast_tb.py` | FastTB routing, `serve()`, One-Port-Collective mount/unmount |
 | `fast_tb_handler.py` | Dispatch engine + `as_wsgi_app()` (built-ins + WS infra) |
 | `fast/tray_api.py` | Tray/desktop bridge + collective `mount_app`/`unmount_app` commands |
-| `fast/local_ui.py` | Local admin UI (the default `/` owner) |
+| `fast/local_ui.py` | SimpleCore Web, the `/` owner of `tb workers start` (the UI for one user on one machine is `tb local-ui`, `tb_core/localUI`) |
 | `cli_worker_manager.py` | Orchestration: spawn/stop/restart, health, nginx, cluster |
 | `tauri_integration.py` | Desktop sidecar: FastTB UI + bus + WS in one process |
 | `ws_bridge.py` | `app.ws_send` / `ws_broadcast` over ZMQ |

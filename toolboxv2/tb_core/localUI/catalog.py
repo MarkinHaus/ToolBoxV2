@@ -1,0 +1,303 @@
+"""Bestand per ast lesen, nie ausfuehren (specs E15, E22)."""
+import ast
+import functools
+import importlib.util
+import json
+import os
+import re
+import threading
+import warnings
+from pathlib import Path
+
+from .blocks import to_bool, read_flow
+
+_SECRET = ("password", "token", "secret", "key")
+_TERMINAL = ("prompt_toolkit", "textual", "curses")
+# Anbieter, die ohne Schluessel <NAME>_API_KEY nicht antworten (env-template)
+_PROVIDERS = ("openai", "anthropic", "gemini", "deepseek", "groq", "openrouter", "minimax", "zai", "inception",
+              "cerebras", "mistral")
+
+
+def _str(node, names):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return names.get(node.id) if isinstance(node, ast.Name) else None
+
+
+def _doc(node):
+    return (ast.get_docstring(node) or "").strip().split("\n")[0].strip()
+
+
+def _params(fn, skip):
+    a = fn.args
+    pos = a.posonlyargs + a.args
+    pairs = list(zip(pos, [None] * (len(pos) - len(a.defaults)) + list(a.defaults))) + \
+        list(zip(a.kwonlyargs, a.kw_defaults))
+    out = []
+    for arg, default in pairs:
+        typ = ast.unparse(arg.annotation) if arg.annotation else ""
+        if arg.arg in skip or typ.strip("'\"") == "App":
+            continue
+        try:
+            value = ast.literal_eval(default) if default is not None else None
+        except ValueError:
+            value = None
+        text = not typ or "str" in typ
+        out.append({"name": arg.arg, "type": typ, "required": default is None, "default": value,
+                    "secret": text and any(s in arg.arg.lower() for s in _SECRET)})
+    return out
+
+
+def _item(kind, name, **kw):
+    return {"kind": kind, "name": name, "title": name, "desc": "", "mod": None, "params": [], "callable": True,
+            "reason": None, "terminal": False, "command": None, **kw}
+
+
+def _functions(tree, names, mod):
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for d in fn.decorator_list:
+            kw = {k.arg: k.value for k in d.keywords} if isinstance(d, ast.Call) else {}
+            if "mod_name" not in kw:
+                continue
+            owner = _str(kw["mod_name"], names) or mod
+            name = _str(kw["name"], names) if "name" in kw else None
+            flag = kw.get("request_as_kwarg")
+            args = {a.arg for a in fn.args.args + fn.args.kwonlyargs}
+            req = "request" in args or (isinstance(flag, ast.Constant) and flag.value is True)
+            yield _item("function", f"{owner}.{name or fn.name}", title=name or fn.name, mod=owner, desc=_doc(fn),
+                        params=_params(fn, {"self", "app", "request"}), callable=not req,
+                        reason="Braucht eine Web-Anfrage" if req else None)
+            break
+
+
+def _names(tree):
+    return {n.targets[0].id: n.value.value for n in tree.body if isinstance(n, ast.Assign)
+            and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Constant)
+            and isinstance(n.value.value, str)}
+
+
+def _terminal(tree):
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "input":
+            return True
+        mods = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+            [n.module or ""] if isinstance(n, ast.ImportFrom) else []
+        if any(m.split(".")[0] in _TERMINAL for m in mods):
+            return True
+    return False
+
+
+def _web_app(tree):
+    """(Variable, Titel) der FastTB-App dieser Datei oder None."""
+    for n in tree.body:
+        if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and isinstance(n.targets[0], ast.Name) \
+                and getattr(n.value.func, "id", getattr(n.value.func, "attr", "")) == "FastTB":
+            title = next((_str(k.value, {}) for k in n.value.keywords if k.arg == "title"), None)
+            return n.targets[0].id, title
+    return None
+
+
+def parse(text):
+    """Quelltext -> Baum; SyntaxError oder ValueError mit einem Satz fuer Menschen."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            return ast.parse(text)
+    except SyntaxError as e:
+        raise ValueError(f"Zeile {e.lineno}: {e.msg}") from None
+
+
+_cache, _lock = {}, threading.RLock()
+
+
+def _cached(p, tag, make):
+    """Ergebnis je Datei behalten, bis sie sich aendert."""
+    st = p.stat()
+    stamp, key = (st.st_mtime_ns, st.st_size), (str(p), tag)
+    hit = _cache.get(key)
+    if hit is None or hit[0] != stamp:
+        hit = _cache[key] = stamp, make(p.read_text(encoding="utf-8-sig"))
+    return hit[1]
+
+
+def _mod_main(text):
+    tree = parse(text)
+    return _names(tree), _doc(tree)
+
+
+def _mod_file(names, mod, text):
+    if "mod_name" not in text and "FastTB(" not in text:
+        return [], None
+    tree = parse(text)
+    return list(_functions(tree, {**names, **_names(tree)}, mod)), _web_app(tree)
+
+
+def _flow_file(text):
+    tree = parse(text)
+    names = _names(tree)
+    run = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "run"),
+               None)
+    if not names.get("NAME") or not run:
+        return None
+    name, term, own = names["NAME"], _terminal(tree), read_flow(text)
+    params = _params(run, {x.arg for x in run.args.args[:2]})
+    if own:
+        params = [{"name": i["name"], "type": i["type"], "required": "default" not in i, "default": i.get("default"),
+                   "secret": i["type"] == "str" and any(s in i["name"].lower() for s in _SECRET)}
+                  for b in own["blocks"] if b.get("type") == "start" for i in b["inputs"]]
+    return _item("flow", name, title=names.get("TITLE") or name, desc="" if own else _doc(tree), params=params,
+                 callable=not term, terminal=term, reason="Braucht ein Terminal" if term else None,
+                 command=f"tb -m {name}", **({"blocks": True, "by_isaa": own["by_isaa"]} if own else {}))
+
+
+def read(roots):
+    items, errors, seen = [], [], set()
+
+    def attempt(p, tag, make):
+        try:
+            return _cached(p, tag, make), None
+        except (OSError, ValueError) as e:  # UnicodeDecodeError ist ein ValueError
+            errors.append({"path": str(p), "message": str(e)})
+            return None, str(e)
+
+    for r in roots:
+        src, mods, flows = r["source"], Path(r["mods"]), Path(r["flows"])
+        own = r.get("own", src == "home")
+
+        def add(item, path, base):
+            key = item["kind"], item["name"]
+            if key in seen:
+                return False
+            seen.add(key)
+            # Im Quell-Checkout liegen eigene Ablaeufe neben denen des Pakets.
+            source = "home" if own and item.get("blocks") else src
+            items.append({**item, "source": source, "editable": own, "path": str(path),
+                          "rel": path.relative_to(base).as_posix()})
+            return True
+
+        def hidden(p, name):
+            errors.append({"path": str(p), "message": f"{name!r} gibt es schon, dieser Eintrag wird nicht benutzt"})
+
+        for p in sorted(mods.iterdir()) if mods.is_dir() else []:
+            main = p / "__init__.py" if p.is_dir() else p
+            if main.suffix != ".py" or not main.is_file() or p.name.startswith(("_", ".")):
+                continue
+            found, err = attempt(main, "mod", _mod_main)
+            if err:
+                if src != "extern":  # dort liegen Mods und Flows gemischt, der Flow-Teil meldet es
+                    add(_item("mod", p.stem, mod=p.stem, load=p.stem, callable=False, reason=err), main, mods)
+                continue
+            names, doc = found
+            mod = names.get("Name") or names.get("NAME") or p.stem
+            if src == "extern" and "Name" not in names and "name" not in names:
+                continue
+            if not add(_item("mod", mod, mod=mod, load=p.stem, desc=doc), main, mods):
+                hidden(main, mod)
+                continue
+            files = [main]
+            if p.is_dir():
+                files += [f for f in sorted(p.rglob("*.py")) if f != main and "tests" not in f.parts]
+            key = "fn", mod, tuple(sorted(names.items()))
+            for f in files:
+                found, _ = attempt(f, key, functools.partial(_mod_file, names, mod))
+                if not found:
+                    continue
+                for fn in found[0]:
+                    add({**fn, "load": p.stem}, f, mods)
+                if found[1]:
+                    rel = f.relative_to(mods).with_suffix("").parts
+                    parts = rel[:-1] if rel[-1] in ("__init__", "app") else rel
+                    add(_item("app", ".".join(parts), title=found[1][1] or parts[-1], mod=mod, desc=doc,
+                              module=".".join(rel), attr=found[1][0]), f, mods)
+        for p in sorted(flows.rglob("*.py")) if flows.is_dir() else []:
+            if p.name.startswith("_"):
+                continue
+            flow, err = attempt(p, "flow", _flow_file)
+            if err:
+                add(_item("flow", p.stem, callable=False, reason=err), p, flows)
+            elif flow and not add(flow, p, flows):
+                hidden(p, flow["name"])
+    return {"items": items, "errors": errors}
+
+
+def load():
+    """Alles, was die App kennt: die Orte aus code_paths plus die App-Registry (feature.yaml)."""
+    from toolboxv2.utils.system.code_paths import roots
+    from toolboxv2.utils.system.user_apps import all_user_apps
+    with _lock:
+        cat = read(roots())
+    apps = [{**_item("app", a["name"], title=a["label"], desc=a["description"], mod=a["name"]),
+             "source": "package", "editable": False, "path": "", "rel": a["name"], "registry": True}
+            for a in all_user_apps() if a["mount"]]
+    known = {str(a["mount"]["module"]) for a in all_user_apps() if a["mount"]}
+    cat["items"] = apps + [i for i in cat["items"]
+                           if i["kind"] != "app" or f"toolboxv2.mods.{i['module']}" not in known]
+    return cat
+
+
+def templates():
+    """Mod-Vorlagen des ModManagers, gelesen ohne CloudM zu laden: [{"name", "desc"}]."""
+    def make(text):
+        node = next(n for n in parse(text).body if isinstance(n, ast.Assign)
+                    and getattr(n.targets[0], "id", "") == "MODULE_TEMPLATES")
+        return [{"name": k, "desc": v["description"]} for k, v in ast.literal_eval(node.value).items()]
+    from toolboxv2.utils.system.code_paths import PACKAGE
+    return _cached(PACKAGE / "mods" / "CloudM" / "ModManager.py", "templates", make)
+
+
+def find(cat, kind, name):
+    return next((i for i in cat["items"] if (i["kind"], i["name"]) == (kind, name)), None)
+
+
+def convert(param, value):
+    """Text aus einem Formular in den Typ des Parameters. ValueError mit einem Satz."""
+    words = set(re.findall(r"\w+", param["type"].lower()))
+    if not isinstance(value, str) or not words or "str" in words or "any" in words:
+        return value
+    for word, to in (("bool", to_bool), ("int", int), ("float", float)):
+        if word in words:
+            try:
+                return to(value)
+            except ValueError:
+                raise ValueError(f"{param['name']}: {value!r} ist kein {word}") from None
+    if words & {"list", "dict", "tuple", "set"}:
+        try:
+            return json.loads(value)
+        except ValueError:
+            raise ValueError(f"{param['name']}: JSON erwartet, z. B. [1, 2] oder {{\"a\": 1}}") from None
+    return value
+
+
+def arguments(item, args):
+    """Formularwerte pruefen und umwandeln. ValueError mit einem Satz."""
+    if not isinstance(args, dict):
+        raise ValueError("args muss eine Zuordnung sein")
+    params = {p["name"]: p for p in item["params"]}
+    if extra := args.keys() - params.keys():
+        raise ValueError(f"Parameter {sorted(extra)[0]!r} gibt es nicht")
+    if missing := [n for n, p in params.items() if p["required"] and n not in args]:
+        raise ValueError(f"Parameter {missing[0]!r} fehlt")
+    return {n: convert(params[n], x) for n, x in args.items()}
+
+
+def isaa_problem():
+    """None, wenn isaa bereit ist, sonst Grund und naechster Schritt (specs §4b)."""
+    if importlib.util.find_spec("numpy") is None:
+        return 'isaa ist nicht installiert: pip install "toolboxv2[isaa]"'
+    model = os.getenv("FASTMODEL", "ollama/llama3.1")
+    key = f"{model.split('/')[0].upper()}_API_KEY"
+    if model.split("/")[0] in _PROVIDERS and not os.getenv(key):
+        return f"Das Modell {model} braucht {key} in der .env"
+    return None
+
+
+def hide_isaa(cat):
+    def text(x):
+        return str({k: v for k, v in x.items() if k not in ("path", "by_isaa")}).lower()
+
+    def keep(i):
+        return i["source"] == "home" and i["mod"] != "isaa" or "isaa" not in text(i)
+    return {"items": [i for i in cat["items"] if keep(i)],
+            "errors": [e for e in cat["errors"] if "isaa" not in str(e).lower()]}

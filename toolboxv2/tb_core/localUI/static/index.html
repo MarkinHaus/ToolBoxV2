@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="de" data-view="simple" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ToolBox</title>
+<link rel="icon" href="data:,">
+<script>
+const light = matchMedia('(prefers-color-scheme: light)');
+(light.onchange = () => { document.documentElement.dataset.theme = light.matches ? 'light' : 'dark' })();
+</script>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="modulepreload" href="/static/core.js">
+<link rel="modulepreload" href="/static/grid.js">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header>
+  <b class="mono">ToolBox</b>
+  <div class="switch" role="group" aria-label="Ansicht">
+    <button type="button" data-to="simple">Einfach</button>
+    <button type="button" data-to="pro">Profi</button>
+  </div>
+</header>
+<main id="simple"></main>
+<main id="pro" hidden></main>
+<div id="notice" role="status" hidden></div>
+<noscript>Die Oberfläche braucht JavaScript. Im Terminal geht es mit <code>tb</code>.</noscript>
+</body>
+</html>
