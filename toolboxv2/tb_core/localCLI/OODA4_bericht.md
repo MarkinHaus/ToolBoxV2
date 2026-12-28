@@ -39,6 +39,18 @@ Gruppen und Hilfetexte liest `tb help` aus den Befehlen selbst.
 | `test_localui/test_shell::test_every_command_of_the_cli_is_there` | nimmt `data` aus, weil es kein normaler Befehl war | Ausnahme streichen |
 | `tests/gui_tray/test_fallback_tray::test_workers_network_blockiert_den_tray_thread_nicht` | verlangt den unsichtbaren Prozess, den B10 als Fehler nennt | verlangt jetzt das sichtbare Terminal mit genau diesem Befehl |
 
+## Nachtrag: Farben, `clear`, Log-Bereich, unbekannter Befehl, F2 → F4
+
+| Punkt | Ursache | Stand |
+|---|---|---|
+| Unbekannter Befehl | Enter startete den ähnlichsten Treffer: `quit` → `gui init` (lädt und installiert), `foo` → `flow`, `tb foo` → `notebooks` übernahm das Terminal | behoben |
+| Fehler in einer Seite oder `sys.exit()` im Vordergrund | nicht abgefangen, prompt_toolkit zeigte einen Traceback und wartete | behoben |
+| Logs quer im Bild | Threads (z. B. nach `tb -l`) schrieben direkt auf das Terminal | Log-Bereich und F9 |
+| F2-Fehler fehlten in F4 | F2 schrieb nichts in den Logger, F4 liest nur ihn | behoben. Ein gewolltes Stoppen steht als `── Gestoppt ──` im Log des Dienstes und zählt nicht |
+
+Tests: `tests/test_localui/test_cli_output.py`. Gegenprobe: 8 Fehler eingebaut, alle rot. `test_menu::test_collection_is_shared_with_the_browser`
+wackelt unter Last, vor dem Nachtrag gleich oft wie danach. Unter Windows wird nur aufgefangen, was Python selbst druckt; ungeprüft.
+
 ## Gefunden
 
 | Fund | Stand |

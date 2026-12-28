@@ -14,13 +14,16 @@ import time
 
 from ..cliAdapter import Action, Page, Row, Tool, ToolError, guard, load, names
 from . import devices, jobs, status
-from .pages import Confirm, Foreground, Form, Home, Local, Open, Screen
+from .output import Output
+from .pages import LOG, Clear, Confirm, Foreground, Form, Home, Local, Open, Place, Screen
 
-KINDS = {"function": "Funktion", "flow": "Ablauf", "mod": "Mod", "app": "App", "command": "Befehl", "tool": "Werkzeug"}
+KINDS = {"function": "Funktion", "flow": "Ablauf", "mod": "Mod", "app": "App", "command": "Befehl", "tool": "Werkzeug",
+         "cli": "CLI"}
 SHARED = ("function", "flow", "mod", "app")         # kinds localUI knows too: their pins are in its collection
 USUAL = ("status", "services status", "workers status", "logs", "manifest")
 MARKS = {"running": ("●", "warn"), "ok": ("✓", "ok"), "error": ("✗", "error"), "stopped": ("■", "off"), "lost": ("✗", "error")}
 BOOT = "from toolboxv2.__main__ import main_runner; main_runner()"
+CLEAR = ("clear", "cls")
 OWN = {"local-cli", "!"}                            # the CLI itself is no entry of its own search
 
 
@@ -37,7 +40,8 @@ def search(catalog, collection, text):
                 continue
         elif not own:
             continue
-        hits.append((not own, not all(w in name for w in words), len(e["name"]), e["name"], len(hits), e))
+        hits.append((not (e["kind"] == "cli" and words == [e["name"]]), not own, not all(w in name for w in words),
+                     len(e["name"]), e["name"], len(hits), e))
     return [h[-1] for h in sorted(hits)]
 
 
@@ -172,7 +176,11 @@ class Start(Local):
 
     def __init__(self, person):
         self.me, self.ready, self.problem = person, threading.Event(), ""
-        self.catalog = [_entry("tool", n) for n in names()]     # loaded later: the first picture must not wait
+        fixed = [_entry("cli", CLEAR[0], desc="Bildschirm leeren: Log, Meldungen, fertige Aufträge "
+                                                         f"(auch {CLEAR[1]} oder Strg+L)")]
+        # The rest is loaded later: the first picture must not wait.
+        self.catalog = [*fixed, *(_entry("tool", n) for n in names())]
+        self.gone = set()                   # finished jobs that `clear` took off this page; F3 keeps them
         self.incomplete = True
         self.mine = {}                      # jobs started here that still run: {id: name}
         self._refresh()
@@ -206,19 +214,28 @@ class Start(Local):
 
     def head(self):
         s = self.state
-        return (f"ToolBox {s['version']} · {s['device']} · {(s['profile'] or 'kein Profil').title()}"
-                + (" · SSH" if s["remote"] else "") + (" · Admin" if self.is_admin else "")
-                + f"   Dienste {s['services']['running']}/{s['services']['expected']} · Fehler 24 h: {s['errors']}")
+        run, told = s["services"]["running"], s["services"]["expected"]
+        return [("head", f"ToolBox {s['version']}"),
+                ("", f" · {s['device']} · {(s['profile'] or 'kein Profil').title()}" + (" · SSH" if s["remote"] else "")),
+                ("ok", " · Admin" if self.is_admin else ""), ("", "   Dienste "),
+                ("warn" if run < told else "ok" if told else "dim", f"{run}/{told}"), ("", " · Fehler 24 h: "),
+                ("error" if s["errors"] else "ok", str(s["errors"]))]
+
+    def paint(self, row):
+        return "", row.id.partition(":")[0], ""
+
+    def clear(self):
+        self.gone |= {j["id"] for j in jobs.all() if j["status"] != "running"}
 
     def keys(self):
         return ["Enter starten", "Tab Details", "+ anheften", "F2 Dienste", "F3 Aufträge", "F4 Fehler", "F5 Geräte",
                 "F6 Terminal", *(["F7 Browser"] if desktop() else []), "F8 Werkzeuge"]
 
     def below(self):
-        rows = [j for j in self.jobs if self.isaa_on or "isaa" not in j["line"].lower()]
+        rows = [j for j in self.jobs if j["id"] not in self.gone and (self.isaa_on or "isaa" not in j["line"].lower())]
         if not rows:
             return []
-        out = [("", ""), ("bold", "Aufträge")]
+        out = [("", ""), ("title", "Aufträge")]
         wide = min(34, max(len(jobs.short(j["line"])) for j in rows))
         for j in rows:
             mark, style = MARKS[j["status"]]
@@ -247,7 +264,7 @@ class Start(Local):
         found, note = self._hits(query, pins), self.problem
         if query.strip() and not found:
             pool = {e["name"].lower(): e for e in self.catalog if self.isaa_on or "isaa" not in str(e).lower()}
-            near = difflib.get_close_matches(query.lower().strip(), pool, 5, 0.5)
+            near = difflib.get_close_matches(_bare(query).lower(), pool, 5, 0.5)
             found = [pool[n] for n in near]
             note = f"Nichts gefunden zu „{query.strip()}“." + (" Ähnlich:" if near else "")
         if query and not self.ready.is_set():
@@ -259,6 +276,7 @@ class Start(Local):
         return Page("ToolBox", rows=rows, note=note, total=len(found))
 
     def _hits(self, query, pins):
+        query = _bare(query)
         if query.strip():
             pool = self.catalog
             if not self.isaa_on:
@@ -290,10 +308,22 @@ class Start(Local):
         if row_id is not None:
             self.me.pin(self._find(row_id))
 
-    def enter(self, path, row_id, whole=False, all=False, text=""):
+    def enter(self, path, row_id, whole=False, all=False, text="", chosen=False):
+        """chosen: the marker was moved by hand."""
         if text.startswith("!"):
             return self._thought(text[1:])
+        if _bare(text).lower() in CLEAR and not chosen:
+            return Clear()
+        if text.strip() and not (chosen and row_id):
+            self.ready.wait(60)
+            if not self._hits(text, self.me.pins()):        # only similar names are on the screen: never start one unasked
+                raise ToolError(f"Den Befehl „{_bare(text)}“ gibt es nicht."
+                                + (" Einen ähnlichen wählst du mit ↓ und Enter" if row_id else ""))
+            if row_id is None:
+                return Home(text, "Jetzt gelesen. Enter startet den markierten Treffer")
         e = self._find(row_id)
+        if e["kind"] == "cli":
+            return Clear()
         if e["kind"] == "tool":
             return e["desc"] if all else Open(load(e["name"]))
         if e["kind"] == "mod":
@@ -370,6 +400,12 @@ class Start(Local):
 
 
 NO_VAULT = "Noch kein Vault-Ordner. Wähle ihn mit: tb manifest set paths.vault_dir <Ordner>"
+
+
+def _bare(text):
+    """`tb logs` means the same as `logs` here."""
+    text = text.strip()
+    return text[3:].strip() if text.lower().startswith("tb ") else text
 
 
 def _changed(fields, values):
@@ -463,11 +499,31 @@ class Services(Local):
         if self.rows[name]["running"]:
             self.started.discard(name)
             if not self.mgr.stop_service(name):
+                _log_error(f"Dienst {name} lässt sich nicht stoppen")
                 raise ToolError(f"{name} lässt sich nicht stoppen")
             return f"{name} gestoppt"
         r = self.mgr.start_service(name)
+        if r.success:
+            threading.Thread(target=self._watch, args=(name, r.pid), daemon=True).start()
+        else:
+            self._ended(name, r.error or "")
         self.started.add(name)              # looked at again by every page(): a late end is told as well
         return f"{name} startet (Prozess {r.pid})" if r.success else ""
+
+    def _watch(self, name, pid):
+        """Lives as long as the CLI, not as the page: a later end belongs in F4 as well."""
+        while (now := self.mgr.is_service_running(name)) == (True, pid):
+            time.sleep(2)
+        if now[0]:
+            return                          # started again by someone: not a crash
+        out = self.mgr.last_output(name, 20)
+        if self.mgr.STOPPED not in out.rpartition("── Start ")[2]:
+            self._ended(name, out)
+
+    @staticmethod
+    def _ended(name, out):
+        lines = [x for x in out.split("\n") if x.strip() and not x.startswith("── Start ")]
+        _log_error(f"Dienst {name} hat sich beendet: {lines[-1].strip() if lines else 'ohne Ausgabe'}\n" + "\n".join(lines))
 
     def _auto(self, path, name):
         on = not self.rows[name]["auto_start"]
@@ -550,6 +606,31 @@ class Errors(Local):
 
 
 # ---------------------------------------------------------------- F5 devices
+
+class Log(Local):
+    """F9: what this process printed or logged since the CLI is open (output.py). Older: the tool `logs`."""
+    title, live = LOG, 0.5
+
+    def __init__(self, entries):
+        self.entries = entries
+
+    def page(self, path, query, limit):
+        rows = self.entries()[1]
+        if path:
+            e = next((e for e in rows if e.id == path[0]), None)
+            if e is None:
+                raise ToolError("Dieser Eintrag ist nicht mehr da")
+            return Page(LOG, text="\n".join((e.text, *e.more)), note=f"{e.at} {e.level}")
+        words = query.lower().split()
+        found = [e for e in reversed(rows) if all(w in f"{e.level} {e.text}".lower() for w in words)]
+        return Page(LOG, ("Zeit", "Stufe", "Meldung"), tuple(
+            Row(e.id, (e.at, e.level, e.text), e.style if e.style != "dim" else "", True) for e in found[:limit]),
+            total=len(found))
+
+    def actions(self, path):
+        return (Action("c", "leeren", lambda p, r: Clear(), needs_row=False),
+                Action("l", "alle Logs", lambda p, r: Open(load("logs")), needs_row=False))
+
 
 class Devices(Local):
     title, live = "Geräte", 1.0
@@ -658,6 +739,13 @@ class Tools(Local):
 
 # ---------------------------------------------------------------- the program
 
+def _log_error(text):
+    """Into the logger, so that F4 shows it."""
+    from toolboxv2 import tb_logger
+    tb_logger.get_logger().error(text)
+    tb_logger.flush(1)
+
+
 def _failed(e):
     """A crash on a page belongs in the log like any other (specs.md §2)."""
     from toolboxv2 import tb_logger
@@ -679,16 +767,24 @@ def _tray(profile):
 
 def main(tool=None):
     """The CLI; with a name: that tool's page is open. -> exit code"""
+    with Output() as out:
+        return _main(tool, out)
+
+
+def _main(tool, out):
     import asyncio
+
+    from prompt_toolkit.output import create_output
 
     from toolboxv2 import tb_logger
     tb_logger.start()
-    for h in list(tb_logger.get_logger().handlers):
-        if getattr(h, "stream", None) in (sys.stdout, sys.stderr):
-            tb_logger.get_logger().removeHandler(h)         # the screen belongs to the CLI; the files keep everything
     person = Person()
     start = Start(person)
     ssh = bool(os.getenv("SSH_CONNECTION"))
+
+    def log():
+        rows = list(out.entries)
+        return out.count, rows if start.isaa_on else [e for e in rows if "isaa" not in f"{e.text} {e.more}".lower()]
 
     def whole(screen):
         if screen.place.tool is start:
@@ -700,11 +796,12 @@ def main(tool=None):
     def page(cls):
         return lambda screen: screen.push(cls(), base=1)
     keys = {2: page(Services), 3: page(Jobs), 4: page(Errors), 5: page(Devices), 6: whole,
-            **({7: browser} if desktop() else {}), 8: page(Tools)}
+            **({7: browser} if desktop() else {}), 8: page(Tools),
+            9: lambda screen: screen.push(Log(log), base=1)}
     screen = Screen(start, run=run_command, admin=person.admin, veil=person.veil, device=platform.node(), ssh=ssh,
-                    tools=keys, failed=_failed)
+                    tools=keys, failed=_failed, log=log, wipe=out.clear, paused=out.paused,
+                    output=create_output(out.terminal))
     if tool:
-        from .pages import Place
         screen.stack.append(Place(load(tool)))
     threading.Thread(target=_tray, args=(start.state["profile"],), daemon=True).start()
     code = asyncio.run(screen.run())

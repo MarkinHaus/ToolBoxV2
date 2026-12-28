@@ -217,6 +217,7 @@ class ServiceManager:
     # ── output of a service: info_dir/services/<name>.log ──
 
     LOG_MAX = 5 * 1024 * 1024
+    STOPPED = "── Gestoppt ──"
 
     def log_path(self, name: str) -> Path:
         """Names are free text for own services: anything but word characters becomes _."""
@@ -237,7 +238,8 @@ class ServiceManager:
                 text = f.read().decode("utf-8", "replace")
         except OSError:
             return ""
-        return "\n".join([x.rstrip() for x in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text).splitlines() if x.strip()][-lines:])
+        rows = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text).splitlines()
+        return "\n".join([x.rstrip() for x in rows if x.strip() and not re.match(r"[\u2800-\u28ff] .*\|", x)][-lines:])   # no spinner
 
     def _trim_logs(self) -> None:
         for path in (self.pids_dir.parent / "services").glob("*.log"):
@@ -428,6 +430,11 @@ class ServiceManager:
         if not running or pid is None:
             return True  # Already stopped
 
+        try:
+            with open(self.log_path(name), "ab") as f:      # tells a wanted end from a crash, for every process
+                f.write((self.STOPPED + "\n").encode())
+        except OSError:
+            pass
         try:
             if IS_WINDOWS:
                 # Windows: graceful taskkill sends WM_CLOSE, which detached
