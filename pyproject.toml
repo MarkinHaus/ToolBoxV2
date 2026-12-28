@@ -54,7 +54,7 @@ toolboxv2 = [
     "utils/extras/event_manager.py",
 
     # ── CLI einzelne Files ──
-    "utils/clis/first_run.py",
+    "utils/system/profile.py",
     "utils/clis/config_wizard.py",
 
     # ── Daemon einzelne Files (exotic) ──

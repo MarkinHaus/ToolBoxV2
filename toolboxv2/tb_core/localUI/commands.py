@@ -23,7 +23,7 @@ from .problem import Problem
 from .store import new_id
 
 GROUPS = {
-    "Status & Übersicht": ("status", "logs", "default", "login", "logout", "user", "help", "local-cli", "local-ui"),
+    "Status & Übersicht": ("status", "logs", "login", "logout", "user", "help", "local-cli", "local-ui"),
     "Module & Funktionen": ("", "mods", "registry", "fl", "browser"),
     "Services, Workers & Infra": ("services", "workers", "http_worker", "ws_worker", "broker", "llm-gateway", "mcp",
                                   "p2p", "LiveSync", "tray", "ytss"),
@@ -68,7 +68,8 @@ def _flag(field):
 def _stamp():
     """Changes when the CLI changes, so an update shows up without a restart."""
     pkg = Path(__file__).resolve().parents[2]
-    files = [pkg / "__main__.py", *(pkg / "utils" / "clis").glob("*.py"), *(pkg / "features").glob("*/feature.yaml")]
+    files = [pkg / "__main__.py", *(pkg / "utils" / "clis").glob("*.py"),
+             *(pkg / "tb_core" / "cliAdapter" / "tools").glob("*.py"), *(pkg / "features").glob("*/feature.yaml")]
     return tuple(sorted((str(f), f.stat().st_mtime_ns) for f in files if f.is_file()))
 
 
@@ -92,9 +93,15 @@ def definitions():
         return _cache["rows"]
 
 
+def summary(text):
+    """First line that says something: no colours, frames or symbols in front."""
+    lines = (re.sub(r"\x1b\[[0-9;]*m", "", x).strip(" ║│═─\t") for x in str(text or "").splitlines())
+    return re.sub(r"^[^\w`(„]+", "", next((x for x in lines if re.search(r"\w", x)), ""))
+
+
 def _entries_of(row):
     """One entry per thing a person can run: `manifest enable`, `workers`, `--delete-data` …"""
-    group = next((g for g, names in GROUPS.items() if row["name"] in names), OTHER)
+    group = next((g for g, names in GROUPS.items() if row["name"] in names), row.get("group") or OTHER)
     base = {"name": row["name"], "feature": row["feature"], "group": group, "doc": row["doc"]}
 
     def walk(parser, path, inherited):
@@ -107,7 +114,7 @@ def _entries_of(row):
 
     if row["parser"] is None:
         yield {**base, "id": row["name"], "path": [], "fields": [], "free": True, "danger": False,
-               "admin": row["name"] in ADMIN_COMMANDS, "help": row["help"] or row["doc"].strip().split("\n")[0]}
+               "admin": row["name"] in ADMIN_COMMANDS, "help": summary(row["help"] or row["doc"])}
         return
     for path, parser, fields in walk(row["parser"], [], []):
         entry = {**base, "path": path, "free": False}
@@ -120,7 +127,7 @@ def _entries_of(row):
             fields = [f for f in fields if not (f["kind"] == "bool" and _is_danger(*f["flags"]))]
         yield {**entry, "id": " ".join([row["name"], *path]).strip() or "tb", "fields": fields,
                "danger": _is_danger(*path), "admin": row["name"] in ADMIN_COMMANDS or "admin" in path,
-               "help": parser["help"] or (row["help"] if not path else "")}
+               "help": summary(parser["help"] or (row["help"] if not path else ""))}
 
 
 def entries():
@@ -221,6 +228,12 @@ def function_argv(item, kwargs):
     return argv, shown
 
 
+def flow_argv(item, kwargs):
+    """`tb -m FLOW --kwargs k=v …`; the values are checked like the ones of a function."""
+    argv, shown = function_argv({**item, "name": "." + item["name"]}, kwargs)
+    return ["-m", item["name"], *argv[3:]], ["-m", item["name"], *shown[3:]]
+
+
 # ---------------------------------------------------------------- features
 
 def features():
@@ -239,7 +252,48 @@ def features():
     return out
 
 
+_isaa = [0.0, None]
+
+
+def isaa_feature():
+    """Does the feature loader run isaa? It alone decides that, the manifest does not (localCLI/specs.md B15)."""
+    if time.monotonic() - _isaa[0] > 2 or _isaa[1] is None:
+        _isaa[:] = time.monotonic(), bool(features().get("isaa", {}).get("enabled"))
+    return _isaa[1]
+
+
 # ---------------------------------------------------------------- runs
+
+def resolve(d, admin):
+    """(argv, argv with hidden secrets, info) for {"id", "values", "extra"}, {"function", "values"} or {"flow", "values"}."""
+    values = d.get("values") or {}
+    if not isinstance(values, dict):
+        raise Problem(400, "values: Objekt erwartet")
+    danger = needs_admin = False
+    feature = None
+    if d.get("flow"):
+        item = C.find(C.load(), "flow", d["flow"])
+        if item is None:
+            raise Problem(404, f"{d['flow']!r} gibt es nicht")
+        argv, shown = flow_argv(item, values)
+    elif d.get("function"):
+        item = C.find(C.load(), "function", d["function"])
+        if item is None:
+            raise Problem(404, f"{d['function']!r} gibt es nicht")
+        argv, shown = function_argv(item, values)
+        danger = _is_danger(d["function"].rpartition(".")[2])
+        needs_admin = item.get("mod", "").startswith("CloudM") and danger or ".Auth." in d["function"]
+    else:
+        all_entries = entries()
+        entry = next((e for e in all_entries if e["id"] == d.get("id")), None)
+        if entry is None:
+            raise Problem(404, f"{d.get('id')!r} gibt es nicht")
+        argv, shown, danger = build(entry, values, d.get("extra") or "", {e["name"] for e in all_entries} - {""})
+        feature = entry["feature"] if entry["feature"] and not features().get(entry["feature"], {}).get("enabled") else None
+        needs_admin = entry["admin"] or any(a.startswith("--delete") for a in argv)
+    return argv, shown, {"line": command_line(shown), "danger": danger, "feature": feature,
+                         "admin": needs_admin, "allowed": admin or not needs_admin}
+
 
 class Commands:
     """Runs `tb …` as its own process group: list of arguments, no shell."""
@@ -248,27 +302,8 @@ class Commands:
         self.store, self.emit, self.live, self.lock = store, emit, {}, threading.RLock()
 
     def prepare(self, d, admin):
-        """(argv, info) for {"id", "values", "extra"} or {"function", "values"}."""
-        values = d.get("values") or {}
-        if not isinstance(values, dict):
-            raise Problem(400, "values: Objekt erwartet")
-        if d.get("function"):
-            item = C.find(C.load(), "function", d["function"])
-            if item is None:
-                raise Problem(404, f"{d['function']!r} gibt es nicht")
-            argv, shown = function_argv(item, values)
-            danger, feature = _is_danger(d["function"].rpartition(".")[2]), None
-            needs_admin = item.get("mod", "").startswith("CloudM") and danger or ".Auth." in d["function"]
-        else:
-            all_entries = entries()
-            entry = next((e for e in all_entries if e["id"] == d.get("id")), None)
-            if entry is None:
-                raise Problem(404, f"{d.get('id')!r} gibt es nicht")
-            argv, shown, danger = build(entry, values, d.get("extra") or "", {e["name"] for e in all_entries} - {""})
-            feature = entry["feature"] if entry["feature"] and not features().get(entry["feature"], {}).get("enabled") else None
-            needs_admin = entry["admin"] or any(a.startswith("--delete") for a in argv)
-        return argv, {"line": command_line(shown), "danger": danger, "feature": feature,
-                      "admin": needs_admin, "allowed": admin or not needs_admin}
+        argv, _, info = resolve(d, admin)
+        return argv, info
 
     def run(self, d, admin):
         argv, info = self.prepare(d, admin)

@@ -89,7 +89,7 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | Anlegen | F5: Name, `nutzer@adresse`, Port, Pfad zu `tb` (Standard `tb`). Mehr wird nicht gespeichert, nie ein Schlüssel oder Passwort |
 | Prüfung | Name: Kleinbuchstaben, Ziffern, `-`, `_`. Keine Angabe darf mit `-` beginnen; Leer- und Steuerzeichen sind verboten |
 | Bearbeiten | `n` neu, `e` ändern, `d` löschen (nur den Eintrag, nichts auf dem Gerät) |
-| Verbinden | Enter öffnet die CLI des Geräts. `l` oder Esc auf dessen Startbild beendet sie, dann ist die eigene CLI wieder da |
+| Verbinden | Enter öffnet die CLI des Geräts. Esc auf dessen Startbild beendet sie, dann ist die eigene CLI wieder da (`l` entfiel: Auf dem Startbild suchen Buchstaben) |
 | Terminal | `tb @name befehl` bekommt eines, wenn man selbst in einem sitzt. In Skripten bleibt die Ausgabe unverändert |
 | Zustand | F5 fragt alle Geräte gleichzeitig mit `tb status --json`, höchstens 10 s, ohne die Liste zu blockieren. Dabei fragt SSH nie nach einem Passwort |
 | Verbindung | das `ssh` des Systems als Argument-Liste. Host-Schlüssel-Prüfung bleibt an |
@@ -141,7 +141,7 @@ statt eines Tracebacks (B6).
 |---|---|---|
 | B11 | Autostart steht an zwei Stellen: `autostart.services` im Manifest (Profil Server: `daemon`, `workers`, `db`) und die Dienst-Konfiguration. `tb --sm` und der Daemon lesen nur die zweite, die leer ist. Auf einem frischen Server startet also nichts | F2 zeigt die Abweichung und bietet mit `m` an, die Liste des Manifests zu übernehmen. Von selbst startet nichts neu |
 | B12 | `db` ist als Dienst eingetragen, ist aber ein Frage-Antwort-Programm. „started“ wird gemeldet, kurz darauf ist er weg | fällt aus der Dienst-Liste und aus dem Server-Profil; die Daten zeigt `tb data` |
-| B13 | „Gestartet“ wird schon nach 0,5 s gemeldet | localCLI prüft nach 5 s noch einmal und nennt einen Fehlstart |
+| B13 | „Gestartet“ wird schon nach 0,5 s gemeldet | F2 prüft alle 2 s weiter und nennt einen Dienst, der sich beendet hat, mit seinen letzten Zeilen |
 | B14 | Der Absturz eines Befehls steht in keinem Log | §3, „Fehlgeschlagen“ |
 | B15 | „Feature an/aus“ steht an zwei Stellen. Gemessen: Es entscheidet nur der Feature-Loader (`features/<name>/feature.yaml` im Paket, dazu `TB_ENABLED_FEATURES`). `tb manifest set features.isaa.enabled …` meldet Erfolg und bewirkt nichts; das Manifest nennt isaa ohne Eintrag „aus“, obwohl es läuft. Der Zustand gilt für die ganze Installation, nicht je `TB_HOME` | **Eine Quelle: der Feature-Loader.** localCLI, localUI und die Seite „Features“ lesen nur ihn. Geschaltet wird nur über `manifest enable` / `disable`, das beide Stellen schreibt. Ein abweichender Manifest-Eintrag wird als wirkungslos angezeigt |
 | B16 | Heißt eine Mod-Funktion wie ein Befehl, startet `tb -c Probe login` den Befehl `tb login`. Die Fehlermeldung wiederholt dabei das eingegebene Passwort | Nach `-c` wird kein Befehl mehr gesucht. Geheime Eingaben werden zusätzlich in der Ausgabe eines Auftrags verdeckt |

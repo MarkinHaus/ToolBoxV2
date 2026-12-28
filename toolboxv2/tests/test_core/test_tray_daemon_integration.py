@@ -350,35 +350,35 @@ class TestProfileDefaults(unittest.TestCase):
 
     def test_all_profiles_have_defaults(self):
         """Jedes Profil hat Defaults definiert."""
-        from toolboxv2.utils.clis.first_run import PROFILES, PROFILE_DEFAULTS
+        from toolboxv2.utils.system.profile import PROFILES, PROFILE_DEFAULTS
         for profile_name in PROFILES:
             self.assertIn(profile_name, PROFILE_DEFAULTS,
                           f"Profile '{profile_name}' missing in PROFILE_DEFAULTS")
 
     def test_local_defaults_offline(self):
         """Local: kein nginx; kein database.mode mehr (tb_data, N2)."""
-        from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS
+        from toolboxv2.utils.system.profile import PROFILE_DEFAULTS
         d = PROFILE_DEFAULTS["local"]
         self.assertNotIn("database.mode", d)
         self.assertFalse(d["nginx.enabled"])
 
     def test_server_defaults_remote(self):
         """Server: nginx an; kein database.mode mehr (tb_data, N2)."""
-        from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS
+        from toolboxv2.utils.system.profile import PROFILE_DEFAULTS
         d = PROFILE_DEFAULTS["server"]
         self.assertNotIn("database.mode", d)
         self.assertTrue(d["nginx.enabled"])
 
     def test_developer_defaults_debug(self):
         """Developer: debug an; kein database.mode mehr (tb_data, N2)."""
-        from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS
+        from toolboxv2.utils.system.profile import PROFILE_DEFAULTS
         d = PROFILE_DEFAULTS["developer"]
         self.assertTrue(d["app.debug"])
         self.assertNotIn("database.mode", d)
 
     def test_developer_starts_workers(self):
         """Developer: workers auto-start."""
-        from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS
+        from toolboxv2.utils.system.profile import PROFILE_DEFAULTS
         d = PROFILE_DEFAULTS["developer"]
         self.assertTrue(d["autostart.enabled"])
         self.assertIn("workers", d["autostart.services"])
@@ -409,7 +409,7 @@ class TestDaemonServiceRegistration(unittest.TestCase):
 
     def test_daemon_in_all_profile_defaults(self):
         """Alle Profile haben 'daemon' in autostart.services."""
-        from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS, PROFILES
+        from toolboxv2.utils.system.profile import PROFILE_DEFAULTS, PROFILES
         for profile_name in PROFILES:
             defaults = PROFILE_DEFAULTS.get(profile_name, {})
             services = defaults.get("autostart.services", [])
@@ -418,7 +418,7 @@ class TestDaemonServiceRegistration(unittest.TestCase):
 
     def test_all_profiles_autostart_enabled(self):
         """Alle Profile haben autostart.enabled=True."""
-        from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS, PROFILES
+        from toolboxv2.utils.system.profile import PROFILE_DEFAULTS, PROFILES
         for profile_name in PROFILES:
             defaults = PROFILE_DEFAULTS.get(profile_name, {})
             self.assertTrue(defaults.get("autostart.enabled", False),

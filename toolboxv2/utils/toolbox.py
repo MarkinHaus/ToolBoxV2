@@ -137,7 +137,8 @@ class App(AppType, metaclass=Singleton):
         if not os.path.exists(self.info_dir):
             os.makedirs(self.info_dir, exist_ok=True)
 
-        self.print(f"Starting ToolBox as {prefix} from :", Style.Bold(Style.CYAN(f"{os.getcwd()}")))
+        if args.debug:
+            self.print(f"Starting ToolBox as {prefix} from :", Style.Bold(Style.CYAN(f"{os.getcwd()}")))
 
         from toolboxv2.tb_manifest import info_dir as _info_dir_fn
         pids_root = os.path.join(str(_info_dir_fn()), "pids")
@@ -214,7 +215,6 @@ class App(AppType, metaclass=Singleton):
         self.audit_logger = tb_logger.AuditLogger(self.logger)
 
         self.logger.info("Logger initialized", extra={"event": "SYSTEM_STARTUP"})
-        self.print("================================")
         self.functions = {}
         self.modules = {}
 
@@ -223,13 +223,13 @@ class App(AppType, metaclass=Singleton):
         self.alive = True
         self.called_exit = False, time.time()
 
-        self.print(f"Infos:\n  {'Name':<8} -> {node()}"
-                   f"\n  {'ID':<8} -> {self.id}"
-                   f"\n  {'Version':<8} -> {self.version}"
-                   f"\n  {'PID':<8} -> {os.getpid()}"
-                   f"\n  {'Logger':<8} -> {tb_logger.LOGGER_NAME} ({'debug' if args.debug else 'manifest levels'})"
-                   )
-
+        if args.debug:
+            self.print(f"Infos:\n  {'Name':<8} -> {node()}"
+                       f"\n  {'ID':<8} -> {self.id}"
+                       f"\n  {'Version':<8} -> {self.version}"
+                       f"\n  {'PID':<8} -> {os.getpid()}"
+                       f"\n  {'Logger':<8} -> {tb_logger.LOGGER_NAME} ({'debug' if args.debug else 'manifest levels'})"
+                       )
 
         self.args_sto = args
 

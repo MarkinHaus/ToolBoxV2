@@ -85,7 +85,7 @@ PROFILE_DEFAULTS = {
     "local": {"nginx.enabled": False,
               "autostart.enabled": True, "autostart.services": ["daemon"]},
     "server": {"nginx.enabled": True,
-               "autostart.enabled": True, "autostart.services": ["daemon", "workers", "db"]},
+               "autostart.enabled": True, "autostart.services": ["daemon", "workers"]},
     "developer": {"nginx.enabled": False,
                   "app.debug": True, "app.log_level": "DEBUG",
                   "autostart.enabled": True, "autostart.services": ["daemon", "workers"]},

@@ -114,7 +114,7 @@ def create_app(prefix="main"):
 
     @app.get("/")
     async def index(request: ParsedRequest):
-        from toolboxv2.utils.clis.first_run import onboarding_state
+        from toolboxv2.utils.system.profile import onboarding_state
         if blocked := _ensure_local(request):
             return blocked
         if onboarding_state().get("first_run", True):

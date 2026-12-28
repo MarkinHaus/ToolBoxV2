@@ -31,7 +31,7 @@ class ToolsTest(unittest.TestCase):
             import asyncio, inspect, json, os
             from toolboxv2.tb_core.localUI.flow_tools import get_tools
             T = {t[1]: t[0] for t in get_tools()}
-            def call(name, **kw):
+            def call(name, /, **kw):
                 r = T[name](**kw)
                 return str(asyncio.run(r) if inspect.isawaitable(r) else r)
             """) + "\n" + inspect.cleandoc(body))

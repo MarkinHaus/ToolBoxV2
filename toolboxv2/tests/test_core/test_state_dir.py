@@ -32,12 +32,12 @@ class TestStateDir(unittest.TestCase):
 
     def test_first_run_true_with_tmp_manifest_dir(self):
         os.environ["TB_HOME"] = self._tmp.name
-        from toolboxv2.utils.clis.first_run import onboarding_state
+        from toolboxv2.utils.system.profile import onboarding_state
         self.assertTrue(onboarding_state()["first_run"])
 
     def test_apply_profile_writes_to_tmp_dir(self):
         os.environ["TB_HOME"] = self._tmp.name
-        from toolboxv2.utils.clis.first_run import apply_profile, onboarding_state
+        from toolboxv2.utils.system.profile import apply_profile, onboarding_state
         result = apply_profile("local")
         self.assertTrue(result.get("ok", True), f"apply_profile: {result}")
         manifest = Path(self._tmp.name) / "tb-manifest.yaml"
@@ -49,7 +49,7 @@ class TestStateDir(unittest.TestCase):
     def test_repo_manifest_untouched(self):
         before = REPO_MANIFEST.read_bytes()
         os.environ["TB_HOME"] = self._tmp.name
-        from toolboxv2.utils.clis.first_run import apply_profile
+        from toolboxv2.utils.system.profile import apply_profile
         apply_profile("server")
         self.assertEqual(before, REPO_MANIFEST.read_bytes(),
                          "Repo-Manifest wurde veraendert!")

@@ -1,0 +1,54 @@
+# OODA 4: Bauen (localCLI und cliAdapter)
+
+Specs: [`specs.md`](specs.md), [`../cliAdapter/specs.md`](../cliAdapter/specs.md). Start: `tb`, auf einem anderen Gerät `tb @gerät`.
+
+## Was wo liegt
+
+| Datei | Aufgabe |
+|---|---|
+| `menu.py` | Startbild, Suche, F2 bis F8 |
+| `pages.py` | der Bildschirm: Stapel von Seiten, Formulare, Tasten; kennt kein Werkzeug beim Namen |
+| `jobs.py`, `job_runner.py` | Aufträge als eigene Prozesse, laufen ohne CLI weiter |
+| `devices.py` | gespeicherte Geräte, Aufruf über `ssh` |
+| `login.py`, `setup.py`, `status.py` | Anmeldung, drei Fragen beim ersten Start, `tb status` |
+| `../cliAdapter/` | Vertrag für Werkzeuge, dazu `manifest`, `data`, `logs`; Anleitung in `README.md` |
+| `utils/system/profile.py` | Profile und Kontostand (früher `utils/clis/first_run.py`) |
+
+## Ersetzt und gelöscht
+
+`CATEGORIES`, `tb default`, `tb event`, `utils/clis/first_run.py`, `utils/clis/local_cli.py`, `utils/clis/user_dashboard.py`.
+Gruppen und Hilfetexte liest `tb help` aus den Befehlen selbst.
+
+## Tests
+
+| Prüfung | Ergebnis |
+|---|---|
+| Eingefrorene Tests | grün bis auf die 5 unten; mit echtem `sshd` und Browser |
+| Neu: `tests/test_localui/test_cli_more.py` | 4, grün |
+| Gegenprobe an Bildschirm, Menü, Anmeldung | 17 Fehler eingebaut, 14 rot. Übrig: Aufträge mit Eingabe (dafür gibt es jetzt einen Test), Schritte während des Ladens (nur unter Last sichtbar), Geheimnis im Auftrag (`jobs.start` lehnt es ein zweites Mal ab) |
+| core, clis, mini, manifest, tb_logger, data, desktop, web gegen den Stand davor | neu rot: 1, siehe unten |
+| Wheel | enthält alle neuen Dateien, keine alten |
+
+**Offen, Freigabe nötig: Fehler in den Tests, nicht im Code.** Die Korrekturen sind in Kopien geprüft und grün (der letzte Fall ist ein alter Test und nur beschrieben):
+
+| Test | Fehler | Korrektur |
+|---|---|---|
+| `test_screen::test_pin_is_shared_with_localui`, `test_isaa_off_means_nowhere` | schreiben in den Speicher `main`, localUI nutzt `main-<gerät>` | `default_app_id()` |
+| `test_screen::test_the_manifest_copy_of_the_switch_decides_nothing` | vergleicht ein Trefferobjekt mit `True` | `bool(…)` |
+| `test_calls::test_same_output_and_exit_code`, Fall `data status` | Dateigröße ändert sich zwischen zwei Aufrufen, auch beim alten Befehl | Zeile `size` nicht vergleichen |
+| `test_localui/test_shell::test_every_command_of_the_cli_is_there` | nimmt `data` aus, weil es kein normaler Befehl war | Ausnahme streichen |
+| `tests/gui_tray/test_fallback_tray::test_workers_network_blockiert_den_tray_thread_nicht` | verlangt den unsichtbaren Prozess, den B10 als Fehler nennt | Terminal-Programm davor erlauben |
+
+## Gefunden
+
+| Fund | Stand |
+|---|---|
+| `tb venv` und `tb browser` stürzten ab, ihre Dateien liegen woanders | behoben |
+| `tb run`: `tb_lang_cli.py` gibt es nicht mehr | offen; die Hilfe sagt „Fehlt in dieser Installation“ |
+| `--delete-data*` war schon vorher kaputt | offen |
+| Anmeldecodes für Geräte haben keine Grenze für Versuche | **CRITICAL SECURITY FAILURE**, offen, liegt in CloudM |
+| Geheime Argumente einer Funktion stehen in der Prozessliste desselben Rechners | offen, wie in localUI |
+
+## Nicht geprüft
+
+Windows, macOS und ein echtes Tray: Dafür gibt es hier keinen Rechner.

@@ -7,6 +7,7 @@ Cross-platform: Windows (msvcrt) / POSIX (termios+tty). Reusable across every
 CLI screen (login, services, mods, ...).
 """
 
+import os
 import sys
 
 from .cli_printing import Colors, c_print
@@ -51,15 +52,23 @@ def _read_key_posix() -> str:
     old = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        ch = sys.stdin.read(1)
-        if ch == "\x1b":                             # esc, or arrow sequence
-            r, _, _ = select.select([sys.stdin], [], [], 0.0005)
-            if not r:
+        # os.read, not sys.stdin.read: that one takes the rest of an arrow key into its buffer, where select
+        # does not see it, and the key looked like Esc
+        ch = os.read(fd, 1)
+        if ch == b"\x1b":                            # esc, or arrow sequence
+            if not select.select([fd], [], [], 0.05)[0]:
                 return "esc"
-            seq = sys.stdin.read(2)
-            return {"[A": "up", "[B": "down", "[D": "left", "[C": "right"}.get(
-                seq, "esc"
-            )
+            seq = os.read(fd, 2)
+            return {b"[A": "up", b"[B": "down", b"[D": "left", b"[C": "right",
+                    b"OA": "up", b"OB": "down", b"OD": "left", b"OC": "right"}.get(seq, "esc")
+        while ch and ch[0] >= 0xC0 and len(ch) < 4 and select.select([fd], [], [], 0)[0]:
+            ch += os.read(fd, 1)                     # rest of an umlaut
+            try:
+                ch.decode()
+                break
+            except UnicodeDecodeError:
+                continue
+        ch = ch.decode("utf-8", "replace")
         if ch in ("\r", "\n"):
             return "enter"
         if ch in ("\x08", "\x7f"):

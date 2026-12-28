@@ -39,12 +39,12 @@ from toolboxv2.utils.system.main_tool import MainTool, get_version_from_pyprojec
 from toolboxv2.utils.system.getting_and_closing_app import a_save_closing_app
 from toolboxv2.utils.system.exe_bg import run_executable_in_background
 from toolboxv2.utils.clis.cli_input import menu_select, menu_select_async
+from toolboxv2.tb_core.cliAdapter import names as tool_names
 from .utils.toolbox import App as TbApp
 
 # ── WEB-Feature: workers, proxy, dashboard ────────────────────────────────────
 _WEB_AVAILABLE = False
 cli_worker_manager = None
-interactive_user_dashboard = None
 DaemonApp = None
 ProxyApp = None
 a_get_proxy_app = None
@@ -53,7 +53,6 @@ cli_event = cli_http_worker = cli_session = cli_ws_worker = None
 if _feature_enabled("web"):
     try:
         from toolboxv2.utils.clis.cli_worker_manager import main as cli_worker_manager
-        from toolboxv2.utils.clis.user_dashboard import interactive_user_dashboard
         from toolboxv2.utils.daemon import DaemonApp
         from toolboxv2.utils.proxy import ProxyApp
         from toolboxv2.utils.system.getting_and_closing_app import a_get_proxy_app
@@ -191,45 +190,6 @@ def _get_profile() -> str | None:
         print(f"[tb] manifest unreadable ({manifest_file()}): {e}", file=sys.stderr)
         return None
     return manifest.app.profile.value if manifest.app.profile else None
-
-
-def _run_server_overview():
-    """ASCII-Übersicht für profile=server."""
-    import datetime
-    try:
-        from toolboxv2.utils.clis.service_manager import ServiceManager
-        sm = ServiceManager()
-        status = sm.get_all_status(include_registry=True)
-    except Exception:
-        status = {}
-
-    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    running = sum(1 for v in status.values() if v.get("running"))
-    total = len(status)
-
-    print(f"\n{'═'*52}")
-    print(f"  ToolBoxV2 Server Overview  •  {now}")
-    print(f"{'═'*52}")
-    print(f"  Services : {running}/{total} running")
-    for name, info in status.items():
-        state = "▶ running" if info.get("running") else "■ stopped"
-        pid   = f"pid={info['pid']}" if info.get("pid") else "      "
-        print(f"  {'✅' if info.get('running') else '🔴'} {name:<18} {state:<12} {pid}")
-    print(f"{'═'*52}\n")
-
-
-def _run_business_overview():
-    """3-Zeilen Health-Summary für profile=business."""
-    try:
-        from toolboxv2.utils.clis.service_manager import ServiceManager
-        status = ServiceManager().get_all_status(include_registry=True)
-        running = sum(1 for v in status.values() if v.get("running"))
-        total   = len(status)
-        health  = "✅ Healthy" if running == total and total > 0 else ("⚠️  Degraded" if running > 0 else "🔴 Down")
-    except Exception:
-        health, running, total = "❓ Unknown", 0, 0
-
-    print(f"\n  ToolBoxV2 Status: {health}  ({running}/{total} services)  — run 'tb status' for details\n")
 
 
 import os
@@ -429,51 +389,13 @@ def setup_service_linux():
 
 # =================== Constants ===================
 
-RUNNER_KEYS = [
-    "help",
-    "!",
-    "version",
-    "venv",
-    "db",
-    "gui",
-    "p2p",
-    "default",
-    "status",
-    "browser",
-    "mcp",
-    "login",
-    "logout",
-    "run",
-    "mods",
-    "flow",
-    "user",
-    "workers",
-    "session",
-    "event",
-    "broker",
-    "build",
-    "http_worker",
-    "logs",
-    "ws_worker",
-    "access",
-    "services",
-    "registry",
-    "manifest",
-    "llm-gateway",
-    "mkdocs",
-    "build",
-    "analyze",
-    "docksh",
-    "depsy",
-    "docker-image",
-    "fl",
-    "jsx",
-    "ytss",
-    "LiveSync",
-    "tray",
-    "local-cli",
-    "local-ui"
-]
+# Commands of `tb` that start a runner of runner_setup(). Tools of tb_core/cliAdapter add themselves.
+RUNNER_KEYS = sorted({
+    "help", "!", "version", "venv", "db", "gui", "p2p", "status", "browser", "mcp", "login", "logout", "run", "mods",
+    "flow", "user", "workers", "session", "broker", "build", "http_worker", "ws_worker", "access", "services",
+    "registry", "llm-gateway", "mkdocs", "analyze", "docksh", "depsy", "docker-image", "fl", "jsx", "ytss",
+    "LiveSync", "tray", "local-cli", "local-ui",
+} | set(tool_names()))
 
 DEFAULT_MODI = "local-cli"
 
@@ -490,18 +412,75 @@ def split_args_by_runner(
         # 'manifest'). The value is not a runner -- skip it.
         if i > 0 and args[i - 1] == "-init":
             continue
+        if arg in ("-c", "--command"):   # `tb -c Probe login` is a function, whatever its name (B16)
+            break
         if arg in runner_keys:
             return args[:i], arg, args[i + 1 :]
     return args, None, []
 
 
-EARLY_RUNNERS = ["obs", "data"]   # handled before the App starts, without RUNNER_KEYS entry
+_WITHOUT_APP = ["obs", "help", "!", "status", "local-cli", *tool_names()]
 
 
-def _early_runner(args: List[str]):
-    """Runner that is handled before the App starts ('logs', 'data', old 'obs'), else None."""
-    _, name, _ = split_args_by_runner(args, list(RUNNER_KEYS) + EARLY_RUNNERS)
-    return name
+def _status(argv=None) -> int:
+    """Short overview: version, device, profile, services, errors, jobs. --json for programs."""
+    from toolboxv2.tb_core.localCLI import status
+    return status.main(sys.argv[1:] if argv is None else argv)
+
+
+def _flush_exit(rc):
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(rc if isinstance(rc, int) else 0)
+
+
+def _run_tool(name: str, argv: List[str]) -> int:
+    """A tool of tb_core/cliAdapter, without an App. Without a sub command in a terminal: its page."""
+    from toolboxv2.tb_core.cliAdapter import Tool, ToolError, load
+    try:
+        tool = load(name)
+        if not argv and type(tool).page is not Tool.page and sys.stdin.isatty() and sys.stdout.isatty():
+            from toolboxv2.tb_core.localCLI.menu import main as menu
+            return menu(name)
+        from toolboxv2.tb_manifest import manifest_file
+        if tool.needs_app or not manifest_file().exists():      # the first start lays out TB_HOME
+            get_app(f"tb {name}")
+        return tool.main(argv)
+    except ToolError as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+def _open_cli() -> int:
+    """The CLI: search, jobs, services, tools. Questions at the first start; without a terminal the short overview."""
+    from toolboxv2.tb_core.localCLI import menu, status
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return status.main([])
+    if _get_profile() is None:
+        from toolboxv2.utils.system.profile import run_first_run
+        if run_first_run()["login"]:
+            from toolboxv2.tb_core.localCLI.login import login
+            asyncio.run(login())
+    return menu.main()
+
+
+def _help() -> int:
+    """`tb help`: every command, read from the CLI itself."""
+    from toolboxv2.tb_core.localUI import commands
+    groups = {}
+    for d in commands.definitions():
+        if d["name"] and d["name"] != "!":
+            text = commands.summary(d["help"] or (d["parser"] or {}).get("help") or d["doc"])
+            group = next((g for g, names in commands.GROUPS.items() if d["name"] in names), d.get("group") or commands.OTHER)
+            groups.setdefault(group, []).append((d["name"], text))
+    print("ToolBox. `tb` öffnet die CLI, `tb <befehl> -h` zeigt mehr zu einem Befehl.")
+    for group in [*commands.GROUPS, commands.OTHER]:
+        if rows := groups.get(group):
+            print(f"\n{group}")
+            print("\n".join(f"  {name:<14}{text[:100]}".rstrip() for name, text in rows))
+    print("\nAußerdem\n  -c Mod funktion --kwargs a=1    Funktion aufrufen\n  -m ablauf                       Ablauf starten\n"
+          "  @gerät [befehl]                 auf einem anderen Gerät, über SSH\n  --help                          alle Schalter")
+    return 0
 
 
 def parse_kwargs(kwargs_list: List[str]) -> dict:
@@ -549,14 +528,8 @@ def show_interactive_guide():
 
     ┌─ FIRST RUN & PROFILES ─────────────────────────────────────────────────────┐
     │                                                                            │
-    │  On first launch ToolBoxV2 asks you to pick a profile that tailors the     │
-    │  default experience:                                                       │
-    │                                                                            │
-    │    consumer   — opens the GUI automatically                                │
-    │    homelab    — opens the interactive CLI dashboard                        │
-    │    developer  — opens the interactive CLI dashboard                        │
-    │    server     — prints a service overview, then exits                      │
-    │    business   — prints a health summary, then exits                        │
+    │  The first `tb` asks for a profile (local, server, developer), an LLM key  │
+    │  and an account. `tb -init server` does it without questions.              │
     │                                                                            │
     │  Setup commands:                                                           │
     │    $ tb -init main                # Bootstrap ToolBoxV2 for first use      │
@@ -570,11 +543,11 @@ def show_interactive_guide():
     ┌─ QUICK START ──────────────────────────────────────────────────────────────┐
     │                                                                            │
     │  Start ToolBoxV2:                                                          │
-    │    $ tb                           # Launch default for your profile        │
+    │    $ tb                           # Open the CLI: search, jobs, services   │
     │    $ tb --sm                      # Start all services from manifest       │
     │    $ tb gui                       # Start the desktop GUI                  │
     │    $ tb workers start             # Start the API worker system            │
-    │    $ tb status                    # Full system health check               │
+    │    $ tb status                    # Services, errors, jobs (--json)        │
     │                                                                            │
     │  Update:                                                                   │
     │    $ tb -u main                   # Update core to the latest version      │
@@ -816,7 +789,7 @@ def show_interactive_guide():
     │    $ tb -c MyModule my_function                                            │
     │                                                                            │
     │  Full status check:                                                        │
-    │    $ tb status                    # DB, API, P2P, workers, services        │
+    │    $ tb status                    # Services, errors, jobs (--json)        │
     │                                                                            │
     │  Create user and manage access:                                            │
     │    $ tb user list                                                          │
@@ -1890,11 +1863,14 @@ def _typed_kwargs(tb_app, name: tuple, kwargs: dict) -> dict:
     found, status = tb_app.get_function(name, metadata=True)
     if status:
         return kwargs   # the call itself reports what is missing
-    func = found[0]["func"]
+    return _typed_values(found[0]["func"], kwargs)
+
+
+def _typed_values(func, kwargs: dict) -> dict:
     import inspect
 
     from toolboxv2.tb_core.localUI.catalog import convert
-    known = inspect.signature(func).parameters
+    known = inspect.signature(func).parameters if kwargs else {}
     return {k: convert({"name": k, "type": inspect.formatannotation(known[k].annotation)}, v)
             if k in known and known[k].annotation is not inspect.Parameter.empty else v for k, v in kwargs.items()}
 
@@ -2002,7 +1978,7 @@ async def main(App=TbApp, do_exit=True):
         await a_save_closing_app()
         exit(0)
     elif args.init == "onboard":
-        from .utils.clis.first_run import run_first_run, onboarding_state
+        from .utils.system.profile import run_first_run, onboarding_state
         state = onboarding_state()
         if not state["first_run"]:
             tb_app.print(f"Onboarding already done (profile={state['profile']}). "
@@ -2021,7 +1997,7 @@ async def main(App=TbApp, do_exit=True):
     elif args.init in ("local", "server", "developer"):
         # Non-interactive, machine-readable: for AI assistants / CI / installers.
         import json
-        from .utils.clis.first_run import apply_profile
+        from .utils.system.profile import apply_profile
         res = apply_profile(args.init)
         print(json.dumps(res))
         await a_save_closing_app()
@@ -2111,7 +2087,15 @@ async def main(App=TbApp, do_exit=True):
             )
             exit(1)
         # open(f"./config/{args.modi}.pid", "w").write(app_pid)
-        await tb_app.run_flows(args.modi, **args.kwargs[0])
+        try:
+            values = _typed_values(tb_app.flows[args.modi], args.kwargs[0])
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            await a_save_closing_app()
+            exit(1)
+        out = await tb_app.run_flows(args.modi, **values)
+        if isinstance(out, (str, int, float, list, dict)):
+            print(out)
 
     elif args.docker:
         flows_dict = flows_dict_func("docker")
@@ -2167,241 +2151,11 @@ async def main(App=TbApp, do_exit=True):
         return tb_app
     return tb_app
 
-CATEGORIES = {
-    "core": {
-        "title": "📦 Core Operations",
-        "runners": {
-            "user": "User management (levels, MinIO credentials, key rotation)",
-            "run": "Execute .tbx files using TBX Language",
-            "db": "Browse the tb_data store (tb db, tb db status)",
-            "workers": "Orchestrate workers (HTTP, WS, Broker) [feature: web]",
-            "services": "Service manager for auto-start/restart and system service integration",
-            "registry": "Manage packages & mods on SimpleCore Registry (login, search, publish)",
-        }
-    },
-    "utility": {
-        "title": "⚙️  Utility Commands",
-        "runners": {
-            "login": "Browser-based login to SimpleCore Hub",
-            "logout": "End current authentication session",
-            "status": "Check complete system status & health (DB, API, P2P, Workers)",
-            "session": "Manage JWT, cookie, cluster and worker secrets",
-            "manifest": "Interactive manifest manager (enable/disable feature groups)",
-        }
-    },
-    "dev": {
-        "title": "🔬 Developer Tools & Interfaces",
-        "runners": {
-            "venv": "Manage Python environments (conda, uv, native)",
-            "mcp": "Start Model Context Protocol server for AI agents [feature: isaa]",
-            "gui": "Launch Tauri-based graphical desktop app [feature: desktop]",
-            "browser": "Compile, install and package browser extension",
-            "jsx": "Start JSX development server with live preview",
-            "p2p": "P2P client chat, file transfer & voice support",
-            "analyze": "Analyze python & JS code statically and at runtime",
-        }
-    },
-    "infra": {
-        "title": "🌐 Infrastructure & Pipelines",
-        "runners": {
-            "broker": "ZMQ event broker for worker orchestration",
-            "http_worker": "Start a single HTTP worker instance [feature: web]",
-            "ws_worker": "Start a single WebSocket worker instance [feature: web]",
-            "docksh": "Launch interactive Docker CLI shell",
-            "access": "Manage global system-wide 'tb' CLI access path",
-            "build": "Build and package ToolBoxV2 + features for pip/upload",
-            "fl": "Unpack and load feature packs",
-            "docker-image": "Build ToolBoxV2 Docker images & compose stacks",
-            "logs": "Logs: status, tail, send on/off, OpenObserve server/connect",
-            "mkdocs": "Scan codebase and compile MkDocs documentation with DocMap",
-            "ytss": "YouTube streaming & broadcast service",
-            "LiveSync": "Real-time file synchronization client",
-        }
-    }
-}
 
-
-async def run_interactive_help():
-    """Launches a 2-tiered interactive keypad help menu to browse runners and view docstrings."""
-    from .utils.clis.cli_input import menu_select_async
-    import importlib
-    import textwrap
-
-    while True:
-        cat_options = [
-            (cat_key, f"{cat_data['title']} ({len(cat_data['runners'])} commands)")
-            for cat_key, cat_data in CATEGORIES.items()
-        ]
-        cat_options.append(("exit", "❌ Exit help"))
-
-        selected_cat = await menu_select_async(
-            cat_options,
-            title="🌩️  Select Help Category:",
-            hint="↑/↓ or W/S · Enter · q to exit"
-        )
-
-        if selected_cat in (None, "exit"):
-            break
-
-        while True:
-            cat_data = CATEGORIES[selected_cat]
-            runner_options = [
-                (run_key, f"{run_key:<15} - {desc}")
-                for run_key, desc in cat_data["runners"].items()
-            ]
-            runner_options.append(("back", "↩ Back to Categories"))
-
-            selected_runner = await menu_select_async(
-                runner_options,
-                title=f"{cat_data['title']} - Select command to view help or run:",
-                hint="↑/↓ or W/S · Enter · q to back"
-            )
-
-            if selected_runner in (None, "back"):
-                break
-
-            action_options = [
-                ("info", "ℹ️  Show detailed help / docstring"),
-                ("run", "🚀 Run command directly"),
-                ("back", "↩ Back")
-            ]
-
-            action = await menu_select_async(
-                action_options,
-                title=f"Command '{selected_runner}': What would you like to do?",
-                hint="↑/↓ or W/S · Enter · q to back"
-            )
-
-            if action == "info":
-                desc = cat_data["runners"][selected_runner]
-                doc = None
-                try:
-                    # Resilient module-level docstring loader for lazy-loaded lambdas
-                    if selected_runner == "venv":
-                        mod = importlib.import_module("toolboxv2.utils.system.venv_runner")
-                        doc = mod.__doc__
-                    elif selected_runner == "db":
-                        mod = importlib.import_module("toolboxv2.utils.clis.db_cli_manager")
-                        doc = mod.__doc__
-                    elif selected_runner == "p2p":
-                        mod = importlib.import_module("toolboxv2.utils.clis.tcm_p2p_cli")
-                        doc = mod.__doc__
-                    elif selected_runner == "registry":
-                        mod = importlib.import_module("toolboxv2.utils.clis.cli_registry")
-                        doc = mod.__doc__
-                    elif selected_runner == "services":
-                        mod = importlib.import_module("toolboxv2.utils.clis.service_manager")
-                        doc = mod.__doc__
-                    elif selected_runner == "manifest":
-                        mod = importlib.import_module("toolboxv2.utils.clis.manifest_cli")
-                        doc = mod.__doc__
-                    elif selected_runner == "llm-gateway":
-                        mod = importlib.import_module("toolboxv2.utils.clis.llm_gateway_cli")
-                        doc = mod.__doc__
-                    elif selected_runner == "docker-image":
-                        mod = importlib.import_module("toolboxv2.utils.clis.docker_image_cli")
-                        doc = mod.__doc__
-                    elif selected_runner == "logs":
-                        mod = importlib.import_module("toolboxv2.tb_logger.cli")
-                        doc = mod.__doc__
-                    elif selected_runner == "mkdocs":
-                        mod = importlib.import_module("toolboxv2.utils.clis.cli_mkdocs")
-                        doc = mod.__doc__
-                    elif selected_runner == "gui":
-                        mod = importlib.import_module("toolboxv2.utils.clis.tauri_cli")
-                        doc = mod.__doc__
-                    else:
-                        runners_dict = runner_setup()
-                        func = runners_dict.get(selected_runner)
-                        if func:
-                            doc = func.__doc__
-                except Exception:
-                    pass
-
-                detail_text = textwrap.dedent(doc).strip() if doc else "No detailed docstring available."
-
-                print("\033[2J\033[H")
-                print("═" * 70)
-                print(f"  Command Help: {selected_runner}")
-                print("═" * 70)
-                print(f"Summary: {desc}\n")
-                print("Details / Docstring:")
-                print("-" * 70)
-                print(detail_text)
-                print("-" * 70)
-                input("\nPress Enter to return...")
-
-            elif action == "run":
-                runners_dict = runner_setup()
-                func = runners_dict.get(selected_runner)
-                if func:
-                    print("\033[2J\033[H")
-                    print(f"🚀 Launching runner: {selected_runner}...\n")
-                    import sys
-                    sys.argv = [sys.argv[0]]
-                    res = func()
-                    if asyncio.iscoroutine(res):
-                        await res
-                    sys.exit(0)
 
 def runner_setup():
     def helper_gui():
         __import__("toolboxv2.utils.clis.tauri_cli", fromlist=["main"]).main()
-
-    async def status_helper():
-        """Fixed status: nutzt _find_cli_session statt kaputtes list_blobs."""
-        import sys
-        print("🔍 ToolBoxV2 System Status")
-        print("═" * 40)
-
-        try:
-            from toolboxv2.mods.CloudM.LogInSystem import _find_cli_session, cli_status
-            app = get_app("status_check")
-            result = _find_cli_session(app)
-
-            if result:
-                sd = result["session_data"]
-                username = result["username"]
-                auth_time = sd.get("authenticated_at", 0)
-                time_str = "Unknown"
-                if auth_time:
-                    elapsed = time.time() - auth_time
-                    h, m = int(elapsed // 3600), int((elapsed % 3600) // 60)
-                    time_str = f"{h}h {m}m ago"
-
-                print(f"🔐 Authentication: ✅ Logged in as {username}")
-                print(f"   Provider: {sd.get('provider', 'unknown')}")
-                print(f"   Session: {time_str}")
-            else:
-                print("🔐 Authentication: ❌ Not logged in")
-
-            await cli_status(app)
-
-            from toolboxv2.mods.CloudM.mini import get_service_status
-            print(get_service_status(app.info_dir.replace(app.id, "")))
-
-        except Exception as e:
-            print(f"🔐 Authentication: ❌ Status check failed: {e}")
-
-        _run_server_overview()
-        _run_business_overview()
-
-        print()
-        sys.argv = ["db", "status"]
-        await cli_db_runner()
-        print()
-        from toolboxv2.utils.clis.cli_printing import Style
-        print(Style.GREY("─" * 25))
-        sys.argv = ["workers", "status"]
-        if callable(cli_worker_manager):
-            cli_worker_manager()
-        else:
-            print("workers: n/a (web feature disabled)")
-        sys.argv = ["p2p", "status"]
-        if callable(cli_tcm_runner):
-            cli_tcm_runner()
-        else:
-            print("p2p: n/a")
 
     async def cli_web_login():
         """Enhanced CLI web login entry point with modern visual feedback"""
@@ -2412,7 +2166,7 @@ def runner_setup():
 
         parser = argparse.ArgumentParser(
             prog="tb login",
-            description="🔐 Login to ToolBoxV2",
+            description="Anmelden (--status: wer ist angemeldet)",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""
     ╔════════════════════════════════════════════════════════════════════════════╗
@@ -2428,7 +2182,7 @@ def runner_setup():
 
         parser.add_argument(
             "--status",
-            help="Force remote login to SimpleCore Hub",
+            help="Zeigt nur, wer angemeldet ist",
             action="store_true",
             default=False,
         )
@@ -2459,6 +2213,7 @@ def runner_setup():
         return await helper()
 
     async def logout():
+        """End the current session."""
         app = get_app("CloudM.cli_web_login")
         return await app.a_run_any("CloudM", "cli_logout")
 
@@ -2585,19 +2340,17 @@ def runner_setup():
 
 
     runner = {
-        "help": run_interactive_help,
-        "!": run_interactive_help,
+        "help": _help,
+        "!": _help,
         "venv": lambda: __import__(
-            "toolboxv2.utils.system.venv_runner", fromlist=["main"]
+            "toolboxv2.utils.clis.venv_runner", fromlist=["main"]
         ).main(),
         "db": cli_db_runner,
         "gui": helper_gui,
-        "local-cli": lambda: __import__(
-            "toolboxv2.tb_core.localCLI.menu", fromlist=["main"]
-        ).main(),
+        "local-cli": _open_cli,
         "local-ui": _run_local_ui,
         "p2p": cli_tcm_runner,
-        "status": status_helper,
+        "status": _status,
         "analyze": lambda: __import__(
             "toolboxv2.utils.extras.code_analyzer.tb_analyze", fromlist=["_cli"]
         )._cli(),
@@ -2605,7 +2358,7 @@ def runner_setup():
             "toolboxv2.utils.extras.depsy.depmanager", fromlist=["_cli"]
         )._cli(),
         "browser": lambda: __import__(
-            "toolboxv2.tb_browser.install", fromlist=["main"]
+            "toolboxv2.exotic.tb_browser.install", fromlist=["main"]
         ).main(),
         "mcp": cli_mcp_server,
         "login": cli_web_login,
@@ -2618,7 +2371,6 @@ def runner_setup():
         "run":  lambda: __import__(
             "toolboxv2.utils.clis.tb_lang_cli", fromlist=["cli_tbx_main"]).cli_tbx_main(),
         "user": user_manager_main,
-        "default": interactive_user_dashboard,
         "workers": cli_worker_manager,
         "session": cli_session,
         "broker": cli_event,
@@ -2626,9 +2378,6 @@ def runner_setup():
             "toolboxv2.utils.clis.cli_mkdocs", fromlist=["run"]
         ).run(get_app("app.mkdocs"), sys.argv),
         "http_worker": cli_http_worker,
-        "logs": lambda: __import__(
-            "toolboxv2.tb_logger.cli", fromlist=["main"]
-        ).main(sys.argv[1:]),
         "access": lambda: __import__(
             "toolboxv2.__genv__", fromlist=["main"]
         ).main(),
@@ -2636,9 +2385,6 @@ def runner_setup():
         "services": lambda: __import__(
             "toolboxv2.utils.clis.service_manager", fromlist=["cli_services"]
         ).cli_services(),
-        "manifest": lambda: __import__(
-            "toolboxv2.utils.clis.manifest_cli", fromlist=["cli_manifest_main"]
-        ).cli_manifest_main(),
         "llm-gateway": lambda: __import__(
             "toolboxv2.utils.clis.llm_gateway_cli", fromlist=["cli_llm_gateway"]
         ).cli_llm_gateway(),
@@ -2669,9 +2415,9 @@ def runner_setup():
         ).run_tray_service(),
     }
 
-    runner = _build_guarded_runners(runner)
+    runner.update({name: lambda name=name: _run_tool(name, sys.argv[1:]) for name in tool_names()})
+    return _build_guarded_runners(runner)
 
-    return runner
 
 def _build_guarded_runners(runner: dict) -> dict:
     """
@@ -2754,21 +2500,19 @@ def main_runner():
             rc = run_service_manager_startup()
             os._exit(rc if isinstance(rc, int) else 0)
 
-    elif _early_runner(sys.argv[1:]) in ("logs", "obs", "data"):
-        # tb_logger: `tb logs` needs no App (F29) and keeps its exit code (F28);
-        # `tb obs` was replaced by `tb logs` (F30). tb_data: `tb data` likewise (specs §13).
-        _, name, rest = split_args_by_runner(sys.argv[1:], list(RUNNER_KEYS) + EARLY_RUNNERS)
+    elif sys.argv[1:2] and sys.argv[1].startswith("@"):
+        from toolboxv2.tb_core.localCLI import devices
+        _flush_exit(devices.main(sys.argv[1:]))
+
+    elif len(sys.argv) == 1 or split_args_by_runner(sys.argv[1:], [*RUNNER_KEYS, "obs"])[1] in _WITHOUT_APP:
+        # Fast and quiet: no App. They keep their exit code.
+        _, name, rest = split_args_by_runner(sys.argv[1:], [*RUNNER_KEYS, "obs"])
         if name == "obs":
             print("tb obs was replaced by tb logs (see: tb logs -h)", file=sys.stderr)
-            os._exit(2)
-        if name == "data":
-            from toolboxv2.tb_data import cli as _early_cli
-        else:
-            from toolboxv2.tb_logger import cli as _early_cli
-        rc = _early_cli.main(rest)
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(rc if isinstance(rc, int) else 0)
+            _flush_exit(2)
+        sys.argv = [sys.argv[0], *rest]
+        _flush_exit({"help": _help, "!": _help, "status": lambda: _status(rest)}.get(name, _open_cli)()
+                    if name not in tool_names() else _run_tool(name, rest))
 
     elif "--print-root" in sys.argv:
         from toolboxv2 import tb_root_dir
@@ -2804,24 +2548,10 @@ def main_runner():
                     continue_flag = True
 
         if unknown_runner:
-            print(f"\n\033[1;31m❌ Unknown command: '{unknown_runner}'\033[0m")
-            print(f"\n\033[1mAvailable commands:\033[0m")
-            # Group runners by category for better display
-            core_runners = ["user", "run", "db", "workers", "services", "registry"]
-            util_runners = ["login", "logout", "status", "session", "manifest"]
-            dev_runners = ["venv", "mcp", "gui", "browser"]
-            other_runners = [
-                r
-                for r in runner_keys
-                if r not in core_runners + util_runners + dev_runners
-            ]
-
-            print(f"  \033[36mCore:\033[0m      {', '.join(core_runners)}")
-            print(f"  \033[36mUtility:\033[0m   {', '.join(util_runners)}")
-            print(f"  \033[36mDev:\033[0m       {', '.join(dev_runners)}")
-            if other_runners:
-                print(f"  \033[36mOther:\033[0m     {', '.join(other_runners)}")
-            print(f"\n\033[2mUse 'tb <command> --help' for more information.\033[0m\n")
+            import difflib
+            near = difflib.get_close_matches(unknown_runner, runner_keys, 3, 0.5)
+            print(f"Den Befehl {unknown_runner!r} gibt es nicht."
+                  + (f" Ähnlich: {', '.join(near)}." if near else "") + " Alle: tb help", file=sys.stderr)
             os._exit(1)
 
         try:
@@ -2833,29 +2563,13 @@ def main_runner():
                 TbApp.print = lambda *a, **k: None
 
             async def main_helper(runner_name):
-                # Default to interactive dashboard if no runner specified
-                # This applies to: `tb`, `tb -l`, `tb --debug`, etc.
+                # Only switches (`tb -l`, `tb --debug`): the CLI, after the App has started.
                 if runner_name is None and '--test' not in sys.argv and '-init' not in sys.argv:
-                    profile = _get_profile()
+                    runner_name = "local-cli"
 
-                    want_login = False
-                    if profile is None:
-                        # First run: max 3 questions on a TTY, silent 'local' otherwise.
-                        from toolboxv2.utils.clis.first_run import run_first_run
-                        _res = run_first_run()
-                        profile, want_login = _res["profile"], _res.get("login", False)
-                    if want_login:
-                        runner_name = "login"
-                    elif profile in ("local", "developer"):
-                        runner_name = "local-cli"
-                    elif profile == "server":
-                        _run_server_overview()
-                        if len(sys.argv) < 2:
-                            return
-                    else:
-                        runner_name = "default"  # fallback to legacy dashboard
-
-                app = await main(TbApp, runner_name == "default")
+                app = await main(TbApp, False)
+                if app.alive and runner_name == "local-cli":
+                    return _open_cli        # has an event loop of its own
                 if not runner_name and getattr(app, "command_failed", False) is True:
                     return 1    # `tb -c` ran something that failed
 
@@ -2876,7 +2590,7 @@ def main_runner():
                     except KeyboardInterrupt:
                         return
 
-                elif runner_name and not app.alive and runner_name != "default":
+                elif runner_name and not app.alive:
                     # `tb --version` prints the version and closes the app inside
                     # main(); there is nothing left to run, and no runner to start.
                     if any(a in sys.argv for a in ("-v", "--version", "--get-version")):
@@ -2885,7 +2599,10 @@ def main_runner():
                         raise ValueError(f"FIX DAS SOFORT WENN RUNNER {runner_name} muss {app.alive=} == TRUE sein")
                     await app.a_exit()
 
-            if loop.run_until_complete(main_helper(runner_name)):
+            rc = loop.run_until_complete(main_helper(runner_name))
+            if callable(rc):
+                _flush_exit(rc())
+            if rc:
                 sys.exit(1)
         except KeyboardInterrupt:
             return

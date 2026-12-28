@@ -77,7 +77,7 @@ def _auto_mount_features(fast_app: FastTB):
 
 def get_installation_state() -> Dict[str, Any]:
     """First-run state — same source as the CLI onboarding (manifest app.profile)."""
-    from toolboxv2.utils.clis.first_run import onboarding_state
+    from toolboxv2.utils.system.profile import onboarding_state
     return onboarding_state()
 
 # =============================================================================
