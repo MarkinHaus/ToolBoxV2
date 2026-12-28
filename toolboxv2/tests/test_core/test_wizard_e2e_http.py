@@ -104,7 +104,7 @@ def test_browser_onboarding_flow_over_http():
     import tempfile
     from pathlib import Path
     from unittest.mock import patch
-    import toolboxv2.utils.workers.fast.wizard_api as wa
+    import toolboxv2.tb_core.localUI.wizard_api as wa
 
     tmp = Path(tempfile.mkdtemp(prefix="tb_onb_"))
     session = {}
@@ -124,7 +124,7 @@ def test_browser_onboarding_flow_over_http():
 
 def test_removed_endpoints_are_gone():
     """Dead wizard endpoints (incl. GET /api/wizard/llm, which leaked keys)."""
-    import toolboxv2.utils.workers.fast.wizard_api as wa
+    import toolboxv2.tb_core.localUI.wizard_api as wa
     import inspect
     src = inspect.getsource(wa)
     for gone in ("/api/wizard/llm", "/api/wizard/step", "/api/wizard/features",

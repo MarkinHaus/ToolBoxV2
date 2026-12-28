@@ -2239,9 +2239,8 @@ class AppType:
 
     def start_server(self):
         from toolboxv2.utils.clis.cli_worker_manager import WorkerManager
-        from toolboxv2.utils.workers.config import load_config
+        from toolboxv2.tb_web.settings import load as load_config
         config = load_config()
-        print(config.nginx.static_root)
         if self.is_server:
             return
         WorkerManager(config).start_all()

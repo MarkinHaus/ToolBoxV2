@@ -9,10 +9,10 @@ Usage:
     worker.run(fast_tb_app=container_ui_app)
 
     # Standalone:
-    uvicorn toolboxv2.mods.ContainerManager.web_ui:container_ui_app --port 9000
+    tb workers debug --app toolboxv2.mods.ContainerManager.web_ui:container_ui_app
 """
 
-from toolboxv2.utils.workers.fast_tb import FastTB
+from toolboxv2.tb_web import FastTB
 
 container_ui_app = FastTB(title="ContainerManager")
 
@@ -964,7 +964,7 @@ function updateSectionIndicators() {
 // ======================================================================
 // SERVICE DISCOVERY
 // ======================================================================
-const SVC_TYPES = ['redis', 'minio', 'openobserve', 'searxng', 'zmq_broker'];
+const SVC_TYPES = ['redis', 'minio', 'openobserve', 'searxng'];
 
 async function refreshServices() {
   const d = await api('/cm/api/services?'+Q());
@@ -991,10 +991,8 @@ function renderServiceList(services) {
     html += '<div style="display:grid;grid-template-columns:120px 1fr;gap:4px;padding:4px 0;border-bottom:1px solid var(--term-border)">';
     html += '<span>'+statusIcon+' '+label+'</span>';
     html += '<select id="svc_'+stype+'" style="font:inherit;font-size:var(--term-text-xs);background:var(--term-bg-sunken);border:1px solid var(--term-border);color:var(--term-fg);padding:2px 4px">';
-    // zmq_broker defaults to "host" (connects to host ZMQ broker for cross-container events)
-    const isZmq = stype === 'zmq_broker';
-    html += '<option value="none"'+(isZmq?'':'')+'>none — '+(isZmq?'isolated (no cross-container events)':'disabled')+'</option>';
-    html += '<option value="host"'+(isZmq && !found.length?' selected':'')+'>host — host.docker.internal</option>';
+    html += '<option value="none">none — disabled</option>';
+    html += '<option value="host">host — host.docker.internal</option>';
 
     found.forEach(s => {
       html += '<option value="docker:'+s.container_name+'" selected>docker — '+s.container_name+' ('+s.internal_url+')</option>';

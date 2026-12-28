@@ -47,13 +47,13 @@ class TrayMountsTest(UmstellungCase):
 
     def test_mounts_survive_restart_in_tray_api_namespace(self):
         self.app_py("""
-            from toolboxv2.utils.workers.fast import tray_api
+            from toolboxv2.tb_core.localUI import tray_api
             tray_api._save_mounted_apps(["zeta-app", "alpha-app"])
         """)
         self.assertEqual(self.stored("tray_api", "LIVE_UI::mounted_apps"), ["alpha-app", "zeta-app"])
         self.assert_not_plain("zeta-app")
         out = self.app_py("""
-            from toolboxv2.utils.workers.fast import tray_api
+            from toolboxv2.tb_core.localUI import tray_api
             out = tray_api.load_mounted_apps()
         """)
         self.assertEqual(out, ["alpha-app", "zeta-app"])
@@ -62,7 +62,7 @@ class TrayMountsTest(UmstellungCase):
         import json
         self.install_legacy_and_migrate({"LIVE_UI::mounted_apps": json.dumps(["old-app"])})
         out = self.app_py("""
-            from toolboxv2.utils.workers.fast import tray_api
+            from toolboxv2.tb_core.localUI import tray_api
             out = tray_api.load_mounted_apps()
         """)
         self.assertEqual(out, ["old-app"])

@@ -15,7 +15,7 @@ import yaml
 
 class TestAttachWsBridge(unittest.TestCase):
     def _app_with_ws(self):
-        from toolboxv2.utils.workers.fast_tb import FastTB
+        from toolboxv2.tb_web import FastTB
         app = FastTB(title="owner")
 
         @app.websocket("/ws/open_chat")
@@ -26,7 +26,7 @@ class TestAttachWsBridge(unittest.TestCase):
         return app
 
     def test_no_context_means_no_ws(self):
-        from toolboxv2.utils.workers.fast_tb import FastTB
+        from toolboxv2.tb_web import FastTB
         self.assertFalse(FastTB(title="x").attach_ws_bridge())
 
     def test_registers_handlers_and_starts_bridge_once(self):
@@ -70,7 +70,7 @@ _APP_ID = "owner-test"   # mounts live in tb_data (ns tray_api) of this app id, 
 
 class TestOwnerMounts(unittest.TestCase):
     def setUp(self):
-        from toolboxv2.utils.workers.fast import tray_api
+        from toolboxv2.tb_core.localUI import tray_api
         from toolboxv2.utils.system import user_apps
         self.tray = tray_api
         root = Path(tempfile.mkdtemp(prefix="tb_owner_"))

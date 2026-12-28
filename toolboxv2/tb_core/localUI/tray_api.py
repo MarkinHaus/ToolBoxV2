@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-toolboxv2/utils/workers/fast/tray_api.py - Tray API + Client
+toolboxv2/tb_core/localUI/tray_api.py - Tray API + Client
 
 The bridge between Python workers and the Tauri tray.
 
@@ -12,7 +12,7 @@ Server side (mounted on the tauri-worker's FastTB app):
     POST /tray/command        — Tauri requests an action on a worker
 
 Client side (embedded in any other Python worker):
-    from toolboxv2.utils.workers.fast.tray_api import TrayClient
+    from toolboxv2.tb_core.localUI.tray_api import TrayClient
     tray = TrayClient("http_worker", label="HTTP Worker")
     tray.report(running=True, pid=os.getpid())
     # ... later, periodically or on event:
@@ -314,15 +314,7 @@ def _cmd_mount_app(module: str, attr: str = "app", prefix: str = "",
     conflicts = _owner_app.mount_app(joiner, pfx, src)
     if conflicts:
         return {"merged": False, "conflicts": conflicts}
-    res = {"merged": True, "prefix": "/" + pfx.strip("/"), "source": src}
-    if getattr(joiner, "_ws_routes", None):
-        # Mounted app has WS routes -> owner subscribes to the existing broker.
-        try:
-            res["ws"] = bool(_owner_app.attach_ws_bridge())
-        except Exception as e:
-            res["ws"] = False
-            res["ws_error"] = str(e)
-    return res
+    return {"merged": True, "prefix": "/" + pfx.strip("/"), "source": src}
 
 
 def reload_from_src(module_path: str, attr: str = "app",

@@ -42,11 +42,24 @@ def desired(workers: int, waiting_s: float = 0.0, idle_s: float = 0.0,
     return sorted((min, workers, max))[1]
 
 
-def serve() -> None:
-    """Run as a background worker until SIGINT/SIGTERM."""
+def end_with_parent(fn) -> None:
+    """The starter holds our stdin; when it closes it or dies, fn() ends us. Works on Windows too,
+    where terminate() would kill without handing the runs over."""
+    import os
+    import threading
+
+    def wait():
+        while os.read(0, 1024):         # not sys.stdin: a thread that holds it makes Python abort at the end
+            pass
+        fn()
+    threading.Thread(target=wait, daemon=True, name="tb-web-parent").start()
+
+
+def serve(end=None) -> None:
+    """Run as a background worker until SIGINT/SIGTERM or until the event `end` is set."""
     import signal
     import threading
-    end = threading.Event()
+    end = end or threading.Event()
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: end.set())
     runner = runs.Runner().start()

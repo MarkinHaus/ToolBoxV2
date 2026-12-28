@@ -12,7 +12,7 @@ from pathlib import Path
 
 def _fake_request(path="/live/health", ip="127.0.0.1", query_params=None, method="GET",
                   body=b"", headers=None):
-    from toolboxv2.utils.workers.server_worker import ParsedRequest
+    from toolboxv2.tb_web.request import ParsedRequest
     return ParsedRequest(
         method=method, path=path, query_params=query_params or {},
         headers=headers or {}, body=body, json_data={}, form_data={},
@@ -166,7 +166,7 @@ def test_live_disabled_without_key():
 def test_xff_spoof_blocked():
     """XFF-Spoof: client_ip sagt loopback, TCP-Peer (environ REMOTE_ADDR) ist remote -> 403."""
     import toolboxv2.utils.workers.fast.local_ui as lu
-    from toolboxv2.utils.workers.server_worker import ParsedRequest
+    from toolboxv2.tb_web.request import ParsedRequest
     req = ParsedRequest(
         method="GET", path="/live/health", query_params={}, headers={},
         body=b"", json_data={}, form_data={}, client_ip="127.0.0.1",

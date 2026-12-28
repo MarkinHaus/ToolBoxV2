@@ -154,9 +154,14 @@ class AuthHandler:
         except Exception as e:
             self._logger.debug(f"Auth logout call failed: {e}")
 
-        self.session_manager.delete_session(session_id)
-        self.session_manager.revoke(session)
-        await hub().push({"op": "logout", "session": session_id})      # open WS end too, on every worker
+        # A request can carry a token and a cookie of an older sign-in: both end.
+        cookie = self.session_manager.cookie_session.get_from_environ(request.environ)
+        ended = [session] + ([cookie] if cookie and cookie.session_id != session_id
+                             and cookie.user_id == session.user_id else [])
+        for one in ended:
+            self.session_manager.delete_session(one.session_id)
+            self.session_manager.revoke(one)
+            hub().push_soon({"op": "logout", "session": one.session_id})   # open WS end too, on every worker
         # The session lives in the cookie: without this header the browser stays signed in.
         status, headers, body = redirect_response("/web/assets/logout.html", status=302)
         headers["Set-Cookie"] = self.session_manager.invalidate_session(session)

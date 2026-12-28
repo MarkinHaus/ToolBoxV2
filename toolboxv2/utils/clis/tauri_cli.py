@@ -545,7 +545,7 @@ def update_app(source: str = "auto") -> bool:
 
 def _fallback_to_local_ui(http_port: int = 8467) -> None:
     """When the Tauri binary is unavailable, serve the local web UI (browser +
-    tray) instead of dead-ending. Falls through to CLI if waitress is missing.
+    tray) instead of dead-ending.
     """
     try:
         from toolboxv2 import get_app
@@ -604,7 +604,7 @@ def run_app(with_worker: bool = True, http_port: int = 8467,
                 print_status(f"Port {http_port} already in use - reusing running stack (no second worker)", "warning")
             else:
                 print_status("Starting local worker...", "progress")
-                worker_proc = run_worker_debug(project_root, http_port, ws_port, no_ws=no_ws)
+                worker_proc = run_worker_debug(project_root, http_port)
                 print_status(f"Worker started (PID: {worker_proc.pid})", "success")
                 print_status(f"  HTTP API: http://localhost:{http_port}", "info")
                 if not no_ws:
@@ -704,7 +704,7 @@ def _build_worker_nuitka(output_dir: Path, target: Optional[str],
 
     target = target or get_target_triple()
     project_root = get_project_root()
-    worker_entry = project_root / 'toolboxv2' / 'utils' / 'workers' / 'tauri_integration.py'
+    worker_entry = project_root / 'toolboxv2' / 'tb_core' / 'localUI' / 'desktop.py'
     if not worker_entry.exists():
         print_status(f"Worker entry not found: {worker_entry}", "error")
         return False
@@ -750,7 +750,7 @@ def _build_worker_pyinstaller(output_dir: Path, target: Optional[str],
 
     target = target or get_target_triple()
     project_root = get_project_root()
-    worker_entry = project_root / "toolboxv2" / "utils" / "workers" / "tauri_integration.py"
+    worker_entry = project_root / "toolboxv2" / "tb_core" / "localUI" / "desktop.py"
 
     if not worker_entry.exists():
         print_status(f"Worker entry not found: {worker_entry}", "error")
@@ -770,13 +770,13 @@ def _build_worker_pyinstaller(output_dir: Path, target: Optional[str],
         f"--specpath={output_dir}",
         f"--name={binary_name.replace('.exe', '')}",
         # Collect toolboxv2 packages
-        "--collect-all=toolboxv2.utils.workers",
+        *[f"--collect-all=toolboxv2.{p}" for p in
+          ("tb_core", "tb_web", "tb_data", "tb_com", "tb_manifest", "tb_logger")],
         "--collect-all=toolboxv2.utils.extras",
         "--collect-all=toolboxv2.utils.system",
         # Hidden imports
         "--hidden-import=toolboxv2",
         "--hidden-import=toolboxv2.utils",
-        "--hidden-import=toolboxv2.utils.workers",
         "--hidden-import=toolboxv2.utils.extras",
         "--hidden-import=toolboxv2.utils.extras.db",
         "--hidden-import=toolboxv2.utils.system",
@@ -972,25 +972,11 @@ def build_tauri_app(project_root: Path, target: Optional[str] = None,
         return False
 
 
-def run_worker_debug(project_root: Path, http_port: int = 8467, ws_port: int = 8468,
-                     no_ws: bool = False, verbose: bool = True) -> subprocess.Popen:
-    """Start worker in debug mode (directly, without PyInstaller build).
+def run_worker_debug(project_root: Path, http_port: int = 8467, verbose: bool = True) -> subprocess.Popen:
+    """Start worker in debug mode (directly, without PyInstaller build). HTTP and WS on one port."""
+    print_status(f"Starting worker debug mode (port {http_port})...", "launch")
 
-    The worker runs both HTTP and WS servers in a unified process.
-    """
-    ws_status = "disabled" if no_ws else f"WS:{ws_port}"
-    print_status(f"Starting worker debug mode (HTTP:{http_port}, {ws_status})...", "launch")
-
-    worker_entry = project_root / "toolboxv2" / "utils" / "workers" / "tauri_integration.py"
-
-    # Build command with CLI arguments
-    cmd = [
-        sys.executable, str(worker_entry),
-        "--http-port", str(http_port),
-        "--ws-port", str(ws_port),
-    ]
-    if no_ws:
-        cmd.append("--no-ws")
+    cmd = [sys.executable, "-m", "toolboxv2.tb_core.localUI.desktop", "--port", str(http_port)]
     if verbose:
         cmd.append("--verbose")
 
@@ -1006,12 +992,11 @@ def run_worker_debug(project_root: Path, http_port: int = 8467, ws_port: int = 8
 
 def run_dev_server(project_root: Path, no_worker: bool = False,
                    worker_only: bool = False,
-                   http_port: int = 8467, ws_port: int = 8468,
-                   no_ws: bool = False) -> None:
+                   http_port: int = 8467) -> None:
     """Start Tauri development server with debug options.
 
     Tauri always uses the pre-built dist folder for UI.
-    Worker provides the API (HTTP + WS in unified process).
+    Worker provides the API (HTTP + WS on one port).
     """
     print_box_header("Starting Development Server", "🔧")
 
@@ -1027,13 +1012,9 @@ def run_dev_server(project_root: Path, no_worker: bool = False,
     try:
         # Start worker in debug mode if requested
         if not no_worker:
-            worker_proc = run_worker_debug(project_root, http_port, ws_port, no_ws=no_ws)
+            worker_proc = run_worker_debug(project_root, http_port)
             print_status(f"Worker started (PID: {worker_proc.pid})", "success")
             print_status(f"  HTTP API: http://localhost:{http_port}", "info")
-            if not no_ws:
-                print_status(f"  WebSocket: ws://localhost:{ws_port}", "info")
-            else:
-                print_status("  WebSocket: disabled", "info")
 
         if worker_only:
             print_status("Worker-only mode - press Ctrl+C to stop", "info")

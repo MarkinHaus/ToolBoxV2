@@ -17,13 +17,12 @@ use tauri::AppHandle;
 use tauri_plugin_shell::process::CommandChild;
 
 const DEFAULT_HTTP_PORT: u16 = 8467;
-const DEFAULT_WS_PORT: u16 = 8468;
 const REMOTE_API_URL: &str = "https://simplecore.app";
 const REMOTE_WS_URL: &str = "wss://simplecore.app";
 
 const DEFAULT_LOCAL_UI_HOST: &str = "127.0.0.1";
 
-/// Endpoint file written by Python (`utils/workers/fast/endpoint.py`) whenever a
+/// Endpoint file written by Python (`tb_web/endpoint.py`) whenever a
 /// worker binds the local UI. Reading it here is what keeps the Rust shell on
 /// the same port as the manifest instead of a hardcoded 8467.
 fn endpoint_file() -> Option<std::path::PathBuf> {
@@ -37,7 +36,7 @@ fn published_endpoint() -> Option<Value> {
 }
 
 /// Install dir the running core published (`install_dir` in local_ui.json,
-/// written by utils/workers/fast/endpoint.py). Covers a custom install path.
+/// written by tb_web/endpoint.py). Covers a custom install path.
 pub fn published_install_dir() -> Option<std::path::PathBuf> {
     published_endpoint()
         .and_then(|v| v.get("install_dir").and_then(|d| d.as_str()).map(std::path::PathBuf::from))
@@ -110,7 +109,6 @@ pub struct WorkerManager {
     child_process: Option<CommandChild>,
     app_handle: Option<AppHandle>,
     http_port: u16,
-    ws_port: u16,
     endpoint: ApiEndpoint,
     running: Arc<AtomicBool>,
     data_dir: Option<std::path::PathBuf>,
@@ -126,24 +124,11 @@ impl WorkerManager {
         let data_dir = dirs::data_dir().map(|p| p.join("toolboxv2"));
         // Resolved, not hardcoded: env -> local_ui.json -> compiled default.
         let http_port = resolve_local_ui_port();
-        let ws_port = std::env::var("TB_WS_PORT")
-            .ok()
-            .and_then(|p| p.trim().parse::<u16>().ok())
-            .filter(|p| *p != 0)
-            .or_else(|| {
-                // FIX (bug-tauri-conn): Python published ws_port in local_ui.json
-                published_endpoint()
-                    .and_then(|v| v.get("ws_port").and_then(|p| p.as_u64()))
-                    .and_then(|p| u16::try_from(p).ok())
-                    .filter(|p| *p != 0)
-            })
-            .unwrap_or_else(|| if http_port == DEFAULT_HTTP_PORT { DEFAULT_WS_PORT } else { http_port + 1 });
         WorkerManager {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             child_process: None,
             app_handle: None,
             http_port,
-            ws_port,
             endpoint: ApiEndpoint::default(),
             running: Arc::new(AtomicBool::new(false)),
             data_dir,
@@ -180,9 +165,7 @@ impl WorkerManager {
         match sidecar_result {
             Ok(sidecar) => {
                 let sidecar = sidecar.args([
-                    "--http-port", &self.http_port.to_string(),
-                    "--ws-port", &self.ws_port.to_string(),
-                    "--mode", "tauri"
+                    "--port", &self.http_port.to_string(),
                 ]);
 
                 match sidecar.spawn() {
@@ -212,7 +195,7 @@ impl WorkerManager {
                                 }
                             }
                         });
-                        log::info!("Worker started on HTTP:{} WS:{}", self.http_port, self.ws_port);
+                        log::info!("Worker started on port {} (HTTP and WS)", self.http_port);
                         Ok(())
                     }
                     Err(e) => {
@@ -279,10 +262,10 @@ impl WorkerManager {
             "running": self.running.load(Ordering::SeqCst),
             "sidecar_available": self.sidecar_available,
             "http_port": self.http_port,
-            "ws_port": self.ws_port,
+            "ws_port": self.http_port,
             "endpoint": endpoint_str,
             "http_url": self.endpoint.get_http_url(self.http_port),
-            "ws_url": self.endpoint.get_ws_url(self.ws_port),
+            "ws_url": self.endpoint.get_ws_url(self.http_port),
             "local_ui_url": local_ui_url(),
             "remote_api_url": REMOTE_API_URL,
         })
@@ -349,7 +332,7 @@ impl WorkerManager {
 
     /// Get the current WebSocket URL
     pub fn get_ws_url(&self) -> String {
-        self.endpoint.get_ws_url(self.ws_port)
+        self.endpoint.get_ws_url(self.http_port)
     }
 }
 
@@ -366,7 +349,7 @@ mod tests {
         let manager = WorkerManager::new();
         assert!(!manager.running.load(Ordering::SeqCst));
         assert_eq!(manager.http_port, resolve_local_ui_port());
-        assert_eq!(manager.ws_port, resolve_local_ui_port() + 1);
+        assert_eq!(manager.get_status()["ws_port"], resolve_local_ui_port());
         assert_eq!(manager.endpoint, ApiEndpoint::Local);
         assert!(!manager.sidecar_available);
     }

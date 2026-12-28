@@ -368,8 +368,8 @@ async def status(app):
 
 @export(name="web", mod_name=Name, version=version, helper="Run the FastTB web app (gateway/playground/admin)")
 async def web(app, host: str = "0.0.0.0", port: int = 8000):
-    """Start the llama_lab web app standalone (waitress). For production mount
-    `webapp.app` into HTTPWorker via worker.run(fast_tb_app=...)."""
+    """Start the llama_lab web app standalone. Behind nginx:
+    `tb workers start --app toolboxv2.mods.llama_lab.webapp:app`."""
     from .webapp import run
     import asyncio
     print(Style.GREEN(f"  llama_lab web on http://{host}:{port}  (/, /user/, /admin/, /playground/, /docs/)"))

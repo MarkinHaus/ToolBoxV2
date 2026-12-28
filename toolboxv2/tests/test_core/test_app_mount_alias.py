@@ -63,7 +63,7 @@ class TestAutoMountSourceAlias(unittest.TestCase):
                          + repr(app.calls[0][2]))
 
     def test_start_app_already_true_when_auto_mounted(self):
-        from toolboxv2.utils.workers.fast import tray_api
+        from toolboxv2.tb_core.localUI import tray_api
         from toolboxv2.utils.system import user_apps
 
         class Owner:

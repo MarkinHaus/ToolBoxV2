@@ -39,7 +39,7 @@ FRAMEWORK_STUBS = {"App", "get_app", "ToolBox_over", "flows_dict"}
 # or runtime. When the keyed module lands in a closure, the files are vendored
 # into the package's tbv/ dir so the shim's tb_root_dir resolves them.
 _ASSETS: dict[str, list[str]] = {
-    "toolboxv2.utils.workers.fast_tb_defaults": ["tbjs/dist/tbjs.css"],
+    "toolboxv2.tb_web.fasttb_pages": ["tbjs/dist/tbjs.css"],
 }
 
 

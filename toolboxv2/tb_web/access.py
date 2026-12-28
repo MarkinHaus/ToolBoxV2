@@ -154,7 +154,11 @@ def is_cross_site(environ: Dict) -> bool:
     origin = environ.get("HTTP_ORIGIN", "")
     if origin:
         return not is_allowed_origin(origin, environ)
-    return environ.get("HTTP_SEC_FETCH_SITE", "").lower() == "cross-site"
+    if site := environ.get("HTTP_SEC_FETCH_SITE", ""):
+        return site.lower() == "cross-site"
+    # Over plain HTTP in the LAN browsers send no Sec-Fetch-Site, but usually the page they come from.
+    page = urlsplit(environ.get("HTTP_REFERER", ""))
+    return bool(page.netloc) and not is_allowed_origin(f"{page.scheme}://{page.netloc}", environ)
 
 
 def csrf_rejection(environ: Dict) -> Optional[Tuple]:

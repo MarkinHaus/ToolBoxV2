@@ -426,7 +426,7 @@ def open_browser(item=None):
     import webbrowser
 
     from toolboxv2.utils.extras.fallback_tray import _start_local_ui
-    from toolboxv2.utils.workers.fast.endpoint import local_ui_port
+    from toolboxv2.tb_web.endpoint import local_ui_port
 
     from ..localUI.app import HOST, is_localui
     if not desktop():

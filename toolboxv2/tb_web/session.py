@@ -401,13 +401,14 @@ class AuthSessionVerifier:
 
         return self._auth_available
 
-    def _data_to_session(self, data: dict) -> SessionData:
-        """Convert auth response to SessionData."""
+    def _data_to_session(self, data: dict, token: str) -> SessionData:
+        """Convert auth response to SessionData. The same token always is the same session: signing out
+        must reach every cookie that was made from it."""
         user_id = data.get("user_id", "")
 
         return SessionData(
             user_id=user_id,
-            session_id=data.get("session_id", str(uuid.uuid4())),
+            session_id=data.get("session_id") or "tok_" + hashlib.sha256(token.encode()).hexdigest(),
             user_name=data.get("user_name", data.get("username", "anonymous")),
             level=data.get("level", AccessLevel.LOGGED_IN),
             spec=data.get("spec", ""),
@@ -457,7 +458,7 @@ class AuthSessionVerifier:
                 logger.debug(f"Auth verification: not authenticated, data keys={list(data.keys())}")
                 return False, None
 
-            return True, self._data_to_session(data)
+            return True, self._data_to_session(data, session_token)
 
         except Exception as e:
             logger.error(f"Auth verification error: {e}")
@@ -490,7 +491,7 @@ class AuthSessionVerifier:
                 logger.debug(f"Auth verification: not authenticated, data keys={list(data.keys())}")
                 return False, None
 
-            return True, self._data_to_session(data)
+            return True, self._data_to_session(data, session_token)
 
         except Exception as e:
             logger.error(f"Auth verification error: {e}")
@@ -751,7 +752,7 @@ class SessionManager:
         # 4. Device trust (loopback owner) or anonymous
         if self._device_trust_allowed(environ, headers):
             return self._device_trust_session(self._device_trust)
-        return SessionData.anonymous_session()
+        return cookie_session or SessionData.anonymous_session()       # the cookie keeps a visitor recognisable
 
     # =========================================================================
     # Session Update
@@ -759,7 +760,10 @@ class SessionManager:
 
     def _from_cookie(self, environ: Dict) -> Optional[SessionData]:
         session = self.cookie_session.get_from_environ(environ)
-        return None if session and self._revoked.exists(session.session_id) else session
+        return None if session and self.is_revoked(session) else session
+
+    def is_revoked(self, session: SessionData) -> bool:
+        return self._revoked.exists(session.session_id)
 
     def revoke(self, session: SessionData) -> None:
         """Signed out: the cookie is still correctly signed, so remember that it no longer counts."""

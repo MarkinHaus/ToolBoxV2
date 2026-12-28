@@ -41,7 +41,7 @@ class SecretAutogenTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_production_config_autogenerates_stable_secret(self):
-        from toolboxv2.utils.workers.config import load_config
+        from toolboxv2.tb_web.settings import load as load_config
         os.environ["TB_ENV"] = "production"
         os.environ["TB_JWT_SECRET"] = ""
         os.environ["TB_COOKIE_SECRET"] = ""

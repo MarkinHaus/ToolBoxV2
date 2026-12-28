@@ -10,7 +10,7 @@ Shows:
   5. All routes auto-generated from @minu.view() decorator
 
 Run:
-    uvicorn demo_minu_bridge:app --port 8000
+    python -m toolboxv2.mods.Minu.demo_minu_bridge
 
     # Then browse:
     #   http://localhost:8000/            → route index
@@ -20,13 +20,12 @@ Run:
     #   http://localhost:8000/lobby       → multiplayer lobby
 """
 
-from toolboxv2.utils.workers.fast_tb import FastTB
+from toolboxv2.tb_web import FastTB
 from toolboxv2.mods.Minu.minu_bridge import MinuBridge
 from toolboxv2.mods.Minu.core import (
     MinuView, State, Column, Row, Heading, Text,
     Button, Input, Card, Badge, List as MinuList, ListItem, Alert, Divider,
 )
-from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
 
 # =============================================================================
 # App + Bridge Setup
@@ -339,15 +338,7 @@ if __name__ == "__main__":
     for r in app.list_routes():
         print(f"    {r['method'].ljust(6)} {r['path'].ljust(30)} → {r['handler']}")
     print("\n" + "=" * 50)
-    print("  Run: uvicorn demo_minu_bridge:app --port 8000")
-    print("=" * 50 + "\n")
 
     minu.with_3d = False
     minu.style_toggle = True
-    handler = FastTBHandler(app)
-    wsgi_app = handler.as_wsgi_app()
-
-    # With waitress:
-    from waitress import serve
-
-    serve(wsgi_app, host="0.0.0.0", port=8000)
+    app.serve(host="127.0.0.1", port=8000)

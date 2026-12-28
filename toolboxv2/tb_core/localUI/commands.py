@@ -25,9 +25,9 @@ from .store import new_id
 GROUPS = {
     "Status & Übersicht": ("status", "logs", "login", "logout", "user", "help", "local-cli", "local-ui"),
     "Module & Funktionen": ("", "mods", "registry", "fl", "browser"),
-    "Services, Workers & Infra": ("services", "workers", "http_worker", "ws_worker", "broker", "llm-gateway", "mcp",
+    "Services, Workers & Infra": ("services", "workers", "http_worker", "llm-gateway", "mcp",
                                   "p2p", "LiveSync", "tray", "ytss"),
-    "Konfiguration & Daten": ("manifest", "session", "db", "data", "access", "venv", "depsy"),
+    "Konfiguration & Daten": ("manifest", "db", "data", "access", "venv", "depsy"),
     "Flows & Automatisierung": ("flow", "run"),
     "Build, Docker & Dev": ("build", "version", "docker-image", "docksh", "gui", "jsx", "mkdocs", "analyze"),
 }

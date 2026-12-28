@@ -664,7 +664,8 @@ connect();
         for static in other._static_mounts:
             if static not in self._static_mounts:
                 self._static_mounts.append(static)
-                self._static_auth[static] = other._static_auth.get(static, other.auth)
+                own = other._static_auth.get(static)        # None: it leaves it to the app around it
+                self._static_auth[static] = own if own is not None else other.auth
                 added_static.append(static)
 
         # WS routes merge top-level, path unchanged (clients connect to the

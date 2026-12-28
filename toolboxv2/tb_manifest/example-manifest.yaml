@@ -53,9 +53,7 @@ mods:
     - CloudM
     - DB
 
-  open_modules:
-    - CloudM.AuthManager
-    - CloudM.Auth
+  open_modules: []         # everything of these mods is public; login works without (tb_web specs §5)
 
   watch_modules: []
 
@@ -90,14 +88,6 @@ services:
     - workers
     - db
 
-  zmq:
-    pub_endpoint: "tcp://127.0.0.1:5555"
-    sub_endpoint: "tcp://127.0.0.1:5556"
-    req_endpoint: "tcp://127.0.0.1:5557"
-    http_to_ws_endpoint: "tcp://127.0.0.1:5558"
-    hwm_send: 10000
-    hwm_recv: 10000
-
   manager:
     web_ui_enabled: true
     web_ui_host: "127.0.0.1"
@@ -118,15 +108,6 @@ workers:
       max_concurrent: 100
       timeout: 30
       ssl: false
-
-  websocket:
-    - name: ws_main
-      host: "127.0.0.1"
-      port: 8468               # one local WS port (Tauri, FastTB, worker manager)
-      max_connections: 10000
-      ping_interval: 30
-      ping_timeout: 10
-      compression: true
 
 # =============================================================================
 # Nginx Reverse Proxy

@@ -267,7 +267,7 @@ class FastTBHandler:
         """specs.md §5: route, then app, then localhost or a function named open*."""
         if request.session is not None and request.session.is_authenticated:
             return False
-        if match is None and self._is_login_asset(request.path):
+        if match is None and self._is_login_asset(request.path) and not self._app.static_auth(request.path):
             return False
         for auth in (match[0].auth if match else self._app.static_auth(request.path), self._app.auth):
             if auth is not None:
@@ -723,20 +723,27 @@ class FastTBHandler:
                 environ["tb.behind_proxy"] = True
             try:
                 status, headers, body, loop = self.dispatch(environ)
-            finally:
+            except BaseException:
                 drop_temp_files(environ)
+                raise
             start_response(f"{status} {HTTPStatus(status).phrase}", list(headers.items()))
-            if isinstance(body, bytes):
-                return [body]
             if isinstance(body, tuple) and len(body) == 3 and body[0] == "__file_stream__":
-                wrap = environ.get("wsgi.file_wrapper")
-                return wrap(body[1], 65536) if wrap else _file_iter(body[1])
+                return self._then_drop(_file_iter(body[1]), environ)
             if inspect.isasyncgen(body):
-                return _async_gen_to_sync(body, loop)
+                return self._then_drop(_async_gen_to_sync(body, loop), environ)
             if inspect.isgenerator(body):
-                return body
-            return [str(body).encode()]
+                return self._then_drop(body, environ)
+            drop_temp_files(environ)
+            return [body if isinstance(body, bytes) else str(body).encode()]
         return wsgi
+
+    @staticmethod
+    def _then_drop(stream, environ):
+        """The stream may read an upload: its file goes when the stream has ended."""
+        try:
+            yield from stream
+        finally:
+            drop_temp_files(environ)
 
     def _start_hot_reload(self, app, config, get_loop_fn):
         """Start file watcher for hot-reload in development mode.

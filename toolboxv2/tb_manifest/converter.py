@@ -3,7 +3,6 @@ ConfigConverter - Generate sub-configs from tb-manifest.yaml
 =============================================================
 
 Moved from toolboxv2/utils/manifest/converter.py. Targets (specs.md §7):
-- TB_HOME/config.yaml                 (Python workers)
 - TB_HOME/.info/services.json         (read by the ServiceManager)
 - <app_data_dir>/Agents/<name>/agent.json, only when app_data_dir is given
 The Rust config generator was removed (no Rust server). Relative manifest
@@ -19,9 +18,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
-
-import yaml
+from typing import Dict, List, Optional, Set
 
 from . import paths
 from .errors import ManifestError
@@ -64,7 +61,6 @@ class ConfigConverter:
         self._generated_files = []
         self.skipped = {}
 
-        self._generate_worker_config()
         self._generate_services_json()
 
         if self.manifest.isaa and self.manifest.isaa.enabled:
@@ -77,122 +73,6 @@ class ConfigConverter:
         self._suggest_env_vars()
 
         return self._generated_files
-
-    def _generate_worker_config(self) -> Path:
-        """Generate .config.yaml for Python workers."""
-        m = self.manifest
-
-        # Get first HTTP worker for primary config
-        http_worker = m.workers.http[0] if m.workers.http else None
-        ws_worker = m.workers.websocket[0] if m.workers.websocket else None
-
-        config = {
-            "environment": m.app.environment.value,
-            "debug": m.app.debug,
-            "log_level": m.app.log_level.value,
-            "data_dir": str(paths.resolve(m.paths.data_dir)),
-
-            "zmq": {
-                "pub_endpoint": m.services.zmq.pub_endpoint,
-                "sub_endpoint": m.services.zmq.sub_endpoint,
-                "req_endpoint": m.services.zmq.req_endpoint,
-                "http_to_ws_endpoint": m.services.zmq.http_to_ws_endpoint,
-                "hwm_send": m.services.zmq.hwm_send,
-                "hwm_recv": m.services.zmq.hwm_recv,
-            },
-
-            "session": {
-                "cookie_name": m.auth.session.cookie_name,
-                "cookie_secret": m.auth.session.cookie_secret,
-                "cookie_max_age": m.auth.session.cookie_max_age,
-                "cookie_secure": m.auth.session.cookie_secure,
-                "cookie_httponly": m.auth.session.cookie_httponly,
-                "cookie_samesite": m.auth.session.cookie_samesite,
-            },
-
-            "auth": {
-                "auth_enabled": m.auth.provider.value in ("custom", "clerk"),
-                "ws_require_auth": m.auth.ws_require_auth,
-                "ws_allow_anonymous": m.auth.ws_allow_anonymous,
-            },
-        }
-
-        # HTTP worker config
-        if http_worker:
-            config["http_worker"] = {
-                "host": http_worker.host,
-                "port": http_worker.port,
-                "workers": http_worker.workers,
-                "max_concurrent": http_worker.max_concurrent,
-                "timeout": http_worker.timeout,
-            }
-
-        # WS worker config
-        if ws_worker:
-            config["ws_worker"] = {
-                "host": ws_worker.host,
-                "port": ws_worker.port,
-                "max_connections": ws_worker.max_connections,
-                "ping_interval": ws_worker.ping_interval,
-                "ping_timeout": ws_worker.ping_timeout,
-                "compression": ws_worker.compression,
-            }
-
-        # Nginx config
-        config["nginx"] = {
-            "enabled": m.nginx.enabled,
-            "server_name": m.nginx.server_name,
-            "listen_port": m.nginx.listen_port,
-            "ssl_enabled": m.nginx.ssl_enabled,
-            "static_root": str(paths.resolve(m.paths.dist_dir)),
-            "static_enabled": m.nginx.static_enabled,
-            "rate_limit_enabled": m.nginx.rate_limit_enabled,
-            "rate_limit_zone": m.nginx.rate_limit_zone,
-            "rate_limit_rate": m.nginx.rate_limit_rate,
-            "rate_limit_burst": m.nginx.rate_limit_burst,
-            "max_http_workers": m.nginx.max_http_workers,
-            "max_ws_workers": m.nginx.max_ws_workers,
-        }
-
-        # Manager config
-        config["manager"] = {
-            "web_ui_host": m.services.manager.web_ui_host,
-            "web_ui_port": m.services.manager.web_ui_port,
-            "health_check_interval": m.services.manager.health_check_interval,
-            "restart_delay": m.services.manager.restart_delay,
-            "max_restart_attempts": m.services.manager.max_restart_attempts,
-
-            "live_dashboard_key":m.services.manager.live_dashboard_key,
-            "control_socket":m.services.manager.control_socket,
-            "pid_file":m.services.manager.pid_file,
-            "log_file":m.services.manager.log_file,
-            "rolling_update_delay":m.services.manager.rolling_update_delay,
-            "live_ui_host":m.services.manager.live_ui_host,
-            "live_ui_port":m.services.manager.live_ui_port,
-            "live_ui_replicas":m.services.manager.live_ui_replicas,
-        }
-
-        # ToolBox integration
-        config["toolbox"] = {
-            "instance_id": m.app.instance_id,
-            "modules_preload": m.mods.init_modules,
-            "api_prefix": m.toolbox.api_prefix,
-            "api_allowed_mods": m.mods.open_modules,
-        }
-
-        # Write file
-        output_path = paths.home() / "config.yaml"
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        header = "# AUTO-GENERATED from tb-manifest.yaml - DO NOT EDIT DIRECTLY\n"
-        header += "# Regenerate with: tb manifest apply\n\n"
-
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(header)
-            yaml.dump(config, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
-
-        self._generated_files.append(output_path)
-        return output_path
 
     def _generate_services_json(self) -> Path:
         """Generate services.json for auto-start configuration."""
@@ -218,15 +98,6 @@ class ConfigConverter:
                         "ssl": w.ssl,
                     }
                     for w in m.workers.http
-                ],
-                "websocket": [
-                    {
-                        "name": w.name,
-                        "host": w.host,
-                        "port": w.port,
-                        "max_connections": w.max_connections,
-                    }
-                    for w in m.workers.websocket
                 ],
             },
         }

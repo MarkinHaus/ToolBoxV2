@@ -54,10 +54,6 @@ class LiveMixin:
         "workers/restart": "/api/workers/restart",
     }
 
-    # Cached manager port — discovered at first successful request (run_web_ui
-    # auto-increments the port on collision, so the live config value may be wrong).
-    _mgr_port_cached: Optional[int] = None
-
     def _handle_live_mgr(self, request) -> Tuple:
         # Strip /live/mgr/ prefix
         sub = request.path[len("/live/mgr/"):].rstrip("/")
@@ -83,52 +79,22 @@ class LiveMixin:
             elif isinstance(body, dict):
                 body_bytes = json.dumps(body).encode("utf-8")
 
-        base_port = int(getattr(self.config.manager, "web_ui_port", 9010))
-        mgr_host = getattr(self.config.manager, "web_ui_host", "127.0.0.1") or "127.0.0.1"
-        # Force IPv4 numeric host on Windows (localhost resolves to ::1 there)
-        if mgr_host in ("localhost", ""):
-            mgr_host = "127.0.0.1"
-
-        # Try cached port first, then base..base+4 (matches run_web_ui's retry range)
-        candidate_ports = []
-        if self._mgr_port_cached is not None:
-            candidate_ports.append(self._mgr_port_cached)
-        for p in range(base_port, base_port + 5):
-            if p not in candidate_ports:
-                candidate_ports.append(p)
-
         import http.client as _hc
-        last_err = None
-        for port in candidate_ports:
-            try:
-                conn = _hc.HTTPConnection(mgr_host, port, timeout=3)
-                headers = {"Content-Type": "application/json"} if method == "POST" else {}
-                conn.request(method, target, body=body_bytes if method == "POST" else None, headers=headers)
-                resp = conn.getresponse()
-                data = resp.read()
-                content_type = resp.getheader("Content-Type", "application/json")
-                status_code = resp.status
-                conn.close()
-                # Cache the working port for next time
-                type(self)._mgr_port_cached = port
-                return status_code, {"Content-Type": content_type, "Cache-Control": "no-store"}, data
-            except (ConnectionRefusedError, OSError) as e:
-                last_err = e
-                # On Windows EADDRNOTAVAIL/refused: try next port; the cached port may be stale
-                if port == self._mgr_port_cached:
-                    type(self)._mgr_port_cached = None
-                continue
-            except Exception as e:
-                last_err = e
-                break
-
-        logger.warning(
-            f"/live/mgr proxy {method} {target} -> {mgr_host}:{candidate_ports} all failed: {last_err}"
-        )
-        return error_response(
-            f"Manager API unreachable at {mgr_host}:{base_port}{target}: {last_err}",
-            502, "Bad Gateway",
-        )
+        from toolboxv2.tb_manifest import info_dir
+        try:                                # written by `tb workers start`, readable for this user only
+            mgr = json.loads((info_dir() / "tb_workers.json").read_text(encoding="utf-8"))
+            conn = _hc.HTTPConnection(mgr["api_host"], mgr["api_port"], timeout=30)
+            conn.request(method, target, body=body_bytes if method == "POST" else None,
+                         headers={"Content-Type": "application/json", "X-Cluster-Secret": mgr["secret"]})
+            resp = conn.getresponse()
+            data = resp.read()
+        except FileNotFoundError:
+            return error_response("No manager is running. Start: tb workers start", 502, "Bad Gateway")
+        except (OSError, ValueError, KeyError, _hc.HTTPException) as e:
+            logger.warning(f"/live/mgr {method} {target}: {type(e).__name__}: {e}")
+            return error_response(f"The manager does not answer: {e}", 502, "Bad Gateway")
+        return resp.status, {"Content-Type": resp.getheader("Content-Type", "application/json"),
+                             "Cache-Control": "no-store"}, data
 
     _LIVE_DASHBOARD_HTML = r"""<!doctype html>
 <html lang="en" data-theme="dark">
@@ -938,10 +904,7 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
     $cstate.textContent = 'connecting…';
     try {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      // local WS worker port 8468 (ws_worker.port); allow override via ?ws=host:port
-      const wsTarget = new URLSearchParams(location.search).get('ws')
-        || (location.hostname + ':8468');
-      ws = new WebSocket(`${proto}//${wsTarget}/ws?channel=sys.topology`);
+      ws = new WebSocket(`${proto}//${location.host}/ws?channel=sys.topology`);
       ws.onopen = () => { $cstate.textContent = 'live'; banner('Connected', null); };
       ws.onmessage = (ev) => {
         try {

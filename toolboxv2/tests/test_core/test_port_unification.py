@@ -35,7 +35,7 @@ def test_workers_config_manager_defaults():
 
 
 def test_endpoint_default_matches_canon():
-    from toolboxv2.utils.workers.fast.endpoint import DEFAULT_LOCAL_UI_PORT
+    from toolboxv2.tb_web.endpoint import DEFAULT_LOCAL_UI_PORT
     assert DEFAULT_LOCAL_UI_PORT == CANON_LIVE_UI
 
 

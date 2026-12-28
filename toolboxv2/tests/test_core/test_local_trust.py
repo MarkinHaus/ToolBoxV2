@@ -5,7 +5,7 @@ server profiles never enable it (guarded at the call sites).
 import asyncio
 import unittest
 
-from toolboxv2.utils.workers.session import (
+from toolboxv2.tb_web.session import (
     AccessLevel, SessionData, SessionManager,
 )
 

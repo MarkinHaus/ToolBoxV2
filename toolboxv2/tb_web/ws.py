@@ -42,6 +42,8 @@ class WSConnection:
     transport: Any = None
     closing: Any = None                 # the task that closes, while it runs
     queued: int = 0                     # characters waiting in outbox
+    watched: bool = False
+    moved: tuple = (0, 0.0)             # (bytes in the socket buffer, when that last changed)
 
     def send(self, data: Optional[str]) -> None:
         """From any thread. None closes the connection."""
@@ -50,17 +52,46 @@ class WSConnection:
     def _put(self, data: Optional[str]) -> None:
         if data is None:
             self.closing = asyncio.ensure_future(self.websocket.close(code=1008, message=b"signed out"))
-        elif self.queued > MAX_WAITING:             # the client does not read: do not pile up for it
-            if self.transport is not None and not self.transport.is_closing():
-                logger.warning(f"WS {self.conn_id} reads too slowly, disconnected")
-                self.transport.abort()              # a polite close would wait behind the pile
-        else:
-            self.queued += len(data)
-            self.outbox.put_nowait(data)
+            return
+        if self.queued > MAX_WAITING:               # do not pile up for who does not read
+            self._watch()
+            if self.transport is None or self.transport.is_closing():
+                return
+        self.queued += len(data)
+        self.outbox.put_nowait(data)
+
+    def sent(self, n: int) -> None:
+        self.queued -= n
+        self.moved = (-1, time.monotonic())
+
+    def _stuck(self) -> bool:
+        """Slow is fine, not reading at all is not."""
+        size = self.transport.get_write_buffer_size() if self.transport else 0
+        if size != self.moved[0]:
+            self.moved = (size, time.monotonic())
+        return self.queued > 8 * MAX_WAITING or time.monotonic() - self.moved[1] > STUCK_S
+
+    async def room(self) -> None:
+        """A handler that sends faster than the line takes waits here."""
+        while self.queued > MAX_WAITING // 4 and self.transport and not self.transport.is_closing():
+            self.loop.call_soon_threadsafe(self._watch)
+            await asyncio.sleep(0.02)
+
+    def _watch(self, again: bool = False) -> None:
+        self.watched = self.watched and not again
+        if self.transport is None or self.transport.is_closing():
+            return
+        if self._stuck():
+            logger.warning(f"WS {self.conn_id} does not read, disconnected")
+            self.transport.abort()                  # a polite close would wait behind the pile
+        elif not self.watched and self.queued:      # look again although nobody sends any more
+            self.watched = True
+            self.loop.call_later(1, self._watch, True)
 
 
 RETRY_S = 5
 MAX_WAITING = 32 * 1024 * 1024                      # characters per connection
+STUCK_S = 10
 
 
 class ConnectionManager:
@@ -211,6 +242,17 @@ class Hub:
             return n > 0
         return n + others > 0
 
+    def push_soon(self, m: dict) -> None:
+        """push() for callers who must not wait for the other workers."""
+        self._local(m)
+        threading.Thread(target=self._quietly_to_others, args=(m,), daemon=True, name="web.push").start()
+
+    def _quietly_to_others(self, m: dict) -> None:
+        try:
+            self._to_others(m)
+        except Exception as e:
+            logger.error(f"web.push {m['op']} to the other workers failed: {type(e).__name__}: {e}")
+
     def _to_others(self, m: dict) -> int:
         """-> how many other processes got it. When a process dies that was the hub of tb_com, the rest
         need a moment to report to the next one: fewer listeners than before -> send again. `id` keeps
@@ -218,20 +260,25 @@ class Hub:
         self.connect()
         m = {**m, "id": uuid.uuid4().hex}
         for left in (3, 2, 1, 0):
+            began = time.monotonic()
             try:
                 n = _wire.com().send(self.CHANNEL, m) - 1       # the own channel counts too
                 if n >= self._others or not left:
                     self._others = n
                     return n
-            except Exception:
-                if not left:
+            except Exception as e:
+                # too large stays too large, and a hub that was silent for seconds will stay silent
+                if not left or type(e).__name__ == "MessageTooLarge" or time.monotonic() - began > 1:
                     raise
             time.sleep(0.4)
 
     def install(self, app) -> None:
         """Give the ToolBox app its ws_* methods (same names as ever)."""
         async def ws_send(conn_id: str, payload: dict) -> bool:
-            return await self.push({"op": "send", "conn": conn_id, "data": json.dumps(payload)})
+            ok = await self.push({"op": "send", "conn": conn_id, "data": json.dumps(payload)})
+            if conn := self.conns.get(conn_id):
+                await conn.room()
+            return ok
 
         async def ws_broadcast(channel_id: str, payload: dict, source_conn_id: str = "") -> bool:
             return await self.push({"op": "send", "channel": channel_id, "data": json.dumps(payload),
@@ -381,6 +428,13 @@ class WebSocketMessageHandler:
                         return handler_id
 
         return None
+
+    def handler_of(self, data) -> str:
+        """Which handler a message on /ws is for; it runs where the handler of that name always runs."""
+        try:
+            return self._get_handler_from_message(json.loads(data)) or ""
+        except (ValueError, AttributeError):
+            return ""
 
     def _get_handler_from_message(self, payload: dict) -> str | None:
         """Try to find handler based on message content.

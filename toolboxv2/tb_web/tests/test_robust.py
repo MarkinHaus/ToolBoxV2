@@ -162,6 +162,23 @@ class WebTest(RobustCase):
         self.until(lambda: self.p("len(faeden)") == 18, what="alle Aufrufe")
         self.assertEqual(self.p("len(set(faeden))"), 1)
 
+    def test_a_module_handler_too_whichever_path_reaches_it(self):
+        """/ws mit `handler` in der Nachricht und /ws/<Mod>/<name>: dieselbe Funktion, dieselbe Loop."""
+        self.p.do("""
+            loops = []
+            async def _loop(payload=None, conn_id=None, **_):
+                loops.append(id(asyncio.get_running_loop()))
+            @tb.tb(mod_name="Probe", websocket_handler="open_loop")
+            def _register_loop(app=None): return {"on_message": _loop}
+        """)
+        for path in ("/ws/Probe/open_loop", "/ws") * 2:
+            ws = Ws(self.p.port, path)
+            ws.send({"handler": "Probe/open_loop"})
+            time.sleep(0.2)
+            ws.close()
+        self.until(lambda: self.p("len(loops)") == 4, what="alle Aufrufe")
+        self.assertEqual(self.p("len(set(loops))"), 1)
+
     def test_answer_with_a_dict_as_body_arrives(self):
         a = http(self.p.port, "/dreier")
         self.assertEqual((a.json, a.headers["X-Eigen"]), ({"a": 1}, "1"))

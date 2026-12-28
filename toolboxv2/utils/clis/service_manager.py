@@ -81,7 +81,7 @@ class ServiceRegistry:
         ))
         self.register(ServiceDefinition(
             name="workers",
-            description="Worker-Orchestrierung (HTTP, WS, Broker)",
+            description="Worker-Orchestrierung (Web, Hintergrund, localUI)",
             category="infrastructure",
             module="toolboxv2.utils.clis.cli_worker_manager",
             entry_point="main",
@@ -100,28 +100,12 @@ class ServiceRegistry:
 
         # Infrastructure Services
         self.register(ServiceDefinition(
-            name="broker",
-            description="Event-Management (ZMQ)",
-            category="infrastructure",
-            module="toolboxv2.utils.workers",
-            entry_point="cli_event",
-            runner_key="broker"
-        ))
-        self.register(ServiceDefinition(
             name="http_worker",
-            description="HTTP Worker Server",
+            description="One web worker (HTTP, WS, SSE)",
             category="infrastructure",
-            module="toolboxv2.utils.workers",
-            entry_point="cli_http_worker",
+            module="toolboxv2.__main__",
+            entry_point="main",
             runner_key="http_worker"
-        ))
-        self.register(ServiceDefinition(
-            name="ws_worker",
-            description="WebSocket Worker Server",
-            category="infrastructure",
-            module="toolboxv2.utils.workers",
-            entry_point="cli_ws_worker",
-            runner_key="ws_worker"
         ))
 
         # Extension Services

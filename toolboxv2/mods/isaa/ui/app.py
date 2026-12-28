@@ -16,8 +16,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.upload_manager import get_upload_manager
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.uploads import get_upload_manager
 
 from .chat_store import ChatStore
 from .stream_bridge import StreamBridge, BridgeBroadcaster
@@ -421,18 +421,7 @@ def __getattr__(name: str):
 
 
 def main(host: str = "127.0.0.1", port: int = 8765) -> None:
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-    app = build_app()
-    wsgi_app = FastTBHandler(app).as_wsgi_app(enable_ws=True)
-
-    print(f"[ISAA UI] serving on http://{host}:{port}")
-    try:
-        from waitress import serve as _serve
-        _serve(wsgi_app, host=host, port=port, threads=int(os.getenv("ISAA_UI_THREADS", "32")))
-    except ImportError:
-        logger.warning("[ISAA UI] waitress not installed, falling back to wsgiref.simple_server")
-        from wsgiref.simple_server import make_server
-        make_server(host, port, wsgi_app).serve_forever()
+    build_app().serve(host=host, port=port)
 
 
 if __name__ == "__main__":

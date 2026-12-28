@@ -18,10 +18,10 @@ Run: python -m unittest test_fast_tb -v
 import json
 import unittest
 
-from toolboxv2.utils.workers.fast_tb import FastTB, _path_to_regex, Route, WSRoute
-from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-from toolboxv2.utils.workers.server_worker import ParsedRequest
-from toolboxv2.utils.workers.session import SessionData
+from toolboxv2.tb_web.fasttb import FastTB, _path_to_regex, Route, WSRoute
+from toolboxv2.tb_web.fasttb_handler import FastTBHandler
+from toolboxv2.tb_web.request import ParsedRequest
+from toolboxv2.tb_web.session import SessionData
 
 
 # =============================================================================

@@ -203,6 +203,52 @@ class LoginTest(SecurityCase):
         self.assertGreater(exp, time.time())
 
 
+    def test_all_cookies_of_a_token_end_and_the_open_ws_too(self):
+        token = self.p("login('mehrfach')")
+        one, two = self.cookie(token), self.cookie(token)
+        ws = Ws(self.port, "/ws/zu", headers=one)
+        ws.send("da")
+        self.assertIn("da", str(ws.recv()))
+        self.assertEqual(http(self.port, "/web/logoutS", method="POST", headers=two).status, 302)
+        for head in (one, two):
+            self.assertEqual(http(self.port, "/wer", headers=head).json["user"], "")
+        self.assertEqual(ws.code(), 1008)
+
+    def test_logout_ends_the_cookie_that_came_with_the_token(self):
+        old, new = self.p("login('beides')"), None
+        head = self.cookie(old)
+        time.sleep(1.1)                                 # anderes Ausstellungsdatum -> anderes Token
+        new = self.p("login('beides')")
+        self.assertNotEqual(old, new)
+        self.assertEqual(http(self.port, "/web/logoutS", method="POST", token=new, headers=head).status, 302)
+        self.assertEqual(http(self.port, "/wer", headers=head).json["user"], "")
+
+    def test_files_of_nested_and_oddly_named_sub_apps_keep_their_lock(self):
+        self.p.do("""
+            for d in ("tief", "privat"):
+                (HOME / d).mkdir()
+                (HOME / d / f"{d}.txt").write_text("GEHEIM")
+            mitte, innen, web = FastTB("Mitte"), FastTB("Innen"), FastTB("Web")
+            mitte.auth = web.auth = True
+            innen.mount_static("/tief", str(HOME / "tief"))
+            mitte.mount_app(innen, "innen", "i")
+            app.mount_app(mitte, "mitte", "m")
+            web.mount_static("/web/privat", str(HOME / "privat"))
+            app.mount_app(web, "web2", "w")
+        """)
+        for path in ("/tief/tief.txt", "/web/privat/privat.txt"):
+            for host in (self.lan, "127.0.0.1"):
+                with self.subTest(path=path, host=host):
+                    self.assertEqual(http(self.port, path, host=host).status, 401)
+            self.assertEqual(http(self.port, path, token=self.admin).status, 200)
+
+    def test_foreign_page_is_seen_without_sec_fetch_site(self):
+        head = {**self.cookie(self.admin), "Referer": "http://boese.test/seite"}
+        self.assertEqual(http(self.port, "/api/Probe/hallo", headers=head).status, 403)
+        head["Referer"] = f"http://{self.lan}:{self.port}/"
+        self.assertEqual(http(self.port, "/api/Probe/hallo", headers=head, host=self.lan).status, 200)
+
+
 class LoadTest(SecurityCase):
 
     def test_uploads_nobody_wants_leave_nothing_behind(self):
@@ -224,6 +270,51 @@ class LoadTest(SecurityCase):
             except OSError:
                 pass                                    # der Server hat schon aufgelegt
             self.assertIn(b" 413 ", s.recv(200)[:20])
+
+    def test_only_form_data_may_be_huge(self):
+        with socket.create_connection((self.lan, self.port), timeout=30) as s:
+            s.sendall(b"POST /gibtsnicht HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/x\r\n"
+                      b"Content-Length: 900000000\r\n\r\n")
+            try:
+                for _ in range(80):
+                    s.sendall(b" " * (1024 * 1024))
+            except OSError:
+                pass
+            self.assertIn(b" 413 ", s.recv(200)[:20])
+
+    def test_handler_may_send_faster_than_the_client_reads(self):
+        self.p.do("""
+            @app.websocket("/ws/flut", auth=False)
+            class Flut:
+                async def on_message(self, payload, conn_id, session, request):
+                    for i in range(payload):
+                        await tb.ws_send(conn_id, {"i": i, "x": "y" * 900_000})
+        """)
+        ws = Ws(self.port, "/ws/flut")
+        ws.send(80)
+        self.assertEqual([ws.recv()["i"] for _ in range(80)], list(range(80)))
+        ws.close()
+
+    def test_wsgi_keeps_an_upload_until_the_stream_has_ended(self):
+        self.p.do("""
+            @app.post("/zurueck", auth=False)
+            def zurueck(request):
+                path = request.files["datei"].temp_path
+                def lesen():
+                    yield open(path, "rb").read()
+                return 200, {"Content-Type": "application/octet-stream"}, lesen()
+        """)
+        self.p.do("""
+            import io
+            from toolboxv2.tb_web.fasttb_handler import FastTBHandler
+            body = (b'--x\\r\\nContent-Disposition: form-data; name="datei"; filename="a.bin"\\r\\n\\r\\n'
+                    + b"z" * 300_000 + b"\\r\\n--x--\\r\\n")
+            env = {"REQUEST_METHOD": "POST", "PATH_INFO": "/zurueck", "REMOTE_ADDR": "127.0.0.1",
+                   "HTTP_HOST": "127.0.0.1", "CONTENT_TYPE": "multipart/form-data; boundary=x",
+                   "CONTENT_LENGTH": str(len(body)), "wsgi.input": io.BytesIO(body), "QUERY_STRING": ""}
+            zurueck_kam = len(b"".join(FastTBHandler(app).as_wsgi_app()(env, lambda *a: None)))
+        """)
+        self.assertEqual(self.p("zurueck_kam"), 300_000)
 
     def test_client_that_never_reads_is_dropped(self):
         ws = Ws(self.port, "/ws")

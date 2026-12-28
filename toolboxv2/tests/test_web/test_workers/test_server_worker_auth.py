@@ -134,14 +134,14 @@ class TestAccessControllerLevels(unittest.TestCase):
     """Tests for AccessController access level definitions."""
 
     def test_access_levels_defined(self):
-        from toolboxv2.utils.workers.session import AccessLevel
+        from toolboxv2.tb_web.access import AccessLevel
         self.assertEqual(AccessLevel.ADMIN, -1)
         self.assertEqual(AccessLevel.NOT_LOGGED_IN, 0)
         self.assertEqual(AccessLevel.LOGGED_IN, 1)
         self.assertEqual(AccessLevel.TRUSTED, 2)
 
     def test_admin_has_lowest_level(self):
-        from toolboxv2.utils.workers.session import AccessLevel
+        from toolboxv2.tb_web.access import AccessLevel
         self.assertLess(AccessLevel.ADMIN, AccessLevel.NOT_LOGGED_IN)
 
 

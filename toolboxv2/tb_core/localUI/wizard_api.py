@@ -10,12 +10,10 @@ Route order: register before local_ui's spa_fallback catch-all.
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from toolboxv2.utils.extras.blobs import BlobFile
-from toolboxv2.utils.workers.fast.live_proxy import _ensure_local
+from .local_only import _ensure_local
 
 _SESSION_FILE = "system/wizard_session.json"
 
@@ -85,7 +83,7 @@ def _get_nested(data: Dict[str, Any], dotted: str, default: Any = None) -> Any:
 # =============================================================================
 
 def register_wizard_routes(app) -> None:
-    from toolboxv2.utils.workers.server_worker import ParsedRequest
+    from toolboxv2.tb_web.request import ParsedRequest
 
     def _json(request: ParsedRequest) -> Dict[str, Any]:
         return request.json_data if isinstance(request.json_data, dict) else {}

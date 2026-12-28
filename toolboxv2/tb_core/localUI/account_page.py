@@ -1,7 +1,7 @@
 """account_page.py - minimal account-link page served by the local UI (WP1 K3).
 
 Self-contained HTML+JS: POSTs to /api/account/start with the chosen method
-and polls /api/account/status. Loopback-guarded via live_proxy._ensure_local.
+and polls /api/account/status. Loopback-guarded via local_only._ensure_local.
 """
 
 _PAGE = """<!doctype html>

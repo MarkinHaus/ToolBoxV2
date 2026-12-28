@@ -32,7 +32,7 @@ _LIVE_UI_RUNNER = r'''
 import json, socketserver, sys, threading
 host, port, ctl, mount = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "mount"
 from toolboxv2.utils.workers.fast import local_ui as lu
-from toolboxv2.utils.workers.fast.tray_api import mount_tray_api, register_collective_commands
+from toolboxv2.tb_core.localUI.tray_api import mount_tray_api, register_collective_commands
 mount_tray_api(lu.app)
 register_collective_commands(lu.app)
 if mount:
@@ -65,7 +65,7 @@ lu.app.serve(host=host, port=port, blocking=True, enable_ws=False, allow_special
 _WS_RUNNER = r'''
 import sys
 port = int(sys.argv[1]); z = [int(p) for p in sys.argv[2:6]]
-from toolboxv2.utils.workers.config import load_config
+from toolboxv2.tb_web.settings import load as load_config
 from toolboxv2.utils.workers.ws_worker import WSWorker
 cfg = load_config()
 cfg.ws_worker.host = "127.0.0.1"
@@ -256,7 +256,7 @@ def _wait_until(predicate, timeout):
 
 def _parsed_request(client_ip="203.0.113.7", headers=None):
     """ParsedRequest mit vollem Feldsatz (dataclass, Pflichtfelder)."""
-    from toolboxv2.utils.workers.server_worker import ParsedRequest
+    from toolboxv2.tb_web.request import ParsedRequest
     return ParsedRequest(
         method="GET", path="/", query_params={},
         headers=headers or {"host": "127.0.0.1:8467"},
@@ -402,7 +402,7 @@ class TestA3Row2_HostHeaderSpoof(unittest.TestCase):
     Host-Header oder X-Forwarded-For. Fremde Gegenstelle + Host 127.0.0.1 => 403."""
 
     def test_non_loopback_peer_with_loopback_host_is_403(self):
-        from toolboxv2.utils.workers.fast.live_proxy import _ensure_local
+        from toolboxv2.tb_core.localUI.local_only import _ensure_local
         req = _parsed_request(client_ip="203.0.113.7",
                               headers={"host": "127.0.0.1:8467"})
         req.environ = {"REMOTE_ADDR": "203.0.113.7"}
@@ -415,7 +415,7 @@ class TestA3Row2_HostHeaderSpoof(unittest.TestCase):
     def test_missing_remote_addr_is_not_local(self):
         """Ohne REMOTE_ADDR im environ gilt die Anfrage als nicht lokal, auch
         wenn client_ip (aus X-Forwarded-For) Loopback behauptet."""
-        from toolboxv2.utils.workers.fast.live_proxy import _ensure_local
+        from toolboxv2.tb_core.localUI.local_only import _ensure_local
         req = _parsed_request(client_ip="127.0.0.1",
                               headers={"host": "127.0.0.1:8467",
                                        "x-forwarded-for": "127.0.0.1"})

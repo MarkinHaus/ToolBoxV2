@@ -2,10 +2,10 @@ name: web
 version: "0.1.29"
 enabled: true
 immutable: false
-description: "Web server — HTTP/WebSocket workers, Starlette, icli_web + Minu mods"
+description: "Web server — tb_web workers (HTTP, WS, SSE), icli_web + Minu mods"
 files:
   # ── Workers ────────────────────────────────────────────────
-  - "utils/workers/*"
+  - "tb_web/*"
   # ── Web Assets ─────────────────────────────────────────────
   - "dist/*"
   # ── Web Mods ───────────────────────────────────────────────
@@ -16,10 +16,8 @@ imports: []
 dependencies:
     - "websockets"
     - "webauthn"
-    - "waitress"
 requires:
   - "core"
 commands:
   - "workers"
   - "http_worker"
-  - "ws_worker"

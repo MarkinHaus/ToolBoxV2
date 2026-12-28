@@ -17,7 +17,7 @@ Web/Tauri Integration:
 
     Usage:
         notifier = NotificationSystem()
-        notifier.set_ws_bridge(app._zmq_ws_bridge)  # Set WebSocket bridge
+        notifier.set_ws_bridge(app)  # tb_web gives the app send_notification
 
         # Send to all connected web clients
         await notifier.show_web_notification(
@@ -101,7 +101,7 @@ class NotificationSystem(metaclass=Singleton):
 
     Web/Tauri Usage:
         notifier = NotificationSystem()
-        notifier.set_ws_bridge(ws_bridge)  # From ws_bridge.py
+        notifier.set_ws_bridge(app)
 
         # Async notification to web clients
         await notifier.show_web_notification("Title", "Message")
@@ -247,14 +247,11 @@ class NotificationSystem(metaclass=Singleton):
         Set the WebSocket bridge for sending notifications to Tauri clients.
 
         Args:
-            ws_bridge: ZMQWSBridge instance from toolboxv2.utils.workers.ws_bridge
+            ws_bridge: the ToolBox app; tb_web gives it send_notification
 
         Example:
-            from toolboxv2.utils.workers.ws_bridge import ZMQWSBridge
-
-            bridge = ZMQWSBridge(event_manager, worker_id)
             notifier = NotificationSystem()
-            notifier.set_ws_bridge(bridge)
+            notifier.set_ws_bridge(app)
         """
         self._ws_bridge = ws_bridge
 
@@ -1047,18 +1044,15 @@ def setup_web_notifications(ws_bridge) -> NotificationSystem:
     Configure the notification system for Web/Tauri notifications.
 
     Args:
-        ws_bridge: ZMQWSBridge instance from toolboxv2.utils.workers.ws_bridge
+        ws_bridge: the ToolBox app; tb_web gives it send_notification
 
     Returns:
         Configured NotificationSystem instance
 
     Example:
-        from toolboxv2.utils.workers.ws_bridge import install_ws_bridge
         from toolboxv2.utils.extras.notification import setup_web_notifications
 
-        # In your worker setup:
-        bridge = install_ws_bridge(app, event_manager, worker_id)
-        notifier = setup_web_notifications(bridge)
+        notifier = setup_web_notifications(app)
 
         # Now you can send web notifications:
         notifier.notify_web("Hello", "World!")

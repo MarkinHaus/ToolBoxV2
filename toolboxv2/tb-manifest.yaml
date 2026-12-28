@@ -47,14 +47,6 @@ services:
   enabled:
   - workers
   - db
-  zmq:
-    pub_endpoint: tcp://127.0.0.1:5555
-    sub_endpoint: tcp://127.0.0.1:5556
-    req_endpoint: tcp://127.0.0.1:5557
-    http_to_ws_endpoint: tcp://127.0.0.1:5558
-    hwm_send: 10000
-    hwm_recv: 10000
-    cluster_secret: ''
   manager:
     web_ui_host: 127.0.0.1
     web_ui_port: 9010
@@ -78,14 +70,6 @@ workers:
     max_concurrent: 100
     timeout: 30
     ssl: false
-  websocket:
-  - name: ws_main
-    host: 127.0.0.1
-    port: 8468
-    max_connections: 10000
-    ping_interval: 30
-    ping_timeout: 10
-    compression: true
 nginx:
   enabled: true
   server_name: ${TB_NGINX_SERVER_NAME:localhost}
@@ -100,7 +84,6 @@ nginx:
   rate_limit_rate: 10r/s
   rate_limit_burst: 20
   max_http_workers: 8
-  max_ws_workers: 4
 auth:
   provider: custom
   session:

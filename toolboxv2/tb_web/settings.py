@@ -14,7 +14,7 @@ def load() -> NS:
     from toolboxv2 import tb_manifest as tm
     from toolboxv2.tb_manifest.loader import read_raw
     m, raw = tm.get_manifest(), read_raw(tm.manifest_file())        # raw: what the person wrote, no defaults
-    for name in ("workers.websocket", "nginx.max_ws_workers"):
+    for name in ("workers.websocket", "nginx.max_ws_workers", "services.zmq"):
         block, key = name.split(".")
         if key in (raw.get(block) or {}):
             if name not in _told:
@@ -22,7 +22,7 @@ def load() -> NS:
                 get_logger().warning(f"manifest key {name} is ignored: tb_web serves WS in the web worker")
     http, s = m.workers.http[0], m.auth.session
     return NS(
-        environment=m.app.environment.value,
+        environment=m.app.environment.value, app=m.workers.app,
         behind_proxy=m.nginx.enabled,
         session=NS(cookie_secret=s.cookie_secret or _secret(), cookie_name=s.cookie_name,
                    cookie_max_age=s.cookie_max_age, cookie_secure=s.cookie_secure,

@@ -2,25 +2,24 @@
 import argparse
 import asyncio
 import json
+import signal
 import socket
 import sys
 import threading
-import time
 import urllib.request
 from pathlib import Path
 
-from toolboxv2.utils.workers.fast.live_proxy import _ensure_local
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.server_worker import ParsedRequest
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.request import ParsedRequest
 
 from . import catalog as C
 from . import commands, focus, hub, vault, webrequest
+from .local_only import _ensure_local
 from .problem import Problem
 from .service import Service, check_name
 
 STATIC = Path(__file__).parent / "static"
 HOST = "127.0.0.1"
-_WS_LOCK = threading.Lock()
 # Fremdes HTML laeuft im iframe; frame-src haelt es davon ab, von dort ins Netz zu springen.
 PAGE_HEADERS = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache",
                 "Content-Security-Policy": "frame-src 'none'; frame-ancestors 'self'; connect-src 'self'; "
@@ -30,14 +29,14 @@ PAGE_HEADERS = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no
 def _setup_page():
     """Einrichtung: dieselbe Seite wie in Tauri und SimpleCore Web."""
     from toolboxv2 import tb_root_dir
-    from toolboxv2.utils.workers.fast.endpoint import dist_dir
+    from toolboxv2.tb_web.endpoint import dist_dir
     found = [d / "web" / "installer" / "index.html" for d in (dist_dir(), tb_root_dir) if d]
     return next((p for p in found if p.is_file()), None)
 
 
 def _has_login():
     """Is the sign-in page really there? A dist folder alone may be empty."""
-    from toolboxv2.utils.workers.fast.endpoint import dist_dir
+    from toolboxv2.tb_web.endpoint import dist_dir
     d = dist_dir()
     return bool(d and (d / "web" / "assets" / "login.html").is_file())
 
@@ -46,7 +45,7 @@ def _mount(item):
     """FastTB-App in diesen Server haengen; zurueck kommt ihre Adresse."""
     from toolboxv2 import mods
     from toolboxv2.utils.system.code_paths import link_mods
-    from toolboxv2.utils.workers.fast import tray_api
+    from . import tray_api
     if item.get("registry"):
         r = tray_api._cmd_start_app(item["name"])
     else:
@@ -55,37 +54,15 @@ def _mount(item):
                                     prefix=item["name"].replace(".", "-"), source="app:" + item["name"])
     if not r.get("merged"):
         raise Problem(400, "Die App startet nicht: " + str(r.get("error") or f"belegte Adressen {r.get('conflicts')}"))
-    if r.get("ws_error"):
-        raise Problem(500, "Die App ist da, aber ohne Live-Verbindung: " + r["ws_error"])
     return r["prefix"]
 
 
-def _ensure_ws(app):
-    """WebSocket-Server starten, falls keiner laeuft (`tb workers` und der Desktop bringen ihren eigenen mit)."""
-    handler, config = app._ws_ctx[:2]
-
-    def up():
-        with socket.socket() as s:
-            s.settimeout(0.3)
-            return s.connect_ex((HOST, config.ws_worker.port)) == 0
-    with _WS_LOCK:
-        if up():
-            return
-        handler._start_ws_server(config)
-        end = time.monotonic() + 10
-        while not up():
-            if time.monotonic() > end:
-                raise RuntimeError(f"Der WebSocket-Server startet nicht (Port {config.ws_worker.port})")
-            time.sleep(0.1)
-
-
-def create_app(prefix="main"):
+def create_app(prefix="main", tb_app=None):
     """(FastTB-App, Service). Zeitplaene laufen, solange der Service offen ist."""
-    app, svc = FastTB(title="ToolBox lokal"), Service(prefix, schedule=True)
+    app, svc = FastTB(title="ToolBox lokal", app_instance=tb_app), Service(prefix, schedule=True)
     app.hot_reload = app.inject_style = False
     app.require_device_account = False
     app.serving_port = None
-    app.ws_server = lambda: _ensure_ws(app)
     app.mount_static("/localui", str(STATIC))  # eigener Pfad: "/static" gehoert den Apps
     seen = {}
     app.mount_dist()
@@ -137,12 +114,12 @@ def create_app(prefix="main"):
 
     @app.get("/account")
     async def account(request: ParsedRequest):
-        from toolboxv2.utils.workers.fast.account_page import account_page
+        from .account_page import account_page
         if blocked := _ensure_local(request):
             return blocked
         return 200, {"Content-Type": "text/html; charset=utf-8"}, account_page().encode()
 
-    from toolboxv2.utils.workers.fast.wizard_api import register_wizard_routes
+    from .wizard_api import register_wizard_routes
     register_wizard_routes(app)
 
     later = asyncio.to_thread  # files, store and processes never on the event loop: one slow call would stop them all
@@ -285,7 +262,7 @@ def create_app(prefix="main"):
 
     @route("POST", "unmount")
     async def unmount(d):
-        from toolboxv2.utils.workers.fast import tray_api
+        from . import tray_api
         if not tray_api._cmd_unmount_app(str(d.get("source") or "")).get("unmounted"):
             raise Problem(404, "Diese App läuft nicht")
         return {"ok": True}
@@ -406,19 +383,33 @@ def free_port(wanted):
     raise OSError(f"Kein freier Port ab {wanted}")
 
 
-def make_wsgi(prefix="main", tb_app=None):
-    """(WSGI, Service) samt Tray-Schnittstelle, fuer `tb local-ui` und den Desktop-Worker."""
-    from toolboxv2.utils.workers.fast import tray_api
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-    app, svc = create_app(prefix)
+def build(prefix="main", tb_app=None):
+    """(FastTB-App, Service) samt Tray-Schnittstelle, fuer `tb local-ui`, `tb workers` und den Desktop."""
+    from . import tray_api
+    app, svc = create_app(prefix, tb_app)
     tray_api.mount_tray_api(app)
     tray_api.register_collective_commands(app)
-    return FastTBHandler(app).as_wsgi_app(enable_ws=False, app=tb_app), svc
+    return app, svc
+
+
+def until_end(app, svc, server):
+    """Bis Strg+C oder SIGTERM; dann Server und Dienst schliessen."""
+    def end(*_):
+        raise KeyboardInterrupt
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, end)
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.close()
+        svc.close()
 
 
 def serve(tb_app=None, port=None, browser=True):
     """Blockiert bis Strg+C. Exit-Code."""
-    from toolboxv2.utils.workers.fast.endpoint import local_ui_port, publish_endpoint
+    from toolboxv2.tb_web.endpoint import local_ui_port, publish_endpoint
     wanted = port or local_ui_port()
 
     def show(url):
@@ -431,26 +422,14 @@ def serve(tb_app=None, port=None, browser=True):
             print(note, file=sys.stderr, flush=True)
         show(f"http://{HOST}:{wanted}")
         return 0
-    try:
-        import waitress
-    except ImportError:
-        print('localUI braucht einen Webserver: pip install "toolboxv2[web]"', file=sys.stderr)
-        return 1
-    wsgi, svc = make_wsgi(tb_app.prefix if tb_app else "main", tb_app)
-    try:
-        use = free_port(wanted)
-        # Jeder offene Browser-Tab haelt einen Thread fuer die Ereignisse.
-        server = waitress.create_server(wsgi, host=HOST, port=use, threads=32)
-        publish_endpoint(HOST, use)
-        svc.app.serving_port = use
-        if use != wanted:
-            print(f"Port {wanted} ist belegt.", flush=True)
-        threading.Thread(target=show, args=(f"http://{HOST}:{use}",), daemon=True).start()
-        server.run()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        svc.close()
+    app, svc = build(tb_app.prefix if tb_app else "main", tb_app)
+    server = app.serve(host=HOST, port=free_port(wanted), blocking=False)
+    use = app.serving_port = server.effective_port
+    publish_endpoint(HOST, use)
+    if use != wanted:
+        print(f"Port {wanted} ist belegt.", flush=True)
+    threading.Thread(target=show, args=(f"http://{HOST}:{use}",), daemon=True).start()
+    until_end(app, svc, server)
     return 0
 
 

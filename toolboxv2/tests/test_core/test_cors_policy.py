@@ -89,7 +89,7 @@ class TestCsrfOverHttp(unittest.TestCase):
             import waitress  # noqa: F401
         except ImportError:
             raise unittest.SkipTest("waitress not installed")
-        from toolboxv2.utils.workers.fast_tb import FastTB
+        from toolboxv2.tb_web import FastTB
         cls.calls = []
         app = FastTB(title="csrf-test")
         app.auth = False

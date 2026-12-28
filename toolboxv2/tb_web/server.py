@@ -483,7 +483,7 @@ class Server:
             return await self._websocket(r)
         self._busy += 1
         counted, environ = True, {}
-        limit = MAX_UPLOAD if r.headers.get("Content-Type", "").lower().startswith("multipart/") else MAX_BODY
+        limit = MAX_UPLOAD if r.headers.get("Content-Type", "").lower().startswith("multipart/form-data") else MAX_BODY
         try:
             with tempfile.SpooledTemporaryFile(1024 * 1024) as body:
                 size = 0
@@ -591,8 +591,10 @@ class Server:
             return ws
         self._sockets.add(ws)
         writer = asyncio.ensure_future(self._write(conn))
+        if await self.loop.run_in_executor(self._pool, self.worker._session_manager.is_revoked, session):
+            conn.send(None)                             # signed out while this connection was opening
         route = self.handler._app.resolve_ws_route(r.path)
-        name = route[0].path if route else handler_id
+        name = route[0].path if route else handler_id   # "" on /ws: each message names its handler
         accepted = False
         try:
             accepted = await self._in_pool(self._ws.connect(conn, entry, info), info, name)
@@ -601,7 +603,8 @@ class Server:
             async for m in ws:
                 if m.type in (web.WSMsgType.TEXT, web.WSMsgType.BINARY):
                     self.worker._metrics["ws_messages_handled"] += 1
-                    await self._in_pool(self._ws.message(conn, entry, info, m.data, session), info, name)
+                    await self._in_pool(self._ws.message(conn, entry, info, m.data, session), info,
+                                        name or self._ws.handler_of(m.data))
         except Exception as e:
             logger.error(f"WS {r.path}: {type(e).__name__}: {e}", exc_info=True)
             await ws.close(code=WSCloseCode.INTERNAL_ERROR)
@@ -629,7 +632,7 @@ class Server:
             data = await conn.outbox.get()
             try:
                 await conn.websocket.send_str(data)
-                conn.queued -= len(data)
+                conn.sent(len(data))
             except ConnectionError:
                 return
 

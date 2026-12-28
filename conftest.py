@@ -33,7 +33,8 @@ AREAS = {
     "core": ("toolboxv2/tests/test_core", "toolboxv2/tests/test_gitignore.py",
              "toolboxv2/tests/test_testumgebung_isoliert.py"),
     "mini": ("toolboxv2/tests/test_mini",),
-    "web": ("toolboxv2/tests/test_web",),
+    # tb_web (specs §17): eigener Prozess, echte Ports und Kindprozesse
+    "web": ("toolboxv2/tests/test_web", "toolboxv2/tb_web/tests", "toolboxv2/mods/Minu/tests"),
     "isaa": ("toolboxv2/tests/test_isaa", "tests/test_isaa",
              "toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py",
              "toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py",
@@ -63,8 +64,6 @@ AREAS = {
     "data": ("toolboxv2/tb_data/tests", "toolboxv2/tests/test_data_umstellung"),
     # tb_com (specs §13): eigener Prozess, misst Zeiten und startet echte Kindprozesse
     "com": ("toolboxv2/tb_com/tests",),
-    # tb_web (specs §17): eigener Prozess, echte Ports und Kindprozesse; geht in Phase 8 in "web" auf
-    "web2": ("toolboxv2/tb_web/tests",),
     # tb_core/localUI (specs §10): lokale Oberflaeche + Terminal-Menue
     "localui": ("toolboxv2/tb_core/localUI/tests", "toolboxv2/tests/test_localui",
                 "toolboxv2/tb_core/localCLI/tests", "toolboxv2/tb_core/cliAdapter/tests"),
@@ -96,7 +95,7 @@ OWN_RUN = {
 # data: tb_data (Store-Cache, Poll-Thread, Uhr-Double) wie tb_logger.
 # com: misst Umlaufzeiten zwischen echten Prozessen, vertraegt keine Nachbarn.
 # web2: misst Antwortzeiten unter Last, vertraegt keine Nachbarn.
-OWN_PROCESS = ("tb_logger", "kurse", "data", "com", "web2")
+OWN_PROCESS = ("tb_logger", "kurse", "data", "com", "web")
 
 # Nicht gesammelt (E15, F8/F9). Pfad -> Grund.
 EXCLUDED = {

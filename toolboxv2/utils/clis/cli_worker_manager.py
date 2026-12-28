@@ -1,163 +1,99 @@
 #!/usr/bin/env python3
 """
-cli_worker_manager.py - Complete Worker Manager for ToolBoxV2
+cli_worker_manager.py - `tb workers`: starts, watches and stops the processes of tb_web
 
-Cross-Platform (Windows/Linux/macOS) Worker Orchestration:
-- Nginx installation and high-performance configuration
-- HTTP and WebSocket worker processes
-- ZeroMQ event broker with real metrics
-- Zero-downtime rolling updates
-- Cluster mode with remote workers
-- SSL auto-discovery (Let's Encrypt)
-- Health monitoring with active probing
-- Minimal web UI
-- CLI interface
+| Process | Command | When |
+|---|---|---|
+| web | python -m toolboxv2.tb_web web <app> | nginx on: workers.http[0].workers times, one port each |
+| bg | python -m toolboxv2.tb_web bg <app> | nginx on: workers.background.min..max, by load (tb_web specs §8) |
+| ui | python -m toolboxv2.tb_core.localUI.desktop | always: localUI on 127.0.0.1:8467, one owner, the rest stand by |
+
+Every process ends when its stdin closes, so none survives the manager.
 """
 
 import argparse
-import asyncio
 import http.client
 import json
 import logging
 import os
 import platform
-import shutil
-import socket
+import secrets
+import signal
 import subprocess
 import sys
-import textwrap
 import time
-import uuid
 from dataclasses import dataclass, field
 from enum import Enum
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from multiprocessing import Process
-
-# Force pythonw.exe for multiprocessing children on Windows to prevent
-# console windows from flashing when spawning worker processes.
-if sys.platform == "win32":
-    import multiprocessing as _mp
-    _current_exe = sys.executable
-    if "python.exe" in _current_exe.lower() and "pythonw" not in _current_exe.lower():
-        _exe_dir = os.path.dirname(_current_exe)
-        _exe_name = os.path.basename(_current_exe)
-        _pythonw_name = _exe_name.lower().replace("python", "pythonw")
-        _pythonw_path = os.path.join(_exe_dir, _pythonw_name)
-        if os.path.exists(_pythonw_path):
-            _mp.set_executable(_pythonw_path)
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock, Thread, RLock
+from threading import Lock, RLock, Thread
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from toolboxv2 import tb_root_dir
-from toolboxv2.utils.workers.debug_runner import run_debug_server
-from toolboxv2.utils.clis.cli_printing import print_box_header, print_box_footer, print_table_header, print_table_row, print_separator
+from toolboxv2 import get_logger
+from toolboxv2.tb_web.nginx import DEFAULT_BOX_AVAILABLE, DEFAULT_BOX_ENABLED, DEFAULT_CONF_PATH, NginxManager
+from toolboxv2.utils.clis.cli_printing import (
+    print_box_footer,
+    print_box_header,
+    print_separator,
+    print_table_header,
+    print_table_row,
+)
 
-# ZMQ optional import
-try:
-    import zmq
-    ZMQ_AVAILABLE = True
-except ImportError:
-    zmq = None
-    ZMQ_AVAILABLE = False
-
-try:
-    from toolboxv2 import get_logger
-    logger = get_logger()
-except ImportError:
-    logger = logging.getLogger(__name__)
-
-
-# ============================================================================
-# Constants & OS Detection
-# ============================================================================
+logger = get_logger()
 
 SYSTEM = platform.system().lower()
 IS_WINDOWS = SYSTEM == "windows"
-IS_LINUX = SYSTEM == "linux"
-IS_MACOS = SYSTEM == "darwin"
-
-if IS_WINDOWS:
-    DEFAULT_NGINX_PATHS = [r"C:\nginx\nginx.exe", r"C:\Program Files\nginx\nginx.exe"]
-    DEFAULT_CONF_PATH = r"C:\nginx\conf\nginx.conf"
-    SOCKET_PREFIX = None
-elif IS_MACOS:
-    DEFAULT_NGINX_PATHS = ["/usr/local/bin/nginx", "/opt/homebrew/bin/nginx"]
-    DEFAULT_CONF_PATH = "/usr/local/etc/nginx/nginx.conf"
-    SOCKET_PREFIX = "/tmp"
-else:
-    DEFAULT_NGINX_PATHS = ["/usr/sbin/nginx", "/usr/local/sbin/nginx"]
-    DEFAULT_CONF_PATH = "/etc/nginx/nginx.conf"
-    SOCKET_PREFIX = "/tmp"
+DEFAULT_APP = "toolboxv2.tb_web.default_app:app"
+START_S = 60.0          # imports of a big app on a slow disk
+NOTHING_TO_DO = 3       # exit code of a bg worker whose app registers no task (tb_web/__main__.py)
+STOP_S = 15.0           # a worker gives running requests 5 s, a run is handed back at once
 
 
 class WorkerType(str, Enum):
-    HTTP = "http"
-    WS = "ws"
-    BROKER = "broker"
+    WEB = "web"
+    BG = "bg"
+    UI = "ui"
 
 
 class WorkerState(str, Enum):
     STARTING = "starting"
     RUNNING = "running"
-    DRAINING = "draining"
     STOPPING = "stopping"
     STOPPED = "stopped"
     FAILED = "failed"
 
 
-@dataclass
-class WorkerMetrics:
-    requests: int = 0
-    connections: int = 0
-    errors: int = 0
-    bytes_in: int = 0
-    bytes_out: int = 0
-    avg_latency_ms: float = 0.0
-    memory_mb: float = 0.0
-    cpu_percent: float = 0.0
-    last_update: float = 0.0
+def _type(name: Optional[str]) -> WorkerType:
+    """"http" is the old name of web."""
+    return WorkerType({"http": "web", None: "web"}.get(name, name))
 
 
 @dataclass
 class WorkerInfo:
     worker_id: str
     worker_type: WorkerType
-    pid: int
-    port: int
-    socket_path: str | None = None
-    state: WorkerState = WorkerState.STOPPED
-    started_at: float = 0.0
+    process: subprocess.Popen
+    port: int = 0
+    state: WorkerState = WorkerState.STARTING
+    started_at: float = field(default_factory=time.time)
     restart_count: int = 0
-    last_health_check: float = 0.0
     health_latency_ms: float = 0.0
     healthy: bool = False
-    node: str = "local"
-    metrics: WorkerMetrics = field(default_factory=WorkerMetrics)
+    fails: int = 0
+    metrics: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def pid(self) -> int:
+        return self.process.pid
 
     def to_dict(self) -> Dict:
         return {
-            "worker_id": self.worker_id,
-            "worker_type": self.worker_type.value,
-            "pid": self.pid,
-            "port": self.port,
-            "socket_path": self.socket_path,
-            "state": self.state.value,
-            "started_at": self.started_at,
-            "restart_count": self.restart_count,
-            "last_health_check": self.last_health_check,
-            "health_latency_ms": self.health_latency_ms,
-            "healthy": self.healthy,
-            "node": self.node,
-            "uptime": time.time() - self.started_at if self.started_at > 0 else 0,
-            "metrics": {
-                "requests": self.metrics.requests,
-                "connections": self.metrics.connections,
-                "errors": self.metrics.errors,
-                "avg_latency_ms": self.metrics.avg_latency_ms,
-                "memory_mb": self.metrics.memory_mb,
-            },
+            "worker_id": self.worker_id, "worker_type": self.worker_type.value, "pid": self.pid,
+            "port": self.port, "state": self.state.value, "started_at": self.started_at,
+            "restart_count": self.restart_count, "health_latency_ms": self.health_latency_ms,
+            "healthy": self.healthy, "node": "local", "uptime": time.time() - self.started_at,
+            "metrics": self.metrics,
         }
 
 
@@ -173,939 +109,6 @@ class ClusterNode:
 
 
 # ============================================================================
-# SSL Certificate Discovery
-# ============================================================================
-"""
-NginxManager - Updated version with separate site config generation
-Supports standard nginx pattern: nginx.conf includes sites-enabled/*
-"""
-
-import os
-import shutil
-import subprocess
-import logging
-from pathlib import Path
-from typing import List, Tuple, Optional
-import platform
-
-try:
-    from toolboxv2 import get_logger
-    logger = get_logger()
-except ImportError:
-    logger = logging.getLogger(__name__)
-
-
-SYSTEM = platform.system()
-IS_WINDOWS = SYSTEM == "Windows"
-IS_LINUX = SYSTEM == "Linux"
-IS_MACOS = SYSTEM == "Darwin"
-
-DEFAULT_NGINX_PATHS = [
-    "/usr/sbin/nginx",
-    "/usr/local/bin/nginx",
-    "/opt/homebrew/bin/nginx",
-    "C:\\nginx\\nginx.exe",
-]
-
-DEFAULT_CONF_PATH = "/etc/nginx/nginx.conf" if not IS_WINDOWS else "C:\\nginx\\conf\\nginx.conf"
-DEFAULT_SITES_AVAILABLE = "/etc/nginx/sites-available"
-DEFAULT_SITES_ENABLED = "/etc/nginx/sites-enabled"
-DEFAULT_BOX_AVAILABLE = "/etc/nginx/box-available"
-DEFAULT_BOX_ENABLED = "/etc/nginx/box-enabled"
-
-
-class SSLManager:
-    """Placeholder - import your actual SSLManager"""
-
-    def __init__(self, server_name):
-        self.server_name = server_name
-        self.cert_path = None
-        self.key_path = None
-        self.available = False
-
-    def discover(self):
-        # Check for Let's Encrypt certs
-        if self.server_name:
-            cert_path = f"/etc/letsencrypt/live/{self.server_name}/fullchain.pem"
-            key_path = f"/etc/letsencrypt/live/{self.server_name}/privkey.pem"
-            if os.path.exists(cert_path) and os.path.exists(key_path):
-                self.cert_path = cert_path
-                self.key_path = key_path
-                self.available = True
-
-def _hash_password_for_nginx(pwd: str) -> Optional[str]:
-    """
-    Versucht in Reihenfolge: passlib → bcrypt → sha1-fallback.
-    Alle drei werden von nginx auth_basic akzeptiert.
-    """
-    # Beste Option: passlib APR1-MD5 (identisch mit htpasswd-Tool)
-    try:
-        from passlib.hash import apr_md5_crypt
-        return apr_md5_crypt.hash(pwd)
-    except ImportError:
-        pass
-
-    # Zweite Option: bcrypt
-    try:
-        import bcrypt
-        return bcrypt.hashpw(
-            pwd.encode("utf-8"),
-            bcrypt.gensalt(rounds=12, prefix=b"2b")  # nginx erwartet $2y$
-        ).decode("utf-8")
-    except ImportError:
-        pass
-
-    # Fallback: SHA1 — von nginx unterstützt, schwächer aber funktional
-    import hashlib, base64
-    digest = hashlib.sha1(pwd.encode("utf-8")).digest()
-    return "{SHA}" + base64.b64encode(digest).decode("utf-8")
-
-class NginxManager:
-    _PROXY_COMMON = (
-        "proxy_http_version 1.1;\n"
-        "            proxy_set_header Connection \"\";\n"
-        "            proxy_set_header Host $host;\n"
-        "            proxy_set_header X-Real-IP $remote_addr;\n"
-        "            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
-        "            proxy_set_header X-Forwarded-Proto $scheme;"
-    )
-    def __init__(self, config):
-        self.config = config.nginx
-        self._manager = config.manager
-        self._nginx_path = self._find_nginx()
-        self._ssl = SSLManager(getattr(self.config, 'server_name', None))
-        self._ssl.discover()
-
-    def _find_nginx(self) -> str | None:
-        env_path = os.environ.get("NGINX_PATH")
-        if env_path and os.path.exists(env_path):
-            return env_path
-        found = shutil.which("nginx")
-        if found:
-            return found
-        for path in DEFAULT_NGINX_PATHS:
-            if os.path.exists(path):
-                return path
-        return None
-
-    def is_installed(self) -> bool:
-        return self._nginx_path is not None
-
-    def get_version(self) -> str | None:
-        if not self._nginx_path:
-            return None
-        try:
-            result = subprocess.run([self._nginx_path, "-v"], capture_output=True, text=True)
-            return result.stderr.strip()
-        except Exception:
-            return None
-
-    def install(self) -> bool:
-        if IS_WINDOWS:
-            logger.error("Windows: Download nginx from https://nginx.org/en/download.html")
-            return False
-        if IS_MACOS:
-            try:
-                subprocess.run(["brew", "install", "nginx"], check=True, capture_output=True)
-                self._nginx_path = self._find_nginx()
-                return self._nginx_path is not None
-            except Exception:
-                return False
-        try:
-            if shutil.which("apt-get"):
-                subprocess.run(["sudo", "apt-get", "update"], check=True, capture_output=True)
-                subprocess.run(["sudo", "apt-get", "install", "-y", "nginx"], check=True, capture_output=True)
-            elif shutil.which("yum"):
-                subprocess.run(["sudo", "yum", "install", "-y", "nginx"], check=True, capture_output=True)
-            elif shutil.which("dnf"):
-                subprocess.run(["sudo", "dnf", "install", "-y", "nginx"], check=True, capture_output=True)
-            else:
-                return False
-            self._nginx_path = self._find_nginx()
-            return self._nginx_path is not None
-        except subprocess.CalledProcessError:
-            return False
-    # =========================================================================
-    # NEW: Generate site config (for sites-available/toolbox)
-    # =========================================================================
-    def generate_site_config(
-        self,
-        max_http_workers: int,
-        max_ws_workers: int,
-        base_http_port: int,
-        base_ws_port: int,
-        remote_nodes: List[Tuple[str, int]] = None,
-    ) -> str:
-        cfg = self.config
-        remote_nodes = remote_nodes or []
-
-        http_servers = "\n        ".join(
-            f"server localhost:{base_http_port + i} max_fails=1 fail_timeout=5s;"
-            for i in range(max_http_workers)
-        )
-        ws_servers = "\n        ".join(
-            f"server localhost:{base_ws_port + i} max_fails=1 fail_timeout=5s;"
-            for i in range(max_ws_workers)
-        )
-        for host, port in remote_nodes:
-            http_servers += f"\n        server {host}:{port} backup;"
-
-        upstream_http = getattr(cfg, "upstream_http", "toolbox_http")
-        upstream_ws = getattr(cfg, "upstream_ws", "toolbox_ws")
-        server_name = getattr(cfg, "server_name", "_")
-        listen_port = getattr(cfg, "listen_port", 80)
-        static_root = getattr(cfg, "static_root", "./tb_dist")
-        rate_zone = getattr(cfg, "rate_limit_zone", "tb_limit")
-        rate_burst = getattr(cfg, "rate_limit_burst", 20)
-        auth_burst = getattr(cfg, "auth_rate_limit_burst", 10)
-
-        return f"""# ToolBoxV2 Site Config
-    # Ports pre-allocated: HTTP {base_http_port}-{base_http_port + max_http_workers - 1} | WS {base_ws_port}-{base_ws_port + max_ws_workers - 1}
-    # Offline workers skipped via passive health check (max_fails=1 fail_timeout=5s)
-    # Certbot manages SSL below — DO NOT REMOVE last comment line
-
-    upstream {upstream_http} {{
-        least_conn;
-        {http_servers}
-        keepalive 128;
-        keepalive_requests 10000;
-        keepalive_timeout 60s;
-    }}
-
-    upstream {upstream_ws} {{
-        hash $request_uri consistent;
-        {ws_servers}
-    }}
-
-    server {{
-        listen {listen_port};
-        listen [::]:{listen_port};
-        server_name {server_name};
-
-        access_log /var/log/nginx/toolbox_access.log;
-        error_log  /var/log/nginx/toolbox_error.log warn;
-
-        proxy_hide_header Server;
-        add_header X-Frame-Options "SAMEORIGIN" always;
-        add_header X-Content-Type-Options "nosniff" always;
-        add_header X-XSS-Protection "1; mode=block" always;
-        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-
-        proxy_connect_timeout 60s;
-        proxy_send_timeout    300s;
-        proxy_read_timeout    300s;
-
-        location / {{
-            root {static_root};
-            try_files $uri $uri/ /index.html;
-
-            location ~* \\.(js|css|png|jpg|ico|svg|woff2|ttf|eot)$ {{
-                expires 1h;
-                add_header Cache-Control "public, immutable";
-                access_log off;
-            }}
-            location ~* \\.html$ {{
-                expires -1;
-                add_header Cache-Control "no-store, no-cache, must-revalidate";
-            }}
-        }}
-
-        location /api/ {{
-            proxy_pass http://{upstream_http};
-            {self._PROXY_COMMON}
-            proxy_set_header Cookie $http_cookie;
-            proxy_set_header Authorization $http_authorization;
-            proxy_pass_header Set-Cookie;
-            limit_req zone={rate_zone} burst={rate_burst} nodelay;
-        }}
-
-        location /sse/ {{
-            proxy_pass http://{upstream_http};
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_buffering off;
-            proxy_cache off;
-            chunked_transfer_encoding on;
-            proxy_read_timeout 3600s;
-            proxy_send_timeout 3600s;
-        }}
-
-        location /ws {{
-            proxy_pass http://{upstream_ws};
-            proxy_http_version 1.1;
-            proxy_set_header Upgrade $http_upgrade;
-            proxy_set_header Connection "upgrade";
-            proxy_set_header Host $host;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header Cookie $http_cookie;
-            proxy_buffering off;
-            proxy_read_timeout 3600s;
-            proxy_send_timeout 3600s;
-        }}
-
-        location ~ ^/ws/([^/]+)/([^/]+)$ {{
-            proxy_pass http://{upstream_ws};
-            proxy_http_version 1.1;
-            proxy_set_header Upgrade $http_upgrade;
-            proxy_set_header Connection "upgrade";
-            proxy_set_header Host $host;
-            proxy_set_header Cookie $http_cookie;
-            proxy_buffering off;
-            proxy_read_timeout 3600s;
-        }}
-
-        location = /validateSession {{
-            limit_except POST {{ deny all; }}
-            limit_req zone=tb_auth_limit burst={auth_burst} nodelay;
-            proxy_pass http://{upstream_http}/validateSession;
-            {self._PROXY_COMMON}
-            proxy_connect_timeout 10s;
-            proxy_read_timeout    30s;
-        }}
-
-        location = /IsValidSession {{
-            limit_except GET {{ deny all; }}
-            proxy_pass http://{upstream_http}/IsValidSession;
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_set_header Host $host;
-            proxy_set_header Cookie $http_cookie;
-            proxy_connect_timeout 5s;
-            proxy_read_timeout    10s;
-        }}
-
-        location = /web/logoutS {{
-            limit_except POST {{ deny all; }}
-            limit_req zone=tb_auth_limit burst={auth_burst} nodelay;
-            proxy_pass http://{upstream_http}/web/logoutS;
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_set_header Host $host;
-            proxy_set_header Cookie $http_cookie;
-        }}
-
-        location ~ ^/auth/(discord|google)/(url|callback)$ {{
-            limit_req zone=tb_auth_limit burst={auth_burst} nodelay;
-            proxy_pass http://{upstream_http};
-            {self._PROXY_COMMON}
-            proxy_set_header Cookie $http_cookie;
-            proxy_pass_header Set-Cookie;
-            proxy_connect_timeout 15s;
-            proxy_read_timeout    30s;
-        }}
-
-        location = /auth/magic/verify {{
-            limit_except GET {{ deny all; }}
-            limit_req zone=tb_auth_limit burst={auth_burst} nodelay;
-            proxy_pass http://{upstream_http}/auth/magic/verify;
-            {self._PROXY_COMMON}
-            proxy_connect_timeout 10s;
-            proxy_read_timeout    30s;
-        }}
-
-        location /health {{
-            proxy_pass http://{upstream_http}/health;
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            access_log off;
-        }}
-
-        error_page 429 @rate_limited;
-        location @rate_limited {{
-            default_type application/json;
-            return 429 '{{"error":"TooManyRequests","message":"Rate limit exceeded"}}';
-        }}
-
-        error_page 500 502 503 504 /50x.html;
-        location = /50x.html {{
-            root {static_root}/web/assets;
-            internal;
-        }}
-    }}
-    # certbot managed SSL block appears below — DO NOT REMOVE THIS LINE
-    """
-
-    def _generate_admin_ui_block(self, web_port: int) -> str:
-        """Nur Config-Text — kein I/O, kein Seiteneffekt."""
-        if IS_WINDOWS:
-            return f"""
-            location ^~ /admin/manager/ {{
-                proxy_pass http://127.0.0.1:{web_port}/;
-                proxy_set_header Host $host;
-                proxy_set_header X-Real-IP $remote_addr;
-                proxy_hide_header Server;
-            }}
-            location ^~ /admin/minio/ {{
-                proxy_pass http://127.0.0.1:9001/;
-                proxy_set_header Host $host;
-                proxy_set_header X-Real-IP $remote_addr;
-                proxy_hide_header Server;
-            }}"""
-
-        htpasswd_path = "/etc/nginx/admin_htpasswd"
-        if not os.path.exists(htpasswd_path):
-            logger.warning(f"htpasswd missing at {htpasswd_path} — call write_htpasswd() first")
-            return f"# Admin UI disabled — htpasswd missing (run: tb workers nginx-config --write-htpasswd)"
-
-        return f"""
-            location ^~ /admin/manager/ {{
-                auth_basic "Restricted Admin";
-                auth_basic_user_file {htpasswd_path};
-                proxy_pass http://127.0.0.1:{web_port}/;
-                proxy_set_header Host $host;
-                proxy_set_header X-Real-IP $remote_addr;
-                proxy_hide_header Server;
-            }}
-            location ^~ /admin/minio/ {{
-                auth_basic "Restricted Admin";
-                auth_basic_user_file {htpasswd_path};
-                proxy_pass http://127.0.0.1:9001/;
-                proxy_set_header Host $host;
-                proxy_set_header X-Real-IP $remote_addr;
-                proxy_hide_header Server;
-            }}"""
-
-    def _check_nginx_includes(self) -> Dict[str, bool]:
-        """
-        Liest nginx.conf readonly — prüft ob box-enabled include vorhanden.
-        Schreibt NICHTS. Gibt zurück was fehlt.
-        """
-        conf_path = Path(DEFAULT_CONF_PATH)
-        if not conf_path.exists():
-            return {"conf_exists": False, "box_enabled": False}
-        try:
-            content = conf_path.read_text()
-            return {
-                "conf_exists": True,
-                "box_enabled": "box-enabled" in content,
-            }
-        except PermissionError:
-            logger.warning(f"Cannot read {conf_path} — permission denied")
-            return {"conf_exists": True, "box_enabled": False}
-
-    def patch_nginx_conf_include(self) -> bool:
-        """
-        NON-INVASIV: Fügt NUR die fehlende include-Zeile in den http-Block ein.
-        Schreibt nie die gesamte nginx.conf neu.
-        Bricht ab wenn http-Block nicht eindeutig erkennbar.
-        """
-        if IS_WINDOWS:
-            logger.warning("patch_nginx_conf_include not supported on Windows")
-            return False
-
-        conf_path = Path(DEFAULT_CONF_PATH)
-        if not conf_path.exists():
-            logger.error(f"nginx.conf not found at {conf_path}")
-            return False
-
-        try:
-            content = conf_path.read_text()
-        except PermissionError:
-            logger.error(f"Cannot read {conf_path} — run with sudo")
-            return False
-
-        if "box-enabled" in content:
-            logger.info("include box-enabled already present — nothing to do")
-            return True
-
-        # Suche das letzte '}' im http-Block — hänge include davor
-        # Strategie: letztes '}' das auf eigener Zeile steht
-        lines = content.splitlines()
-        insert_at = None
-        for i in range(len(lines) - 1, -1, -1):
-            if lines[i].strip() == "}":
-                insert_at = i
-                break
-
-        if insert_at is None:
-            logger.error("Could not locate closing brace of http block — aborting patch")
-            return False
-
-        include_lines = [
-            "",
-            "    # ToolBoxV2 box configs — managed by cli_worker_manager",
-            "    include /etc/nginx/box-enabled/*;",
-        ]
-        for j, line in enumerate(include_lines):
-            lines.insert(insert_at + j, line)
-
-        new_content = "\n".join(lines) + "\n"
-
-        # Backup vor dem Schreiben
-        backup_path = conf_path.with_suffix(".conf.bak")
-        try:
-            backup_path.write_text(content)
-            logger.info(f"nginx.conf backup → {backup_path}")
-        except Exception as e:
-            logger.warning(f"Could not write backup: {e}")
-
-        try:
-            conf_path.write_text(new_content)
-            logger.info(f"Patched {conf_path} — include box-enabled added")
-            return True
-        except PermissionError:
-            logger.error("Cannot write nginx.conf — run with sudo")
-            return False
-        except Exception as e:
-            logger.error(f"Patch failed: {e}")
-            return False
-
-    def ensure_nginx_ready(self) -> bool:
-        """
-        Einmalig beim Start: prüft Include, warnt oder patcht.
-        Aufgerufen von start_all() und nginx-init CLI.
-        Gibt False zurück wenn nginx nicht bereit ist.
-        """
-        checks = self._check_nginx_includes()
-
-        if not checks["conf_exists"]:
-            logger.error(
-                f"nginx.conf not found at {DEFAULT_CONF_PATH}. "
-                "Install nginx first: sudo apt install nginx"
-            )
-            return False
-
-        if not checks["box_enabled"]:
-            logger.warning(
-                "nginx.conf missing: include /etc/nginx/box-enabled/*\n"
-                "  Auto-patching... (backup saved as nginx.conf.bak)\n"
-                "  To do this manually run: tb workers nginx-init"
-            )
-            if not self.patch_nginx_conf_include():
-                logger.error(
-                    "Auto-patch failed. Add manually to http block in nginx.conf:\n"
-                    "    include /etc/nginx/box-enabled/*;"
-                )
-                return False
-
-        return True
-
-    # =========================================================================
-    # Write methods
-    # =========================================================================
-
-
-    def write_htpasswd(self) -> Optional[str]:
-        pwd = os.environ.get("ADMIN_UI_PASSWORD", "")
-        if not pwd:
-            logger.warning("ADMIN_UI_PASSWORD not set — admin UI disabled")
-            return None
-        if IS_WINDOWS:
-            logger.warning("htpasswd not supported on Windows")
-            return None
-
-        htpasswd_path = "/etc/nginx/admin_htpasswd"
-        hashed = _hash_password_for_nginx(pwd)
-        if not hashed:
-            logger.error("No password hashing backend available — pip install passlib")
-            return None
-
-        try:
-            os.makedirs(os.path.dirname(htpasswd_path), exist_ok=True)
-            with open(htpasswd_path, "w") as f:
-                f.write(f"admin:{hashed}\n")
-            os.chmod(htpasswd_path, 0o640)  # nginx-readable, nicht world-readable
-            logger.info(f"htpasswd written → {htpasswd_path}")
-            return htpasswd_path
-        except PermissionError:
-            logger.error("Cannot write htpasswd — run with sudo")
-            return None
-        except Exception as e:
-            logger.error(f"write_htpasswd failed: {e}")
-            return None
-
-    def write_site_config(
-        self,
-        max_http_workers: int,
-        max_ws_workers: int,
-        base_http_port: int,
-        base_ws_port: int,
-        remote_nodes: List[Tuple[str, int]] = None,
-        site_name: str = "toolbox",
-        force: bool = False,
-        write_htpasswd: bool = True,
-    ) -> bool:
-        available_dir = Path(DEFAULT_BOX_AVAILABLE)
-        enabled_dir = Path(DEFAULT_BOX_ENABLED)
-        config_path = available_dir / site_name
-        symlink_path = enabled_dir / site_name
-
-        if config_path.exists() and not force:
-            logger.info(f"Site config exists at {config_path} — skipping (use force=True)")
-            self._ensure_symlink(config_path, symlink_path)
-            return True
-
-        if write_htpasswd and not IS_WINDOWS:
-            self.write_htpasswd()
-
-        content = self.generate_site_config(
-            max_http_workers, max_ws_workers,
-            base_http_port, base_ws_port, remote_nodes,
-        )
-        try:
-            available_dir.mkdir(parents=True, exist_ok=True)
-            config_path.write_text(content)
-            self._ensure_symlink(config_path, symlink_path)
-            logger.info(f"Site config written → {config_path}")
-            return True
-        except PermissionError:
-            logger.error("Permission denied — run with sudo")
-            return False
-        except Exception as e:
-            logger.error(f"Failed to write site config: {e}")
-            return False
-
-    def _ensure_symlink(self, src: Path, dst: Path) -> None:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if dst.is_symlink() or dst.exists():
-            return
-        try:
-            os.symlink(src, dst)
-        except (OSError, NotImplementedError):
-            # Windows ohne DevMode/Admin: symlink unzulaessig -> Copy-Fallback
-            shutil.copyfile(src, dst)
-            logger.warning(f"Symlink denied - copied {src} to {dst}")
-            return
-        logger.info(f"Symlink created: {dst}")
-    def test_config(self) -> bool:
-        if not self._nginx_path:
-            return False
-        try:
-            result = subprocess.run([self._nginx_path, "-t"], capture_output=True, text=True)
-            if result.returncode != 0:
-                logger.error(f"Nginx config test failed: {result.stderr}")
-            return result.returncode == 0
-        except Exception as e:
-            logger.error(f"Config test error: {e}")
-            return False
-
-    def reload(self) -> bool:
-        if not self._nginx_path:
-            return False
-        try:
-            subprocess.run([self._nginx_path, "-s", "reload"], check=True, capture_output=True)
-            logger.info("Nginx reloaded")
-            return True
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Nginx reload failed: {e.stderr}")
-            return False
-
-    def start(self) -> bool:
-        if not self._nginx_path:
-            return False
-        try:
-            subprocess.run([self._nginx_path], check=True, capture_output=True)
-            return True
-        except subprocess.CalledProcessError:
-            return False
-
-    def stop(self) -> bool:
-        if not self._nginx_path:
-            return False
-        try:
-            subprocess.run([self._nginx_path, "-s", "stop"], check=True, capture_output=True)
-            return True
-        except subprocess.CalledProcessError:
-            return False
-
-    @property
-    def ssl_available(self) -> bool:
-        return self._ssl.available
-
-    @property
-    def platform_warning(self) -> str | None:
-        if IS_WINDOWS:
-            return "Nginx on Windows uses select() - expect ~10x slower than Linux"
-        return None
-
-# ============================================================================
-# Metrics Collector - HTTP + ZMQ based
-# ============================================================================
-
-class MetricsCollector:
-    """
-    Collect metrics from workers via:
-    - HTTP /metrics endpoint (for HTTP workers)
-    - ZMQ HEALTH_CHECK events (for WS workers)
-    """
-
-    def __init__(self, zmq_pub_endpoint: str = "tcp://127.0.0.1:5555"):
-        self._zmq_pub = zmq_pub_endpoint
-        self._metrics: Dict[str, WorkerMetrics] = {}
-        self._lock = Lock()
-        self._running = False
-        self._thread: Thread | None = None
-        self._workers: Dict[str, WorkerInfo] = {}
-        self._zmq_ctx = None
-        self._zmq_sub = None
-
-    def start(self, workers: Dict[str, 'WorkerInfo']):
-        """Start metrics collection."""
-        self._workers = workers
-        if self._running:
-            return
-        self._running = True
-        self._thread = Thread(target=self._collect_loop, daemon=True)
-        self._thread.start()
-
-    def stop(self):
-        """Stop metrics collection."""
-        self._running = False
-        if self._zmq_sub:
-            try:
-                self._zmq_sub.close()
-            except Exception:
-                pass
-        if self._zmq_ctx:
-            try:
-                self._zmq_ctx.term()
-            except Exception:
-                pass
-
-    def update_workers(self, workers: Dict[str, 'WorkerInfo']):
-        """Update worker reference."""
-        self._workers = workers
-
-    def _collect_loop(self):
-        """Background loop to collect metrics from workers."""
-        # Setup ZMQ subscriber for WS worker WORKER_HEALTH events
-        zmq_available = False
-        if ZMQ_AVAILABLE:
-            try:
-                self._zmq_ctx = zmq.Context()
-                self._zmq_sub = self._zmq_ctx.socket(zmq.SUB)
-                self._zmq_sub.connect(self._zmq_pub)
-                self._zmq_sub.setsockopt_string(zmq.SUBSCRIBE, "")
-                self._zmq_sub.setsockopt(zmq.RCVTIMEO, 100)
-                zmq_available = True
-            except Exception as e:
-                logger.warning(f"ZMQ setup failed: {e}")
-        else:
-            logger.warning("ZMQ not installed - WS metrics via ZMQ disabled")
-
-        while self._running:
-            # Collect HTTP worker metrics via /metrics endpoint
-            for wid, info in list(self._workers.items()):
-                if info.worker_type == WorkerType.HTTP and info.state == WorkerState.RUNNING:
-                    self._fetch_http_metrics(wid, info)
-
-            # Process ZMQ events for WS worker metrics
-            if zmq_available and self._zmq_sub:
-                self._process_zmq_events()
-
-            time.sleep(60)
-
-    def _fetch_http_metrics(self, worker_id: str, info: 'WorkerInfo'):
-        """Fetch metrics from HTTP worker via /metrics endpoint."""
-        try:
-            # Use socket for Unix socket support
-            if info.socket_path and not IS_WINDOWS and os.path.exists(info.socket_path):
-                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                sock.settimeout(2)
-                sock.connect(info.socket_path)
-                sock.sendall(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-                response = b""
-                while True:
-                    chunk = sock.recv(4096)
-                    if not chunk:
-                        break
-                    response += chunk
-                sock.close()
-            else:
-                conn = http.client.HTTPConnection("127.0.0.1", info.port, timeout=2)
-                conn.request("GET", "/metrics")
-                resp = conn.getresponse()
-                response = resp.read()
-                conn.close()
-
-            # Parse JSON from response body
-            body_start = response.find(b"\r\n\r\n")
-            if body_start > 0:
-                json_body = response[body_start + 4:]
-            else:
-                json_body = response
-
-            data = json.loads(json_body.decode())
-
-            with self._lock:
-                self._metrics[worker_id] = WorkerMetrics(
-                    requests=data.get("requests_total", 0),
-                    connections=data.get("requests_success", 0),
-                    errors=data.get("requests_error", 0),
-                    avg_latency_ms=data.get("avg_latency_ms", 0),
-                    last_update=time.time()
-                )
-        except Exception as e:
-            logger.debug(f"Failed to fetch metrics from {worker_id}: {e}")
-
-    def _process_zmq_events(self):
-        """Process ZMQ events for WORKER_HEALTH responses."""
-        if not ZMQ_AVAILABLE or not self._zmq_sub:
-            return
-        try:
-            while True:
-                try:
-                    msg = self._zmq_sub.recv(zmq.NOBLOCK)
-                    data = json.loads(msg.decode())
-
-                    # Check for WORKER_HEALTH event type
-                    if data.get("type") == "worker.health":
-                        payload = data.get("payload", {})
-                        wid = payload.get("worker_id") or data.get("source")
-                        if wid:
-                            with self._lock:
-                                self._metrics[wid] = WorkerMetrics(
-                                    requests=payload.get("messages_received", 0),
-                                    connections=payload.get("total_connections", 0),
-                                    errors=payload.get("errors", 0),
-                                    avg_latency_ms=0,
-                                    last_update=time.time()
-                                )
-                except Exception:
-                    break
-        except Exception:
-            pass
-
-    def get_metrics(self, worker_id: str) -> WorkerMetrics:
-        """Get metrics for a specific worker."""
-        with self._lock:
-            return self._metrics.get(worker_id, WorkerMetrics())
-
-    def get_all_metrics(self) -> Dict[str, WorkerMetrics]:
-        """Get all worker metrics."""
-        with self._lock:
-            return dict(self._metrics)
-
-
-# ============================================================================
-# Health Checker
-# ============================================================================
-
-class HealthChecker:
-    def __init__(self, interval: float = 5.0, max_fails: int = 3):
-        self._interval = interval
-        self._max_fails = max_fails
-        self._running = False
-        self._thread: Thread | None = None
-        self._workers: Dict[str, WorkerInfo] = {}
-        self._fails: Dict[str, int] = {}
-        self.restart_cb = None  # callable(worker_id) — set by manager
-        self.liveness_cb = None  # callable(worker_id) -> bool — set by manager
-
-    def start(self, workers: Dict[str, WorkerInfo]):
-        self._workers = workers
-        if self._running:
-            return
-        self._running = True
-        self._thread = Thread(target=self._check_loop, daemon=True)
-        self._thread.start()
-
-    def stop(self):
-        self._running = False
-
-    def update_workers(self, workers: Dict[str, WorkerInfo]):
-        self._workers = workers
-
-    def _check_loop(self):
-        while self._running:
-            for wid, info in list(self._workers.items()):
-                # Dead process → respawn (new process = fresh source)
-                if self.liveness_cb is not None and not self.liveness_cb(wid):
-                    if info.state in (WorkerState.RUNNING, WorkerState.STARTING):
-                        info.healthy = False
-                        info.state = WorkerState.FAILED
-                        self._fails.pop(wid, None)
-                        if self.restart_cb is not None:
-                            self.restart_cb(wid)
-                    continue
-                if info.state != WorkerState.RUNNING:
-                    continue
-                # Live-UI standbys share the owner's port → port health is
-                # misleading; process liveness (above) is the only valid signal.
-                if wid.startswith("liveui_"):
-                    info.healthy = True
-                    info.last_health_check = time.time()
-                    self._fails[wid] = 0
-                    continue
-                healthy, latency = self._check_worker(info)
-                info.healthy = healthy
-                info.health_latency_ms = latency
-                info.last_health_check = time.time()
-                if healthy:
-                    self._fails[wid] = 0
-                else:
-                    self._fails[wid] = self._fails.get(wid, 0) + 1
-                    if self._fails[wid] >= self._max_fails and self.restart_cb is not None:
-                        self._fails[wid] = 0
-                        self.restart_cb(wid)
-            time.sleep(self._interval)
-
-    def _check_worker(self, info: WorkerInfo) -> Tuple[bool, float]:
-        start = time.perf_counter()
-        try:
-            # WebSocket workers need a different health check
-            if info.worker_type == WorkerType.WS:
-                return self._check_ws_worker(info, start)
-
-            # HTTP workers use standard HTTP health check
-            if info.socket_path and not IS_WINDOWS and os.path.exists(info.socket_path):
-                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                sock.settimeout(2)
-                sock.connect(info.socket_path)
-                sock.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                resp = sock.recv(1024)
-                sock.close()
-                return b"200" in resp, (time.perf_counter() - start) * 1000
-            else:
-                conn = http.client.HTTPConnection("127.0.0.1", info.port, timeout=2)
-                conn.request("GET", "/health")
-                resp = conn.getresponse()
-                conn.close()
-                return resp.status == 200, (time.perf_counter() - start) * 1000
-        except Exception:
-            return False, 0.0
-
-    def _check_ws_worker(self, info: WorkerInfo, start: float) -> Tuple[bool, float]:
-        """Check WebSocket worker health using HTTP request to /health endpoint.
-
-        The WS worker has a process_request handler that responds to /health
-        with HTTP 200 OK without performing a WebSocket handshake.
-        """
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(2)
-            sock.connect(("127.0.0.1", info.port))
-
-            # Send HTTP/1.1 request to /health endpoint
-            # The WS worker's process_request handler will respond with 200 OK
-            request = (
-                b"GET /health HTTP/1.1\r\n"
-                b"Host: localhost\r\n"
-                b"Connection: close\r\n"
-                b"\r\n"
-            )
-            sock.sendall(request)
-
-            # Read response
-            try:
-                response = sock.recv(512)
-                sock.close()
-
-                # Check for HTTP 200 response
-                response_str = response.decode('utf-8', errors='ignore')
-                if "200" in response_str or "OK" in response_str:
-                    return True, (time.perf_counter() - start) * 1000
-                # Any response means server is alive, even if not 200
-                return True, (time.perf_counter() - start) * 1000
-            except socket.timeout:
-                sock.close()
-                return False, 0.0
-        except Exception:
-            return False, 0.0
-
-
-# ============================================================================
 # Cluster Manager
 # ============================================================================
 
@@ -1113,7 +116,7 @@ class ClusterManager:
     def __init__(self, secret: str = None):
         self._nodes: Dict[str, ClusterNode] = {}
         env_secret = os.environ.get("CLUSTER_SECRET")
-        self._secret = secret or env_secret or uuid.uuid4().hex
+        self._secret = secret or env_secret or secrets.token_hex(16)
         self._lock = Lock()
         self._running = False
         self._thread: Thread | None = None
@@ -1176,7 +179,7 @@ class ClusterManager:
     def get_remote_addresses(self) -> List[Tuple[str, int]]:
         with self._lock:
             return [(n.host, w["port"]) for n in self._nodes.values() if n.healthy
-                    for w in n.workers if w.get("worker_type") == "http" and w.get("state") == "running"]
+                    for w in n.workers if w.get("worker_type") == "web" and w.get("state") == "running"]
 
     @property
     def nodes(self) -> Dict[str, ClusterNode]:
@@ -1188,53 +191,9 @@ class ClusterManager:
         return self._secret
 
 
-# ============================================================================
-# Worker Process Functions
-# ============================================================================
-
-def _run_broker_process(config_dict: Dict):
-    if sys.platform == 'win32':
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    from toolboxv2.utils.workers.config import Config
-    from toolboxv2.utils.workers.event_manager import run_broker
-    config = Config.from_dict(config_dict)
-    try:
-        asyncio.run(run_broker(config))
-    except KeyboardInterrupt:
-        pass
-
-
-def _run_http_worker_process(worker_id: str, config_dict: Dict, port: int, socket_path: str = None):
-    from toolboxv2.utils.workers.config import Config
-    from toolboxv2.utils.workers.server_worker import HTTPWorker
-    config = Config.from_dict(config_dict)
-    worker = HTTPWorker(worker_id, config)
-    if socket_path and not IS_WINDOWS:
-        worker.run(port=port)
-    else:
-        worker.run(port=port)
-
-def ws_base_port(config) -> int:
-    """First WS worker port — ONE source for worker start and nginx upstreams.
-
-    Locally (no nginx) this is the canonical ws_worker.port (8468), the same
-    port Tauri and FastTB standalone use. Only if it collides with the HTTP
-    worker range (started with nginx) it moves right behind that range.
-    """
-    ws = int(config.ws_worker.port)
-    if getattr(config.nginx, "enabled", False):
-        http_lo = int(config.http_worker.port)
-        http_hi = http_lo + int(config.http_worker.workers)
-        if http_lo <= ws < http_hi:
-            logger.warning(f"ws_worker.port {ws} collides with HTTP workers "
-                           f"{http_lo}-{http_hi - 1}; using {http_hi}")
-            ws = http_hi
-    return ws
-
-
 def live_ui_bind_host(config) -> str:
-    """The live UI (dist + tray/wizard API, auth=False routes) is never exposed:
-    remote access goes through nginx -> HTTP workers, not through 8467."""
+    """The live UI (dist + tray/wizard API) is never exposed: remote access goes
+    through nginx -> web workers, not through 8467."""
     host = getattr(config.manager, "live_ui_host", "127.0.0.1") or "127.0.0.1"
     if host not in ("127.0.0.1", "localhost", "::1"):
         logger.warning(f"Live-UI: live_ui_host={host!r} ignored — binding 127.0.0.1 only")
@@ -1242,527 +201,349 @@ def live_ui_bind_host(config) -> str:
     return host
 
 
-def _run_live_ui_process(worker_id: str, config_dict: Dict, port: int, standby: bool = True):
-    """Serve the FastTB local_ui as the One-Port-Collective owner.
-
-    All replicas target the SAME port: first to bind owns '/', the rest stand
-    by and take over on death (EADDRINUSE failover). Each process registers the
-    collective mount/unmount commands so other FastTB UIs can join from src.
-    """
-    from toolboxv2.utils.workers.config import Config
-    config = Config.from_dict(config_dict)
-    from toolboxv2.utils.workers.fast.local_ui import app as local_ui_app
-    from toolboxv2.utils.workers.fast.tray_api import (
-        mount_tray_api, register_collective_commands, restore_mounted_apps,
-    )
-    mount_tray_api(local_ui_app)
-    register_collective_commands(local_ui_app)
-    host = live_ui_bind_host(config)
-
-    def _restore_when_owner():
-        # Standby replicas block in serve() until they bind; _server is set
-        # exactly when this process became the owner.
-        while getattr(local_ui_app, "_server", None) is None:
-            time.sleep(0.5)
-        restored = restore_mounted_apps()
-        if restored:
-            logger.info(f"Live-UI owner {worker_id}: restored apps {restored}")
-
-    Thread(target=_restore_when_owner, daemon=True,
-                     name="liveui-restore").start()
-    # Tray icon and Tauri shell discover the live UI through this file.
-    try:
-        from toolboxv2.utils.workers.fast.endpoint import publish_endpoint
-        publish_endpoint(host, port)
-    except Exception:
-        pass
-    local_ui_app.serve(
-        host=host, port=port, blocking=True, enable_ws=False,
-        standby=standby, allow_specialist=False,
-    )
-
-def _run_ws_worker_process(worker_id: str, config_dict: Dict, port: int):
-    """Run WebSocket worker in a separate process."""
-    from toolboxv2.utils.workers.config import Config
-    from toolboxv2.utils.workers.ws_worker import WSWorker
-    config = Config.from_dict(config_dict)
-    config.ws_worker.port = port
-    worker = WSWorker(worker_id, config)
-    # Use run_sync which handles event loop creation properly
-    worker.run_sync()
-
-
 # ============================================================================
 # Worker Manager
 # ============================================================================
 
 class WorkerManager:
-    def __init__(self, config):
+    def __init__(self, config, app: str = ""):
         self.config = config
+        self.app = app or getattr(config, "app", "") or DEFAULT_APP
         self._workers: Dict[str, WorkerInfo] = {}
-        self._processes: Dict[str, Process] = {}
-        self._lock = RLock()  # guards _workers / _processes structural access
+        self._lock = RLock()            # guards _workers
         self._nginx = NginxManager(config)
-        self._broker_process: Process | None = None
-        self._running = False
-        self._next_http_port = config.http_worker.port
-        self._next_ws_port = ws_base_port(config)
-
-        # ZMQ endpoints from config
-        zmq_pub = getattr(config.zmq, 'pub_endpoint', 'tcp://127.0.0.1:5555')
-        self._metrics_collector = MetricsCollector(zmq_pub_endpoint=zmq_pub)
-        self._health_checker = HealthChecker()
         self._cluster = ClusterManager()
-
-    def _get_socket_path(self, worker_id: str) -> str | None:
-        # Unix sockets disabled on all platforms - use TCP ports only
-        # This ensures consistent behavior across Windows, Linux, and macOS
-        return None
-
-    def start_broker(self) -> bool:
-        """Start dedicated broker process.
-
-        P2P-mode: if a broker is already bound to the configured ports (e.g. a
-        previous run, or a worker has assumed leader), the dedicated process
-        will exit. That is fine — workers self-elect via the bind mutex.
-        """
-        if self._broker_process and self._broker_process.is_alive():
-            return True
-        self._broker_process = Process(target=_run_broker_process, args=(self.config.to_dict(),), name="zmq_broker")
-        self._broker_process.start()
-        time.sleep(0.5)
-        if self._broker_process.is_alive():
-            logger.info(f"ZMQ broker started (PID: {self._broker_process.pid})")
-            return True
-        # Broker exited fast — likely EADDRINUSE. In P2P-mode this is non-fatal:
-        # the first HTTP/WS worker will become leader instead.
-        logger.info("Dedicated broker process did not stay alive — P2P workers will self-elect leader")
-        self._broker_process = None
-        return True
-
-    def stop_broker(self):
-        self._metrics_collector.stop()
-        if self._broker_process and self._broker_process.is_alive():
-            self._broker_process.terminate()
-            self._broker_process.join(timeout=5)
-            if self._broker_process.is_alive():
-                self._broker_process.kill()
-
-    def start_http_worker(self, worker_id: str = None, port: int = None) -> WorkerInfo | None:
-        if not worker_id:
-            worker_id = f"http_{uuid.uuid4().hex[:8]}"
-        if not port:
-            with self._lock:
-                port = self._next_http_port
-                self._next_http_port += 1
-
-        socket_path = self._get_socket_path(worker_id)
-        process = Process(target=_run_http_worker_process, args=(worker_id, self.config.to_dict(), port, socket_path),
-                          name=worker_id)
-        process.start()
-
-        info = WorkerInfo(worker_id=worker_id, worker_type=WorkerType.HTTP, pid=process.pid, port=port,
-                          socket_path=socket_path, state=WorkerState.STARTING, started_at=time.time())
-        with self._lock:
-            self._workers[worker_id] = info
-            self._processes[worker_id] = process
-
-        time.sleep(0.5)
-        if process.is_alive():
-            info.state = WorkerState.RUNNING
-            logger.info(f"HTTP worker started: {worker_id} (port {port})")
-            return info
-        info.state = WorkerState.FAILED
-        return None
-
-    def start_live_ui_worker(self, worker_id: str = None, port: int = None,
-                             standby: bool = True) -> WorkerInfo | None:
-        if not worker_id:
-            worker_id = f"liveui_{uuid.uuid4().hex[:8]}"
-            # One-Port-Collective: every live-ui replica MUST target the same port.
-            # Force the canonical live_ui_port even if a caller (e.g. restart) hands
-            # in a drifted port — otherwise a replica "moves" and the collective breaks.
-        canonical = getattr(self.config.manager, "live_ui_port", 8467)
-        if port is not None and port != canonical:
-            logger.warning(f"Live-UI: requested port {port} != collective {canonical} — forcing {canonical}")
-        port = canonical
-        process = Process(target=_run_live_ui_process,
-                          args=(worker_id, self.config.to_dict(), port, standby),
-                          name=worker_id)
-        process.start()
-        info = WorkerInfo(worker_id=worker_id, worker_type=WorkerType.HTTP,
-                          pid=process.pid, port=port, state=WorkerState.STARTING,
-                          started_at=time.time())
-        with self._lock:
-            self._workers[worker_id] = info
-            self._processes[worker_id] = process
-        time.sleep(0.5)
-        if process.is_alive():
-            info.state = WorkerState.RUNNING
-            logger.info(f"Live-UI worker started: {worker_id} (port {port}, standby={standby})")
-            return info
-        info.state = WorkerState.FAILED
-        return None
-
-    def start_ws_worker(self, worker_id: str = None, port: int = None) -> WorkerInfo | None:
-        if not worker_id:
-            worker_id = f"ws_{uuid.uuid4().hex[:8]}"
-        if not port:
-            with self._lock:
-                port = self._next_ws_port
-                self._next_ws_port += 1
-
-        process = Process(target=_run_ws_worker_process, args=(worker_id, self.config.to_dict(), port), name=worker_id)
-        process.start()
-
-        info = WorkerInfo(worker_id=worker_id, worker_type=WorkerType.WS, pid=process.pid, port=port,
-                          state=WorkerState.STARTING, started_at=time.time())
-        with self._lock:
-            self._workers[worker_id] = info
-            self._processes[worker_id] = process
-
-        time.sleep(0.5)
-        if process.is_alive():
-            info.state = WorkerState.RUNNING
-            logger.info(f"WS worker started: {worker_id} (port {port})")
-            return info
-        info.state = WorkerState.FAILED
-        return None
-
-    def stop_worker(self, worker_id: str, graceful: bool = True) -> bool:
-        with self._lock:
-            if worker_id not in self._processes:
-                return False
-            info = self._workers.get(worker_id)
-            process = self._processes[worker_id]
-        if info:
-            info.state = WorkerState.STOPPING
-            if info.socket_path:
-                try:
-                    if os.path.exists(info.socket_path):
-                        os.unlink(info.socket_path)
-                except Exception:
-                    pass
-        if graceful:
-            process.terminate()
-            process.join(timeout=10)
-        if process.is_alive():
-            process.kill()
-            process.join(timeout=5)
-        if info:
-            info.state = WorkerState.STOPPED
-        with self._lock:
-            self._processes.pop(worker_id, None)
-        logger.info(f"Worker stopped: {worker_id}")
-        return True
-
-    def restart_worker(self, worker_id: str) -> WorkerInfo | None:
-        with self._lock:
-            info = self._workers.get(worker_id)
-            if info is None:
-                return None
-            port, wtype = info.port, info.worker_type
-        self.stop_worker(worker_id)
-        with self._lock:
-            self._workers.pop(worker_id, None)
-        if worker_id.startswith("liveui_"):
-            return self.start_live_ui_worker(worker_id, port, standby=True)
-        if wtype == WorkerType.HTTP:
-            return self.start_http_worker(worker_id, port)
-        return self.start_ws_worker(worker_id, port)
-
-    def _is_process_alive(self, worker_id: str) -> bool:
-        p = self._processes.get(worker_id)
-        return bool(p and p.is_alive())
-
-    def _respawn_worker(self, worker_id: str) -> None:
-        """Restart a dead/unhealthy worker from src, respecting restart policy."""
-        info = self._workers.get(worker_id)
-        if info is None:
-            return
-        cap = getattr(self.config.manager, "max_restart_attempts", 5)
-        if info.restart_count >= cap:
-            logger.error(f"[supervise] {worker_id} exceeded {cap} restarts — giving up")
-            info.state = WorkerState.FAILED
-            return
-        prev = info.restart_count
-        delay = getattr(self.config.manager, "restart_delay", 2)
-        logger.warning(f"[supervise] respawning {worker_id} (attempt {prev + 1}) in {delay}s")
-        time.sleep(delay)
-        new = self.restart_worker(worker_id)  # new Process → fresh import from src
-        if new is not None:
-            new.restart_count = prev + 1
-            self._health_checker.update_workers(self._workers)
-    def _write_initial_nginx_config(self, force: bool = False) -> None:
-        """Write nginx site config ONCE. Certbot owns the file after that."""
-        cfg = self.config
-        self._nginx.write_site_config(
-            max_http_workers=cfg.http_worker.workers,
-            max_ws_workers=getattr(cfg.ws_worker, 'max_workers', 4),
-            base_http_port=cfg.http_worker.port,
-            base_ws_port=ws_base_port(cfg),
-            remote_nodes=self._cluster.get_remote_addresses(),
-            site_name="toolbox",
-            force=force,
-        )
-
-    def _update_nginx_config(self) -> None:
-        """Reload nginx — never rewrites the config file."""
-        if self._nginx.test_config():
-            self._nginx.reload()
-        else:
-            logger.error("Nginx config test failed — reload skipped")
-
-    def _http_worker_count(self) -> int:
-        """nginx enabled -> configured worker count, else 0 (nothing routes to them)."""
-        return self.config.http_worker.workers if self.config.nginx.enabled else 0
-
-    def start_all(self) -> bool:
-        logger.info("Starting all services...")
-
-        if not self.start_broker():
-            return False
-
-        # HTTP workers only serve traffic routed by nginx; without nginx the
-        # live-UI owner (8467) serves dist + API in-process.
-        for _ in range(self._http_worker_count()):
-            self.start_http_worker()
-        self.start_ws_worker()
-
-        # Live-UI owner + standby replicas on one dedicated port (failover).
-        # All standby=True: the first to bind owns '/', the rest wait.
-        for _ in range(max(1, getattr(self.config.manager, "live_ui_replicas", 2))):
-            self.start_live_ui_worker(standby=True)
-
-        self._metrics_collector.start(self._workers)
-        self._health_checker.restart_cb = self._respawn_worker
-        self._health_checker.liveness_cb = self._is_process_alive
-        self._health_checker.start(self._workers)
-        self._cluster.start()
-
-        if self.config.nginx.enabled:
-            self._write_initial_nginx_config(force=False)
-            if not self._nginx.is_installed():
-                self._nginx.install()
-            # NEU: include-Check vor reload
-            if not self._nginx.ensure_nginx_ready():
-                logger.warning("nginx not fully configured — workers running but nginx may not route traffic")
-            elif self._nginx.test_config():
-                self._nginx.reload()
-
-        self._running = True
-        logger.info("All services started")
-        return True
-
-    def stop_all(self, graceful: bool = True):
-        logger.info("Stopping all services...")
         self._running = False
-        self._health_checker.stop()
-        self._cluster.stop()
-        for wid in list(self._processes.keys()):
-            self.stop_worker(wid, graceful)
-        self.stop_broker()
-        logger.info("All services stopped")
+        self._no_background = False     # the app has neither background() nor service()
+
+    # ------------------------------------------------------------------ one process
+
+    def _command(self, kind: WorkerType, port: int) -> List[str]:
+        py = [sys.executable, "-m"]
+        if kind is WorkerType.UI:
+            return [*py, "toolboxv2.tb_core.localUI.desktop", "--host", live_ui_bind_host(self.config),
+                    "--port", str(port), "--standby", "--with-parent"]
+        cmd = [*py, "toolboxv2.tb_web", kind.value, self.app, "--with-parent"]
+        return cmd + ["--host", self.config.http_worker.host, "--port", str(port)] if port else cmd
+
+    def _web_ports(self) -> range:
+        """What nginx knows. The site file is written once, so it lists the most there can be."""
+        first = int(self.config.http_worker.port)
+        return range(first, first + max(self.config.http_worker.workers, self.config.nginx.max_http_workers))
+
+    def _free_port(self) -> int:
+        with self._lock:
+            used = {w.port for w in self._workers.values() if w.worker_type is WorkerType.WEB}
+        return next((p for p in self._web_ports() if p not in used), 0)
+
+    def start(self, kind: WorkerType, port: int = 0, worker_id: str = "") -> Optional[WorkerInfo]:
+        if kind is WorkerType.UI:
+            port = self.config.manager.live_ui_port         # every replica waits for the same port
+        elif kind is WorkerType.WEB:
+            port = port or self._free_port()
+            if not port:
+                logger.error(f"No free web port in {self._web_ports()}. Raise nginx.max_http_workers in the "
+                             "manifest, then: tb workers nginx-config --force")
+                return None
+        worker_id = worker_id or f"{kind.value}_{secrets.token_hex(4)}"
+        # A group of its own: Ctrl+C reaches only the manager, which then stops the workers in order.
+        group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WINDOWS else {"start_new_session": True}
+        process = subprocess.Popen(self._command(kind, port), stdin=subprocess.PIPE, **group)
+        info = WorkerInfo(worker_id, kind, process, port)
+        with self._lock:
+            self._workers[worker_id] = info
+        logger.info(f"{kind.value} worker started: {worker_id} (PID {process.pid}, port {port or '-'})")
+        return info
+
+    def stop_worker(self, worker_id: str) -> bool:
+        with self._lock:
+            info = self._workers.pop(worker_id, None)
+        if info is None:
+            return False
+        self._ask_to_end(info)
+        self._wait_end(info)
+        return True
+
+    @staticmethod
+    def _ask_to_end(info: WorkerInfo) -> None:
+        info.state = WorkerState.STOPPING
         try:
-            os.unlink(get_MANAGER_STATE_FILE())
-        except Exception:
+            info.process.stdin.close()
+        except OSError:
             pass
 
-    def restart_all(self) -> bool:
-        """In-place recycle of all workers + broker WITHOUT tearing down the
-        manager process, its API server or the state file. PID stays stable.
-        Brief downtime while workers rebind — use rolling_update for
-        zero-downtime HTTP cycling instead.
-        """
-        logger.info("Restarting all services in-place...")
+    @staticmethod
+    def _wait_end(info: WorkerInfo) -> None:
+        try:
+            info.process.wait(STOP_S)
+        except subprocess.TimeoutExpired:
+            logger.warning(f"{info.worker_id} does not end within {STOP_S:.0f} s — killed")
+            info.process.kill()
+            info.process.wait()
+        info.state = WorkerState.STOPPED
+        logger.info(f"Worker stopped: {info.worker_id}")
 
-        # Pause supervisors so they don't fight the teardown / respawn dead procs
-        self._health_checker.stop()
-        self._cluster.stop()
-
-        # Stop all worker processes, then drop their stale WorkerInfo entries
-        for wid in list(self._processes.keys()):
-            self.stop_worker(wid, graceful=True)
+    def restart_worker(self, worker_id: str) -> Optional[WorkerInfo]:
         with self._lock:
-            self._workers.clear()
+            info = self._workers.get(worker_id)
+        if info is None:
+            return None
+        self.stop_worker(worker_id)
+        return self.start(info.worker_type, info.port, worker_id)
 
-        # Stop broker (also stops the metrics collector)
-        self.stop_broker()
+    def _of(self, *kinds: WorkerType) -> List[WorkerInfo]:
+        with self._lock:
+            return [w for w in self._workers.values() if w.worker_type in kinds]
 
-        # Reset port allocators so reused ports match the nginx upstream block
-        # (HTTP base..base+workers-1 / WS base..). Otherwise ports drift upward
-        # on every restart and nginx routes to nothing.
-        self._next_http_port = self.config.http_worker.port
-        self._next_ws_port = ws_base_port(self.config)
+    # ------------------------------------------------------------------ watching
 
-        # Start broker + workers again
-        if not self.start_broker():
-            logger.error("restart_all: broker failed to start")
-            return False
-        for _ in range(self._http_worker_count()):
-            self.start_http_worker()
-        self.start_ws_worker()
-        for _ in range(max(1, getattr(self.config.manager, "live_ui_replicas", 2))):
-            self.start_live_ui_worker(standby=True)
+    def _watch(self) -> None:
+        """Health, restarts and the number of background workers."""
+        next_check = next_nodes = 0.0
+        while self._running:
+            now = time.monotonic()
+            with self._lock:
+                workers = list(self._workers.values())
+            for w in workers:
+                code = w.process.poll()
+                if code is not None:
+                    self._ended(w, code)
+                elif now >= next_check:
+                    self._check(w)
+            if now >= next_check:
+                next_check = now + self.config.manager.health_check_interval
+            if self._web_count() and not self._no_background and now >= next_nodes:
+                next_nodes = now + 2
+                try:
+                    self._scale_background()
+                except Exception as e:                      # storage busy or broken: the workers go on
+                    logger.warning(f"background workers: load unknown: {e}")
+            time.sleep(0.5)
 
-        # Re-arm supervisors with the fresh worker set
-        self._metrics_collector.start(self._workers)
-        self._health_checker.restart_cb = self._respawn_worker
-        self._health_checker.liveness_cb = self._is_process_alive
-        self._health_checker.start(self._workers)
+    def _ended(self, w: WorkerInfo, code: int) -> None:
+        with self._lock:
+            if self._workers.get(w.worker_id) is not w or not self._running:
+                return                                      # stopped on purpose meanwhile
+            del self._workers[w.worker_id]
+        if w.worker_type is WorkerType.BG and code == NOTHING_TO_DO:
+            self._no_background = True
+            logger.info(f"{self.app} has no background tasks — no bg workers")
+            return
+        most = self.config.manager.max_restart_attempts
+        if w.restart_count >= most:
+            logger.error(f"[supervise] {w.worker_id} ended {most + 1} times (exit {code}) — giving up")
+            w.state, w.healthy = WorkerState.FAILED, False
+            with self._lock:
+                self._workers[w.worker_id + ".failed"] = w
+            return
+        logger.warning(f"[supervise] {w.worker_id} ended (exit {code}) — restart {w.restart_count + 1}/{most}")
+        time.sleep(self.config.manager.restart_delay)
+        if self._running and (new := self.start(w.worker_type, w.port, w.worker_id)):
+            new.restart_count = w.restart_count + 1
+
+    def _check(self, w: WorkerInfo) -> None:
+        if w.state is WorkerState.FAILED:
+            return
+        if w.worker_type is WorkerType.WEB:
+            start = time.perf_counter()
+            health = _ask(w.port, "/health", 2)
+            w.healthy = bool(health and health.get("pid") == w.pid)
+            w.health_latency_ms = (time.perf_counter() - start) * 1000
+            if w.healthy:
+                m = _ask(w.port, "/metrics", 2) or {}
+                w.metrics = {"requests": m.get("requests_total", 0), "connections": m.get("ws_connections", 0),
+                             "errors": m.get("requests_error", 0), "avg_latency_ms": m.get("avg_latency_ms", 0)}
+        else:
+            w.healthy = True            # bg has no port, a standby UI shares one: only the process counts
+        if w.healthy:
+            w.state, w.fails = WorkerState.RUNNING, 0
+            if time.time() - w.started_at > 60:
+                w.restart_count = 0     # only a worker that keeps failing is given up
+        elif time.time() - w.started_at > START_S:
+            w.fails += 1
+            if w.fails >= 3:
+                logger.warning(f"[supervise] {w.worker_id} does not answer — killed")
+                w.process.kill()        # _ended() starts it again
+
+    def _scale_background(self) -> None:
+        """tb_web says how many are needed, the manifest gives the limits (E19)."""
+        from toolboxv2.tb_web import bg
+        own = self._of(WorkerType.BG)
+        if any(time.time() - w.started_at < START_S and w.pid not in _beating() for w in own):
+            return                      # the last one is still starting
+        load, pids = bg.load(), {w.pid: w for w in own}
+        free = [w for pid in load["free"] if (w := pids.get(pid))]
+        want = bg.desired(len(own), load["waiting_s"], load["idle_s"] if free else 0)
+        if want > len(own):
+            for _ in range(want - len(own)):
+                self.start(WorkerType.BG)
+        elif want < len(own) and free:
+            self.stop_worker(free[0].worker_id)
+
+    # ------------------------------------------------------------------ all of them
+
+    def _web_count(self) -> int:
+        """Without nginx localUI answers itself and runs its tasks in its process: no web workers, unless
+        there is an own app to serve."""
+        return self.config.http_worker.workers if self.config.nginx.enabled or self.app != DEFAULT_APP else 0
+
+    def start_all(self) -> bool:
+        logger.info(f"Starting all services for {self.app}...")
+        self._running = True
+        self._start_processes()
+        Thread(target=self._watch, daemon=True, name="tb-workers-watch").start()
         self._cluster.start()
-
-        # nginx: reload only — config already written, certbot owns the file
         if self.config.nginx.enabled:
-            self._update_nginx_config()
-
-        logger.info("In-place restart complete")
+            self.write_nginx_config()
+            if not self._nginx.is_installed():
+                self._nginx.install()
+            if not self._nginx.ensure_nginx_ready():
+                logger.warning("nginx not fully configured — workers running but nginx may not route traffic")
+            elif self._nginx.test_config() and not self._nginx.reload():
+                self._nginx.start()
         return True
 
-    def get_status(self) -> Dict[str, Any]:
-        broker_alive = bool(self._broker_process and self._broker_process.is_alive())
-        leader_id, topology = self._probe_p2p_topology()
-        with self._lock:
-            worker_items = list(self._workers.items())
-        return {
-            "running": self._running,
-            "platform": SYSTEM,
-            "platform_warning": self._nginx.platform_warning,
-            "broker_alive": broker_alive,
-            "p2p": {
-                "leader": leader_id,
-                "topology_workers": len(topology.get("workers", {})) if topology else 0,
-            },
-            "workers": {wid: w.to_dict() for wid, w in worker_items},
-            "nginx": {"installed": self._nginx.is_installed(), "ssl_available": self._nginx.ssl_available, "version": self._nginx.get_version()},
-            "cluster": {"nodes": len(self._cluster.nodes), "healthy_nodes": sum(1 for n in self._cluster.nodes.values() if n.healthy)},
-        }
+    def _start_processes(self) -> None:
+        for port in list(self._web_ports())[:self._web_count()]:
+            self.start(WorkerType.WEB, port)
+        if self._web_count() and not self._no_background:
+            for _ in range(self.config.background.min):
+                self.start(WorkerType.BG)
+        for _ in range(max(1, self.config.manager.live_ui_replicas)):
+            self.start(WorkerType.UI)
 
-    def _probe_p2p_topology(self) -> tuple:
-        """Query a local HTTP worker for the topology snapshot via /live/snapshot.
-
-        Returns (leader_id, snapshot_dict). Both may be None on failure.
-        Best-effort — never raises.
-        """
-        key = os.environ.get("LIVE_DASHBOARD_KEY") or getattr(self.config.manager, "live_dashboard_key", "")
-        if not key:
-            return None, {}
+    def _stop_processes(self) -> None:
         with self._lock:
             workers = list(self._workers.values())
+            self._workers.clear()
         for w in workers:
-            if w.worker_type != WorkerType.HTTP or not w.port:
-                continue
-            try:
-                conn = http.client.HTTPConnection("127.0.0.1", w.port, timeout=1)
-                conn.request("GET", f"/live/snapshot?key={key}")
-                resp = conn.getresponse()
-                if resp.status == 200:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    conn.close()
-                    return data.get("leader"), data
-                conn.close()
-            except Exception:
-                continue
-        return None, {}
+            self._ask_to_end(w)
+        for w in workers:
+            self._wait_end(w)
 
-    def get_workers(self) -> List[Dict]:
-        with self._lock:
-            local = [w.to_dict() for w in self._workers.values()]
-        for w in local:
-            m = self._metrics_collector.get_metrics(w["worker_id"])
-            w["metrics"] = {"requests": m.requests, "connections": m.connections, "errors": m.errors, "avg_latency_ms": m.avg_latency_ms}
-        return local + self._cluster.get_all_workers()
+    def stop_all(self) -> None:
+        logger.info("Stopping all services...")
+        self._running = False
+        self._cluster.stop()
+        self._stop_processes()
+        state_file().unlink(missing_ok=True)
+        logger.info("All services stopped")
 
-    def get_metrics(self) -> Dict[str, Any]:
-        all_m = self._metrics_collector.get_all_metrics()
-        with self._lock:
-            workers = list(self._workers.values())
-        return {
-            "total_workers": len(workers),
-            "http_workers": sum(1 for w in workers if w.worker_type == WorkerType.HTTP),
-            "ws_workers": sum(1 for w in workers if w.worker_type == WorkerType.WS),
-            "total_requests": sum(m.requests for m in all_m.values()),
-            "total_connections": sum(m.connections for m in all_m.values()),
-            "total_errors": sum(m.errors for m in all_m.values()),
-            "avg_latency_ms": sum(m.avg_latency_ms for m in all_m.values()) / len(all_m) if all_m else 0,
-        }
+    def restart_all(self) -> bool:
+        """All workers anew, the manager, its API and its PID stay. Short outage; update has none."""
+        logger.info("Restarting all services in-place...")
+        self._no_background = False
+        self._stop_processes()
+        self._start_processes()
+        return True
 
-    def get_health(self) -> Dict[str, Any]:
-        broker_alive = bool(self._broker_process and self._broker_process.is_alive())
-        leader_id, _ = self._probe_p2p_topology()
-        with self._lock:
-            worker_items = list(self._workers.items())
-        workers_healthy = all(w.healthy for _, w in worker_items) if worker_items else False
-        # P2P: cluster is healthy if workers are up AND a leader exists (either dedicated broker or elected worker)
-        healthy = workers_healthy and (broker_alive or leader_id is not None)
-        return {
-            "healthy": healthy,
-            "broker": {"alive": broker_alive, "leader_id": leader_id},
-            "workers": {wid: {"healthy": w.healthy, "state": w.state.value, "latency_ms": w.health_latency_ms} for
-                        wid, w in worker_items},
-            "nginx": {"installed": self._nginx.is_installed(), "ssl": self._nginx.ssl_available},
-        }
-
-    def scale_workers(self, worker_type: str, target: int) -> Dict[str, Any]:
-        wtype = WorkerType.HTTP if worker_type == "http" else WorkerType.WS
-        with self._lock:
-            current = [w for w in self._workers.values() if w.worker_type == wtype]
-        started, stopped = [], []
-
-        if target > len(current):
-            for _ in range(target - len(current)):
-                info = (self.start_http_worker() if wtype == WorkerType.HTTP
-                        else self.start_ws_worker())
-                if info:
-                    started.append(info.worker_id)
-        elif target < len(current):
-            for w in current[:len(current) - target]:
-                self.stop_worker(w.worker_id)
-                stopped.append(w.worker_id)
-
-        if started or stopped:
-            self._health_checker.update_workers(self._workers)
-            self._metrics_collector.update_workers(self._workers)
-            self._update_nginx_config()  # enthält reload — kein zweites reload mehr
-
-        return {"status": "ok", "started": started, "stopped": stopped}
-
-    def rolling_update(self, delay: float = 2.0, validate: bool = True):
+    def rolling_update(self) -> None:
+        """One web worker after the other, on its own port, so nginx always has the rest."""
         logger.info("Starting rolling update...")
-        with self._lock:
-            targets = [w for w in self._workers.values() if w.worker_type == WorkerType.HTTP]
-        for info in targets:
-            new = self.start_http_worker()
-            if not new:
-                continue
-            time.sleep(delay)
-            if validate:
-                try:
-                    conn = http.client.HTTPConnection("127.0.0.1", new.port, timeout=2)
-                    conn.request("GET", "/health")
-                    if conn.getresponse().status != 200:
-                        self.stop_worker(new.worker_id)
-                        continue
-                except Exception:
-                    self.stop_worker(new.worker_id)
-                    continue
-            self._update_nginx_config()
-            self._nginx.reload()
-            info.state = WorkerState.DRAINING
-            time.sleep(delay)
-            self.stop_worker(info.worker_id)
+        for w in self._of(WorkerType.WEB):
+            new = self.restart_worker(w.worker_id)
+            end = time.monotonic() + START_S
+            while new and not (_ask(new.port, "/health", 2) or {}).get("pid") == new.pid:
+                if time.monotonic() > end or new.process.poll() is not None:
+                    logger.error(f"Rolling update stopped: {w.worker_id} does not come back. The others still "
+                                 "run the old version")
+                    return
+                time.sleep(0.2)
+        for w in self._of(WorkerType.BG):
+            self.restart_worker(w.worker_id)
         logger.info("Rolling update complete")
 
-    def add_cluster_node(self, host: str, port: int, secret: str) -> bool:
-        if self._cluster.add_node(host, port, secret):
-            self._update_nginx_config()
-            self._nginx.reload()
-            return True
+    def scale_workers(self, kind: WorkerType, target: int) -> Dict[str, Any]:
+        if kind is WorkerType.UI:
+            return {"status": "error", "message": "ui is scaled by services.manager.live_ui_replicas"}
+        current, started, stopped = self._of(kind), [], []
+        for _ in range(target - len(current)):
+            if info := self.start(kind):
+                started.append(info.worker_id)
+        for w in current[max(0, target):]:
+            self.stop_worker(w.worker_id)
+            stopped.append(w.worker_id)
+        return {"status": "ok" if len(current) + len(started) - len(stopped) == target else "error",
+                "started": started, "stopped": stopped}
+
+    # ------------------------------------------------------------------ nginx and cluster
+
+    def write_nginx_config(self, force: bool = False) -> bool:
+        """Only once: certbot owns the file afterwards."""
+        ports = self._web_ports()
+        return self._nginx.write_site_config(len(ports), ports.start, force=force,
+                                             remote_nodes=self._cluster.get_remote_addresses())
+
+    def reload_nginx(self) -> bool:
+        if self._nginx.test_config():
+            return self._nginx.reload()
+        logger.error("Nginx config test failed — reload skipped")
         return False
+
+    def add_cluster_node(self, host: str, port: int, secret: str) -> bool:
+        """Its web workers become backup servers in the site file; certbot lines there are lost."""
+        if not self._cluster.add_node(host, port, secret):
+            return False
+        return self.write_nginx_config(force=True) and self.reload_nginx() if self.config.nginx.enabled else True
 
     @property
     def cluster_secret(self) -> str:
         return self._cluster.secret
+
+    # ------------------------------------------------------------------ reports
+
+    def get_status(self) -> Dict[str, Any]:
+        with self._lock:
+            workers = {wid: w.to_dict() for wid, w in self._workers.items()}
+        nodes = self._cluster.nodes
+        return {
+            "running": self._running, "platform": SYSTEM, "platform_warning": self._nginx.platform_warning,
+            "app": self.app, "workers": workers,
+            "nginx": {"installed": self._nginx.is_installed(), "ssl_available": self._nginx.ssl_available,
+                      "version": self._nginx.get_version()},
+            "cluster": {"nodes": len(nodes), "healthy_nodes": sum(n.healthy for n in nodes.values())},
+        }
+
+    def get_workers(self) -> List[Dict]:
+        with self._lock:
+            local = [w.to_dict() for w in self._workers.values()]
+        return local + self._cluster.get_all_workers()
+
+    def get_metrics(self) -> Dict[str, Any]:
+        web = self._of(WorkerType.WEB)
+        return {
+            "total_workers": len(self._of(*WorkerType)), "http_workers": len(web),
+            "bg_workers": len(self._of(WorkerType.BG)),
+            **{f"total_{k}": sum(w.metrics.get(k, 0) for w in web) for k in ("requests", "connections", "errors")},
+            "avg_latency_ms": sum(w.metrics.get("avg_latency_ms", 0) for w in web) / len(web) if web else 0,
+        }
+
+    def get_health(self) -> Dict[str, Any]:
+        with self._lock:
+            workers = list(self._workers.values())
+        return {
+            "healthy": bool(workers) and all(w.healthy for w in workers),
+            "workers": {w.worker_id: {"healthy": w.healthy, "state": w.state.value,
+                                      "latency_ms": w.health_latency_ms} for w in workers},
+            "nginx": {"installed": self._nginx.is_installed(), "ssl": self._nginx.ssl_available},
+        }
+
+
+def _ask(port: int, path: str, timeout: float) -> Optional[dict]:
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        return json.loads(resp.read()) if resp.status == 200 else None
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+
+
+def _beating() -> set:
+    """PIDs of the background workers that have reported."""
+    from toolboxv2.tb_web import runs
+    ns = runs._ns()
+    return {w["pid"] for k in ns.list("w::") if (w := ns.get_json(k))}
 
 
 # ============================================================================
@@ -1841,13 +622,13 @@ class ManagerAPI(BaseHTTPRequestHandler):
         if path == "/api/workers/start":
             results = []
             for _ in range(data.get("count", 1)):
-                info = self.manager.start_http_worker() if data.get("type",
-                                                                    "http") == "http" else self.manager.start_ws_worker()
-                if info: results.append(info.to_dict())
+                info = self.manager.start(_type(data.get("type")))
+                if info:
+                    results.append(info.to_dict())
             self._json({"status": "ok", "workers": results})
         elif path == "/api/workers/stop":
-            self.manager.stop_worker(data.get("worker_id"), data.get("graceful", True))
-            self._json({"status": "ok"})
+            done = self.manager.stop_worker(data.get("worker_id"))
+            self._json({"status": "ok"} if done else {"status": "error", "message": "unknown worker_id"})
         elif path == "/api/workers/restart":
             info = self.manager.restart_worker(data.get("worker_id"))
             self._json({"status": "ok", "worker": info.to_dict() if info else None})
@@ -1858,13 +639,12 @@ class ManagerAPI(BaseHTTPRequestHandler):
             Thread(target=self.manager.restart_all, daemon=True).start()
             self._json({"status": "ok"})
         elif path == "/api/scale":
-            self._json(self.manager.scale_workers(data.get("type", "http"), data.get("count", 1)))
+            self._json(self.manager.scale_workers(_type(data.get("type")), data.get("count", 1)))
         elif path == "/api/shutdown":
-            Thread(target=self.manager.stop_all, daemon=True).start()
+            self.manager._running = False       # the main thread stops everything
             self._json({"status": "ok"})
         elif path == "/api/nginx/reload":
-            self.manager._update_nginx_config()
-            self._json({"status": "ok" if self.manager._nginx.reload() else "error"})
+            self._json({"status": "ok" if self.manager.reload_nginx() else "error"})
         elif path == "/api/cluster/join":
             self._json({"status": "ok" if self.manager.add_cluster_node(data.get("host"), data.get("port", 9000),
                                                                         data.get("secret")) else "error"})
@@ -1879,34 +659,46 @@ class ManagerAPI(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(data, default=str).encode())
 
 
-def run_manager_api(manager: WorkerManager, host: str, port: int, bound_port_ref: list | None = None):
+def run_manager_api(manager: WorkerManager, host: str, port: int) -> HTTPServer:
+    """Listens on the first free port of five; the state file says which."""
     ManagerAPI.manager = manager
-    for _ in range(5):
+    for i in range(5):
         try:
-            server = HTTPServer((host, port), ManagerAPI)
-            server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if bound_port_ref is not None:
-                bound_port_ref[0] = port
-            logger.info(f"Cluster API listening on {host}:{port}")
-            server.serve_forever()
+            server = ThreadingHTTPServer((host, port + i), ManagerAPI)
             break
         except OSError:
-            port += 1
+            if i == 4:
+                raise
+    Thread(target=server.serve_forever, daemon=True, name="tb-workers-api").start()
+    logger.info(f"Cluster API listening on {host}:{server.server_port}")
+    return server
 
 
 # ============================================================================
 # CLI
 # ============================================================================
-def get_MANAGER_STATE_FILE():
-    from toolboxv2 import get_app
-    return os.path.join(get_app().appdata, "tb_manager_state.json")
 
-def _read_manager_state() -> dict | None:
+def state_file() -> Path:
+    """Port, PID and secret of the running manager; tb_web reads it for /live/mgr."""
+    from toolboxv2.tb_manifest import info_dir
+    return info_dir() / "tb_workers.json"
+
+
+def _read_manager_state() -> Optional[dict]:
     try:
-        with open(get_MANAGER_STATE_FILE(), "r") as f:
-            return json.load(f)
-    except Exception:
+        return json.loads(state_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
+
+
+def _write_manager_state(state: dict) -> None:
+    path = state_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # It holds the API secret: owner-only from the first byte.
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.chmod(path, 0o600)
+
 
 def _is_process_alive(pid: int) -> bool:
     if pid is None:
@@ -1939,20 +731,6 @@ def _is_process_alive(pid: int) -> bool:
     except OSError:
         return False
 
-def _get_live_url(api_host: str, api_port: int, secret: str) -> str | None:
-    try:
-        conn = http.client.HTTPConnection(api_host, api_port, timeout=2)
-        conn.request("GET", "/api/status", headers={"X-Cluster-Secret": secret})
-        resp = conn.getresponse()
-        data = json.loads(resp.read().decode()) if resp.status == 200 else {}
-        conn.close()
-        for w in data.get("workers", {}).values():
-            if w.get("worker_type") == "http" and w.get("state") == "running":
-                return f"http://127.0.0.1:{w['port']}/live"
-    except Exception:
-        pass
-    return None
-
 
 def _print_status_table(d: dict) -> None:
     """Render worker status (get_status dict) as human-readable tables."""
@@ -1961,7 +739,7 @@ def _print_status_table(d: dict) -> None:
         w = {x.get("worker_id", "?"): x for x in w}
     wlist = list(w.values())
     healthy = sum(1 for x in wlist if x.get("healthy"))
-    ng, cl, p2p = d.get("nginx", {}), d.get("cluster", {}), d.get("p2p", {})
+    ng, cl = d.get("nginx", {}), d.get("cluster", {})
 
     print_box_header("SYSTEM STATUS", "*")
     sys_w = [20, 50]
@@ -1969,10 +747,9 @@ def _print_status_table(d: dict) -> None:
     for k, v in (
         ("Platform", str(d.get("platform", "?"))),
         ("Running", "yes" if d.get("running") else "no"),
-        ("Broker", "alive" if d.get("broker_alive") else "down"),
         ("Nginx", f"{'installed' if ng.get('installed') else 'missing'} "
                   f"({'SSL' if ng.get('ssl_available') else 'no SSL'})"),
-        ("P2P Leader", str(p2p.get("leader") or "none")),
+        ("App", str(d.get("app", "?"))),
         ("Cluster", f"{cl.get('nodes', 0)} ({cl.get('healthy_nodes', 0)} healthy)"),
         ("Workers", f"{len(wlist)} ({healthy} ok, {len(wlist) - healthy} fail)"),
     ):
@@ -1997,444 +774,225 @@ def _print_status_table(d: dict) -> None:
     print_box_footer()
 
 
-def main():
-    if IS_WINDOWS:
-        from multiprocessing import freeze_support
-        freeze_support()
+def _call_manager(method: str, path: str, body: Optional[dict] = None, timeout: float = 60) -> Any:
+    """Ask the running manager; ends with a clear line when there is none."""
+    state = _read_manager_state()
+    if not state or not _is_process_alive(state.get("pid")):
+        print("✗ Kein laufender Manager gefunden. Start: tb workers start")
+        sys.exit(1)
+    try:
+        conn = http.client.HTTPConnection(state["api_host"], state["api_port"], timeout=timeout)
+        conn.request(method, path, json.dumps(body or {}) if method == "POST" else None,
+                     {"X-Cluster-Secret": state.get("secret", "")})
+        resp = conn.getresponse()
+        data = resp.read()
+    except OSError as e:
+        print(f"✗ Manager nicht erreichbar ({state['api_host']}:{state['api_port']}): {e}")
+        sys.exit(1)
+    if resp.status != 200:
+        print(f"✗ API-Fehler: {resp.status} {resp.reason}")
+        sys.exit(1)
+    return json.loads(data)
 
+
+def stop_running() -> bool:
+    """Stop the manager of this TB_HOME, if one runs."""
+    state = _read_manager_state()
+    if not state or not _is_process_alive(state.get("pid")) or not _manager_answers(state):
+        return False
+    _call_manager("POST", "/api/shutdown")
+    end = time.monotonic() + STOP_S + 5
+    while state_file().exists() and time.monotonic() < end:
+        time.sleep(0.1)
+    return not state_file().exists()
+
+
+def _start(manager: WorkerManager) -> None:
+    state = _read_manager_state()
+    if state and _is_process_alive(state.get("pid")) and _manager_answers(state):
+        print(f"⚠️  Manager läuft bereits (PID {state['pid']}). Keine neuen Worker gestartet.")
+        return
+
+    def end(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, end)
+    try:
+        api = run_manager_api(manager, manager.config.manager.web_ui_host, manager.config.manager.web_ui_port)
+        _write_manager_state({"pid": os.getpid(), "api_host": manager.config.manager.web_ui_host,
+                              "api_port": api.server_port, "started_at": time.time(),
+                              "secret": manager.cluster_secret})
+        manager.start_all()
+        while manager._running:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)        # a second Ctrl+C must not leave workers behind
+        manager.stop_all()
+
+
+def _manager_answers(state: dict) -> bool:
+    try:
+        conn = http.client.HTTPConnection(state["api_host"], state["api_port"], timeout=2)
+        conn.request("GET", "/api/status", headers={"X-Cluster-Secret": state.get("secret", "")})
+        return conn.getresponse().status == 200
+    except (OSError, http.client.HTTPException, KeyError):
+        return False
+
+
+def _nginx_init(nginx: NginxManager) -> None:
+    """Adds the box-enabled include to nginx.conf if missing; never rewrites the file."""
+    checks = nginx._check_nginx_includes()
+    if not checks["conf_exists"]:
+        print(f"✗ nginx.conf not found at {DEFAULT_CONF_PATH}")
+        sys.exit(1)
+    if checks["box_enabled"]:
+        print("✓ nginx.conf already contains include box-enabled — nothing to do")
+        return
+    print(f"  nginx.conf at {DEFAULT_CONF_PATH} missing include box-enabled")
+    print("  Patching (backup → nginx.conf.bak)...")
+    if not nginx.patch_nginx_conf_include():
+        print("✗ Patch failed — add manually to http block in nginx.conf:")
+        print("      include /etc/nginx/box-enabled/*;")
+        sys.exit(1)
+    print("✓ Patched successfully")
+    if not nginx.test_config():
+        print("✗ nginx config test failed after patch — check manually")
+        sys.exit(1)
+    nginx.reload()
+    print("✓ nginx reloaded")
+
+
+def _nginx_check(nginx: NginxManager, patch: bool) -> None:
+    checks = nginx._check_nginx_includes()
+
+    def mark(ok):
+        return "✓" if ok else "✗"
+    print(f"nginx.conf path:     {DEFAULT_CONF_PATH}")
+    print(f"conf exists:         {mark(checks['conf_exists'])}")
+    print(f"box-enabled include: {mark(checks['box_enabled'])}")
+    print(f"box-available dir:   {mark(Path(DEFAULT_BOX_AVAILABLE).exists())}")
+    print(f"box-enabled dir:     {mark(Path(DEFAULT_BOX_ENABLED).exists())}")
+    print(f"toolbox config:      {mark((Path(DEFAULT_BOX_AVAILABLE) / 'toolbox').exists())}")
+    print(f"toolbox symlink:     {mark((Path(DEFAULT_BOX_ENABLED) / 'toolbox').exists())}")
+    print(f"nginx installed:     {mark(nginx.is_installed())}")
+    print(f"nginx version:       {nginx.get_version() or 'n/a'}")
+    if checks["box_enabled"]:
+        return
+    if not patch:
+        print("\n  Run: tb workers nginx-init   to patch automatically")
+        sys.exit(1)
+    print("\n  --patch set: patching nginx.conf...")
+    if not nginx.patch_nginx_conf_include():
+        sys.exit(1)
+    print("✓ Done")
+
+
+def main():
     parser = argparse.ArgumentParser(
         description="ToolBoxV2 Worker Manager",
         prog="tb workers",
         usage="""
-tb workers start             Startet alle Services + Web UI
-tb workers stop              Stoppt alles
-tb workers restart           stop + start
-tb workers status            Tabellarische Übersicht (--json für raw JSON)
-tb workers update            Rolling Update aller HTTP Worker
+tb workers start [--app mod:app]   Startet alle Worker (ohne --app: workers.app aus dem Manifest)
+tb workers stop | restart          Stoppt alles / alle Worker neu, gleiche PID
+tb workers status                  Tabellarische Übersicht (--json für raw JSON)
+tb workers update                  Web-Worker nacheinander neu, ohne Ausfall
 
-tb workers nginx-init        Patcht nginx.conf include (einmalig, non-invasiv)
-tb workers nginx-check       Readonly Status aller nginx Pfade
-tb workers nginx-check --patch   ... + patcht include wenn fehlend
-tb workers nginx-config      Schreibt box-available/toolbox
-tb workers nginx-config --force          Überschreibt existierende Config
-tb workers nginx-config --write-htpasswd Schreibt htpasswd neu (ADMIN_UI_PASSWORD)
-tb workers nginx-reload      test + reload
-
-tb workers worker-start -t http   Startet einzelnen HTTP Worker
-tb workers worker-start -t ws     Startet einzelnen WS Worker
-tb workers worker-stop -w <id>    Stoppt Worker by ID
-
+tb workers worker-start -t web|bg  Startet einen Worker im laufenden Manager
+tb workers worker-stop -w <id>     Stoppt einen Worker
 tb workers cluster-join --host H --port P --secret S
 
-tb workers live              Zeigt /live Dashboard URL + öffnet Browser
-                             (env LIVE_DASHBOARD_KEY oder manager.live_dashboard_key nötig)
+tb workers nginx-init              Patcht nginx.conf include (einmalig, non-invasiv)
+tb workers nginx-check [--patch]   Status aller nginx Pfade
+tb workers nginx-config [--force]  Schreibt box-available/toolbox
+tb workers nginx-reload            test + reload
 
-tb workers debug             Startet Debug-Server auf dist/"""
-    )
-    parser.add_argument(
-        "command",
-        nargs="?",
-        default="start",
-        choices=[
-            "start",
-            "stop",
-            "restart",
-            "status",
-            "update",
-            "nginx-init",       # NEU: prüft/patcht nginx.conf include
-            "nginx-config",
-            "nginx-reload",
-            "nginx-check",      # NEU: readonly status-check, kein schreiben
-            "worker-start",
-            "worker-stop",
-            "cluster-join",
-            "live",
-            "debug",
-        ],
-    )
-    parser.add_argument("-c", "--config",     help="Config file path")
-    parser.add_argument("--force",            action="store_true",
-                        help="nginx-config: Overwrite existing site config")
-    parser.add_argument("--write-htpasswd",   action="store_true",
-                        help="nginx-config: (Re)write htpasswd from ADMIN_UI_PASSWORD")
-    parser.add_argument("--patch",            action="store_true",
-                        help="nginx-check: Patch nginx.conf include if missing")
-    parser.add_argument("-w", "--worker-id",  help="worker-start/stop: Worker ID")
-    parser.add_argument("-t", "--type",       choices=["http", "ws"], default="http",
-                        help="worker-start: Worker type")
-    parser.add_argument("--host",             help="cluster-join: Remote host")
-    parser.add_argument("--port",             type=int,
-                        help="cluster-join: Remote port")
-    parser.add_argument("--secret",           help="cluster-join: Cluster secret")
-    parser.add_argument("-v", "--verbose",    action="store_true")
-    parser.add_argument("--json",             action="store_true",
-                        help="status: raw JSON output instead of table")
-
+tb workers live                    Öffnet das /live Dashboard
+tb workers debug [--port 8080]     Eine App im Vordergrund, neu laden bei Änderung""")
+    parser.add_argument("command", nargs="?", default="start", choices=[
+        "start", "stop", "restart", "status", "update", "worker-start", "worker-stop", "cluster-join",
+        "nginx-init", "nginx-config", "nginx-reload", "nginx-check", "live", "debug"])
+    parser.add_argument("--app", default="", help="start/debug: <Modul>:<Name der FastTB-App>")
+    parser.add_argument("--force", action="store_true", help="nginx-config: Overwrite existing site config")
+    parser.add_argument("--patch", action="store_true", help="nginx-check: Patch nginx.conf include if missing")
+    parser.add_argument("-w", "--worker-id", help="worker-stop: Worker ID")
+    parser.add_argument("-t", "--type", choices=["web", "bg", "http"], default="web", help="worker-start: Worker type")
+    parser.add_argument("--host", help="cluster-join: Remote host")
+    parser.add_argument("--port", type=int, help="cluster-join: Remote port / debug: port")
+    parser.add_argument("--secret", help="cluster-join: Cluster secret")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--json", action="store_true", help="status: raw JSON output instead of table")
     args = parser.parse_args()
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
-    from toolboxv2.utils.workers.config import load_config
-    config  = load_config(args.config)
-    manager = WorkerManager(config)
-    def start_helper():
-        state = _read_manager_state()
-        if state and _is_process_alive(state.get("pid")):
-            api_host = state["api_host"]
-            api_port = state["api_port"]
-            try:
-                conn = http.client.HTTPConnection(api_host, api_port, timeout=1)
-                conn.request("GET", "/api/health", headers={"X-Cluster-Secret": state.get("secret", "")})
-                if conn.getresponse().status == 200:
-                    conn.close()
-                    print(f"⚠️  Manager läuft bereits (PID {state['pid']})")
-                    live_url = _get_live_url(api_host, api_port, state.get("secret", ""))
-                    if live_url:
-                        key = os.environ.get("LIVE_DASHBOARD_KEY") or getattr(config.manager, "live_dashboard_key", "")
-                        print(
-                            f"🔗 Nutze /live UI für Scaling: {live_url}?key={key}" if key else f"🔗 API: http://{api_host}:{api_port}")
-                    print("   Keine neuen Worker gestartet.")
-                    sys.exit(0)
-            except Exception:
-                print("⚠️  State-File existiert aber API nicht erreichbar — starte neu.")
-                try:
-                    os.unlink(get_MANAGER_STATE_FILE())
-                except Exception:
-                    pass
+    from toolboxv2.tb_web.settings import load
+    config = load()
 
-        if not manager.start_all():
-            sys.exit(1)
-
-        api_host = getattr(config.manager, "web_ui_host", "127.0.0.1")
-        api_port = getattr(config.manager, "web_ui_port", 9010)
-        bound_port_ref = [api_port]
-
-        Thread(
-            target=run_manager_api,
-            args=(manager, api_host, api_port, bound_port_ref),
-            daemon=True,
-        ).start()
-
-        time.sleep(0.5)
-        try:
-            with open(get_MANAGER_STATE_FILE(), "w") as f:
-                json.dump({
-                    "pid": os.getpid(),
-                    "api_host": api_host,
-                    "api_port": bound_port_ref[0],
-                    "started_at": time.time(),
-                    "secret": manager.cluster_secret,
-                }, f)
-            # State file now holds the API secret → restrict to owner-only.
-            os.chmod(get_MANAGER_STATE_FILE(), 0o600)
-        except Exception as e:
-            logger.warning(f"State-File write failed: {e}")
-
-        try:
-            while manager._running:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            manager.stop_all()
-
-    def stop_helper():
-        state = _read_manager_state()
-        if not state or not _is_process_alive(state.get("pid")):
-            print("✗ Kein laufender Manager gefunden.")
-            sys.exit(1)
-
-        api_host, api_port = state["api_host"], state["api_port"]
-        secret = state.get("secret", "")
-        try:
-            conn = http.client.HTTPConnection(api_host, api_port, timeout=5)
-            conn.request("POST", "/api/shutdown", headers={"X-Cluster-Secret": secret})
-            resp = conn.getresponse()
-            conn.close()
-            if resp.status == 200:
-                print("✅ Shutdown-Signal gesendet.")
-                try:
-                    os.unlink(get_MANAGER_STATE_FILE())
-                except Exception:
-                    pass
-            else:
-                print(f"✗ API-Fehler: {resp.status} {resp.reason}")
-                sys.exit(1)
-        except Exception as e:
-            print(f"✗ Manager nicht erreichbar ({api_host}:{api_port}): {e}")
-            sys.exit(1)
-    # -------------------------------------------------------------------------
     if args.command == "start":
-        start_helper()
-
-    # -------------------------------------------------------------------------
+        _start(WorkerManager(config, args.app))
     elif args.command == "stop":
-        stop_helper()
-
-    # -------------------------------------------------------------------------
+        _call_manager("GET", "/api/status")         # says so when there is none
+        print("✅ Gestoppt." if stop_running() else "⚠️  Stoppt noch, siehe Log.")
     elif args.command == "restart":
-        state = _read_manager_state()
-        if not state or not _is_process_alive(state.get("pid")):
-            print("⚠️  Worker laufen nicht — nichts zu neustarten.")
-            sys.exit(1)
-        api_host, api_port = state["api_host"], state["api_port"]
-        secret = state.get("secret", "")
-        try:
-            conn = http.client.HTTPConnection(api_host, api_port, timeout=5)
-            conn.request("POST", "/api/restart", headers={"X-Cluster-Secret": secret})
-            resp = conn.getresponse()
-            conn.close()
-            if resp.status == 200:
-                print("✅ In-place Restart gestartet (async, gleiche PID).")
-            else:
-                print(f"✗ API-Fehler: {resp.status} {resp.reason}")
-                sys.exit(1)
-        except Exception as e:
-            print(f"✗ Manager nicht erreichbar ({api_host}:{api_port}): {e}")
-            sys.exit(1)
-
-    # -------------------------------------------------------------------------
+        _call_manager("POST", "/api/restart")
+        print("✅ In-place Restart gestartet (async, gleiche PID).")
     elif args.command == "status":
-        state = _read_manager_state()
-        if not state or not _is_process_alive(state.get("pid")):
-            print("✗ Manager läuft nicht.")
-            sys.exit(1)
-
-        api_host, api_port = state["api_host"], state["api_port"]
-        secret = state.get("secret", "")
-        try:
-            conn = http.client.HTTPConnection(api_host, api_port, timeout=5)
-            conn.request("GET", "/api/status", headers={"X-Cluster-Secret": secret})
-            resp = conn.getresponse()
-            if resp.status == 200:
-                data = json.loads(resp.read().decode())
-                if getattr(args, "json", False):
-                    print(json.dumps(data, indent=2))
-                else:
-                    _print_status_table(data)
-            else:
-                print(f"✗ API-Fehler: {resp.status} {resp.reason}")
-            conn.close()
-        except Exception as e:
-            print(f"✗ Manager nicht erreichbar ({api_host}:{api_port}): {e}")
-            sys.exit(1)
-
-    # -------------------------------------------------------------------------
+        data = _call_manager("GET", "/api/status")
+        print(json.dumps(data, indent=2)) if args.json else _print_status_table(data)
     elif args.command == "update":
-        state = _read_manager_state()
-        if not state or not _is_process_alive(state.get("pid")):
-            print("⚠️  Worker laufen nicht — nichts zu aktualisieren.")
-            sys.exit(1)
-        api_host, api_port = state["api_host"], state["api_port"]
-        secret = state.get("secret", "")
-        try:
-            conn = http.client.HTTPConnection(api_host, api_port, timeout=5)
-            conn.request("POST", "/api/rolling-update", headers={"X-Cluster-Secret": secret})
-            resp = conn.getresponse()
-            conn.close()
-            if resp.status == 200:
-                print("✅ Rolling Update gestartet (async).")
-            else:
-                print(f"✗ API-Fehler: {resp.status} {resp.reason}")
-                sys.exit(1)
-        except Exception as e:
-            print(f"✗ Manager nicht erreichbar ({api_host}:{api_port}): {e}")
-            sys.exit(1)
-
-    # -------------------------------------------------------------------------
-    elif args.command == "nginx-init":
-        """
-        Prüft ob nginx.conf das box-enabled include enthält.
-        Patcht minimal wenn nicht — schreibt NIEMALS die gesamte nginx.conf neu.
-        """
-        checks = manager._nginx._check_nginx_includes()
-        if not checks["conf_exists"]:
-            print(f"✗ nginx.conf not found at {DEFAULT_CONF_PATH}")
-            sys.exit(1)
-        if checks["box_enabled"]:
-            print("✓ nginx.conf already contains include box-enabled — nothing to do")
-            sys.exit(0)
-        print(f"  nginx.conf at {DEFAULT_CONF_PATH} missing include box-enabled")
-        print("  Patching (backup → nginx.conf.bak)...")
-        if manager._nginx.patch_nginx_conf_include():
-            print("✓ Patched successfully")
-            if manager._nginx.test_config():
-                manager._nginx.reload()
-                print("✓ nginx reloaded")
-            else:
-                print("✗ nginx config test failed after patch — check manually")
-                sys.exit(1)
-        else:
-            print("✗ Patch failed — add manually to http block in nginx.conf:")
-            print("      include /etc/nginx/box-enabled/*;")
-            sys.exit(1)
-
-    # -------------------------------------------------------------------------
-    elif args.command == "nginx-check":
-        """
-        Readonly status-check — schreibt nichts.
-        Mit --patch: patcht include falls fehlend.
-        """
-        checks = manager._nginx._check_nginx_includes()
-        print(f"nginx.conf path:     {DEFAULT_CONF_PATH}")
-        print(f"conf exists:         {'✓' if checks['conf_exists'] else '✗'}")
-        print(f"box-enabled include: {'✓' if checks['box_enabled'] else '✗ MISSING'}")
-        print(f"box-available dir:   {'✓' if Path(DEFAULT_BOX_AVAILABLE).exists() else '✗'}")
-        print(f"box-enabled dir:     {'✓' if Path(DEFAULT_BOX_ENABLED).exists() else '✗'}")
-        site_path = Path(DEFAULT_BOX_AVAILABLE) / "toolbox"
-        symlink_path = Path(DEFAULT_BOX_ENABLED) / "toolbox"
-        print(f"toolbox config:      {'✓' if site_path.exists() else '✗'}")
-        print(f"toolbox symlink:     {'✓' if symlink_path.exists() else '✗'}")
-        print(f"nginx installed:     {'✓' if manager._nginx.is_installed() else '✗'}")
-        print(f"nginx version:       {manager._nginx.get_version() or 'n/a'}")
-        htpasswd = Path("/etc/nginx/admin_htpasswd")
-        print(f"htpasswd:            {'✓' if htpasswd.exists() else '✗ (run nginx-config --write-htpasswd)'}")
-
-        if not checks["box_enabled"] and getattr(args, "patch", False):
-            print("\n  --patch set: patching nginx.conf...")
-            if manager._nginx.patch_nginx_conf_include():
-                print("✓ Done")
-            else:
-                sys.exit(1)
-        elif not checks["box_enabled"]:
-            print("\n  Run: tb workers nginx-init   to patch automatically")
-            sys.exit(1)
-
-    # -------------------------------------------------------------------------
-    elif args.command == "nginx-config":
-        if getattr(args, "write_htpasswd", False):
-            path = manager._nginx.write_htpasswd()
-            if path:
-                print(f"✓ htpasswd written to {path}")
-            else:
-                print("✗ htpasswd failed — is ADMIN_UI_PASSWORD set?")
-                sys.exit(1)
-        ok = manager._nginx.write_site_config(
-            max_http_workers=config.http_worker.workers,
-            max_ws_workers=getattr(config.ws_worker, "max_workers", 4),
-            base_http_port=config.http_worker.port,
-            base_ws_port=ws_base_port(config),
-            site_name="toolbox",
-            force=getattr(args, "force", False),
-            write_htpasswd=False,  # bereits oben erledigt wenn --write-htpasswd
-        )
-        if ok:
-            print(f"✓ Site config written (force={args.force})")
-            if manager._nginx.test_config():
-                print("✓ nginx config test passed")
-            else:
-                print("✗ nginx config test failed")
-                sys.exit(1)
-        else:
-            print("✗ Failed — check logs")
-            sys.exit(1)
-
-    # -------------------------------------------------------------------------
-    elif args.command == "nginx-reload":
-        if manager._nginx.test_config():
-            if manager._nginx.reload():
-                print("✓ nginx reloaded")
-            else:
-                print("✗ reload failed")
-                sys.exit(1)
-        else:
-            print("✗ config test failed — reload aborted")
-            sys.exit(1)
-
-    # -------------------------------------------------------------------------
+        _call_manager("POST", "/api/rolling-update")
+        print("✅ Rolling Update gestartet (async).")
     elif args.command == "worker-start":
-        info = (
-            manager.start_http_worker(args.worker_id)
-            if args.type == "http"
-            else manager.start_ws_worker(args.worker_id)
-        )
-        print(json.dumps(info.to_dict() if info else {"error": "failed"}, indent=2))
-
-    # -------------------------------------------------------------------------
+        print(json.dumps(_call_manager("POST", "/api/workers/start", {"type": args.type}), indent=2))
     elif args.command == "worker-stop":
-        manager.stop_worker(args.worker_id)
-
-    # -------------------------------------------------------------------------
+        answer = _call_manager("POST", "/api/workers/stop", {"worker_id": args.worker_id})
+        print(json.dumps(answer))
+        sys.exit(answer["status"] != "ok")
     elif args.command == "cluster-join":
         if not args.host:
             print("✗ --host required")
             sys.exit(1)
-        if manager.add_cluster_node(args.host, args.port or 9000, args.secret):
-            print(f"✓ Joined {args.host}:{args.port or 9000}")
-        else:
+        body = {"host": args.host, "port": args.port or 9000, "secret": args.secret}
+        if _call_manager("POST", "/api/cluster/join", body)["status"] != "ok":
             print("✗ Join failed")
             sys.exit(1)
-
-    # -------------------------------------------------------------------------
+        print(f"✓ Joined {body['host']}:{body['port']}")
+    elif args.command == "nginx-init":
+        _nginx_init(NginxManager(config))
+    elif args.command == "nginx-check":
+        _nginx_check(NginxManager(config), args.patch)
+    elif args.command == "nginx-config":
+        manager = WorkerManager(config)
+        if not manager.write_nginx_config(force=args.force):
+            print("✗ Failed — check logs")
+            sys.exit(1)
+        print(f"✓ Site config written (force={args.force})")
+        if not manager._nginx.test_config():
+            print("✗ nginx config test failed")
+            sys.exit(1)
+        print("✓ nginx config test passed")
+    elif args.command == "nginx-reload":
+        if not WorkerManager(config).reload_nginx():
+            print("✗ config test or reload failed")
+            sys.exit(1)
+        print("✓ nginx reloaded")
     elif args.command == "live":
-        key = os.environ.get("LIVE_DASHBOARD_KEY") or getattr(manager.config.manager, "live_dashboard_key", "")
-        if not key:
-            print("✗ /live is disabled — set LIVE_DASHBOARD_KEY env var or manager.live_dashboard_key in config")
-            sys.exit(1)
-        # Find first running HTTP worker port
-        http_port = None
-        for w in manager._workers.values():
-            if w.worker_type == WorkerType.HTTP and w.port and w.healthy:
-                http_port = w.port
-                break
-        if http_port is None:
-            http_port = getattr(manager.config.http_worker, "port", 5000)
-        url = f"http://127.0.0.1:{http_port}/live?key={key}"
+        workers = _call_manager("GET", "/api/status")["workers"].values()
+        port = next((w["port"] for w in workers if w["worker_type"] == "web" and w["healthy"]),
+                    config.manager.live_ui_port)
+        url = f"http://127.0.0.1:{port}/live"
         print(f"  /live dashboard: {url}")
-        leader, snap = manager._probe_p2p_topology()
-        if leader:
-            print(f"  current leader: {leader}")
-            print(f"  workers in topology: {len(snap.get('workers', {}))}")
-        else:
-            print("  (no topology snapshot available yet — workers may still be starting)")
-
-        try:
-            import webbrowser
-            webbrowser.open(url)
-        except Exception:
-            pass
-
-    # -------------------------------------------------------------------------
+        import webbrowser
+        webbrowser.open(url)
     elif args.command == "debug":
-        path = tb_root_dir / "dist"
-        if not path.exists():
-            os.system("npm run build")
-        if path.exists():
-            run_debug_server(path, args.port or 8080)
-        else:
-            print(f"✗ dist not found at {path}")
-            sys.exit(1)
+        import importlib
+        module, _, attr = (args.app or config.app).partition(":")
+        app = getattr(importlib.import_module(module), attr or "app")
+        app.hot_reload = True
+        app.serve(host="127.0.0.1", port=args.port or 8080)
 
 
 if __name__ == "__main__":
     main()
-
-"""
-tb workers start             Startet alle Services + Web UI
-tb workers stop              Stoppt alles
-tb workers restart           stop + start
-tb workers status            JSON Status-Dump
-tb workers update            Rolling Update aller HTTP Worker
-
-tb workers nginx-init        Patcht nginx.conf include (einmalig, non-invasiv)
-tb workers nginx-check       Readonly Status aller nginx Pfade
-tb workers nginx-check --patch   ... + patcht include wenn fehlend
-tb workers nginx-config      Schreibt box-available/toolbox
-tb workers nginx-config --force          Überschreibt existierende Config
-tb workers nginx-config --write-htpasswd Schreibt htpasswd neu (ADMIN_UI_PASSWORD)
-tb workers nginx-reload      test + reload
-
-tb workers worker-start -t http   Startet einzelnen HTTP Worker
-tb workers worker-start -t ws     Startet einzelnen WS Worker
-tb workers worker-stop -w <id>    Stoppt Worker by ID
-
-tb workers cluster-join --host H --port P --secret S
-
-tb workers live              Zeigt /live Dashboard URL + öffnet Browser
-
-tb workers debug             Startet Debug-Server auf dist/
-
-certbot install --cert-name simplecore.app
-
-"""

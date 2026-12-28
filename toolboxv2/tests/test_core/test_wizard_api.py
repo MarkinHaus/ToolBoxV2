@@ -7,7 +7,7 @@ import unittest
 
 class TestSetGetNested(unittest.TestCase):
     def test_roundtrip(self):
-        from toolboxv2.utils.workers.fast.wizard_api import _set_nested, _get_nested
+        from toolboxv2.tb_core.localUI.wizard_api import _set_nested, _get_nested
         d = {}
         _set_nested(d, "database.redis.url", "redis://x")
         _set_nested(d, "database.redis.db_index", 0)
@@ -20,7 +20,7 @@ class TestSetGetNested(unittest.TestCase):
 class TestCurrentProfile(unittest.TestCase):
     def test_current_profile_unwraps_enum(self):
         from enum import Enum
-        from toolboxv2.utils.workers.fast.wizard_api import _current_profile
+        from toolboxv2.tb_core.localUI.wizard_api import _current_profile
 
         class P(Enum):
             SERVER = "server"

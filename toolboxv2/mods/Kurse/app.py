@@ -1,17 +1,17 @@
 # file: toolboxv2/mods/Kurse/app.py
 """Kurse — FastTB web app.
 
-Coach routes (/api/*) ride the native TB session (self-host loopback-trust /
-anonymous-local-root => coach is authenticated). Participant routes (/l/*,
-/api/join, /api/session, /api/progress) are public — learners only type a name.
+Coach routes (/api/*) need the native TB session (from localhost: device trust).
+Participant routes (/l/*, /api/join, /api/session, /api/progress) say auth=False:
+learners only type a name.
 Non-coach hitting / gets a tiny loading page instead of the dashboard.
 """
 
 from pathlib import Path
 
 from toolboxv2 import get_app
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.session import SessionData
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.session import SessionData
 
 from . import store as S
 
@@ -35,7 +35,7 @@ DENY = (403, {"error": "coach login required"})
 # pages
 # ============================================================================
 
-@app.get("/")
+@app.get("/", auth=False)
 async def index(session: SessionData):
     # coach sees the dashboard; everyone else gets a mini loading page.
     return _page("coach.html") if _coach(session) else _page("loading.html")
@@ -44,7 +44,7 @@ async def index(session: SessionData):
 async def login():
     return  _page("loading.html")
 
-@app.get("/l/{coid}")
+@app.get("/l/{coid}", auth=False)
 async def learn_page(coid: str):
     return _page("learn.html")
 
@@ -216,7 +216,7 @@ async def cohort_live(session: SessionData, coid: str):
 # participant API — public
 # ============================================================================
 
-@app.post("/api/join")
+@app.post("/api/join", auth=False)
 async def join(request):
     d = request.json_data or {}
     coid, name = d.get("coid", ""), (d.get("name") or "").strip()
@@ -235,7 +235,7 @@ async def join(request):
             "resume": {"pos": p["pos"], "task": p["task"]}}
 
 
-@app.get("/api/session/{coid}/{sidx}")
+@app.get("/api/session/{coid}/{sidx}", auth=False)
 async def get_session(coid: str, sidx: int, name: str = ""):
     a = get_app()
     co = await S.cohort_get(a, coid)
@@ -251,7 +251,7 @@ async def get_session(coid: str, sidx: int, name: str = ""):
             "idx": sidx, "count": len(co["session_ids"])}
 
 
-@app.post("/api/progress")
+@app.post("/api/progress", auth=False)
 async def progress(request):
     d = request.json_data or {}
     if not d.get("coid") or not d.get("name"):
