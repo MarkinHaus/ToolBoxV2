@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
 """
-fast_tb_handler.py - Request Dispatcher for FastTB
+fasttb_handler.py - Request Dispatcher for FastTB
 
 Resolves routes, injects parameters via inspect.signature,
 and bridges between WSGI environ and FastTB endpoint handlers.
 
 Integration points:
-  1. HTTPWorker.wsgi_app — insert after auth/health checks, before 404
-  2. Standalone WSGI app — via FastTBHandler.as_wsgi_app()
+  1. server.Server — HTTP, WS and SSE on one port (specs.md §4)
+  2. as_wsgi_app() — for callers with a WSGI server of their own, without WS
 """
 
 import asyncio
 import inspect
-import json
-import logging
 import os
 import threading
 import time
 import traceback
 from http import HTTPStatus
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from toolboxv2.tb_logger import get_logger
-from toolboxv2.utils.workers.server_worker import (
+from . import _wire, runs
+from .access import csrf_rejection, is_localhost, is_open_name
+from .errors import WebError
+from .request import (
     ParsedRequest,
     json_response,
     html_response,
@@ -30,7 +31,7 @@ from toolboxv2.utils.workers.server_worker import (
     redirect_response,
     parse_request,
 )
-from toolboxv2.tb_web.session import SessionData
+from .session import SessionData
 
 logger = get_logger()
 _inject_style_enabled = True  # Overridden by as_wsgi_app() from app.inject_style
@@ -50,13 +51,13 @@ def _file_iter(file_obj, chunk_size: int = 65536):
 def _async_gen_to_sync(async_gen, loop):
     """Convert async generator to sync iterator for WSGI streaming.
 
-    Each __next__ blocks the Waitress thread until the next chunk arrives.
+    Each __next__ blocks the WSGI thread until the next chunk arrives.
     This is unavoidable with WSGI — SSE streams occupy one thread each.
 
     To prevent thread starvation:
-    - Waitress max_concurrent should be set high enough (50-100)
+    - the server's thread count should be set high enough (50-100)
     - SSE streams should be finite (not infinite)
-    - For high-concurrency SSE, use the WS worker instead
+    - For high-concurrency SSE, use serve() instead
 
     Timeout per chunk: 30s. Sends SSE keepalive comment on timeout
     to prevent proxy/browser disconnect.
@@ -137,7 +138,7 @@ def _maybe_inject_style(html_str: str) -> str:
         if len(style_content) > 200 and ".ftb-" not in style_content[:100]:
             return html_str
 
-    from toolboxv2.tb_web.fasttb_pages import _MAIN_CSS, _PAPER_CSS, _FONTS
+    from .fasttb_pages import _MAIN_CSS, _PAPER_CSS, _FONTS
 
     style_block = f"{_FONTS}\n<style>{_MAIN_CSS}</style>\n<style>{_PAPER_CSS}</style>\n"
 
@@ -227,7 +228,7 @@ class FastTBHandler:
       - Convert return values to WSGI-compatible (status, headers, body) tuples
     """
 
-    def __init__(self, fast_tb_app: "FastTB", session_manager=None):
+    def __init__(self, fast_tb_app, session_manager=None):
         """
         Args:
             fast_tb_app: FastTB instance with registered routes
@@ -253,6 +254,20 @@ class FastTBHandler:
         return (request.path.startswith(cls._ACCOUNT_EXEMPT_PREFIXES)
                 or (request.method.upper(), request.path) in cls._ACCOUNT_EXEMPT_PATHS)
 
+    @staticmethod
+    def _is_login_asset(path: str) -> bool:
+        return (path.startswith(("/web/", "/vendors-", "/main-"))
+                or path in ("/helper.html", "/index.html", "/favicon.ico", "/health"))
+
+    def _needs_login(self, request: ParsedRequest, match) -> bool:
+        """specs.md §5: route, then app, then localhost or a function named open*."""
+        if request.session is not None and request.session.is_authenticated:
+            return False
+        for auth in (match[0].auth if match else None, self._app.auth):
+            if auth is not None:
+                return auth
+        return not (is_localhost(request.environ) or (match and is_open_name(match[0].handler.__name__)))
+
     def has_route(self, path: str, method: str) -> bool:
         """Check if FastTB can handle this path+method."""
         return self._app.has_route(path, method)
@@ -265,59 +280,28 @@ class FastTBHandler:
 
         Also serves static files from mounted directories.
         """
-        # Auth gate (enforcement variant iii: global). When effective auth is on,
-        # every served path requires an authenticated session except /health.
-        # Effective auth = route.auth if set, else app-level self._app.auth. For
-        # static files / unknown paths (no Route) the app-level flag applies.
-        if request.path.startswith("/vendors-") or request.path.startswith("/main-"):
-            pass
-        elif request.path.startswith("/web/"):
-            pass
-        elif request.path == "/helper.html":
-            pass
-        elif request.path == "/index.html":
-            pass
-        elif request.path == "/favicon.ico":
-            pass
-        elif request.path != "/health":
-            _match = self._app.resolve_route(request.path, request.method)
-            if _match is not None and _match[0].auth is not None:
-                _eff_auth = _match[0].auth
-            else:
-                _eff_auth = self._app.auth
-            if _eff_auth:
-                _sess = request.session
-                if not (_sess is not None and _sess.is_authenticated):
-                    # Browser (HTML) requests are redirected to the login page so
-                    # the user can authenticate; ?next carries the original path so
-                    # tbjs (_handlePostAuthRedirect) returns here after login.
-                    # Non-HTML (fetch/API) requests get a JSON 401 instead.
-                    _accept = request.headers.get("accept", '').lower()
-                    if "text/html" in _accept:
-                        # Ensure the local login assets are reachable. If the app
-                        # didn't permanently mount /web, mount it now for the flow.
-                        self._app._ensure_web_mounted()
-                        from urllib.parse import quote
-                        _next = quote(request.path, safe="/")
-                        return redirect_response(
-                            f"/web/assets/login.html?next={_next}", 302
-                        )
-                    return error_response("Authentication required", 401, "Unauthorized")
-
+        match = self._app.resolve_route(request.path, request.method)
+        if not self._is_login_asset(request.path) and self._needs_login(request, match):
+            # Browser -> login page with the way back; everything else -> JSON 401
+            if "text/html" in request.headers.get("accept", "").lower():
+                self._app._ensure_web_mounted()
+                from urllib.parse import quote
+                return redirect_response(
+                    f"/web/assets/login.html?next={quote(request.path, safe='/')}", 302)
+            return error_response("Authentication required", 401, "Unauthorized")
 
         # Device-account duty (apps with require_device_account, i.e. local_ui):
         # profile local/developer without a linked device account -> every route
         # except the link flow is closed. State: first_run.onboarding_state().
         if (getattr(self._app, "require_device_account", False)
                 and not self._is_account_exempt(request)):
-            from toolboxv2.utils.system.profile import onboarding_state
-            if onboarding_state().get("needs_account"):
+            if _wire.needs_account():
                 if (request.method.upper() == "GET"
                         and "text/html" in request.headers.get("accept", "").lower()):
                     return redirect_response("/account", 302)
                 return json_response({"error": "account required"}, status=403)
 
-        result = self._app.resolve_route(request.path, request.method)
+        result = match
 
         # Static file check (GET only)
         if result is None and request.method.upper() == "GET":
@@ -636,329 +620,97 @@ class FastTBHandler:
         return (200, headers, body)
 
     # =========================================================================
-    # Standalone WSGI App (reuses HTTPWorker infrastructure)
+    # Dispatch: FastTB routes, built-in endpoints, static files, 404 (specs.md §4)
     # =========================================================================
 
-    def as_wsgi_app(self, config=None, app=None, enable_ws: bool | None = None) -> Callable:
-        """Return a WSGI app that wraps HTTPWorker with FastTB routes.
+    def setup(self, config=None, app=None) -> "FastTBHandler":
+        """Everything a request needs. Opens no port."""
+        from .fasttb_pages import register_defaults
+        from .server import HTTPWorker
+        from .settings import load
+        from .ws import hub
 
-        Reuses HTTPWorker's full infrastructure:
-        - Session management (cookies + Bearer fallback)
-        - Auth endpoints (/validateSession, /auth/*, etc.)
-        - CORS headers
-        - /api/client-logs, /health, /metrics, /api/ping, /api/ip, /api/geo
-        - ToolBoxHandler for /api/* module calls
-
-        FastTB routes are checked first, then HTTPWorker for built-in endpoints.
-
-        When WebSocket routes are registered (or enable_ws=True), automatically
-        starts ZMQ broker + WS worker + event bridge so @app.websocket() handlers
-        work out of the box.
-
-        Args:
-            config: WorkerConfig. If None, loads default via load_config().
-            app: ToolBoxV2 App instance. If None, uses get_app().
-            enable_ws: Force WS infrastructure on/off. None = auto (on if ws_routes exist).
-
-        Returns:
-            WSGI callable (environ, start_response) -> [bytes]
-        """
-        from toolboxv2.utils.workers.server_worker import HTTPWorker, ToolBoxHandler, AsyncGenToSyncIter
-        from toolboxv2.utils.workers.config import load_config
-        from toolboxv2.utils.system.getting_and_closing_app import get_app as tb_get_app
-        import threading
-
-        config = config or load_config()
-        app = app or self._app.app_instance or tb_get_app(from_="FastTBStandalone")
-
-        # Create HTTPWorker but don't start its HTTP server
-        worker = HTTPWorker("fasttb_standalone", config, app=app)
-        worker._init_session_manager()
-        worker._init_access_controller()
-        worker._init_auth_handler()
-        worker._toolbox_handler = ToolBoxHandler(
-            app, config, worker._access_controller, config.toolbox.api_prefix
-        )
-
-        # Permanently mount login UI assets when requested (e.g. remote base is
-        # local). Idempotent: skipped if the app already mounted /web itself.
-        # NOTE: no longer gated on self._app.auth. An app that opts into
-        # serve_login_assets is declaring "I am the origin that serves dist",
-        # which is exactly the local-UI case — and local_ui runs with auth off.
+        config = config or load()
+        app = _wire.app(app or self._app.app_instance)
+        self._app.app_instance = app
+        self.worker = HTTPWorker(config, app)
+        hub().install(app)
         if self._app.serve_login_assets:
             self._app.mount_dist()
-
-        # Register WS handlers from FastTB into the app
-        ws_handlers = self._app.get_websocket_handlers()
-        if ws_handlers:
-            if not hasattr(app, "websocket_handlers"):
-                app.websocket_handlers = {}
-            app.websocket_handlers.update(ws_handlers)
-
-        # Single long-lived INFRA loop: WS bridge + ZMQ event manager + hot-reload
-        # broadcast live here permanently (they own ZMQ sockets / @em.on handlers
-        # and must not move). Requests do NOT use this loop — they run on the
-        # _LoopPool (_req_pool). This separation is intentional.
-        _loop = None
-        _loop_lock = threading.Lock()
-
-        def _get_infra_loop():
-            nonlocal _loop
-            if _loop is None or _loop.is_closed():
-                with _loop_lock:
-                    if _loop is None or _loop.is_closed():
-                        _loop = asyncio.new_event_loop()
-                        t = threading.Thread(
-                            target=_loop.run_forever, daemon=True, name="fasttb-infra-loop"
-                        )
-                        t.start()
-            return _loop
-
-        # Request dispatch pool: N loops on N threads. One blocking/CPU-bound
-        # async handler occupies one loop instead of freezing all requests.
-        # Infra loop (_get_loop) stays separate so WS/event-manager never stall.
-        _pool_size = int(os.getenv("TB_FASTTB_LOOPS", "0")) or (os.cpu_count() or 4)
-        _req_pool = _LoopPool(_pool_size)
-        self._app._req_loop_pool = _req_pool
-        # ---- WS Infrastructure (ZMQ broker + WS worker + bridge) ----
-        has_ws = enable_ws if enable_ws is not None else bool(self._app._ws_routes)
-
-        # Kept so a later mount (One-Port-Collective owner) can attach the WS
-        # bridge on demand instead of every standby replica starting one.
-        self._app._ws_ctx = (self, config, app, worker, _get_infra_loop)
-        if has_ws:
-            self._start_ws_infrastructure(config, app, worker, _get_infra_loop)
-            self._app._ws_bridge_started = True
-
-        ftb_handler = self
-        original_wsgi = worker.wsgi_app
-
-        def patched_wsgi(environ, start_response):
-            """FastTB routes first, then HTTPWorker for built-in endpoints."""
-            path = environ.get("PATH_INFO", "/")
-            method = environ.get("REQUEST_METHOD", "GET")
-
-            # CSRF: cross-site state-changing requests never reach a handler
-            # (wizard_api / tray commands are auth=False on loopback).
-            from toolboxv2.utils.workers.server_worker import csrf_rejection
-            blocked = csrf_rejection(environ)
-            if blocked:
-                status, headers, body = blocked
-                start_response(f"{status} Forbidden", list(headers.items()))
-                return [body]
-
-            # Check if FastTB can handle this (path + method only, no body read)
-            if ftb_handler.has_route(path, method):
-                # Attach session before parse_request reads environ["tb.session"].
-                # Mirrors server_worker.wsgi_app: cookie/API-key/Bearer -> SessionData,
-                # never None (anonymous fallback). Bearer fallback for cross-origin
-                # (e.g. Tauri) where the cookie is not sent.
-                if worker._session_manager:
-                    session = worker._session_manager.get_session_from_request_sync(environ)
-                    if (not session or session.anonymous) and environ.get(
-                        "HTTP_AUTHORIZATION", "").startswith("Bearer "):
-                        bearer_token = environ["HTTP_AUTHORIZATION"][7:]
-                        try:
-                            valid, jwt_session = worker._session_manager.verify_session_token(bearer_token)
-                            if valid and jwt_session:
-                                session = jwt_session
-                                session.mark_dirty()
-                        except Exception as e:
-                            logger.debug(f"Bearer fallback failed: {e}")
-                    environ["tb.session"] = session
-
-                request = parse_request(environ)
-
-                future, loop = _req_pool.submit(
-                    ftb_handler.handle_request(request)
-                )
-                try:
-                    status, headers, body = future.result(timeout=REQUEST_TIMEOUT)
-                except TimeoutError as e:
-                    # str(TimeoutError()) is empty: name the request and the limit
-                    msg = f"{method} {path}: " + (f"TimeoutError: {e}" if future.done() else (
-                        f"no answer within {REQUEST_TIMEOUT} s, handler still running. "
-                        "Run long work in the background and poll for it."))
-                    logger.error(f"FastTB standalone error: {msg}")
-                    status, headers, body = error_response(msg, 500, "HandlerTimeout")
-                except Exception as e:
-                    import traceback
-                    _e = traceback.format_exc()
-                    logger.error(f"FastTB standalone error: {e} {_e}")
-                    status, headers, body = error_response(str(_e), 500)
-
-                # Session cookie
-                if worker._session_manager and request.session:
-                    cookie_header = worker._session_manager.get_set_cookie_header(
-                        request.session
-                    )
-                    if cookie_header:
-                        headers["Set-Cookie"] = cookie_header
-
-                # CORS
-                if hasattr(worker, "_get_cors_headers"):
-                    cors = worker._get_cors_headers(environ)
-                    headers.update(cors)
-
-                status_line = f"{status} {HTTPStatus(status).phrase}"
-                response_headers = [(k, v) for k, v in headers.items()]
-                start_response(status_line, response_headers)
-
-                # Handle different body types
-                if isinstance(body, bytes):
-                    return [body]
-
-                # File streaming
-                if isinstance(body, tuple) and len(body) == 3 and body[0] == "__file_stream__":
-                    _, file_obj, req_environ = body
-                    if 'wsgi.file_wrapper' in environ:
-                        return environ['wsgi.file_wrapper'](file_obj, 65536)
-                    return _file_iter(file_obj)
-
-                # Async generator (SSE / streaming)
-                if inspect.isasyncgen(body):
-                    return _async_gen_to_sync(body, loop)
-
-                # Sync generator
-                if inspect.isgenerator(body):
-                    return body
-
-                return [str(body).encode()]
-
-            # No FastTB match — delegate to HTTPWorker (auth, health, API, etc.)
-            return original_wsgi(environ, start_response)
-
-        # Register default pages (/docs, welcome)
-        from toolboxv2.tb_web.fasttb_pages import register_defaults
+        size = int(os.getenv("TB_FASTTB_LOOPS", "0")) or (os.cpu_count() or 4)
+        self.pool, self.ws_pool = _LoopPool(size), _LoopPool(size)
+        self._app._req_loop_pool, self._app._ws_loop_pool = self.pool, self.ws_pool
         register_defaults(self._app)
-
-        # Store inject_style flag for _maybe_inject_style
         global _inject_style_enabled
-        _inject_style_enabled = getattr(self._app, 'inject_style', True)
+        _inject_style_enabled = self._app.inject_style
+        return self
 
-        # Warn if thread count is too low for SSE/streaming
-        if self._app.hot_reload:
-            self._start_hot_reload(app, config, _get_infra_loop)
-        _has_sse = any(
-            r.handler.__name__ == 'sse_wrapper'
-            for r in self._app._routes
-            if hasattr(r, 'handler')
-        )
-        if _has_sse and config.http_worker.max_concurrent < 20:
-            logger.warning(
-                f"[FastTB] SSE routes detected but max_concurrent={config.http_worker.max_concurrent}. "
-                f"Each SSE stream blocks a Waitress thread. "
-                f"Recommend: config.http_worker.max_concurrent >= 50"
-            )
+    async def _handle(self, request: ParsedRequest) -> Tuple:
+        runs.current_user.set(request.session.user_id if request.session.is_authenticated else "")
+        get_static = request.method in ("GET", "HEAD")
+        if self._app.resolve_route(request.path, request.method) is None:
+            answer = await self.worker.handle(request)
+            if answer is not None:
+                return answer
+            if not (get_static and self._app.resolve_static(request.path)):
+                return error_response("Not Found", 404, "NotFound")
+        return await self.handle_request(request)
 
-        return patched_wsgi
+    def dispatch(self, environ: Dict) -> Tuple:
+        """Answer one request: (status, headers, body, loop). Blocks its thread, not a loop."""
+        worker, metrics, start = self.worker, self.worker._metrics, time.time()
+        metrics["requests_total"] += 1
+        method, path = environ["REQUEST_METHOD"], environ.get("PATH_INFO", "/")
+        if method == "OPTIONS" and not self._app.resolve_route(path, method):
+            return 204, worker._get_cors_headers(environ), b"", None
+        if blocked := csrf_rejection(environ):
+            return (*blocked, None)
+        loop = None
+        try:
+            environ["tb.session"] = worker.session_of(environ)
+            request = parse_request(environ)
+            if method == "HEAD" and not self._app.resolve_route(path, method):
+                request.method = "GET"
+            future, loop = self.pool.submit(self._handle(request))
+            try:
+                status, headers, body = future.result(timeout=REQUEST_TIMEOUT)
+            except TimeoutError as e:
+                msg = f"{method} {path}: " + (f"TimeoutError: {e}" if future.done() else (
+                    f"no answer within {REQUEST_TIMEOUT} s, handler still running. "
+                    "Move long work into @app.background and start it with app.runs.start."))
+                logger.error(msg)
+                status, headers, body = error_response(msg, 500, "HandlerTimeout")
+            worker.finish(request, headers)
+            metrics["requests_success"] += 1
+            metrics["latency_sum"] += time.time() - start
+            return status, headers, body, loop
+        except Exception as e:
+            logger.error(f"{method} {path}: {type(e).__name__}: {e}", exc_info=True)
+            metrics["requests_error"] += 1
+            status, headers, body = error_response(f"{type(e).__name__}: {e}", 500, "InternalError")
+            headers.update(worker._get_cors_headers(environ))
+            return status, headers, body, loop
 
-    def _start_ws_infrastructure(self, config, app, worker, get_loop_fn):
-        """Start ZMQ broker, WS worker, and event bridge in background threads.
+    def as_wsgi_app(self, config=None, app=None, enable_ws: bool | None = None) -> Callable:
+        """WSGI callable without WS, for callers that bring their own server."""
+        if enable_ws:
+            raise WebError("WSGI cannot carry WebSockets. Use app.serve(...): HTTP, WS and SSE on one port")
+        self.setup(config, app)
 
-        Called by as_wsgi_app() when WebSocket routes are registered.
-        """
-        logger.info("[FastTB] Starting WebSocket infrastructure...")
-        self._start_ws_server(config)
-        # 3. Start event manager + WS bridge on the FastTB event loop
-        self._start_ws_bridge(config, app, worker, get_loop_fn)
-
-    def _start_ws_server(self, config):
-        """ZMQ broker + WS worker in background threads (without the bridge)."""
-        import threading
-
-        # 1. Start ZMQ broker in background
-        def _run_broker():
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            from toolboxv2.utils.workers.event_manager import ZMQEventManager
-            broker = ZMQEventManager(
-                worker_id="fasttb_broker",
-                pub_endpoint=config.zmq.pub_endpoint,
-                sub_endpoint=config.zmq.sub_endpoint,
-                req_endpoint=config.zmq.req_endpoint,
-                rep_endpoint=config.zmq.rep_endpoint,
-                http_to_ws_endpoint=config.zmq.http_to_ws_endpoint,
-                cluster_secret=getattr(config.zmq, "cluster_secret", ""),
-            )
-            self._app._ws_broker = broker  # retain for shutdown
-            self._app._ws_broker_loop = loop
-            loop.run_until_complete(broker.start())
-            loop.run_forever()
-
-        threading.Thread(target=_run_broker, daemon=True, name="fasttb-zmq-broker").start()
-
-        import time
-        time.sleep(0.3)  # Wait for broker to bind
-
-        # 2. Start WS worker in background
-        def _run_ws_worker():
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            from toolboxv2.utils.workers.ws_worker import WSWorker
-            ws = WSWorker("fasttb_ws", config)
-            self._app._ws_worker = ws  # retain for shutdown
-            self._app._ws_worker_loop = loop
-            loop.run_until_complete(ws.start())
-
-        threading.Thread(target=_run_ws_worker, daemon=True, name="fasttb-ws-worker").start()
-
-    def _start_ws_bridge(self, config, app, worker, get_loop_fn):
-        """Subscribe this process to an EXISTING ZMQ broker and handle WS events.
-
-        Used standalone by the live-UI owner: the worker manager already runs
-        broker + WS worker; the owner only needs the bridge for mounted apps.
-        """
-        loop = get_loop_fn()
-
-        async def _init_bridge():
-            from toolboxv2.utils.workers.event_manager import ZMQEventManager
-            from toolboxv2.utils.workers.ws_bridge import install_ws_bridge
-            from toolboxv2.utils.workers.server_worker import WebSocketMessageHandler
-
-            em = ZMQEventManager(
-                worker_id="fasttb_http",
-                pub_endpoint=config.zmq.pub_endpoint,
-                sub_endpoint=config.zmq.sub_endpoint,
-                req_endpoint=config.zmq.req_endpoint,
-                rep_endpoint=config.zmq.rep_endpoint,
-                http_to_ws_endpoint=config.zmq.http_to_ws_endpoint,
-                cluster_secret=getattr(config.zmq, "cluster_secret", ""),
-            )
-            await em.start()
-
-            # Install WS bridge on app (ws_send, ws_broadcast etc.)
-            install_ws_bridge(app, em, "fasttb_http")
-            # Point this FastTB instance at the ToolBox app that now carries the
-            # WS bridge, so FastTB.ws_broadcast/ws_send can delegate to it.
-            self._app.app_instance = app
-
-            # Wire up WS message handler
-            ac = worker._access_controller
-            ws_handler = WebSocketMessageHandler(app, em, ac)
-
-            from toolboxv2.utils.workers.event_manager import EventType, Event
-
-            @em.on(EventType.WS_CONNECT)
-            async def _on_connect(event: Event):
-                await ws_handler.handle_ws_connect(event)
-
-            @em.on(EventType.WS_MESSAGE)
-            async def _on_message(event: Event):
-                await ws_handler.handle_ws_message(event)
-
-            @em.on(EventType.WS_DISCONNECT)
-            async def _on_disconnect(event: Event):
-                await ws_handler.handle_ws_disconnect(event)
-
-            worker._event_manager = em
-            worker._event_loop = loop
-            self._app._ws_em = em  # retain for shutdown
-            self._app._ws_em_loop = loop
-            logger.info(f"[FastTB] WS bridge ready (ws port {config.ws_worker.port})")
-
-        future = asyncio.run_coroutine_threadsafe(_init_bridge(), loop)
-        future.result(timeout=10)  # Block until bridge is ready
+        def wsgi(environ, start_response):
+            status, headers, body, loop = self.dispatch(environ)
+            start_response(f"{status} {HTTPStatus(status).phrase}", list(headers.items()))
+            if isinstance(body, bytes):
+                return [body]
+            if isinstance(body, tuple) and len(body) == 3 and body[0] == "__file_stream__":
+                wrap = environ.get("wsgi.file_wrapper")
+                return wrap(body[1], 65536) if wrap else _file_iter(body[1])
+            if inspect.isasyncgen(body):
+                return _async_gen_to_sync(body, loop)
+            if inspect.isgenerator(body):
+                return body
+            return [str(body).encode()]
+        return wsgi
 
     def _start_hot_reload(self, app, config, get_loop_fn):
         """Start file watcher for hot-reload in development mode.
@@ -968,7 +720,6 @@ class FastTBHandler:
 
         Falls back to no-op if watchdog is not installed.
         """
-        import threading
 
         watch_dirs = list(self._app._watch_dirs)
 
@@ -1008,7 +759,6 @@ class FastTBHandler:
 
             def _handle(self, event):
                 import time
-                import importlib
                 if event.is_directory:
                     return
 
@@ -1188,7 +938,7 @@ class FastTBHandler:
 
                             # Re-init state descriptors from new class
                             # (in case new states were added)
-                            from toolboxv2.mods.Minu.core import ReactiveState
+                            ReactiveState = getattr(sys.modules.get("toolboxv2.mods.Minu.core"), "ReactiveState", ())
                             for attr_name in dir(new_class):
                                 if attr_name.startswith("_"):
                                     continue
@@ -1219,7 +969,6 @@ class FastTBHandler:
                     # Check the original function (unwrap SSE wrapper etc.)
                     orig = getattr(old_handler, '__wrapped__', old_handler)
                     handler_name = getattr(orig, '__name__', '')
-                    handler_qual = getattr(orig, '__qualname__', '')
 
                     # Find matching function in reloaded module
                     new_fn = getattr(reloaded, handler_name, None)

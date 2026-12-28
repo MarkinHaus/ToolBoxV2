@@ -10,9 +10,8 @@ Compatible with:
 
 from dataclasses import dataclass, field
 from typing import Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime
 import threading
-import json
 
 
 @dataclass

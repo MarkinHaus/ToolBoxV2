@@ -195,14 +195,14 @@ def parse_request(environ: Dict, upload_temp_dir: str = None) -> ParsedRequest:
                 part = files_multi[key]
                 if part.filename:  # Nur echte File-Uploads
                     # Temp file Pfad ermitteln
-                    if hasattr(part, 'file') and hasattr(part.file, 'name'):
+                    if isinstance(getattr(part.file, 'name', None), str):
                         temp_path = part.file.name
                     else:
                         # Fallback: in temp dir speichern
                         import tempfile
                         temp_dir = upload_temp_dir or tempfile.gettempdir()
                         Path(temp_dir).mkdir(parents=True, exist_ok=True)
-                        temp_path = os.path.join(temp_dir, f"{uuid.uuid4()}_{part.filename}")
+                        temp_path = os.path.join(temp_dir, f"{uuid.uuid4()}_{Path(part.filename).name}")
                         part.save_as(temp_path)
 
                     files[key] = UploadedFile(
@@ -242,12 +242,9 @@ def parse_request(environ: Dict, upload_temp_dir: str = None) -> ParsedRequest:
     session = environ.get("tb.session")
 
     # Extract client IP (check X-Forwarded-For for proxy)
-    client_ip = headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if not client_ip:
-        client_ip = headers.get("x-real-ip", "")
-    if not client_ip:
-        remote_addr = environ.get("REMOTE_ADDR", "unknown")
-        client_ip = remote_addr.split(":")[0] if ":" in remote_addr else remote_addr
+    client_ip = environ.get("REMOTE_ADDR", "unknown")
+    if environ.get("tb.behind_proxy") and client_ip in ("127.0.0.1", "::1"):    # our nginx sets it (N6)
+        client_ip = headers.get("x-forwarded-for", "").split(",")[0].strip() or client_ip
 
     client_port = environ.get("REMOTE_PORT", "unknown")
 

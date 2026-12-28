@@ -4,17 +4,12 @@ Copied from utils/workers/server_worker.py (specs.md §2).
 """
 from __future__ import annotations
 
-import html
-import json
 import logging
-import os
-import time
-import traceback
-from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote, unquote
+from typing import Dict, Optional, Tuple
 
 from .access import AccessLevel
-from .request import ParsedRequest, error_response, html_response, json_response, redirect_response
+from .request import (
+    ParsedRequest, api_result_response, error_response, html_response, json_response, redirect_response)
 
 from toolboxv2.tb_logger import get_logger
 
@@ -479,7 +474,7 @@ a:hover {{ text-decoration: underline; }}
 
             is_authenticated = data.get('authenticated', data.get('valid', False))
             if not is_authenticated:
-                self._logger.debug(f"Token verification: not authenticated")
+                self._logger.debug("Token verification: not authenticated")
                 return False, None
 
             return True, data

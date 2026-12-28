@@ -4,18 +4,16 @@ Copied from utils/workers/server_worker.py (specs.md §2).
 """
 from __future__ import annotations
 
-import asyncio
 import functools
 import inspect
-import json
 import mimetypes
 import os
 import traceback
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, Tuple
 
 from . import _wire
-from .access import AccessController, AccessLevel
-from .request import ParsedRequest, api_result_response, error_response, html_response, json_response, redirect_response
+from .access import AccessController
+from .request import ParsedRequest, error_response, html_response, json_response, redirect_response
 
 from toolboxv2.tb_logger import get_logger
 
@@ -24,11 +22,10 @@ logger = get_logger()
 
 
 
-@functools.lru_cache(maxsize=1)
-def _inner_parameters() -> frozenset:
+@functools.lru_cache(maxsize=4)
+def _inner_parameters(app_class) -> frozenset:
     """Named parameters of App.a_run_any: they steer the call and are not arguments of the function."""
-    from toolboxv2 import App
-    return frozenset(n for n, p in inspect.signature(App.a_run_any).parameters.items()
+    return frozenset(n for n, p in inspect.signature(app_class.a_run_any).parameters.items()
                      if p.kind is p.POSITIONAL_OR_KEYWORD and n != "self")
 
 
@@ -42,7 +39,7 @@ class ToolBoxHandler:
         self.api_prefix = api_prefix
 
     def is_api_request(self, path: str) -> bool:
-        return path.startswith(self.api_prefix)
+        return path.startswith(self.api_prefix + "/")
 
     def parse_api_path(self, path: str) -> Tuple[str | None, str | None]:
         """Parse /api/Module/function into (module, function)."""
@@ -110,7 +107,7 @@ class ToolBoxHandler:
             kwargs["files"] = request.files
 
         # a_run_any has parameters of its own (args_, ...); a caller could drop the request with them.
-        if inner := sorted(kwargs.keys() & _inner_parameters()):
+        if inner := sorted(kwargs.keys() & _inner_parameters(type(self.app))):
             return error_response(f"Reserved parameter: {inner[0]}", 400, "BadRequest")
 
         # Only functions exported with api=True are reachable from outside.
@@ -119,7 +116,7 @@ class ToolBoxHandler:
 
         # Add request context - convert to RequestData object for modules
         request_dict = request.to_toolbox_request()
-        kwargs["request"] = RequestData.from_dict(request_dict)
+        kwargs["request"] = _wire.request_type().from_dict(request_dict)
 
         try:
             result = await self.app.a_run_any(

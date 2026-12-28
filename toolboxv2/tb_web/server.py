@@ -4,8 +4,42 @@ Copied from utils/workers/server_worker.py (specs.md §2).
 """
 from __future__ import annotations
 
-class HTTPWorker:
-    """HTTP Worker with raw WSGI application and auth endpoints."""
+import asyncio
+import inspect
+import logging
+import os
+import socket
+import tempfile
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from typing import Dict, Optional, Tuple
+
+from aiohttp import WSCloseCode, web
+from multidict import CIMultiDict
+
+from toolboxv2.tb_logger import get_logger
+
+from . import _wire
+from .access import AccessController, csrf_rejection, is_allowed_origin, is_localhost
+from .api import ToolBoxHandler
+from .auth import AuthHandler
+from .live import LiveMixin
+from .request import ParsedRequest, error_response, format_sse_event, json_response
+from .session import SessionManager
+from .ws import WebSocketMessageHandler, WSConnection, hub
+
+logger = get_logger()
+
+WS_PROTOCOL = "tb"                  # a client may offer ["tb", "tb.token.<token>"] (specs.md §5)
+WS_TOKEN = "tb.token."
+MAX_WS_MESSAGE = 16 * 1024 * 1024
+CLOSE_S = 5.0
+
+
+class HTTPWorker(LiveMixin):
+    """Sessions, access and the built-in endpoints."""
 
     # Auth endpoint paths
     AUTH_ENDPOINTS = {
@@ -32,27 +66,15 @@ class HTTPWorker:
         "AUDIT": logging.INFO,  # audit entries go through INFO
     }
 
-    def __init__(
-        self,
-        worker_id: str,
-        config,
-        app=None,
-    ):
-        self._server = None
-        self.worker_id = worker_id
-        self.config = config
-        self._app = app
-        self._toolbox_handler: ToolBoxHandler | None = None
-        self._auth_handler: AuthHandler | None = None
-        self._access_controller: AccessController | None = None
-        self._ws_handler: WebSocketMessageHandler | None = None
-        self._session_manager = None
-        self._account_sync_stop = None  # threading.Event of the account-sync thread
-        self._event_manager: ZMQEventManager | None = None
-        self._executor: ThreadPoolExecutor | None = None
-        self._running = False
-        self._event_loop = None
-        self._event_loop_thread = None
+    def __init__(self, config, app):
+        self.config, self._app = config, app
+        self.worker_id = f"web-{os.getpid()}"
+        self._audit_logger = getattr(app, "audit_logger", None)
+        self._init_session_manager()
+        self._access_controller = AccessController(config)
+        self._auth_handler = AuthHandler(self._session_manager, app, config)
+        self._toolbox_handler = ToolBoxHandler(app, config, self._access_controller, config.toolbox.api_prefix)
+        self._sse_handler = ToolBoxHandler(app, config, self._access_controller, "/sse")
 
         # Request metrics
         self._metrics = {
@@ -65,36 +87,10 @@ class HTTPWorker:
             "latency_sum": 0.0,
         }
 
-    def _init_toolbox(self):
-        """Initialize ToolBoxV2 app."""
-        if self._app is not None:
-            return
-
-        if sys.platform == "win32":
-            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-
-        try:
-            from ..system.getting_and_closing_app import get_app
-            instance_id = f"{self.config.toolbox.instance_id}_{self.worker_id}"
-            self._app = get_app(name=instance_id, from_="HTTPWorker")
-            self._audit_logger = self._app.audit_logger
-            logger.info(f"ToolBoxV2 initialized: {instance_id}")
-        except Exception as e:
-            logger.error(f"ToolBoxV2 init failed: {e}")
-            raise
-
     def _init_session_manager(self):
         """Initialize session manager."""
-        from ..workers.session import SessionManager
-
-        secret = self.config.session.cookie_secret or os.getenv("TOKEN_SECRET", os.getenv("TB_COOKIE_SECRET"))
-        if not secret:
-            if self.config.environment == "production":
-                raise ValueError("Cookie secret required in production!")
-            secret = "dev_secret_" + "x" * 40
-
         self._session_manager = SessionManager(
-            cookie_secret=secret,
+            cookie_secret=self.config.session.cookie_secret,
             cookie_name=self.config.session.cookie_name,
             cookie_max_age=self.config.session.cookie_max_age,
             cookie_secure=self.config.session.cookie_secure,
@@ -103,181 +99,24 @@ class HTTPWorker:
             app=self._app,
         )
 
-        # Device trust (WP1 K2): profile local/developer + linked device account.
-        self._init_device_trust()
-
-    def _init_device_trust(self):
-        """Boot-time device trust; outside production also starts the trust-revalidate
-        watcher (once per process), so a profile chosen later (first-run wizard) and
-        linking or removing the account take effect without a restart."""
-        import threading
-        watch = self.config.environment != "production"
-        stamp = self._trust_stamp() if watch else None
         self._apply_device_trust()
-        if watch and not any(t.name == "trust-revalidate" for t in threading.enumerate()):
-            threading.Thread(target=self._trust_revalidate_loop, args=(stamp,),
-                             daemon=True, name="trust-revalidate").start()
-
-    def _trust_stamp(self):
-        """Inputs of local_trust_provider: device_owner.json and the manifest (profile)."""
-        from toolboxv2.tb_manifest import manifest_file
-        from toolboxv2.mods.CloudM.auth.device_account import device_owner_file
-
-        def _mtime(path):
-            try:
-                return path.stat().st_mtime
-            except OSError:
-                return None  # file absent
-        return (_mtime(device_owner_file(self._app)),
-                _mtime(manifest_file()))
+        if self.config.environment != "production":
+            threading.Thread(target=self._watch_device_trust, daemon=True, name="tb-web-trust").start()
 
     def _apply_device_trust(self):
-        """THE one place that switches device trust and account-sync on or off
-        (called at boot and by trust-revalidate when the account file changes)."""
+        """The owner of this device, as the ToolBox side names it (specs.md §3)."""
         try:
-            from toolboxv2.mods.CloudM.auth.device_account import local_trust_provider
-            provider = local_trust_provider(self._app, self.config.environment == "production")
+            owner = None if self.config.environment == "production" else _wire.device_owner(self._app)
         except Exception as e:
-            provider = None
+            owner = None
             logger.warning(f"Device trust check failed: {type(e).__name__}")
-        self._session_manager.enable_local_trust(provider)
-        if provider:
-            logger.info(f"Device trust on for {provider.get('username', '')}")
-            self._start_account_sync()
-        else:
-            logger.info("Device trust off (no device account or not a local profile)")
-            if self._account_sync_stop is not None:
-                self._account_sync_stop.set()
+        self._session_manager.enable_local_trust(owner)
 
-    def _start_account_sync(self):
-        """Teil 10: periodic account sync (once per process, 30 s delay, 600 s cycle);
-        ends when _account_sync_stop is set."""
-        import threading
-        if any(t.name == "account-sync" for t in threading.enumerate()):
-            return
-        stop = self._account_sync_stop = threading.Event()
-
-        def _account_sync_loop():
-            from toolboxv2.mods.CloudM.LiveSync.data_api_sync import sync_all
-            if stop.wait(30):
-                return
-            while True:
-                try:
-                    asyncio.run(sync_all(self._app))
-                except Exception as e:
-                    logger.warning(f"account-sync failed: {type(e).__name__}")
-                if stop.wait(600):
-                    return
-
-        threading.Thread(target=_account_sync_loop, daemon=True,
-                         name="account-sync").start()
-
-    def _trust_revalidate_loop(self, last):
-        """WP3 A6b/A5: re-apply device trust when account file or manifest change."""
+    def _watch_device_trust(self):
+        """Linking or removing the account works without a restart."""
         while True:
             time.sleep(2)
-            m = self._trust_stamp()
-            if m == last:
-                continue
-            last = m
-            try:
-                self._apply_device_trust()
-            except Exception as e:
-                logger.warning(f"trust revalidate failed: {type(e).__name__}")
-
-    def _init_access_controller(self):
-        """Initialize access controller."""
-        self._access_controller = AccessController(self.config)
-
-    def _init_auth_handler(self):
-        """Initialize auth handler."""
-        self._auth_handler = AuthHandler(
-            self._session_manager,
-            self._app,
-            self.config,
-        )
-
-    async def _init_event_manager(self):
-        """Initialize ZeroMQ event manager and WS bridge."""
-        from toolboxv2.utils.workers.event_manager import ZMQEventManager
-        await self._app.load_all_mods_in_file()
-        self._event_manager = ZMQEventManager(
-            worker_id=self.worker_id,
-            pub_endpoint=self.config.zmq.pub_endpoint,
-            sub_endpoint=self.config.zmq.sub_endpoint,
-            req_endpoint=self.config.zmq.req_endpoint,
-            rep_endpoint=self.config.zmq.rep_endpoint,
-            http_to_ws_endpoint=self.config.zmq.http_to_ws_endpoint,
-            cluster_secret=getattr(self.config.zmq, "cluster_secret", ""),
-            heartbeat_period_s=getattr(self.config.zmq, "heartbeat_period_s", 1.0),
-            heartbeat_timeout_s=getattr(self.config.zmq, "heartbeat_timeout_s", 3.0),
-            takeover_jitter_max_s=getattr(self.config.zmq, "takeover_jitter_max_s", 0.5),
-            status_period_s=getattr(self.config.zmq, "status_period_s", 5.0),
-            topology_broadcast_period_s=getattr(
-                self.config.zmq, "topology_broadcast_period_s", 2.0
-            ),
-        )
-        # Provide HTTP-side status info before start() so first WORKER_STATUS is complete
-        self._event_manager.set_status_providers(
-            worker_type="HTTP",
-            route_provider=self._list_http_routes,
-        )
-        await self._event_manager.start()
-
-        from toolboxv2.utils.workers.ws_bridge import install_ws_bridge
-        ws_bridge = install_ws_bridge(self._app, self._event_manager, self.worker_id)
-
-        # NotificationSystem mit WebSocket Bridge verbinden
-        from toolboxv2.utils.extras.notification import setup_web_notifications
-        setup_web_notifications(ws_bridge)
-        logger.info("[HTTP] NotificationSystem linked to WebSocket Bridge")
-
-        self._ws_handler = WebSocketMessageHandler(
-            self._app, self._event_manager, self._access_controller
-        )
-
-        self._register_event_handlers()
-
-    def _register_event_handlers(self):
-        """Register ZMQ event handlers."""
-        from toolboxv2.utils.workers.event_manager import Event, EventType
-
-        @self._event_manager.on(EventType.CONFIG_RELOAD)
-        async def handle_config_reload(event):
-            logger.info("Config reload requested")
-            self._access_controller._load_config()
-
-        @self._event_manager.on(EventType.SHUTDOWN)
-        async def handle_shutdown(event):
-            logger.info("Shutdown requested")
-            self._running = False
-
-        @self._event_manager.on(EventType.WS_CONNECT)
-        async def handle_ws_connect(event: Event):
-            logger.info(
-                f"[HTTP] Received WS_CONNECT event: conn_id={event.payload.get('conn_id')}, path={event.payload.get('path')}")
-            if self._ws_handler:
-                await self._ws_handler.handle_ws_connect(event)
-            else:
-                logger.warning("[HTTP] No WS handler configured!")
-
-        @self._event_manager.on(EventType.WS_MESSAGE)
-        async def handle_ws_message(event: Event):
-            logger.info(
-                f"[HTTP] Received WS_MESSAGE event: conn_id={event.payload.get('conn_id')}, data={str(event.payload.get('data', ''))[:100]}...")
-            self._metrics["ws_messages_handled"] += 1
-            if self._ws_handler:
-                await self._ws_handler.handle_ws_message(event)
-            else:
-                logger.warning("[HTTP] No WS handler configured!")
-
-        @self._event_manager.on(EventType.WS_DISCONNECT)
-        async def handle_ws_disconnect(event: Event):
-            logger.info(f"[HTTP] Received WS_DISCONNECT event: conn_id={event.payload.get('conn_id')}")
-            if self._ws_handler:
-                await self._ws_handler.handle_ws_disconnect(event)
-            else:
-                logger.warning("[HTTP] No WS handler configured!")
+            self._apply_device_trust()
 
     def _is_auth_endpoint(self, path: str) -> bool:
         """Check if path is an auth endpoint."""
@@ -313,188 +152,66 @@ class HTTPWorker:
             "Access-Control-Max-Age": "86400",
         }
 
-    def wsgi_app(self, environ: Dict, start_response: Callable) -> List[bytes]:
-        """Raw WSGI application entry point."""
-        start_time = time.time()
-        self._metrics["requests_total"] += 1
+    def session_of(self, environ: Dict):
+        """Who is calling (specs.md §5)."""
+        session = self._session_manager.get_session_from_request_sync(environ)
+        if not session.anonymous and environ.get("HTTP_AUTHORIZATION", "").startswith("Bearer "):
+            session.mark_dirty()                # gets a cookie too
+        return session
 
-        try:
-            # Handle CORS preflight requests
-            if environ.get("REQUEST_METHOD") == "OPTIONS":
-                cors_headers = self._get_cors_headers(environ)
-                status_line = "204 No Content"
-                response_headers = [(k, v) for k, v in cors_headers.items()]
-                start_response(status_line, response_headers)
-                return [b""]
+    def is_admin(self, request: ParsedRequest) -> bool:
+        return is_localhost(request.environ) or self._access_controller.get_user_level(request.session) == -1
 
-            blocked = csrf_rejection(environ)
-            if blocked:
-                status, headers, body = blocked
-                start_response(f"{status} Forbidden", list(headers.items()))
-                return [body]
+    async def handle(self, request: ParsedRequest) -> Optional[Tuple]:
+        """Built-in endpoints; None if none matches."""
+        path = request.path
+        if self._is_auth_endpoint(path):
+            return await self._handle_auth_endpoint(request)
+        if path == "/health":
+            return self._handle_health()
+        if path == "/metrics" or path == "/live" or path.startswith("/live/"):
+            if not self.is_admin(request):
+                return error_response("Only for admins", 401 if request.session.anonymous else 403, "Forbidden")
+            if path == "/metrics":
+                return self._handle_metrics()
+            if path in ("/live", "/live/"):
+                return self._handle_live(request)
+            if path == "/live/snapshot":
+                return await asyncio.to_thread(self._handle_live_snapshot, request)
+            if path.startswith("/live/mgr/"):
+                return await asyncio.to_thread(self._handle_live_mgr, request)
+        if path == "/api/ip":
+            return self._handle_ip_request(request)
+        if path == "/api/ping":
+            return self._handle_ping_request()
+        if path == "/api/geo":
+            return await asyncio.to_thread(self._handle_geo_request, request)
+        if path == "/api/client-logs":
+            return self._handle_client_logs(request)
+        if self._toolbox_handler.is_api_request(path):
+            return await self._toolbox_handler.handle_api_call(request)
+        if self._sse_handler.is_api_request(path):
+            return self._as_sse(await self._sse_handler.handle_api_call(request))
+        return None
 
-            # Add session to environ
-            if self._session_manager:
-                session = self._session_manager.get_session_from_request_sync(environ)
+    @staticmethod
+    def _as_sse(answer: Tuple) -> Tuple:
+        """A function that returns one value becomes a stream with one event."""
+        status, headers, body = answer
+        if status != 200 or not isinstance(body, bytes):
+            return answer
 
-                # Bearer token fallback for cross-origin requests (e.g. Tauri).
-                # Cookie is set on worker origin (localhost:5000) but requests come
-                # from tauri.localhost — cookie not sent. Fall back to JWT in header.
-                if (not session or session.anonymous) and environ.get("HTTP_AUTHORIZATION", "").startswith(
-                    "Bearer "):
-                    bearer_token = environ["HTTP_AUTHORIZATION"][7:]
-                    try:
-                        valid, jwt_session = self._session_manager.verify_session_token(bearer_token)
-                        if valid and jwt_session:
-                            session = jwt_session
-                            session.mark_dirty()
-                    except Exception as e:
-                        logger.debug(f"Bearer fallback failed: {e}")
+        async def one():
+            yield format_sse_event(body.decode("utf-8", "replace"))
+            yield "event: stream_end\ndata: {}\n\n"
+        return 200, {"Content-Type": "text/event-stream", "Cache-Control": "no-cache",
+                     "X-Accel-Buffering": "no"}, one()
 
-                environ["tb.session"] = session
-
-            # Parse request - mit upload temp directory aus app config
-            upload_temp_dir = None
-            if self._app and hasattr(self._app, 'data_dir'):
-                upload_temp_dir = os.path.join(self._app.data_dir, 'uploads', 'temp')
-            request = parse_request(environ, upload_temp_dir=upload_temp_dir)
-
-            # Route request
-            if self._is_auth_endpoint(request.path):
-                # Auth endpoints
-                status, headers, body = self._run_async(
-                    self._handle_auth_endpoint(request)
-                )
-            elif request.path == "/health":
-                status, headers, body = self._handle_health()
-            elif request.path == "/metrics":
-                status, headers, body = self._handle_metrics()
-            elif request.path == "/live" or request.path == "/live/":
-                status, headers, body = self._handle_live(request)
-            elif request.path == "/live/snapshot":
-                status, headers, body = self._handle_live_snapshot(request)
-            elif request.path.startswith("/live/mgr/"):
-                status, headers, body = self._handle_live_mgr(request)
-            elif request.path == "/api/ip":
-                status, headers, body = self._handle_ip_request(request)
-            elif request.path == "/api/ping":
-                status, headers, body = self._handle_ping_request()
-            elif request.path == "/api/geo":
-                status, headers, body = self._handle_geo_request(request)
-            elif request.path == "/api/client-logs":
-                status, headers, body = self._handle_client_logs(request)
-            elif self._toolbox_handler and self._toolbox_handler.is_api_request(request.path):
-                # API endpoints
-                status, headers, body = self._run_async(
-                    self._toolbox_handler.handle_api_call(request)
-                )
-            else:
-                status, headers, body = error_response("Not Found", 404, "NotFound")
-
-            # Update session cookie if needed
-            if self._session_manager and request.session:
-                cookie_header = self._session_manager.get_set_cookie_header(request.session)
-                if cookie_header:
-                    headers["Set-Cookie"] = cookie_header
-
-            # Add CORS headers to all responses
-            cors_headers = self._get_cors_headers(environ)
-            headers.update(cors_headers)
-
-            # Build response
-            status_line = f"{status} {HTTPStatus(status).phrase}"
-            response_headers = [(k, v) for k, v in headers.items()]
-
-            start_response(status_line, response_headers)
-
-            self._metrics["requests_success"] += 1
-            self._metrics["latency_sum"] += time.time() - start_time
-            import inspect
-
-            if isinstance(body, bytes):
-                return [body]
-
-            # NEU: File streaming mit wsgi.file_wrapper
-            elif isinstance(body, tuple) and len(body) == 3 and body[0] == "__file_stream__":
-                _, file_obj, req_environ = body
-                # Nutze wsgi.file_wrapper für optimiertes sendfile() wenn verfügbar
-                if 'wsgi.file_wrapper' in req_environ:
-                    return req_environ['wsgi.file_wrapper'](file_obj, 65536)
-                else:
-                    # Fallback: Generator-basiertes Streaming
-                    return self._file_iterator(file_obj)
-
-            elif inspect.isasyncgen(body):
-                if not self._event_loop:
-                    # Fallback if loop is missing (shouldn't happen in worker)
-                    logger.error("Cannot stream: No event loop available")
-                    return [b"Error: Internal Event Loop Missing"]
-
-                return AsyncGenToSyncIter(body, self._event_loop)
-            elif isinstance(body, Generator):
-                return body
-            else:
-                return [str(body).encode()]
-
-        except Exception as e:
-            logger.error(f"Request error: {e}")
-            traceback.print_exc()
-            self._metrics["requests_error"] += 1
-
-            # Add CORS headers even to error responses
-            cors_headers = self._get_cors_headers(environ)
-            status_line = "500 Internal Server Error"
-            response_headers = [("Content-Type", "application/json")] + [(k, v) for k, v in cors_headers.items()]
-            start_response(status_line, response_headers)
-
-            return [json.dumps({"error": "InternalError", "message": str(e)}).encode()]
-
-    def _run_async(self, coro) -> Any:
-        """Run async coroutine from sync context using the background event loop."""
-        # Use the background event loop thread if available
-        if self._event_loop and self._event_loop.is_running():
-            # Schedule coroutine in the background event loop and wait for result
-            future = asyncio.run_coroutine_threadsafe(coro, self._event_loop)
-            try:
-                # Wait for result with timeout
-                return future.result(timeout=self.config.http_worker.timeout or 30)
-            except Exception as e:
-                logger.error(f"Async run error (threadsafe): {e}")
-                raise
-        else:
-            # Fallback: create new event loop for this thread
-            try:
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                try:
-                    return loop.run_until_complete(coro)
-                finally:
-                    loop.close()
-            except Exception as e:
-                try:
-                    self._app.run_bg_task(coro)
-                except Exception:
-                    logger.error(f"Async run error (fallback): {e}")
-                    raise
-
-    def _file_iterator(self, file_obj, chunk_size: int = 65536):
-        """Generator für File-Streaming als WSGI Fallback.
-
-        Args:
-            file_obj: Geöffnetes File-Object
-            chunk_size: Größe der Chunks (default 64KB)
-
-        Yields:
-            bytes chunks
-        """
-        try:
-            while True:
-                chunk = file_obj.read(chunk_size)
-                if not chunk:
-                    break
-                yield chunk
-        finally:
-            file_obj.close()
+    def finish(self, request: ParsedRequest, headers: Dict) -> None:
+        cookie = self._session_manager.get_set_cookie_header(request.session)
+        if cookie:
+            headers["Set-Cookie"] = cookie
+        headers.update(self._get_cors_headers(request.environ))
 
     def _handle_health(self) -> Tuple:
         """Health check endpoint."""
@@ -522,8 +239,7 @@ class HTTPWorker:
             "avg_latency_ms": avg_latency * 1000,
         }
 
-        if self._event_manager:
-            metrics["zmq"] = self._event_manager.get_metrics()
+        metrics["ws_connections"] = hub().conns.connection_count
 
         return json_response(metrics)
 
@@ -538,9 +254,7 @@ class HTTPWorker:
     def _handle_geo_request(self, request: ParsedRequest) -> Tuple:
         """API für /api/geo - Ersetzt deine alte get_location() Logik."""
         ip = request.client_ip
-        geo_data = get_location(ip)
-        if 'city' not in geo_data:
-            geo_data = self._get_geo_locally(ip=ip)
+        geo_data = self._get_geo_locally(ip=ip)
 
         # Rückgabe als Dictionary wie gewünscht
         return json_response({
@@ -666,3 +380,233 @@ class HTTPWorker:
             ingested += 1
 
         return json_response({"status": "ok", "ingested": ingested})
+
+
+def make_environ(r: web.Request, body, size: int, behind_proxy: bool) -> Dict:
+    """The WSGI-style dict the copied code reads."""
+    peer = r.transport.get_extra_info("peername") or ("", 0)
+    env = {"REQUEST_METHOD": r.method, "SCRIPT_NAME": "", "PATH_INFO": r.path, "QUERY_STRING": r.query_string,
+           "SERVER_PROTOCOL": "HTTP/1.1", "REMOTE_ADDR": peer[0].removeprefix("::ffff:"),
+           "REMOTE_PORT": str(peer[1]), "wsgi.url_scheme": r.scheme, "wsgi.input": body,
+           "CONTENT_TYPE": r.headers.get("Content-Type", ""), "CONTENT_LENGTH": str(size),
+           "tb.behind_proxy": behind_proxy}
+    for k, v in r.headers.items():
+        k = k.upper().replace("-", "_")
+        if k not in ("CONTENT_TYPE", "CONTENT_LENGTH"):
+            env["HTTP_" + k] = v
+    return env
+
+
+class Server:
+    """One port for HTTP, WS and SSE. Handlers run in the loop pools, never in this loop."""
+
+    def __init__(self, handler, sock: socket.socket):
+        self.handler, self.worker, self._sock = handler, handler.worker, sock
+        self.effective_host, self.effective_port = sock.getsockname()[:2]
+        self.loop = asyncio.new_event_loop()
+        self._pool = ThreadPoolExecutor(max(32, self.worker.config.http_worker.max_concurrent),
+                                        thread_name_prefix="tb-web")
+        self._ws = WebSocketMessageHandler(self.worker._app, handler._app, self.worker._access_controller)
+        self._closing, self._busy, self._sockets = False, 0, set()
+        self._ready, self._over = threading.Event(), threading.Event()
+        self._error: Optional[BaseException] = None
+        self._thread = threading.Thread(target=self._main, daemon=True, name="tb-web-server")
+
+    def start(self) -> "Server":
+        self._thread.start()
+        self._ready.wait()
+        if self._error:
+            raise self._error
+        return self
+
+    def run(self) -> None:
+        """Block until close(); short waits keep Ctrl+C alive on Windows."""
+        while not self._over.wait(0.5):
+            pass
+
+    def close(self) -> None:
+        """Refuse new requests, give running ones 5 s, close WS with 1001."""
+        if self._over.is_set() or self.loop.is_closed():
+            return
+        asyncio.run_coroutine_threadsafe(self._shutdown(), self.loop)
+        self._over.wait(CLOSE_S + 5)
+
+    def _main(self) -> None:
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self._open())
+        except BaseException as e:
+            self._error = e
+            self._over.set()
+            return
+        finally:
+            self._ready.set()
+        self.loop.run_forever()
+        self.loop.close()
+        self._over.set()
+
+    async def _open(self) -> None:
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", self._answer)
+        self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.5)
+        await self._runner.setup()
+        self._site = web.SockSite(self._runner, self._sock)
+        await self._site.start()
+
+    async def _shutdown(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        self._runner.server and self._site._server.close()
+        end = self.loop.time() + CLOSE_S
+        while self._busy and self.loop.time() < end:
+            await asyncio.sleep(0.02)
+        for ws in list(self._sockets):
+            await ws.close(code=WSCloseCode.GOING_AWAY, message=b"server shuts down")
+        await self._runner.cleanup()
+        self._pool.shutdown(wait=False, cancel_futures=True)
+        self.loop.stop()
+
+    # ------------------------------------------------------------------ HTTP and SSE
+
+    async def _answer(self, r: web.Request) -> web.StreamResponse:
+        if self._closing:
+            return web.Response(status=503, text="server shuts down", headers={"Connection": "close"})
+        if r.headers.get("Upgrade", "").lower() == "websocket":
+            return await self._websocket(r)
+        self._busy += 1
+        counted = True
+        try:
+            with tempfile.SpooledTemporaryFile(1024 * 1024) as body:
+                size = 0
+                async for chunk in r.content.iter_chunked(65536):
+                    size += len(chunk)
+                    body.write(chunk)
+                body.seek(0)
+                environ = make_environ(r, body, size, self.worker.config.behind_proxy)
+                status, headers, out, loop = await self.loop.run_in_executor(
+                    self._pool, self.handler.dispatch, environ)
+            if isinstance(out, str):
+                out = out.encode()
+            if isinstance(out, (bytes, bytearray)):
+                h = CIMultiDict(headers)
+                h.popall("Content-Length", None)
+                return web.Response(status=status, headers=h, body=out)
+            self._busy -= 1                             # a stream does not hold up close()
+            counted = False
+            return await self._stream(r, status, headers, out, loop)
+        finally:
+            self._busy -= counted
+
+    async def _stream(self, r, status, headers, out, loop) -> web.StreamResponse:
+        resp = web.StreamResponse(status=status, headers=CIMultiDict(headers))
+        await resp.prepare(r)
+        sse = headers.get("Content-Type", "").startswith("text/event-stream")
+        if inspect.isasyncgen(out):
+            pull = lambda: asyncio.wrap_future(asyncio.run_coroutine_threadsafe(_next(out), loop))   # noqa: E731
+            end = lambda: asyncio.run_coroutine_threadsafe(out.aclose(), loop)                       # noqa: E731
+        else:
+            if isinstance(out, tuple):                  # ("__file_stream__", file, _)
+                file = out[1]
+                out = iter(lambda: file.read(65536) or _END, _END)
+                end = file.close
+            else:
+                end = getattr(out, "close", lambda: None)
+            pull = lambda: self.loop.run_in_executor(self._pool, next, out, _END)                    # noqa: E731
+        waiting, quiet = None, 0
+        try:
+            while not self._closing:
+                waiting = waiting or asyncio.ensure_future(pull())
+                done, _ = await asyncio.wait((waiting,), timeout=1)
+                if r.transport is None or r.transport.is_closing():
+                    break                               # the browser is gone
+                if not done:
+                    quiet += 1
+                    if sse and quiet % 30 == 0:
+                        await resp.write(b": keepalive\n\n")
+                    continue
+                chunk, waiting, quiet = waiting.result(), None, 0
+                if chunk is _END:
+                    break
+                await resp.write(chunk if isinstance(chunk, bytes) else str(chunk).encode())
+        except ConnectionError:
+            pass
+        except Exception as e:
+            logger.error(f"stream {r.path}: {type(e).__name__}: {e}", exc_info=True)
+        finally:
+            if waiting is not None:
+                waiting.cancel()
+            try:
+                end()
+            except ValueError:                          # sync generator still at work: ends with its next step
+                pass
+        return resp
+
+    # ------------------------------------------------------------------ WS
+
+    async def _websocket(self, r: web.Request) -> web.WebSocketResponse:
+        environ = make_environ(r, None, 0, self.worker.config.behind_proxy)
+        offered = [p.strip() for p in r.headers.get("Sec-WebSocket-Protocol", "").split(",") if p.strip()]
+        token = next((p[len(WS_TOKEN):] for p in offered if p.startswith(WS_TOKEN)), "")
+        if token and not environ.get("HTTP_AUTHORIZATION"):
+            environ["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        if csrf_rejection({**environ, "REQUEST_METHOD": "POST"}):
+            return web.Response(status=403, text="Cross-site request blocked")
+        session = await self.loop.run_in_executor(self._pool, self.worker.session_of, environ)
+        hit = self._ws.resolve(r.path, session, is_localhost(environ))
+        if hit is None:
+            return web.Response(status=404, text="no WebSocket handler here")
+        handler_id, entry, params, refused = hit
+        ws = web.WebSocketResponse(protocols=(WS_PROTOCOL,), heartbeat=30, max_msg_size=MAX_WS_MESSAGE)
+        await ws.prepare(r)
+        if refused:
+            await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"Unauthorized")
+            return ws
+        conn = WSConnection(conn_id=uuid.uuid4().hex, websocket=ws, user_id=session.user_id,
+                            session_id=session.session_id, level=session.level,
+                            authenticated=session.is_authenticated, loop=self.loop, outbox=asyncio.Queue())
+        info = {"connection_id": conn.conn_id, "path": r.path, "params": params, "user_id": session.user_id,
+                "session_id": session.session_id, "level": session.level,
+                "authenticated": session.is_authenticated}
+        self._sockets.add(ws)
+        hub().conns.add(conn)
+        writer = asyncio.ensure_future(self._write(conn))
+        accepted = False
+        try:
+            accepted = await self._in_pool(self._ws.connect(conn, entry, info))
+            if not accepted:
+                await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"rejected by the handler")
+            async for m in ws:
+                if m.type in (web.WSMsgType.TEXT, web.WSMsgType.BINARY):
+                    self.worker._metrics["ws_messages_handled"] += 1
+                    await self._in_pool(self._ws.message(conn, entry, info, m.data, session))
+        except Exception as e:
+            logger.error(f"WS {r.path}: {type(e).__name__}: {e}", exc_info=True)
+            await ws.close(code=WSCloseCode.INTERNAL_ERROR)
+        finally:
+            hub().conns.remove(conn.conn_id)
+            self._sockets.discard(ws)
+            writer.cancel()
+            if accepted:
+                await self._in_pool(self._ws.disconnect(conn, entry, info))
+        return ws
+
+    def _in_pool(self, coro):
+        fut, _ = self.handler.ws_pool.submit(coro)
+        return asyncio.wrap_future(fut)
+
+    @staticmethod
+    async def _write(conn: WSConnection) -> None:
+        while True:
+            data = await conn.outbox.get()
+            try:
+                await conn.websocket.send_str(data)
+            except ConnectionError:
+                return
+
+
+_END = object()
+
+
+async def _next(gen):
+    return await anext(gen, _END)

@@ -252,6 +252,7 @@ members = [
     "toolboxv2/tb_logger",
     "toolboxv2/tb_data",
     "toolboxv2/tb_com",
+    "toolboxv2/tb_web",
 ]
 
 

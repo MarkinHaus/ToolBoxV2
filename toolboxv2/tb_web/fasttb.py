@@ -3,10 +3,10 @@
 fast_tb.py - FastAPI-like Wrapper for ToolBoxV2 Worker System
 
 Provides decorator-based routing (@app.get, @app.post, @app.websocket)
-that integrates with the existing WSGI/Waitress + ZMQ infrastructure.
+on top of the tb_web worker.
 
 Can run:
-  A) Inside HTTPWorker (WSGI/Waitress) — zero migration cost
+  A) app.serve() — HTTP, WS and SSE on one port
   B) Standalone via Uvicorn (ASGI) — using a2wsgi bridge
 
 Usage:
@@ -42,11 +42,10 @@ import random
 import re
 import threading
 import time
-import traceback
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple, Pattern
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from toolboxv2 import Spinner
+from . import runs
 
 
 @dataclass
@@ -127,7 +126,7 @@ class WebSocketContext:
 
     @classmethod
     def from_event_payload(cls, payload: dict, send_fn=None, broadcast_fn=None) -> "WebSocketContext":
-        """Build context from ZMQ WS_MESSAGE event payload."""
+        """Build context from a WS message payload."""
         return cls(
             conn_id=payload.get("conn_id", ""),
             user={
@@ -170,10 +169,9 @@ class FastTB:
         self._routes: List[Route] = []
         self._ws_routes: List[WSRoute] = []
         self._static_mounts: List[Tuple[str, str]] = []  # (url_prefix, fs_directory)
-        self.ws_server: Optional[Callable[[], None]] = None  # see attach_ws_bridge
         # One-Port-Collective: merged sub-apps tracked per source for clean unmount
         self._mounted_sources: Dict[str, dict] = {}  # source -> {routes, static, prefix}
-        self._server = None  # waitress server handle (set by serve())
+        self._server = None  # server handle (set by serve())
 
         # Pre-built index: method -> list of routes (populated on first resolve)
         self._route_index: Dict[str, List[Route]] = {}
@@ -184,8 +182,9 @@ class FastTB:
         self.hot_reload: bool = env != "production"
         self.inject_style: bool = True  # Inject Paper CSS into default pages (/docs, welcome)
         # Auth: when True, all routes require an authenticated session except /health.
-        # Per-route override via @app.get("/x", auth=False/True). Default off.
-        self.auth: bool = False
+        # Per-route override via @app.get("/x", auth=False/True). None (default):
+        # open for localhost and for functions named open*, else login (specs.md §5).
+        self.auth: Optional[bool] = None
         # Serve the login UI assets (dist/web) under /web. When True the mount is
         # installed permanently at startup. When False the mount is created lazily
         # only when an auth-gated route is hit unauthenticated, so the local login
@@ -201,7 +200,27 @@ class FastTB:
         self._cpu_pool = None
         self._cpu_pool_lock = threading.Lock()
         # Request dispatch loop pool (set by FastTBHandler.as_wsgi_app).
-        self._req_loop_pool = None
+        self._req_loop_pool = self._ws_loop_pool = None
+        self.runs = runs        # specs.md §7
+        self._runner = None
+
+    # =========================================================================
+    # Background work (specs.md §6): runs in the bg worker, locally in this process
+    # =========================================================================
+
+    def background(self, name: str, *, parallel: int = 1, limit_s: Optional[float] = None):
+        """Long work, started with `app.runs.start(name, ...)`. The function gets `run` first."""
+        def decorator(fn):
+            runs.register(name, fn, parallel=parallel, limit_s=limit_s)
+            return fn
+        return decorator
+
+    def service(self, name: str):
+        """Runs all the time, exactly once per TB_HOME; restarted after a crash."""
+        def decorator(fn):
+            runs.register(name, fn, service=True)
+            return fn
+        return decorator
 
     # =========================================================================
     # Route Registration Decorators
@@ -242,9 +261,7 @@ class FastTB:
         The decorated function must be an async generator (yield items).
         SSE headers are set automatically.
 
-        IMPORTANT: Each SSE stream blocks one Waitress thread for its
-        entire duration. Keep streams finite and set max_concurrent >= 50.
-        For high-concurrency real-time updates, prefer WebSocket.
+        A stream blocks no thread; it ends when the browser closes it.
 
         Usage:
             @app.sse("/events")
@@ -258,7 +275,7 @@ class FastTB:
             async def sse_wrapper(**kwargs):
                 gen = func(**kwargs)
                 # Import here to avoid circular imports at module level
-                from toolboxv2.utils.workers.server_worker import format_sse_event
+                from .request import format_sse_event
                 headers = {
                     "Content-Type": "text/event-stream",
                     "Cache-Control": "no-cache",
@@ -364,7 +381,7 @@ class FastTB:
         if self._web_mount_owned:
             return True
         try:
-            from toolboxv2.tb_web.endpoint import dist_dir
+            from .endpoint import dist_dir
             resolved = dist_dir()
         except Exception:
             resolved = None
@@ -418,10 +435,9 @@ class FastTB:
 
         return """<script>(function(){
 var proto=location.protocol==='https:'?'wss:':'ws:';
-var port=window.__TB_WS_PORT__||'8468';
 var ws;
 function connect(){
-    try{ws=new WebSocket(proto+'//'+location.hostname+':'+port+'/ws/open_hot_reload');}catch(e){return;}
+    try{ws=new WebSocket(proto+'//'+location.host+'/ws/open_hot_reload');}catch(e){return;}
     ws.onmessage=function(e){
         var d;try{d=JSON.parse(e.data);}catch(x){return;}
         if(d.type==='hot_reload'){
@@ -548,11 +564,11 @@ connect();
         """
         inst = self.app_instance
         if inst is None:
-            try:
-                from toolboxv2 import get_app
-                inst = get_app()
-            except Exception:
-                return None
+            from . import _wire
+            from .ws import hub
+            inst = _wire.app()
+            if not hasattr(inst, "ws_send"):
+                hub().install(inst)
         return inst
 
     def ws_broadcast(self, channel_id: str, payload: dict, source_conn_id: str = ""):
@@ -769,29 +785,6 @@ connect();
     # WebSocket Handler Export (for WebSocketMessageHandler integration)
     # =========================================================================
 
-    def attach_ws_bridge(self) -> bool:
-        """Make this (already serving) app handle WS events of mounted sub-apps.
-
-        Registers the current WS handlers on the ToolBox app and, once per
-        process, subscribes to the existing ZMQ broker. Starts no broker / WS
-        worker itself; an owner that may run alone sets `ws_server`, which is
-        called first. Returns True if WS handling is active afterwards.
-        """
-        ctx = getattr(self, "_ws_ctx", None)
-        if not ctx:
-            return False
-        handler, config, tb_app, worker, get_loop = ctx
-        if not hasattr(tb_app, "websocket_handlers"):
-            tb_app.websocket_handlers = {}
-        tb_app.websocket_handlers.update(self.get_websocket_handlers())
-        if not getattr(self, "_ws_bridge_started", False):
-            # First on the ZMQ ports becomes broker, so the server goes first.
-            if self.ws_server is not None:
-                self.ws_server()
-            handler._start_ws_bridge(config, tb_app, worker, get_loop)
-            self._ws_bridge_started = True
-        return True
-
     def get_websocket_handlers(self) -> Dict[str, Dict[str, Callable]]:
         """Export WebSocket handlers in ToolBoxV2 format.
 
@@ -873,7 +866,7 @@ connect();
     def _ensure_cpu_pool(self):
         """Lazily build the shared ProcessPoolExecutor (spawn, thread-safe).
 
-        spawn is mandatory: this process runs Waitress threads, ZMQ contexts and
+        spawn is mandatory: this process runs server threads, ZMQ contexts and
         the asyncio loop pool — forking it inherits locked mutexes and
         deadlocks/segfaults. spawn starts a clean interpreter per worker. One
         pool, built once, reused for the process lifetime (amortizes spawn cost).
@@ -888,7 +881,8 @@ connect();
                 workers = int(os.getenv("TB_CPU_WORKERS", "0")) or (os.cpu_count() or 2)
                 workers = max(1, min(workers, 61))  # Windows hard cap is 61
                 kw = {"max_workers": workers,
-                      "mp_context": _mp.get_context("spawn")}
+                      "mp_context": _mp.get_context("spawn"),
+                      "initializer": _end_with_parent}
                 try:
                     # 3.11+: recycle workers to bound RSS on long-running owners
                     self._cpu_pool = ProcessPoolExecutor(max_tasks_per_child=100, **kw)
@@ -913,7 +907,7 @@ connect();
         Auto-recovers once from a BrokenProcessPool (crashed worker).
         """
         import asyncio as _asyncio
-        # from concurrent.futures import BrokenProcessPool
+        from concurrent.futures.process import BrokenProcessPool
         loop = _asyncio.get_running_loop()
         if kwargs:
             import functools
@@ -924,9 +918,7 @@ connect();
             pool = self._ensure_cpu_pool()
             try:
                 return await loop.run_in_executor(pool, call, *call_args)
-            except Exception as e:
-                if "BrokenProcessPool" not in str(e):
-                    raise
+            except BrokenProcessPool:
                 with self._cpu_pool_lock:
                     if self._cpu_pool is pool:
                         self._cpu_pool = None
@@ -988,11 +980,11 @@ connect();
 
     def serve(self, host: str = "127.0.0.1", port: int = 8080,
               blocking: bool = True, enable_ws: Optional[bool] = None,
-              allow_specialist: bool = True, source: Optional[str] = None,
+              allow_specialist: bool = True, background: bool = True, source: Optional[str] = None,
               module_path: Optional[str] = None, app_attr: str = "app",
               fallback_prefix: Optional[str] = None, standby: bool = False,
               standby_retry_s: float = 3.0, standby_jitter_s: float = 0.5):
-        """Start this FastTB app via Waitress (WSGI) with One-Port-Collective role resolution.
+        """Start this FastTB app (HTTP, WS, SSE on one port) with One-Port-Collective role resolution.
 
         On bind, the role is decided at runtime by the bind mutex on `host:port`
         (no flag chooses it — whoever binds first wins), in this order:
@@ -1033,11 +1025,11 @@ connect();
                 (specialist).
             blocking: True  -> run in the calling thread until shutdown, then
                               clean up and return.
-                      False -> start Waitress in a daemon thread and return the
+                      False -> start in a daemon thread and return the
                               server handle immediately (non-blocking).
-            enable_ws: Force the WS infrastructure (ZMQ broker + WS worker +
-                event bridge) on/off. None = auto: enabled iff this app has
-                @app.websocket() routes registered.
+            enable_ws: Ignored; WS is always on the same port. Kept for old callers.
+            background: Also execute this app's runs in this process (default).
+                False on the server, where bg workers do it (specs.md §8).
             allow_specialist: If the port is busy and no merge/standby applies,
                 allow binding the next free port. False -> raise OSError instead
                 of moving (use for fixed-port services like the live-UI).
@@ -1065,7 +1057,7 @@ connect();
 
         Returns:
             - blocking=True:  None (returns only after shutdown).
-            - blocking=False: the Waitress server handle (already running in a
+            - blocking=False: the server handle (already running in a
                               background thread).
             - joiner merged:  None (the owner serves this app; nothing local to
                               run).
@@ -1074,22 +1066,16 @@ connect();
             OSError: no bindable port within port..port+49 (specialist path), or
                 the port is busy with allow_specialist=False and no standby/merge.
         """
-        import socket as _socket
         from .fasttb_handler import FastTBHandler
-        from waitress.server import create_server
+        from .server import Server
+        from .ws import hub
 
-        handler = FastTBHandler(self)
-        wsgi_app = handler.as_wsgi_app(enable_ws=enable_ws)
-
-        server = None
+        sock = None
         bound_port = port
         attempt = 0
         while True:
             try:
-                server = create_server(
-                    wsgi_app, host=host, port=bound_port,
-                    clear_untrusted_proxy_headers=True,
-                )
+                sock = _bind(host, bound_port)
                 break
             except OSError as e:
                 if e.errno not in (errno.EADDRINUSE,
@@ -1116,20 +1102,26 @@ connect();
                 if attempt >= 50:
                     raise OSError(f"[FastTB] no free port in {port}..{port + 49}")
 
-        if server is None:
-            raise OSError(f"[FastTB] no free port in {port}..{port + 49}")
-        self._server = server
-        role = "owner" if bound_port == port else f"specialist:{bound_port}"
+        try:
+            handler = FastTBHandler(self).setup()
+            server = self._server = Server(handler, sock).start()
+        except BaseException:
+            sock.close()
+            raise
+        bound_port = server.effective_port
+        hub().connect()
+        if self.hot_reload:
+            handler._start_hot_reload(self.app_instance, handler.worker.config, lambda: server.loop)
+        if background:
+            self._runner = runs.Runner().start()
+        role = "owner" if port in (0, bound_port) else f"specialist:{bound_port}"
         print(f"[FastTB] Serving on http://{host}:{bound_port} "
-              f"({role}, {'blocking' if blocking else 'non-blocking'})")
+              f"({role}, {'blocking' if blocking else 'non-blocking'})", flush=True)
 
         if not blocking:
-            t = threading.Thread(target=server.run, daemon=True,
-                                 name="fasttb-waitress")
-            t.start()
             return server
 
-        # Register SIGINT/SIGTERM so Strg+C reliably unblocks the Waitress accept
+        # Register SIGINT/SIGTERM so Strg+C reliably unblocks the accept
         # loop. On Windows `except KeyboardInterrupt` around server.run() does NOT
         # fire — calling server.close() is what makes run() return.
         import signal as _signal
@@ -1162,7 +1154,7 @@ connect();
     async def serve_async(self, host: str = "127.0.0.1", port: int = 8080,
                           blocking: bool = True, enable_ws: Optional[bool] = None,
                           allow_specialist: bool = True, **kwargs):
-        """Async wrapper: starts Waitress in a background thread."""
+        """Async wrapper: starts the server in a background thread."""
         import asyncio
         server = self.serve(host=host, port=port, blocking=False,
                             enable_ws=enable_ws, allow_specialist=allow_specialist, **kwargs)
@@ -1177,53 +1169,14 @@ connect();
             self.close()
         return None
 
-    def run_cpu(self, fn, *args, **kwargs):
-        """Offload CPU-bound (GIL-heavy) work to a process pool; returns awaitable.
-        fn + args must be picklable (top-level fn, plain data in/out)."""
-        import functools
-        loop = asyncio.get_running_loop()
-        if self._cpu_pool is None:
-            from concurrent.futures import ProcessPoolExecutor
-            self._cpu_pool = ProcessPoolExecutor(
-                max_workers=int(os.getenv("TB_CPU_WORKERS", "0")) or (os.cpu_count() or 2))
-        return loop.run_in_executor(self._cpu_pool, functools.partial(fn, *args, **kwargs))
-
     def close(self):
-        """Stop WS infrastructure, then the server. Idempotent, no os._exit.
-
-        Stops the ZMQ event managers + WS worker so their ZMQ contexts are
-        term()'d and the daemon threads exit (otherwise pyzmq blocks at
-        interpreter exit -> process hangs).
-        """
-        import asyncio as _asyncio
-
-        def _stop_on(manager, loop, *, stop_loop=False):
-            """Run manager.stop() on its own loop from this sync thread."""
-            if manager is None or loop is None or loop.is_closed():
-                return
-            try:
-                fut = _asyncio.run_coroutine_threadsafe(manager.stop(), loop)
-                fut.result(timeout=2)
-            except TimeoutError:
-                pass
-            except Exception as e:
-                print(f"[FastTB] stop({getattr(manager, 'worker_id', manager)}) failed: {e}")
-            if stop_loop:
-                with Spinner("closing worker loops"):
-                    try:
-                        loop.call_soon_threadsafe(loop.stop)
-                    except Exception as e:
-                        print(e)
-                        pass
-
-        # HTTP em: shared fasttb-loop -> stop manager only (loop is daemon).
-        _stop_on(getattr(self, "_ws_em", None), getattr(self, "_ws_em_loop", None))
-        # WS worker: stop() closes serve_forever -> run_until_complete returns -> thread exits.
-        _stop_on(getattr(self, "_ws_worker", None), getattr(self, "_ws_worker_loop", None))
-        # Broker: run_forever -> must also stop its loop so the thread exits.
-        _stop_on(getattr(self, "_ws_broker", None), getattr(self, "_ws_broker_loop", None), stop_loop=False)
-
-        self._ws_em = self._ws_worker = self._ws_broker = None
+        """Stop the server (running requests get 5 s, WS closes with 1001), then the rest. Idempotent."""
+        srv, self._server = self._server, None
+        if srv is not None:
+            srv.close()
+        runner, self._runner = self._runner, None
+        if runner is not None:
+            runner.stop()
 
         # CPU process pool: forced shutdown (consistent with forced server close).
         cpu_pool = self._cpu_pool
@@ -1236,28 +1189,32 @@ connect();
             except Exception as e:
                 print(e)
 
-        # Request loop pool: stop the dispatch loops (daemon threads then exit).
-        req_pool = self._req_loop_pool
-        self._req_loop_pool = None
-        if req_pool is not None:
-            try:
-                req_pool.shutdown()
-            except Exception as e:
-                print(e)
+        # Loop pools: their daemon threads end with the loops.
+        for name in ("_req_loop_pool", "_ws_loop_pool"):
+            pool = getattr(self, name)
+            setattr(self, name, None)
+            if pool is not None:
+                pool.shutdown()
 
-        srv = self._server
-        self._server = None
-        if srv is not None:
-            try:
-                srv.close()
-            except Exception as e:
-                print(e)
-                pass
-            # A single-socket waitress server's close() only closes the socket; its
-            # task threads (4 per server) stayed alive. Stop the dispatcher too.
-            dispatcher = getattr(srv, "task_dispatcher", None)
-            if dispatcher is not None:
-                try:
-                    dispatcher.shutdown(cancel_pending=True, timeout=2)
-                except Exception as e:
-                    print(f"[FastTB] task dispatcher shutdown failed: {e}")
+
+def _end_with_parent():
+    """Runs in a CPU pool process: a killed worker must not leave its pool behind."""
+    import multiprocessing
+    threading.Thread(target=lambda: (multiprocessing.parent_process().join(), os._exit(1)), daemon=True).start()
+
+
+def _bind(host: str, port: int):
+    """The bind decides the role in serve(): whoever has the port is the owner."""
+    import socket
+    family, kind, proto, _, addr = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM,
+                                                      flags=socket.AI_PASSIVE)[0]
+    sock = socket.socket(family, kind, proto)
+    try:
+        if os.name != "nt":             # on Windows it would let two processes share the port
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(addr)
+        sock.listen(1024)
+    except OSError:
+        sock.close()
+        raise
+    return sock

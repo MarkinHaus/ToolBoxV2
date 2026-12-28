@@ -88,15 +88,6 @@ def _from_manifest() -> Tuple[Optional[str], Optional[int]]:
     return mgr.live_ui_host, int(mgr.live_ui_port)
 
 
-def _from_workers_config() -> Tuple[Optional[str], Optional[int]]:
-    try:
-        from toolboxv2.utils.workers.config import load_config
-        mgr = load_config().manager
-        return getattr(mgr, "live_ui_host", None), int(getattr(mgr, "live_ui_port", 0)) or None
-    except Exception:
-        return None, None
-
-
 def resolve_local_ui_endpoint(refresh: bool = False) -> Tuple[str, int]:
     """Return (host, port) of the local UI. Cached — pass refresh=True to redo."""
     global _cache
@@ -104,7 +95,7 @@ def resolve_local_ui_endpoint(refresh: bool = False) -> Tuple[str, int]:
         return _cache
 
     host, port = _from_env()
-    for source in (_from_manifest, _from_workers_config):
+    for source in (_from_manifest,):
         if host and port:
             break
         s_host, s_port = source()
@@ -143,7 +134,7 @@ def dist_dir() -> Optional[Path]:
     otherwise the bundle shipped inside the package, <package>/dist.
     """
     from toolboxv2 import tb_manifest as tm
-    from toolboxv2 import tb_root_dir
+    tb_root_dir = Path(__file__).resolve().parents[1]
     candidates = []
     if tm.manifest_file().exists():
         try:

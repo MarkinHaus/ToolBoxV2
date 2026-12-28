@@ -157,6 +157,14 @@ class ModsConfig(BaseModel):
         default_factory=list,
         description="Modules accessible via API without auth"
     )
+    admin_modules: List[str] = Field(
+        default_factory=lambda: ["ToolBox"],
+        description="Modules only admins may call (tb_web specs §5)"
+    )
+    level_requirements: Dict[str, int] = Field(
+        default_factory=dict,
+        description="Needed level per 'Mod' or 'Mod.function', e.g. {'isaa': 2}; -1 = admin, 0 = public"
+    )
     watch_modules: List[str] = Field(
         default_factory=list,
         description="Modules to reload on file change (dev mode)"
@@ -277,6 +285,19 @@ class WSWorkerInstance(BaseModel):
     compression: bool = Field(default=True)
 
 
+class BackgroundWorkers(BaseModel):
+    """Background workers, owner tb_web (tb_web specs §8, §12)."""
+    min: int = Field(default=1, ge=0)
+    max: int = Field(default=4, ge=1)
+    keep_days: float = Field(default=7, ge=0, description="Finished runs are kept this long")
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.min > self.max:
+            raise ValueError(f"workers.background: min {self.min} is larger than max {self.max}")
+        return self
+
+
 class WorkersConfig(BaseModel):
     """Worker instances configuration - supports multiple HTTP/HTTPS and WS workers."""
     http: List[HTTPWorkerInstance] = Field(
@@ -287,6 +308,7 @@ class WorkersConfig(BaseModel):
         default_factory=lambda: [WSWorkerInstance()],
         description="WebSocket worker instances"
     )
+    background: BackgroundWorkers = Field(default_factory=BackgroundWorkers)
 
 
 class NginxConfig(BaseModel):

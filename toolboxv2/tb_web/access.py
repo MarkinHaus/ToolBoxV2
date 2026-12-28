@@ -5,7 +5,7 @@ Copied from utils/workers/server_worker.py (specs.md §2).
 from __future__ import annotations
 
 import os
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, Optional, Tuple
 
 from toolboxv2.tb_logger import get_logger
 
@@ -22,90 +22,68 @@ class AccessLevel:
     TRUSTED = 2
 
 
+def is_open_name(name: str) -> bool:
+    return bool(name) and name.lower().startswith("open")
+
+
+_LOOPBACK = ("127.0.0.1", "::1")
+_PROXY_KEYS = ("HTTP_X_FORWARDED_FOR", "HTTP_X_REAL_IP", "HTTP_FORWARDED")
+
+
+def is_localhost(environ: Dict) -> bool:
+    """Peer and Host are loopback and no proxy is in between (specs.md §5)."""
+    if environ.get("REMOTE_ADDR", "") not in _LOOPBACK or any(environ.get(k) for k in _PROXY_KEYS):
+        return False
+    host = environ.get("HTTP_HOST", "")
+    host = host.split("]")[0].strip("[") if host.startswith("[") else host.split(":")[0]
+    return host.lower() in (*_LOOPBACK, "localhost")
+
+
 class AccessController:
-    """
-    Controls access to API endpoints based on:
-    - open_modules: Modules that are publicly accessible
-    - Function names: Functions starting with 'open' are public
-    - User level: -1=Admin, 0=not logged in, 1=logged in, 2=trusted
-    """
+    """Which level a module function needs (specs.md §5) and whether a user has it."""
+
+    # CloudM.Auth functions a visitor needs to log in
+    LOGIN = frozenset({
+        "passkey_login_start", "verify_magic_link", "check_magic_link_status", "verify_device_invite",
+        "passkey_register_start", "passkey_register_finish", "passkey_login_finish",
+        "verify_session_token", "get_discord_auth_url", "get_google_auth_url", "login_discord",
+        "login_google", "validate_session", "refresh_token"})
 
     def __init__(self, config):
         self.config = config
-        self._open_modules: Set[str] = set()
         self._load_config()
 
     def _load_config(self):
-        """Load open modules from config."""
-        if hasattr(self.config, 'toolbox'):
-            modules = getattr(self.config.toolbox, 'open_modules', [])
-            self._open_modules = set(modules)
-            logger.info(f"Open modules: {self._open_modules}")
+        t = self.config.toolbox
+        self._open_modules = {m for m in t.open_modules if m.split(".")[0] != "CloudM"}
+        self._admin_modules, self._levels = set(t.admin_modules), dict(t.level_requirements)
 
-    def is_cm_auth(self, module_name: str, function_name: str) -> bool:
-        if module_name != "CloudM.Auth":
-            return False
-
-        save_fuctions = [
-            "passkey_login_start", "verify_magic_link",
-            "check_magic_link_status", "verify_device_invite",
-            "passkey_register_start", "passkey_register_finish",
-            "passkey_login_start", "passkey_login_finish",
-            "verify_session_token", "get_discord_auth_url",
-            "get_google_auth_url", "login_discord", "login_google",
-            "validate_session", "refresh_token",
-        ]
-        if function_name in save_fuctions:
-            return True
-
-        return False
-
-    def is_public_endpoint(self, module_name: str, function_name: str) -> bool:
-        """Check if endpoint is publicly accessible (no auth required)."""
-        # Module in open_modules list
+    def required_level(self, module_name: str, function_name: str) -> int:
+        """First match wins."""
+        if module_name == "CloudM.Auth" and function_name in self.LOGIN:
+            return AccessLevel.NOT_LOGGED_IN
+        if (level := self._levels.get(f"{module_name}.{function_name}")) is not None:
+            return level
+        if is_open_name(function_name):
+            return AccessLevel.NOT_LOGGED_IN
+        if module_name in self._admin_modules:
+            return AccessLevel.ADMIN
+        if (level := self._levels.get(module_name)) is not None:
+            return level
         if module_name in self._open_modules:
-            return True
+            return AccessLevel.NOT_LOGGED_IN
+        return AccessLevel.LOGGED_IN
 
-        # Function starts with 'open'
-        if function_name and function_name.lower().startswith("open"):
-            return True
-
-        return False
-
-    def check_access(
-        self,
-        module_name: str,
-        function_name: str,
-        user_level: int,
-        required_level: int = AccessLevel.LOGGED_IN,
-    ) -> Tuple[bool, Optional[str]]:
-        """
-        Check if user has access to endpoint.
-
-        Returns:
-            Tuple of (allowed: bool, error_message: Optional[str])
-        """
-        # Public endpoints
-        if self.is_public_endpoint(module_name, function_name):
+    def check_access(self, module_name: str, function_name: str, user_level: int) -> Tuple[bool, Optional[str]]:
+        """-> (allowed, error message)"""
+        need = self.required_level(module_name, function_name)
+        if need == AccessLevel.NOT_LOGGED_IN or user_level == AccessLevel.ADMIN:
             return True, None
-
-        # ClaudM Auth
-        if self.is_cm_auth(module_name, function_name):
-            return True, None
-
-        # Not logged in
         if user_level == AccessLevel.NOT_LOGGED_IN:
             return False, "Authentication required"
-
-        # Admin has access to everything
-        if user_level == AccessLevel.ADMIN:
+        if need != AccessLevel.ADMIN and user_level >= need:
             return True, None
-
-        # Check level requirement
-        if user_level >= required_level:
-            return True, None
-
-        return False, f"Insufficient permissions (level {user_level}, required {required_level})"
+        return False, f"Insufficient permissions (level {user_level}, required {need})"
 
     def get_user_level(self, session) -> int:
         """Extract user level from session."""
@@ -129,7 +107,6 @@ class AccessController:
             return int(level)
         except (ValueError, TypeError):
             return AccessLevel.NOT_LOGGED_IN
-
 
 
 _LOCAL_ORIGIN_PREFIXES = ("http://localhost:", "http://127.0.0.1:",
@@ -170,3 +147,5 @@ def csrf_rejection(environ: Dict) -> Optional[Tuple]:
         if is_allowed_origin(origin, environ):
             return None
     elif environ.get("HTTP_SEC_FETCH_SITE", "").lower() != "cross-site":
+        return None
+    return error_response("Cross-site request blocked", 403, "CSRFBlocked")

@@ -23,7 +23,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import quote, unquote
 
 try:
@@ -205,12 +205,6 @@ class SessionData:
         self.user_id = ""
         self.provider_user_id = ""
         self._dirty = True
-
-    # Backwards compatibility
-    @classmethod
-    def anonymous(cls) -> "SessionData":
-        """Alias for anonymous_session."""
-        return cls.anonymous_session()
 
 
 # ============================================================================
@@ -521,6 +515,42 @@ class AuthSessionVerifier:
 # ============================================================================
 
 
+class SharedSessions:
+    """dict of SessionData in tb_data. Keys are hashed: an API key never lies there in the clear."""
+
+    def __init__(self, space: str):
+        from . import _wire
+        self._ns = _wire.space(space)
+
+    @staticmethod
+    def _key(key: str) -> str:
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    def __contains__(self, key: str) -> bool:
+        return self._ns.exists(self._key(key))
+
+    def __getitem__(self, key: str) -> SessionData:
+        raw = self._ns.get_json(self._key(key))
+        if raw is None:
+            raise KeyError("session")
+        return SessionData.from_dict(raw)
+
+    def __setitem__(self, key: str, session: SessionData) -> None:
+        self._ns.set_json(self._key(key), session.to_dict())
+
+    def pop(self, key: str, default=None):
+        try:
+            value = self[key]
+        except KeyError:
+            return default
+        self._ns.delete(self._key(key))
+        return value
+
+    def clear(self) -> None:
+        for key in self._ns.list():
+            self._ns.delete(key)
+
+
 class SessionManager:
     """
     Combined session manager supporting:
@@ -567,8 +597,9 @@ class SessionManager:
         self.api_key_header = api_key_header
         self.bearer_header = bearer_header
         self.cookie_max_age = cookie_max_age
-        self._api_keys: Dict[str, SessionData] = {}
-        self._pending_updates: Dict[str, SessionData] = {}
+        # Shared by all workers of this TB_HOME (specs.md §9)
+        self._api_keys = SharedSessions("web.api_keys")
+        self._pending_updates = SharedSessions("web.sessions")
 
         # WP1 K2: loopback device owner - unauthenticated local requests
         # run as the linked device account. Set only via enable_local_trust
@@ -680,8 +711,8 @@ class SessionManager:
         The actual session data comes from the cookie, not server storage.
         """
         # Check pending updates first
-        if session_id in self._pending_updates:
-            return self._pending_updates[session_id]
+        if pending := self._pending(session_id):
+            return pending
 
         # In stateless mode, we don't have server-side storage
         # Return anonymous session as fallback
@@ -709,9 +740,7 @@ class SessionManager:
                     headers[header_name] = value
 
         # 1. Check API key
-        api_key = headers.get(self.api_key_header) or headers.get(
-            self.api_key_header.lower()
-        )
+        api_key = {k.lower(): v for k, v in headers.items()}.get(self.api_key_header.lower())
         if api_key and api_key in self._api_keys:
             session = self._api_keys[api_key]
             if not session.is_expired:
@@ -732,15 +761,15 @@ class SessionManager:
         cookie_session = self.cookie_session.get_from_environ(environ)
         if cookie_session:
             # Check if there's a pending update for this session
-            if cookie_session.session_id in self._pending_updates:
-                return self._pending_updates[cookie_session.session_id]
+            if pending := self._pending(cookie_session.session_id):
+                return pending
             if cookie_session.is_authenticated or not cookie_session.anonymous:
                 return cookie_session
 
         # 4. Device trust (loopback owner) or anonymous
         if self._device_trust_allowed(environ, headers):
             return self._device_trust_session(self._device_trust)
-        return SessionData.anonymous()
+        return SessionData.anonymous_session()
 
     def get_session_from_request_sync(
         self,
@@ -756,9 +785,7 @@ class SessionManager:
                     headers[header_name] = value
 
         # 1. Check API key
-        api_key = headers.get(self.api_key_header) or headers.get(
-            self.api_key_header.lower()
-        )
+        api_key = {k.lower(): v for k, v in headers.items()}.get(self.api_key_header.lower())
         if api_key and api_key in self._api_keys:
             session = self._api_keys[api_key]
             if not session.is_expired:
@@ -768,7 +795,7 @@ class SessionManager:
         auth_header = headers.get(self.bearer_header) or headers.get(
             self.bearer_header.lower()
         )
-        logger.debug(f"[SessionManager] Bearer header check: auth_header={auth_header[:50] if auth_header else None}..., verifier={self.auth_verifier is not None}")
+        logger.debug(f"[SessionManager] Bearer header check: present={bool(auth_header)}..., verifier={self.auth_verifier is not None}")
         if auth_header and auth_header.startswith("Bearer "):
             token = auth_header[7:]
             logger.debug(f"[SessionManager] Verifying Bearer token (length: {len(token)})")
@@ -782,19 +809,25 @@ class SessionManager:
         cookie_session = self.cookie_session.get_from_environ(environ)
         if cookie_session:
             # Check if there's a pending update for this session
-            if cookie_session.session_id in self._pending_updates:
-                return self._pending_updates[cookie_session.session_id]
+            if pending := self._pending(cookie_session.session_id):
+                return pending
             if cookie_session.is_authenticated or not cookie_session.anonymous:
                 return cookie_session
 
         # 4. Device trust (loopback owner) or anonymous
         if self._device_trust_allowed(environ, headers):
             return self._device_trust_session(self._device_trust)
-        return SessionData.anonymous()
+        return SessionData.anonymous_session()
 
     # =========================================================================
     # Session Update
     # =========================================================================
+
+    def _pending(self, session_id: str) -> Optional[SessionData]:
+        try:
+            return self._pending_updates[session_id]
+        except KeyError:            # none, or another worker has just delivered it
+            return None
 
     def update_session(self, session: SessionData):
         """
@@ -890,8 +923,7 @@ class SessionManager:
         # Check if session needs update
         if session._dirty or session.session_id in self._pending_updates:
             # Get the most recent version
-            if session.session_id in self._pending_updates:
-                session = self._pending_updates[session.session_id]
+            session = self._pending(session.session_id) or session
 
             # Clear from pending
             self._pending_updates.pop(session.session_id, None)
@@ -961,27 +993,12 @@ class SessionManager:
     # Local Device Trust (WP1 K2)
     # =========================================================================
 
-    _TRUST_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
-    _TRUST_ADDRS = ("127.0.0.1", "::1")
-    _PROXY_KEYS = ("HTTP_X_FORWARDED_FOR", "HTTP_X_REAL_IP", "HTTP_FORWARDED")
-
     def _device_trust_allowed(self, environ: Dict, headers: Optional[Dict[str, str]]) -> bool:
         """All must hold, else anonymous: loopback peer, no proxy headers, loopback Host."""
         if self._device_trust is None or not self._device_trust.get("user_id"):
             return False
-        if environ.get("REMOTE_ADDR", "") not in self._TRUST_ADDRS:
-            return False
-        if any(environ.get(k) for k in self._PROXY_KEYS):
-            return False
-        h = {k.lower(): v for k, v in (headers or {}).items()}
-        if any(h.get(k) for k in ("x-forwarded-for", "x-real-ip", "forwarded")):
-            return False
-        host = environ.get("HTTP_HOST", "") or h.get("host", "")
-        if host.startswith("["):
-            host = host.split("]")[0] + "]"
-        else:
-            host = host.split(":")[0]
-        return host.lower() in self._TRUST_HOSTS
+        from .access import is_localhost
+        return is_localhost(environ)
 
     def enable_local_trust(self, provider: Optional[dict]) -> None:
         """Trust unauthenticated requests from this machine as the device owner.
@@ -1121,7 +1138,7 @@ def main():
 
         # Decode
         decoded = session_mgr.decode(encoded)
-        print(f"\nDecoded session:")
+        print("\nDecoded session:")
         print(json.dumps(decoded.to_dict(), indent=2))
 
         # Verify

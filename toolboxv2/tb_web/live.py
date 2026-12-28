@@ -4,55 +4,34 @@ Copied from utils/workers/server_worker.py (specs.md §2).
 """
 from __future__ import annotations
 
-    def _list_http_routes(self) -> List[str]:
-        """Return the list of routes this HTTP worker handles (for WORKER_STATUS payload)."""
-        base = [
-            "/health", "/metrics", "/live", "/live/snapshot",
-            "/api/ip", "/api/ping", "/api/geo", "/api/client-logs",
-        ]
-        auth_routes = [
-            "/api/login", "/api/logout", "/api/register",
-            "/auth/", "/validateSession", "/IsValidSession",
-            "/web/logoutS", "/api_user_data",
-        ]
-        api_prefix = getattr(self.config.toolbox, "api_prefix", "/api")
-        return base + auth_routes + [f"{api_prefix}/*"]
+import json
+from typing import Optional, Tuple
 
-    def _live_dashboard_key(self) -> str:
-        """Resolve /live auth key: env > config.manager.live_dashboard_key."""
-        env_key = os.environ.get("LIVE_DASHBOARD_KEY", "")
-        if env_key:
-            return env_key
-        return getattr(self.config.manager, "live_dashboard_key", "") or ""
+from toolboxv2.tb_logger import get_logger
 
-    def _is_live_authorized(self, request) -> bool:
-        configured = self._live_dashboard_key()
-        if not configured:
-            return False  # Route disabled when no key configured
-        provided = None
-        if getattr(request, "query_params", None):
-            provided = request.query_params.get("key", [None])[0]
-        if not provided and getattr(request, "headers", None):
-            provided = request.headers.get("X-Live-Key")
-        return provided == configured
+from .request import error_response, json_response
+
+logger = get_logger()
+
+
+class LiveMixin:
+    """Handlers of the web worker; access is checked before (specs.md §5: localhost or admin)."""
 
     def _handle_live(self, request) -> Tuple:
         """Serve the /live dashboard HTML (TBJS Glass v3.0 style)."""
-        if not self._live_dashboard_key():
-            return error_response("Live dashboard disabled", 404, "Disabled")
-        if not self._is_live_authorized(request):
-            return error_response("Unauthorized", 401, "Unauthorized")
         html = self._LIVE_DASHBOARD_HTML
         return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, html.encode("utf-8")
 
     def _handle_live_snapshot(self, request) -> Tuple:
         """Return current topology snapshot as JSON (auth-gated)."""
-        if not self._is_live_authorized(request):
-            return error_response("Unauthorized", 401, "Unauthorized")
-        em = self._event_manager
-        if em is None:
-            return json_response({"leader": None, "workers": {}, "chain": []})
-        return json_response(em.get_topology_snapshot())
+        from . import _wire, bg, runs
+        com = _wire.com()
+        own = com.get_address()
+        return json_response({
+            "leader": own if com.is_hub else None, "chain": [], "background": bg.load(),
+            "workers": {c["address"]: {"type": c.get("app", ""), "pid": c.get("pid"), "routes": []}
+                        for c in com.list_connections()},
+            "runs": [{"id": r.id, "name": r.name, "status": r.status} for r in runs.list()][-50:]})
 
     # ---- Manager UI integration (proxies to cli_worker_manager) ----
 
@@ -78,16 +57,9 @@ from __future__ import annotations
     _mgr_port_cached: Optional[int] = None
 
     def _handle_live_mgr(self, request) -> Tuple:
-        if not self._is_live_authorized(request):
-            return error_response("Unauthorized", 401, "Unauthorized")
         # Strip /live/mgr/ prefix
         sub = request.path[len("/live/mgr/"):].rstrip("/")
         method = (getattr(request, "method", "GET") or "GET").upper()
-
-        # Direct broker control — handled locally via ZMQ, not proxied to the
-        # manager API. Asks the current ZMQ leader to step down (auto re-elect).
-        if method == "POST" and sub == "broker/relinquish":
-            return self._handle_live_relinquish()
 
         if method == "GET":
             target = self._LIVE_MGR_GET_MAP.get(sub)
@@ -136,13 +108,13 @@ from __future__ import annotations
                 status_code = resp.status
                 conn.close()
                 # Cache the working port for next time
-                HTTPWorker._mgr_port_cached = port
+                type(self)._mgr_port_cached = port
                 return status_code, {"Content-Type": content_type, "Cache-Control": "no-store"}, data
             except (ConnectionRefusedError, OSError) as e:
                 last_err = e
                 # On Windows EADDRNOTAVAIL/refused: try next port; the cached port may be stale
                 if port == self._mgr_port_cached:
-                    HTTPWorker._mgr_port_cached = None
+                    type(self)._mgr_port_cached = None
                 continue
             except Exception as e:
                 last_err = e
@@ -1022,18 +994,3 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
 </body>
 </html>
 """
-
-    def _handle_live_relinquish(self) -> Tuple:
-        """POST /live/mgr/broker/relinquish — ask the current ZMQ leader to step
-        down. rpc_call reaches whoever owns the REP socket (= the leader); a
-        follower then takes over via its watchdog. Returns the leader's ack."""
-        from toolboxv2.utils.workers.event_manager import Event, EventType
-        em = self._event_manager
-        if em is None or not getattr(em, "_running", False):
-            return error_response("event bus unavailable", 503, "Unavailable")
-        ev = Event(type=EventType.SYS_RELINQUISH, source=self.worker_id, target="*")
-        try:
-            resp = self._run_async(em.rpc_call(ev, timeout=3.0))  # returns dict
-        except Exception as e:
-            return error_response(f"relinquish failed: {e}", 502, "BadGateway")
-        return 200, {"Content-Type": "application/json"}, json.dumps(resp).encode()

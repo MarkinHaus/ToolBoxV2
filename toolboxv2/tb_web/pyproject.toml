@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tb-web"
+version = "0.1.29"   # = toolboxv2 version (specs.md §3)
+description = "ToolBoxV2 web worker: HTTP, WS, SSE, FastTB, background runs"
+readme = "README.MD"
+requires-python = ">=3.10"
+dependencies = [
+    "aiohttp>=3.11",
+    "multipart>=0.2.4",
+    "tb-com",
+    "tb-data",
+    "tb-manifest",
+    "tb-logger",
+]
+
+# Import name is toolboxv2.tb_web (shipped inside the toolboxv2 wheel).
+[tool.setuptools]
+package-dir = { "toolboxv2.tb_web" = "." }
+packages = ["toolboxv2.tb_web"]
+
+[tool.uv.sources]
+tb-com = { workspace = true }
+tb-data = { workspace = true }
+tb-manifest = { workspace = true }
+tb-logger = { workspace = true }

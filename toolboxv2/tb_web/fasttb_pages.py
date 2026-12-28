@@ -16,7 +16,9 @@ import json
 # ============================================================================
 # Paper Design System — load CSS files
 # ============================================================================
-from toolboxv2 import tb_root_dir
+from pathlib import Path
+
+tb_root_dir = Path(__file__).resolve().parents[1]
 
 _MAIN_CSS = (tb_root_dir / "tbjs" / "dist" / "tbjs.css").read_text(encoding="utf-8", errors="ignore")
 _PAPER_CSS = (tb_root_dir / "tbjs" / "dist" / "tbjs.css").read_text(encoding="utf-8", errors="ignore")
@@ -223,7 +225,7 @@ def welcome_page(app) -> str:
 <h2>Quickstart</h2>
 
 <pre><span class="cm"># your_app.py</span>
-from toolboxv2 import FastTB
+from toolboxv2.tb_web import FastTB
 
 app = FastTB(title="{html.escape(title)}")
 
@@ -243,7 +245,7 @@ async def events():
         yield {{"event": "tick", "data": {{"n": i}}}}
         await asyncio.sleep(1)
 
-wsgi_app = app.get_wsgi(enable_ws=True)</pre>
+app.serve(port=8080)</pre>
 
 <h2>Features</h2>
 
@@ -254,7 +256,7 @@ wsgi_app = app.get_wsgi(enable_ws=True)</pre>
   </div>
   <div class="ftb-card">
     <h3>WebSocket</h3>
-    <p>Class-based WS handlers via ZMQ bridge. Channels, broadcast, auth \u2014 built in.</p>
+    <p>Class-based WS handlers on the same port. Channels, broadcast, auth \u2014 built in.</p>
   </div>
   <div class="ftb-card">
     <h3>SSE Streaming</h3>
@@ -477,7 +479,6 @@ def docs_page(app) -> str:
 
 <script>
 var ROUTES = {routes_json};
-var wsPort = window.__TB_WS_PORT__ || '8468';
 
 function filterRoutes(method) {{
   document.querySelectorAll('.filter-btn').forEach(function(b) {{
@@ -518,7 +519,7 @@ function tryWS(i, path) {{
   box.textContent = 'Connecting...\\n';
 
   var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  var ws = new WebSocket(proto + '//' + location.hostname + ':' + wsPort + path);
+  var ws = new WebSocket(proto + '//' + location.host + path);
 
   ws.onopen = function() {{
     box.textContent += 'Connected!\\n';
@@ -552,7 +553,6 @@ function sendWS(input, i) {{
 def minu_welcome_page(app, bridge) -> str:
     """Generate Minu starter page with quickstart guide."""
     title = app.title or "FastTB + Minu"
-    hot = "enabled" if getattr(app, 'hot_reload', False) else "disabled"
     ws_public = getattr(bridge, 'ws_public', True)
     public = getattr(bridge, 'public', True)
 
