@@ -1,13 +1,16 @@
 """Gemeinsame Helfer fuer die tb_com-Tests (specs.md §16).
 
 Regeln (docs/devdocs/testing_guide.md): echte Prozesse, echte Sockets, eigenes TB_HOME je Node,
-kein Double. Ein Test steuert Prozesse wie ein Mensch mehrere Terminals: `p("ausdruck")` rechnet
+kein Double. Prozesse dienen mehreren Tests nacheinander (_child.py); `fresh=True` verlangt einen neuen.
+Ein Test steuert Prozesse wie ein Mensch mehrere Terminals: `p("ausdruck")` rechnet
 im Prozess p und liefert das Ergebnis. Jedes Warten hat ein Zeitlimit.
 """
+import atexit
 import json
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -17,6 +20,7 @@ import time
 import unittest
 from pathlib import Path
 
+import psutil
 import yaml
 import zmq
 from zmq.utils.monitor import recv_monitor_message
@@ -24,35 +28,6 @@ from zmq.utils.monitor import recv_monitor_message
 TB_PKG_DIR = Path(__file__).resolve().parents[2]     # .../toolboxv2
 REPO_ROOT = TB_PKG_DIR.parent
 WAIT = 15.0
-
-_CHILD = r'''
-import asyncio, hashlib, io, json, os, sys, threading, time, traceback, types
-pkg = types.ModuleType("toolboxv2")              # nur tb_* laden, nicht die ganze App
-pkg.__path__ = [sys.argv[1]]
-sys.modules["toolboxv2"] = pkg
-from toolboxv2 import tb_com
-out, sys.stdout = sys.stdout, sys.stderr          # stdout gehoert der Steuerung
-com = tb_com.open(sys.argv[2])
-got = []                                          # was Callbacks gesehen haben
-def rec(m):
-    got.append([m.channel, m.data if not isinstance(m.data, bytes) else m.data.hex(), m.sender, m.missed])
-G = globals()
-def answer(d):
-    out.write(json.dumps(d, default=str) + "\n"); out.flush()
-answer({"v": com.address})
-for line in sys.stdin:
-    q = json.loads(line)
-    try:
-        if q["x"]:
-            exec(q["c"], G); answer({"v": None})
-        else:
-            answer({"v": eval(q["c"], G)})
-    except Exception as e:
-        answer({"e": type(e).__name__, "m": str(e), "o": getattr(e, "offset", None),
-                "com": isinstance(e, tb_com.ComError)})
-com.close()
-'''
-
 
 class Remote(Exception):
     """Fehler, den der gesteuerte Prozess gemeldet hat."""
@@ -62,23 +37,82 @@ class Remote(Exception):
         self.type, self.text, self.offset, self.is_com_error = d["e"], d["m"], d["o"], d["com"]
 
 
-class Proc:
-    """Ein ToolBox-Prozess mit offenem `com`."""
+def kill(p: subprocess.Popen) -> None:
+    """Harter Abbruch. In einer Windows-venv ist p nur ein Starter, das Python darunter sein Kind."""
+    try:
+        both = [*psutil.Process(p.pid).children(recursive=True), psutil.Process(p.pid)]
+    except psutil.NoSuchProcess:
+        both = []
+    for x in both:
+        try:
+            x.kill()
+        except psutil.NoSuchProcess:
+            pass
+    p.wait(10)
+    psutil.wait_procs(both[:-1], 10)
 
-    def __init__(self, case, home: Path, app: str, env=None, wrap=()):
-        self.errfile = open(case.tmp / f"{app}-{time.monotonic_ns()}.err", "w+")
-        self.p = subprocess.Popen(
-            [*wrap, sys.executable, "-I", "-c", _CHILD, str(TB_PKG_DIR), app], text=True,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errfile,
-            env={**case.env, "TB_HOME": str(home), **(env or {})}, cwd=str(case.tmp))
-        self.home, self.app, self._lines = home, app, queue.Queue()
+
+class _Child:
+    """Betriebssystem-Prozess mit geladenem Code, ohne `com`."""
+    free: list = []
+
+    def __init__(self, wrap=()):
+        self.p = subprocess.Popen([*wrap, sys.executable, "-I", str(Path(__file__).with_name("_child.py")),
+                                   str(TB_PKG_DIR)], text=True, encoding="utf-8", stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.lines = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
-        self.address = None
 
     def _read(self):
         for line in self.p.stdout:
-            self._lines.put(line)
-        self._lines.put(None)
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def write(self, d: dict) -> None:
+        self.p.stdin.write(json.dumps(d) + "\n")
+        self.p.stdin.flush()
+
+    @classmethod
+    def take(cls) -> "_Child":
+        while cls.free:
+            c = cls.free.pop()
+            if c.p.poll() is None:
+                return c
+        return cls()
+
+    def give_back(self) -> None:
+        """Zurueck in den Vorrat, wenn er sich selbst fuer sauber erklaert."""
+        try:
+            self.write({"again": 1})
+            if self.lines.get(timeout=8) and self.p.poll() is None:
+                self.free.append(self)
+                return
+        except (OSError, queue.Empty):
+            pass
+        kill(self.p)
+
+
+@atexit.register
+def _end_free():
+    for c in _Child.free:
+        c.p.kill()
+
+
+class Proc:
+    """Ein ToolBox-Prozess mit offenem `com`."""
+
+    def __init__(self, case, home: Path, app: str, env=None, wrap=(), fresh=False):
+        self.home, self.app, self.address, self.pid = home, app, None, None
+        self.keep = not (wrap or fresh)
+        self.child = _Child.take() if self.keep else _Child(wrap)
+        self.p, self._lines, self._open = self.child.p, self.child.lines, 1
+        self.err = case.tmp / f"{app}-{time.monotonic_ns()}.err"
+        self.order = {"app": app, "err": str(self.err), "cwd": str(case.tmp),
+                      "env": {**case.env, "TB_HOME": str(home), **(env or {})}}
+
+    def open(self):
+        """Jetzt erst startet die App."""
+        self.child.write(self.order)
 
     def _answer(self, timeout):
         try:
@@ -87,9 +121,11 @@ class Proc:
             raise AssertionError(f"{self.app}: keine Antwort in {timeout}s\n{self.stderr()}") from None
         if line is None:
             raise AssertionError(f"{self.app}: Prozess ist zu Ende\n{self.stderr()}")
+        self._open -= 1
         d = json.loads(line)
         if "e" in d:
             raise Remote(d)
+        self.pid = d.get("pid", self.pid)
         return d["v"]
 
     def ready(self):
@@ -98,8 +134,8 @@ class Proc:
         return self
 
     def begin(self, code: str, x=False):
-        self.p.stdin.write(json.dumps({"c": textwrap.dedent(code).strip(), "x": x}) + "\n")
-        self.p.stdin.flush()
+        self.child.write({"c": textwrap.dedent(code).strip(), "x": x})
+        self._open += 1
 
     def __call__(self, code: str, timeout: float = 30):
         """Ausdruck im Prozess auswerten."""
@@ -112,42 +148,49 @@ class Proc:
         return self._answer(timeout)
 
     def stderr(self) -> str:
-        self.errfile.flush()
-        self.errfile.seek(0)
-        return self.errfile.read()[-4000:]
+        return self.err.read_text(encoding="utf-8", errors="replace")[-4000:] if self.err.exists() else ""
 
     def kill(self):
         """Harter Abbruch, wie ein Absturz."""
-        self.p.kill()
-        self.p.wait(10)
+        if self.p.poll() is None and self.pid:              # der Prozess selbst, nicht sein Starter
+            os.kill(self.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            self.p.wait(10)
+        else:
+            kill(self.p)
 
     def end(self):
+        """Sauberes Ende des Prozesses."""
         if self.p.poll() is None:
             self.p.stdin.close()
             try:
                 self.p.wait(8)
             except subprocess.TimeoutExpired:
                 self.kill()
-        self.p.stdout.close()
-        self.errfile.close()
+
+    def done(self):
+        """Der Test ist vorbei. Wer noch an etwas arbeitet, wird nicht weiter benutzt."""
+        if self.p.poll() is None:
+            if self.keep and self.address and not self._open and not self.p.stdin.closed:
+                return self.child.give_back()
+            kill(self.p)
 
 
 class ComCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tbc_")).resolve()
-        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.env = {k: v for k, v in os.environ.items() if k != "TB_HOME"}
         self._procs = []
         self.addCleanup(self._end_all)
 
     def _end_all(self):
-        for p in self._procs:                          # erst alle stoppen, dann warten
-            if p.p.poll() is None:
-                p.p.kill()
-        for p in self._procs:
-            p.p.wait(10)
-            p.end()
+        """Aufraeumen laeuft nebenher; der naechste Test hat ohnehin eigene Ordner und Ports."""
+        def work():
+            ts = [threading.Thread(target=p.done) for p in self._procs]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            shutil.rmtree(self.tmp, True)
+        threading.Thread(target=work).start()
 
     # -- Nodes und Prozesse ------------------------------------------------------
     def home(self, name: str = "home", **com) -> Path:
@@ -171,13 +214,12 @@ class ComCase(unittest.TestCase):
 
     def spawn(self, home: Path, *apps, **kw) -> list:
         """Prozesse gleichzeitig starten; der erste bekommt etwas Vorsprung und wird Vermittler."""
-        procs = []
-        for app in apps:
-            p = Proc(self, home, app, **kw)
-            self._procs.append(p)
-            procs.append(p)
-            if len(procs) == 1:
-                p.ready()
+        procs = [Proc(self, home, app, **kw) for app in apps]
+        self._procs += procs
+        procs[0].open()
+        procs[0].ready()
+        for p in procs[1:]:
+            p.open()
         for p in procs:
             p.ready()
         return procs

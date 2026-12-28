@@ -11,7 +11,7 @@ _MODS = "sorted({m.split('.')[1] for m in sys.modules if m.startswith('toolboxv2
 class IsolationTest(ComCase):
 
     def test_full_use_loads_only_its_own(self):
-        a, = self.spawn(self.home(), "a")
+        a, = self.spawn(self.home(), "a", fresh=True)
         a("com.openchannel('x', rec)")
         a("com.register('f', lambda: 1)")
         a("[com.send('x', 1), com.run('f').result(5), com.status(), com.invite()]")

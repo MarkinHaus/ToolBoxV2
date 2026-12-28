@@ -64,7 +64,7 @@ Eine Tabelle, ein Ort. Jeder Test gehört zu **genau einem** Bereich. Passen zwe
 |---|---|
 | Arbeitsordner | Repo-Wurzel (dort liegt die Wurzel-`conftest.py`). Heute `toolboxv2/` |
 | Gesammelt wird | nur die Pfade der gewählten Bereiche. Die Stufe wählt die `conftest.py` danach aus |
-| Parallel | fast + slow: `-n auto --dist loadfile` (eine Datei bleibt auf einem Worker, `setUpClass` läuft einmal). online: seriell (Ports, Browser, Docker) |
+| Parallel | fast + slow: `-n auto --dist loadfile` (eine Datei bleibt auf einem Worker, `setUpClass` läuft einmal). Bereiche in `SPREAD` (Tests ohne geteilten Zustand): `--dist worksteal`. online: seriell (Ports, Browser, Docker) |
 | `TB_HOME` | je Worker ein eigener Ordner unter dem Lauf-`TB_HOME` (F3), gilt für **alle** Bereiche, nicht nur `toolboxv2/tests` (F7). Schreibschutz ebenso |
 | Live-Ausgabe | jede Zeile von pytest sofort durchreichen, ungepuffert, Farbe bleibt an. Vor jedem pytest-Lauf eine Kopfzeile: Bereiche, Stufen, Befehl |
 | `registry` | eigener pytest-Lauf nach dem Hauptlauf, in `tb-registry/.venv`. Fehlt der Checkout: Zeile „registry übersprungen: kein Checkout unter …“, der Rest läuft (E13) |
