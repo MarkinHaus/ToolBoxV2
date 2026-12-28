@@ -141,15 +141,9 @@ export function getContext() {
 
 export function updateTheme(theme) {
     if (!isInitialized) return;
-    let clearColorHex, ambientColorHex, pointColorHex;
-    if (theme === 'dark') {
-        clearColorHex = 0x000000;
-    } else {
-        clearColorHex = 0xcccccc;
-    }
-    ambientColorHex = TB.utils.getCssVarHex('--theme-bg-light');
-    pointColorHex = TB.utils.getCssVarHex('--theme-bg-sun');
-    renderer.setClearColor(clearColorHex, 1);
+    const ambientColorHex = TB.utils.getCssVarHex('--theme-bg-light');
+    const pointColorHex = TB.utils.getCssVarHex('--theme-bg-sun');
+    renderer.setClearColor(0x000000, 0);  // transparent: the page background belongs to the CSS theme
     if (ambientLightInstance) ambientLightInstance.color.setHex(ambientColorHex);
     pointLightInstances.forEach(pl => pl.color.setHex(pointColorHex));
     TB.logger.log(`[Graphics] Theme updated to "${theme}".`);

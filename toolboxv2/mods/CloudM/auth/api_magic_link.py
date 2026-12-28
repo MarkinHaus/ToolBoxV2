@@ -8,6 +8,7 @@ import secrets
 from toolboxv2 import App, Result, get_app, get_logger
 from toolboxv2.utils.system.types import ApiResult
 
+from .caller import account_of
 from .config import get_base_url, MAGIC_LINK_EXPIRY, DEVICE_INVITE_EXPIRY
 from .models import UserData
 from .db_helpers import _db_set, _db_take
@@ -125,15 +126,16 @@ async def check_magic_link_status(app: App = None, token_hint: str = None, data:
     return Result.default_user_error("Use verify_magic_link directly")
 
 
-@export(mod_name=Name, version=version, api=True)
-async def create_device_invite(app: App = None, user_id: str = None, data: dict = None) -> ApiResult:
-    """Generate a 6-digit device invite code for CLI pairing."""
+@export(mod_name=Name, version=version, api=True, request_as_kwarg=True)
+async def create_device_invite(app: App = None, user_id: str = None, data: dict = None, request=None) -> ApiResult:
+    """Generate a 6-digit device invite code for CLI pairing: whoever enters it is signed in as this user."""
     if app is None:
         app = get_app(f"{Name}.create_device_invite")
     if data:
         user_id = user_id or data.get("user_id")
-    if not user_id:
-        return Result.default_user_error("User ID required (must be logged in)")
+    user_id, denied = account_of(request, user_id)
+    if denied:
+        return denied
 
     user = await _load_user(app, user_id)
     if not user:

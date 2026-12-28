@@ -173,6 +173,7 @@
 
         .grid-size-btn .material-symbols-outlined {
             font-size: 18px;
+            color: inherit;
         }
 
         /* Grid Variants */
@@ -531,7 +532,8 @@
     </div>
 
     <script unSave="true">
-        window.TB.onLoaded(() => {
+        // Opened directly, this runs before the bundle. The router then renders the page again, with TB.
+        window.TB?.onLoaded(() => {
             (function () {
                 'use strict';
 
@@ -675,7 +677,8 @@
                 function createAppCard(app) {
                     const isFlow = app.type === 'flow';
                     const isLocal = app.type === 'local';
-                    const requiresAuth = app.auth === true;
+                    const requiresAuth = app.auth === true || app.login === true;
+                    const href = app.login ? `/web/assets/login.html?next=${encodeURIComponent(app.path)}` : app.path;
                     const hasBg = !!app.bg_img_url;
 
                     let badges = '';
@@ -711,7 +714,7 @@
                     }
 
                     return `
-                    <a href="${escapeHtml(app.path)}"
+                    <a href="${escapeHtml(href)}"
                        class="app-card"
                        style="${cardStyle}"
                        data-type="${app.type || 'app'}"
@@ -836,9 +839,11 @@
 
                 async function init() {
                     // Fetch data in parallel
+                    // The API lists flows only for signed-in users.
+                    const guest = !isAuthenticated();
                     const [cloudmApps, minuFlows, localApps] = await Promise.all([
                         fetchCloudMApps(),
-                        fetchMinuFlows(),
+                        guest ? [] : fetchMinuFlows(),
                         fetchLocalApps()
                     ]);
 
@@ -851,6 +856,7 @@
                         path: app.path || `/app/${app.name}`,
                         icon: app.icon || 'apps',
                         auth: app.auth || false,
+                        login: guest && app.login === true,
                         bg_img_url: app.bg_img_url || null
                     }));
 

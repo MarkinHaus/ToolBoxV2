@@ -74,7 +74,9 @@ def get_passkey_config(host: str = None) -> dict:
     """
     rp_id, origin = os.getenv("PASSKEY_RP_ID"), os.getenv("PASSKEY_ORIGIN") or get_base_url()
     name, _, port = (host or "").lower().partition(":")
-    if name == "localhost" and not is_production() and not rp_id and not os.getenv("PASSKEY_ORIGIN"):
+    # env-template ships localhost:8467 as the default, so "configured for localhost" counts as unset
+    if (name == "localhost" and not is_production() and rp_id in (None, "", "localhost")
+            and (not os.getenv("PASSKEY_ORIGIN") or urlsplit(origin).hostname == "localhost")):
         rp_id, origin = "localhost", "http://localhost" + (f":{port}" if port else "")
     return {
         "rp_id": rp_id or urlsplit(origin).hostname,

@@ -395,24 +395,16 @@ async def list_flows(
             "auth": False,  # Can be extended to check flow-specific auth
             "has_custom_ui": has_custom_ui,
             "type": "flow",
+            "bg_img_url": None,
         }
 
         # Check for custom metadata in the UI function
-        custom_ui_func = custom_uis.get(flow_name, {}).get("ui")
-        if custom_ui_func and hasattr(custom_ui_func, "_minu_meta"):
-            meta = custom_ui_func._minu_meta
-            flow_info.update(
-                {
-                    "title": meta.get("title", flow_info["title"]),
-                    "description": meta.get("description", flow_info["description"]),
-                    "icon": meta.get("icon", flow_info["icon"]),
-                    "auth": meta.get("auth", flow_info["auth"]),
-                    "bg_img_url": meta.get("bg_img_url", flow_info["bg_img_url"])
-                }
-            )
-        flow_info.update(custom_uis.get(flow_name, {}))
-        if "ui" in flow_info:
-            del flow_info["ui"]
+        custom_ui = custom_uis.get(flow_name, {})
+        meta = getattr(custom_ui.get("ui"), "_minu_meta", {})
+        # The file's constants (ICON, AUTH, ...) first, then what @flow_ui_meta really sets
+        for source in (custom_ui, meta):
+            flow_info.update({k: v for k, v in source.items() if k != "ui" and v is not None})
+        flow_info["auth"] = bool(custom_ui.get("auth") or meta.get("auth"))
 
         # Register the view if not already registered
         if flow_name not in _view_registry:

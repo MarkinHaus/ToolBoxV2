@@ -5,6 +5,7 @@ API: Session validation, token refresh, logout, user data.
 from toolboxv2 import App, Result, get_app, get_logger
 from toolboxv2.utils.system.types import ApiResult, ToolBoxInterfaces
 
+from .caller import ADMIN_ONLY_SETTINGS, account_of, is_admin
 from .jwt_tokens import _validate_jwt, _generate_tokens
 from .state import _blacklist_token
 from .user_store import _load_user, _save_user
@@ -147,13 +148,14 @@ async def logout(app: App = None, token: str = None, data: dict = None) -> ApiRe
 
 @export(mod_name=Name, version=version, api=True, request_as_kwarg=True)
 async def get_user_data(app: App = None, request=None, user_id: str = None, data: dict = None) -> ApiResult:
-    """Get user data by user_id."""
+    """The own profile; admins may name another user_id."""
     if app is None:
         app = get_app(f"{Name}.get_user_data")
     if data:
         user_id = user_id or data.get("user_id")
-    if not user_id:
-        return Result.default_user_error("User ID required")
+    user_id, denied = account_of(request, user_id)
+    if denied:
+        return denied
     user = await _load_user(app, user_id)
     if not user:
         return Result.default_user_error("User not found")
@@ -193,13 +195,13 @@ async def get_sync_key(app: App = None, request=None, data: dict = None) -> ApiR
     return Result.ok({"key": user.user_pass_sync})
 
 
-@export(mod_name=Name, version=version, api=True)
+@export(mod_name=Name, version=version, api=True, request_as_kwarg=True)
 async def update_user_data(
     app: App = None, user_id: str = None, settings: dict = None,
     level: int = None, mod_data: dict = None, username: str = None,
-    data: dict = None,
+    data: dict = None, request=None,
 ) -> ApiResult:
-    """Update user profile fields."""
+    """Update the own profile. Another user_id, the level and internal settings are for admins only."""
     if app is None:
         app = get_app(f"{Name}.update_user_data")
     if data:
@@ -208,11 +210,16 @@ async def update_user_data(
         level = level if level is not None else data.get("level")
         mod_data = mod_data or data.get("mod_data")
         username = username or data.get("username")
-    if not user_id:
-        return Result.default_user_error("User ID required")
+    user_id, denied = account_of(request, user_id)
+    if denied:
+        return denied
     user = await _load_user(app, user_id)
     if not user:
         return Result.default_user_error("User not found")
+    if request is not None and not is_admin(request):
+        if level is not None and level != user.level or any(
+                k in (settings or {}) and settings[k] != user.settings.get(k) for k in ADMIN_ONLY_SETTINGS):
+            return Result.default_user_error("Only an admin may change this", exec_code=403)
     if username:
         user.username = username
         user.settings["anonymous"] = False  # named user — anon status removed

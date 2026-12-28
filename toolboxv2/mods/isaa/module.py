@@ -716,13 +716,6 @@ class Tools(MainTool):
                 try:
                     from .extras.agent_ui import initialize
                     initialize(self.app)
-                    self.app.run_any(
-                        ("CloudM", "add_ui"),
-                        name="AgentUI",
-                        title="FlowAgent Chat",
-                        description="Chat with your FlowAgents",
-                        path="/",
-                    )
                 except Exception as e:
                     pass
 
