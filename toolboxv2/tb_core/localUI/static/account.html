@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="LANGUAGE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToolBoxV2 · {{Konto verbinden}}</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; background: light-dark(#f4f5f7, #0f1115); color: light-dark(#1a1d24, #e6e6e6);
+         display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+  .card { background: light-dark(#fff, #1a1d24); padding: 2rem 2.5rem; border-radius: 12px; width: min(22rem, 80vw); }
+  h1 { font-size: 1.2rem; margin-top: 0; }
+  p, a { color: light-dark(#555b66, #9aa0a6); font-size: .9rem; }
+  button { display: block; width: 100%; margin: .5rem 0; padding: .6rem; border: 0;
+           border-radius: 8px; background: #2f6fe0; color: #fff; font-size: 1rem; cursor: pointer; }
+  button:hover { background: #265cbd; }
+  button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body data-page="account">
+<div class="card">
+  <h1>{{SimpleCore-Konto verbinden}}</h1>
+  <p>{{Deine lokalen Daten bleiben erhalten, die Einstellungen kommen ins Konto. Die Zugangsdaten bleiben auf diesem Rechner.}}</p>
+  <button data-method="discord">Discord</button>
+  <button data-method="google">Google</button>
+  <button data-method="passkey">Passkey</button>
+  <p id="status" role="status" data-waiting="{{Schließe die Anmeldung im Browser ab …}}" data-linked="{{Verbunden als}}"
+     data-error="{{Die Anmeldung hat nicht geklappt oder zu lange gedauert. Versuch es noch einmal.}}"
+     data-offline="{{Die ToolBox antwortet nicht. Läuft sie noch?}}"></p>
+  <a href="/">{{Zur Übersicht}}</a>
+</div>
+<script>
+const status = document.getElementById('status'), buttons = document.querySelectorAll('button');
+
+function show(account) {
+  const waiting = account.state === 'waiting';
+  status.textContent = (status.dataset[account.state] || '')
+    + (account.state === 'linked' ? ' ' + (account.username || account.user_id) : '');
+  buttons.forEach(b => { b.disabled = waiting; });
+  if (waiting) setTimeout(call, 1500, '/api/account/status');
+}
+async function call(path, options) {
+  try {
+    const answer = await fetch(path, options);
+    show(answer.ok ? await answer.json() : { state: 'error' });
+  } catch {
+    show({ state: 'offline' });
+  }
+}
+buttons.forEach(b => b.addEventListener('click', () => call('/api/account/start', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: b.dataset.method }),
+})));
+call('/api/account/status');
+</script>
+</body>
+</html>

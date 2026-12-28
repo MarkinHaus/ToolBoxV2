@@ -183,6 +183,7 @@ class ToolPagesTest(CLICase):
         t = self.open()
         t.press(F8)
         t.until("nativ", 15)
+        t.settle()                                      # the list may still be drawn
         for name in ("manifest", "data", "logs"):
             self.assertIn("nativ", t.line(name))
 

@@ -1,23 +1,24 @@
 """Ausloeser rechnen (specs E13)."""
 import re
 from datetime import datetime, timedelta
+from ..lang import T
 
 MAX_DEPTH = 10
 
 
 def validate(t):
     if not t.get("flow"):
-        return "Ablauf fehlt"
+        return T("Ablauf fehlt")
     kind = t.get("type")
     if kind == "every":
-        return None if type(t.get("minutes")) is int and t["minutes"] >= 1 else "Minuten: ganze Zahl ab 1"
+        return None if type(t.get("minutes")) is int and t["minutes"] >= 1 else T("Minuten: ganze Zahl ab 1")
     if kind == "daily":
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(t.get("time"))):
-            return "Uhrzeit: HH:MM"
-        return None if all(type(d) is int and 0 <= d <= 6 for d in t.get("days") or []) else "Wochentage: 0 bis 6"
+            return T("Uhrzeit: HH:MM")
+        return None if all(type(d) is int and 0 <= d <= 6 for d in t.get("days") or []) else T("Wochentage: 0 bis 6")
     if kind == "after":
-        return None if t.get("after") and t.get("on") in ("ok", "error", "always") else "Ablauf und Bedingung nötig"
-    return "Art des Auslösers unbekannt"
+        return None if t.get("after") and t.get("on") in ("ok", "error", "always") else T("Ablauf und Bedingung nötig")
+    return T("Art des Auslösers unbekannt")
 
 
 def next_run(t, after):

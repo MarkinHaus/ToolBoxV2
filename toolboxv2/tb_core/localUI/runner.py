@@ -22,8 +22,10 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from ..lang import T
 from . import blocks as B
 from . import catalog as C
+from . import shapes
 from . import webrequest as W
 
 MAX_DEPTH = 10  # Ablauf ruft Ablauf
@@ -106,7 +108,7 @@ async def _ensure_mod(app, owner, item=None):
     try:
         importlib.import_module(_BASE + load)  # zeigt den echten Fehler; app.get_mod verschluckt ihn
     except (Exception, SystemExit) as e:
-        raise RuntimeError(f"Mod {load} lädt nicht: {type(e).__name__}: {e}") from e
+        raise RuntimeError(T("Mod {0} lädt nicht: {1}: {2}", load, type(e).__name__, e)) from e
     app.get_mod(load)
     if item is None or item.get("editable"):
         _owners[load], _stamps[load] = set(app.functions) - before | {load}, _stamp(load)
@@ -125,7 +127,7 @@ def _with_request(name, args, item):
     if not asks:
         return args
     if not W.allowed(asks["level"], _who.get()):
-        raise RuntimeError(f"{name} braucht eine Anmeldung ab Level {asks['level']}")
+        raise RuntimeError(T("{0} braucht eine Anmeldung ab Level {1}", name, asks['level']))
     given = args.get("request")
     rest = {k: x for k, x in args.items() if k != "request"}
     if given is None and not asks["needed"]:
@@ -139,6 +141,7 @@ async def _function(app, name, args, item=None):
     entry = app.functions.get(owner, {}).get(fn) or {}
     if "request" in args or not entry or "request" in (entry.get("params") or ()):  # no entry: loaded by the call
         args = _with_request(name, args, item)
+    args = shapes.build(entry.get("func"), args)
 
     def go():
         return app.a_run_any((owner, fn), get_results=True, kwargs_=args)
@@ -159,14 +162,14 @@ def _flow_path(name):
             return p
     item = C.find(C.load(), "flow", name)
     if not item:
-        raise RuntimeError(f"Ablauf {name!r} gibt es nicht")
+        raise RuntimeError(T("Ablauf {0!r} gibt es nicht", name))
     return Path(item["path"])
 
 
 async def _flow(app, name, args, item=None, on_step=None):
     """Immer frisch aus der Datei. Bloecke liefern {"type", "value"}, Code seinen Rueckgabewert."""
     if _depth.get() >= MAX_DEPTH:
-        raise RuntimeError(f"Abläufe rufen sich mehr als {MAX_DEPTH}-mal ineinander auf")
+        raise RuntimeError(T("Abläufe rufen sich mehr als {0}-mal ineinander auf", MAX_DEPTH))
     _depth.set(_depth.get() + 1)
     path = Path(item["path"]) if item else _flow_path(name)
     text = path.read_text(encoding="utf-8-sig")
@@ -191,7 +194,7 @@ def _value(res):
     if not (hasattr(res, "is_error") and hasattr(res, "result")):
         return res, None
     if res.is_error():
-        text = getattr(res.info, "help_text", "") or getattr(res.result, "data_info", "") or "Fehler ohne Text"
+        text = getattr(res.info, "help_text", "") or getattr(res.result, "data_info", "") or T("Fehler ohne Text")
         raise RuntimeError(str(text))
     data, kind = res.result.data, str(res.result.data_type or "")
     if kind == "special_html":
@@ -280,7 +283,7 @@ async def ask(app, agent_name, text):
     if hasattr(answer, "is_error"):
         answer = _value(answer)[0]
     if not str(answer or "").strip():
-        raise RuntimeError("Keine Antwort vom Modell")
+        raise RuntimeError(T("Keine Antwort vom Modell"))
     return {"type": "text", "value": str(answer)}
 
 

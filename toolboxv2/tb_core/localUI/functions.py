@@ -4,6 +4,7 @@ import keyword
 import re
 import textwrap
 
+from ..lang import T
 from . import catalog as C
 
 TYPES = ("str", "int", "float", "bool", "list", "dict")
@@ -16,7 +17,7 @@ class Taken(Exception):
 
 
 def new_mod(name):
-    return (f'"""Eigene Funktionen aus der Werkstatt."""\nfrom toolboxv2 import get_app\n\nName = {name!r}\n'
+    return (f'"""{T("Eigene Funktionen aus der Werkstatt.")}"""\nfrom toolboxv2 import get_app\n\nName = {name!r}\n'
             f'version = "0.0.1"\nexport = get_app(f"{{Name}}.Export").tb\n')
 
 
@@ -42,16 +43,16 @@ def _export(tree):
 
 def _signature(params):
     if not isinstance(params, list) or not all(isinstance(p, dict) for p in params):
-        raise ValueError("Eingaben: Liste erwartet")
+        raise ValueError(T("Eingaben: Liste erwartet"))
     need, rest, seen = [], [], set()
     for p in params:
         name, typ = p.get("name"), p.get("type")
         if not isinstance(name, str) or not _WORD.fullmatch(name) or keyword.iskeyword(name):
-            raise ValueError(f"Eingabe {name!r}: Buchstaben, Ziffern und _, nicht mit einer Ziffer beginnend")
+            raise ValueError(T("Eingabe {0!r}: Buchstaben, Ziffern und _, nicht mit einer Ziffer beginnend", name))
         if name in seen or name in _RESERVED:
-            raise ValueError(f"Eingabe {name!r} ist {'doppelt' if name in seen else 'vergeben'}")
+            raise ValueError(T("Eingabe {0!r} ist {1}", name, T("doppelt") if name in seen else T("vergeben")))
         if typ not in TYPES:
-            raise ValueError(f"Eingabe {name!r}: Art {typ!r} gibt es nicht")
+            raise ValueError(T("Eingabe {0!r}: Art {1!r} gibt es nicht", name, typ))
         seen.add(name)
         if "default" in p:
             rest.append(f"{name}: {typ} = {C.convert({'name': name, 'type': typ}, p['default'])!r}")
@@ -62,10 +63,10 @@ def _signature(params):
 
 def add_function(source, mod, name, desc, params, code):
     if not isinstance(code, str) or not code.strip():
-        raise ValueError("Der Code fehlt")
+        raise ValueError(T("Der Code fehlt"))
     tree = C.parse(source)
     if name in _bound(tree):
-        raise Taken(f"{name!r} ist in {mod} schon vergeben")
+        raise Taken(T("{0!r} ist in {1} schon vergeben", name, mod))
     inputs, export, names = _signature(params), _export(tree), C.constants(tree)
     body = textwrap.indent(textwrap.dedent(code).strip("\n"), "    ")
 
@@ -81,9 +82,9 @@ def add_function(source, mod, name, desc, params, code):
     try:
         fn = ast.parse(text).body
     except SyntaxError as e:
-        raise ValueError(f"Zeile {max(1, (e.lineno or 1) - head.count(chr(10)))}: {e.msg}") from None
+        raise ValueError(T("Zeile {0}: {1}", max(1, (e.lineno or 1) - head.count(chr(10))), e.msg)) from None
     if len(fn) != 1:
-        raise ValueError("Der Code verlässt die Funktion")
+        raise ValueError(T("Der Code verlässt die Funktion"))
     parts = list(ast.walk(fn[0]))
     waits = any(isinstance(n, (ast.Await, ast.AsyncFor, ast.AsyncWith)) for n in parts)
     text = build(waits, any(isinstance(n, ast.Name) and n.id == "app" for n in parts))[1]

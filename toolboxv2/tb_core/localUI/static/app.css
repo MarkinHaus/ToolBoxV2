@@ -328,6 +328,9 @@ dialog .code { min-height: 150px; max-height: 34vh; margin-top: 6px }
 .k-if, .k-each { --hue: var(--amber) }
 .k-output, .k-text, .k-request { --hue: var(--violet) }
 .side { display: flex; align-items: flex-start; gap: 10px }
+.shape { display: grid; gap: 10px; min-width: 0; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--border-subtle) }
+.shape .entry { display: flex; gap: 6px; align-items: start }
+.shape .entry > :not(button) { flex: 1; min-width: 0 }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
 .chip { min-height: 28px; padding: 1px 10px; font-size: 13px; color: var(--accent); white-space: normal; text-align: left }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }

@@ -25,10 +25,11 @@ from prompt_toolkit.layout.processors import BeforeInput, PasswordProcessor
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
+from ..lang import N_, T
 from ..cliAdapter import Command, Goto, Page, Tool, ToolError, guard
 from ..localUI.problem import Problem
 
-LIMIT, SLOW, LOG = 300, 0.2, "Log dieser Sitzung"
+LIMIT, SLOW, LOG, THAT = 300, 0.2, N_("Log dieser Sitzung"), N_("Das")
 # The 16 colours of the terminal, so its own light or dark theme decides; NO_COLOR switches them off (prompt_toolkit).
 STYLE = {"head": "bold ansicyan", "ssh": "bold bg:ansiyellow fg:ansiblack", "dim": "ansibrightblack", "on": "reverse",
          "ok": "ansigreen", "warn": "ansiyellow", "error": "ansired", "off": "ansibrightblack", "title": "bold ansicyan",
@@ -201,7 +202,7 @@ class Screen:
         if isinstance(e, (ToolError, Problem)):
             return str(e)
         self.failed(e)
-        return f"Fehler: {type(e).__name__}: {e}"
+        return T("Fehler: {0}: {1}", type(e).__name__, e)
 
     def load(self, p, fresh=True):
         """Reads the page again. fresh: the person waits for it; otherwise it is only an update."""
@@ -217,7 +218,7 @@ class Screen:
                 return
             p.loading, p.since, p.at = False, None, time.monotonic()
             if error:
-                page = Page(p.page.title if p.page else tool.title, text=self._reason(error))
+                page = Page(p.page.title if p.page else T(tool.title), text=self._reason(error))
             self._show(p, page, bool(error))
             if p.then:
                 then, p.then = p.then, None
@@ -282,8 +283,8 @@ class Screen:
         """One action at a time per page, in a thread; its result decides what happens next."""
         p = self.place
         if p.busy:
-            return self.say(f"{p.busy} läuft noch")
-        p.busy, p.used = label or "Das", True
+            return self.say(T("{0} läuft noch", T(p.busy)))
+        p.busy, p.used = label or THAT, True
 
         def done(result, error):
             p.busy = ""
@@ -350,9 +351,9 @@ class Screen:
                 with self.paused():
                     code = r.fn()
                     if (r.hold or code) and not getattr(code, "early", False):
-                        print(f"\nExit-Code {code}" if code else "")
+                        print(T("\nExit-Code {0}", code) if code else "")
                         try:
-                            input("Enter zurück zum Menü ")
+                            input(T("Enter zurück zum Menü "))
                         except EOFError:
                             print()
             except (Exception, SystemExit) as e:        # a command that cannot start does not end the menu
@@ -399,14 +400,14 @@ class Screen:
 
         def go(row_id):
             if a.needs_row and row_id is None:
-                return self.say(f"{a.label}: keine Zeile gewählt", "error")
+                return self.say(T("{0}: keine Zeile gewählt", a.label), "error")
 
             def run(values, typed=None):
                 return guard.run(p.tool, p.path, key, row_id, values, admin=not a.admin or self.admin(), confirm=typed)
 
             def first():
                 if a.admin and not self.admin():
-                    raise ToolError(f"{a.label}: dafür brauchst du Admin-Rechte. Anmelden: tb login")
+                    raise ToolError(T("{0}: dafür brauchst du Admin-Rechte. Anmelden: tb login", a.label))
                 if not a.fields and a.confirm is None:
                     return run({})
                 return Form(a.label + (f" · {row_id}" if a.needs_row else ""), a.fields,
@@ -425,12 +426,12 @@ class Screen:
         wanted = [x for x in f.fields if x.get("required")]
         wanted += [x for x in f.fields if not x.get("required")] if reveal or not wanted and f.confirm is None else []
         if f.confirm is not None:
-            wanted.append({"dest": "\0", "label": "Bestätigung", "required": True})
+            wanted.append({"dest": "\0", "label": T("Bestätigung"), "required": True})
         room = min(28, max((len(self._label(x)) for x in wanted), default=8) + 2)
         for x in wanted:
             key = x.get("key") or x["dest"]
             start = f.values.get(key, x.get("default"))
-            start = "ja" if start is True else "" if start is None or start is False or x.get("secret") else str(start)
+            start = T("ja") if start is True else "" if start is None or start is False or x.get("secret") else str(start)
             text = old.get(key, start) if same else start
             buf = Buffer(multiline=False, document=Document(text, len(text)))
             self.buffers[key] = buf
@@ -448,7 +449,7 @@ class Screen:
     @staticmethod
     def _label(x):
         name = x.get("label") or (max(x["flags"], key=len).lstrip("-") if x.get("flags") else x["dest"])
-        return name + (" (Pflicht)" if x.get("required") else "")
+        return name + (T(" (Pflicht)") if x.get("required") else "")
 
     def _current(self):
         return next((n for n, (_, w) in enumerate(self.fields) if self.app.layout.has_focus(w)), 0)
@@ -469,14 +470,14 @@ class Screen:
                 continue
             if x.get("required") and not text.strip():
                 self.app.layout.focus(w)
-                return self.say(f"{self._label(x).removesuffix(' (Pflicht)')} fehlt (Pflicht)", "error")
+                return self.say(T("{0} fehlt (Pflicht)", self._label(x).removesuffix(T(" (Pflicht)"))), "error")
             if x.get("kind") == "bool":
-                text = text.strip().lower() in ("ja", "j", "an", "true", "1", "yes", "y", "x")
+                text = text.strip().lower() in ("ja", "j", "an", "on", "true", "1", "yes", "y", "x")
             elif x.get("many"):
                 try:
                     text = shlex.split(text)
                 except ValueError:
-                    return self.say(f"{self._label(x)}: ein Anführungszeichen fehlt", "error")
+                    return self.say(T("{0}: ein Anführungszeichen fehlt", self._label(x)), "error")
             values[x.get("key") or x["dest"]] = text
         self.place.message = ""
         self.do(lambda: f.run(values, typed), f.title, form=f)
@@ -491,14 +492,15 @@ class Screen:
         out = [("bold", _cut(_clean(f.title), width - 1) + "\n")]
         out += [("class:dim", _cut(x, width - 1) + "\n") for x in _wrap(f.hint, width - 1)[:8] if x]
         if f.confirm is not None:
-            out.append(("class:warn", f"Zur Bestätigung eintippen: {_clean(f.confirm)}\n"))
+            out.append(("class:warn", T("Zur Bestätigung eintippen: {0}\n", _clean(f.confirm))))
         return out + [("", "\n")]
 
     def _form_help(self):
         x = self.fields[self._current()][0] if self.fields else {}
-        choices = f"eines von: {', '.join(x['choices'])}" if x.get("choices") else ""
-        text = " · ".join(t for t in (_clean(x.get("help") or ""), choices, "ja oder leer" if x.get("kind") == "bool" else "",
-                                      "bleibt verdeckt" if x.get("secret") else "") if t)
+        choices = T("eines von: {0}", ', '.join(x['choices'])) if x.get("choices") else ""
+        text = " · ".join(t for t in (_clean(x.get("help") or ""), choices,
+                                      T("ja oder leer") if x.get("kind") == "bool" else "",
+                                      T("bleibt verdeckt") if x.get("secret") else "") if t)
         return [("class:dim", "\n" + _cut(text, self.app.output.get_size().columns - 1))]
 
     # ------------------------------------------------------------ drawing
@@ -509,7 +511,7 @@ class Screen:
             try:
                 return draw()
             except Exception as e:
-                text = f"Fehler: {type(e).__name__}: {e}"
+                text = T("Fehler: {0}: {1}", type(e).__name__, e)
                 if text != self.broken:
                     self.broken = text
                     self.failed(e)
@@ -519,7 +521,7 @@ class Screen:
     def _crash(self, loop, context):
         """Faults in keys and callbacks: told on the page, the menu goes on."""
         e = context.get("exception")
-        self.say(self._reason(e) if isinstance(e, Exception) else f"Fehler: {context.get('message')}", "error")
+        self.say(self._reason(e) if isinstance(e, Exception) else T("Fehler: {0}", context.get('message')), "error")
 
     def _head(self):
         p, size = self.place, self.app.output.get_size()
@@ -531,22 +533,24 @@ class Screen:
             text = whole
         if not text:
             text = " · ".join(x for x in ("ToolBox", self.device, "SSH" if self.ssh else "",
-                                          p.page.title if p.page else p.tool.title) if x)
+                                          p.page.title if p.page else T(p.tool.title)) if x)
         return [("class:ssh" if self.ssh else "class:head", _pad(_clean(text), size.columns))]
 
     def _keys(self):
         p, width = self.place, self.app.output.get_size().columns - 1
         if self.form:
             more = not self.reveal and any(not x.get("required") for x in self.form.fields)
-            parts = ["Enter ausführen", "Tab " + ("alle Felder" if more else "nächstes Feld"), "Esc abbrechen"]
+            parts = [T("Enter ausführen"), "Tab " + (T("alle Felder") if more else T("nächstes Feld")),
+                     T("Esc abbrechen")]
         elif p.page is None:
-            parts = ["Esc zurück"]
+            parts = [T("Esc zurück")]
         elif isinstance(p.tool, Local) and p.tool.keys() is not None:
             parts = p.tool.keys()
         else:
             parts = [f"{a.key} {a.label}" for a in p.tool.actions(p.path)]
             text = p.page is not None and p.page.text is not None
-            parts = ["↑↓ blättern" if text else "Enter öffnen", *parts, *([] if text else ["/ suchen"]), "Esc zurück"]
+            parts = [T("↑↓ blättern") if text else T("Enter öffnen"), *parts, *([] if text else [T("/ suchen")]),
+                     T("Esc zurück")]
         return flow(parts, width)
 
     def _key_line(self):
@@ -564,7 +568,7 @@ class Screen:
         if not entries or self.form or self.place.tool.title == LOG:
             return []
         width, shown = size.columns - 1, entries[-(3 if size.rows >= 24 else 1):]
-        title = f"── Log ({len(entries)}) · F9 alles · Strg+L leeren "
+        title = T("── Log ({0}) · F9 alles · Strg+L leeren ", len(entries))
         return [("class:dim", _pad(title + "─" * max(0, width - get_cwidth(title)), width))] + [
             (f"class:{e.style}", _cut(f"{e.at} {e.text}", width)) for e in shown]
 
@@ -575,8 +579,8 @@ class Screen:
             return p.style, lines[:room] + (["…"] if len(lines) > room else [])
         now = time.monotonic()
         if p.since and now - p.since > SLOW and p.page is not None:
-            return "dim", ["lädt …"]
-        if p.busy and p.busy != "Das":
+            return "dim", [T("lädt …")]
+        if p.busy and p.busy != THAT:
             return "dim", [f"{p.busy} …"]
         return "", []
 
@@ -589,7 +593,7 @@ class Screen:
         p, size = self.place, self.app.output.get_size()
         width, room = size.columns, self._room()
         if p.page is None:
-            return [("class:dim", "lädt …" if p.since and time.monotonic() - p.since > SLOW else "")]
+            return [("class:dim", T("lädt …") if p.since and time.monotonic() - p.since > SLOW else "")]
         if p.page.text is not None:
             return self._text(p, width, room)
         below = p.tool.below() if isinstance(p.tool, Local) else []
@@ -628,9 +632,9 @@ class Screen:
                         ("❯ " if on else "  ") + line(c) + "\n"))
         total = max(p.page.total or 0, len(rows))
         if total > len(shown):
-            out.append(("class:dim", f"  {p.top + 1} bis {p.top + len(shown)} von {total}\n"))
+            out.append(("class:dim", T("  {0} bis {1} von {2}\n", p.top + 1, p.top + len(shown), total)))
         if not rows and not note:
-            out.append(("class:dim", "  Nichts gefunden\n" if p.text else "  Noch nichts da\n"))
+            out.append(("class:dim", T("  Nichts gefunden\n") if p.text else T("  Noch nichts da\n")))
         out += [("class:dim", x + "\n") for x in note]
         return out + [(f"class:{s}" if s else "", _cut(_clean(t), width - 1) + "\n") for s, t in below]
 

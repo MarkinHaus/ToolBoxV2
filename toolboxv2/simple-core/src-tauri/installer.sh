@@ -109,6 +109,7 @@ JSON_OUTPUT=0
 DRY_RUN=0
 ASSUME_YES=""
 TB_VERSION_TARGET=""
+TB_LANGUAGE=""   # de | en -> manifest app.language (Tauri wizard)
 TB_PROFILE=""    # local | server | developer -> `tb -init <profile>` after install
 UI_AFTER=""      # cli | browser | none (default: cli on a TTY, else none)
 while [ $# -gt 0 ]; do
@@ -340,6 +341,7 @@ phase_config() {
     [ -n "$ASSUME_YES" ]      || ASSUME_YES=$(yaml_get "$CONFIG_FILE" "assume" "")     # yes|no|""(ask)
     [ "$ACTION" = "install" ] && ACTION=$(yaml_get "$CONFIG_FILE" "action" "$ACTION")
     [ -n "$TB_PROFILE" ]      || TB_PROFILE=$(yaml_get "$CONFIG_FILE" "profile" "")
+    TB_LANGUAGE=$(yaml_get "$CONFIG_FILE" "language" "")
     [ -n "$UI_AFTER" ]        || UI_AFTER=$(yaml_get "$CONFIG_FILE" "ui" "")
     [ -z "$ENVIRONMENT" ]     || true   # env weiter unten via yaml_get gefuellt (L304), hier nur assume/action
 
@@ -1073,6 +1075,10 @@ phase_onboarding() {
       jlog onboarding profile done "Profile ${TB_PROFILE} applied" 98
     else
       warn "Could not apply profile ${TB_PROFILE} (tb too old?) — run 'tb -init onboard'"
+    fi
+    if [ -n "$TB_LANGUAGE" ]; then
+      "$tb_bin" manifest set app.language "$TB_LANGUAGE" >&2 </dev/null \
+        || warn "Could not set the language — run 'tb manifest set app.language ${TB_LANGUAGE}'"
     fi
   fi
 

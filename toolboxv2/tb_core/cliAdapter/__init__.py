@@ -7,6 +7,7 @@ import pkgutil
 import re
 from dataclasses import dataclass, field
 from typing import Callable
+from ..lang import N_, T
 
 
 class ToolError(Exception):
@@ -57,8 +58,8 @@ class Action:
 
 
 class Tool:
-    title = ""
-    group = "Weitere"
+    title = ""                 # title and group: marked with N_(), translated where they are shown
+    group = N_("Weitere")
     feature: str | None = None
     needs_app = False
     live: float | None = None
@@ -68,7 +69,7 @@ class Tool:
         return None
 
     def main(self, argv: list[str]) -> int:
-        raise ToolError(f"{self.title}: kein Text-Befehl")
+        raise ToolError(T("{0}: kein Text-Befehl", T(self.title)))
 
     def page(self, path: tuple[str, ...], query: str, limit: int) -> Page | None:
         return None
@@ -84,17 +85,17 @@ def names() -> list[str]:
 
 def load(name: str) -> Tool:
     if name not in names():
-        raise ToolError(f"Das Werkzeug {name!r} gibt es nicht")
+        raise ToolError(T("Das Werkzeug {0!r} gibt es nicht", name))
     try:
         module = importlib.import_module(f"{__name__}.tools.{name.replace('-', '_')}")
     except (Exception, SystemExit) as e:   # one broken file must not take `tb` down; the reason is shown
         raise ToolError(f"{name}: {type(e).__name__}: {e}") from e
     tool = getattr(module, "TOOL", None)
     if not isinstance(tool, Tool):
-        raise ToolError(f"{name}: TOOL fehlt oder ist kein Tool")
+        raise ToolError(T("{0}: TOOL fehlt oder ist kein Tool", name))
     keys = [a.key for a in tool.actions(())]
     if bad := [k for k in keys if keys.count(k) > 1 or not re.fullmatch("[a-z0-9]", k)]:
-        raise ToolError(f"{name}: Taste {bad[0]!r} ist doppelt oder vergeben")
+        raise ToolError(T("{0}: Taste {1!r} ist doppelt oder vergeben", name, bad[0]))
     return tool
 
 
@@ -106,5 +107,5 @@ def as_text(page: Page) -> str:
     wide = [max(len(r[i]) for r in rows if i < len(r)) for i in range(max(map(len, rows), default=0))]
     out += ["  ".join(c.ljust(w) for c, w in zip(r, wide)).rstrip() for r in rows]
     if page.total is not None and page.total > len(page.rows):
-        out.append(f"{len(page.rows)} von {page.total}")
+        out.append(T("{0} von {1}", len(page.rows), page.total))
     return "\n".join([*out, *([page.note] if page.note else [])])

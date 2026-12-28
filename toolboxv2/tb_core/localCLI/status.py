@@ -4,6 +4,7 @@ import os
 import platform
 import sys
 import time
+from ..lang import T
 
 
 def admin():
@@ -70,8 +71,7 @@ def main(argv):
         print(json.dumps(s, ensure_ascii=False))
         return 0
     tint, run, told, bad = tint_for(sys.stdout), s["services"]["running"], s["services"]["expected"], s["errors"]
-    print(f"{tint('ToolBox ' + s['version'], 1, 36)} · {s['device']} · {(s['profile'] or 'kein Profil').title()}"
-          f"{' · Admin' if s['admin'] else ''}\n"
-          f"Dienste {tint(f'{run}/{told}', 33 if run < told else 32)} · Fehler 24 h: {tint(bad, 31 if bad else 32)} · "
-          f"laufende Aufträge: {s['jobs']}")
+    print(T("{0} · {1} · {2}{3}\nDienste {4} · Fehler 24 h: {5} · laufende Aufträge: {6}", tint("ToolBox " + s["version"], 1, 36),
+            s["device"], (s["profile"] or T("kein Profil")).title(), " · Admin" if s["admin"] else "",
+            tint(f"{run}/{told}", 33 if run < told else 32), tint(bad, 31 if bad else 32), s["jobs"]))
     return 0
