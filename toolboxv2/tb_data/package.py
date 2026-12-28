@@ -6,6 +6,7 @@ package key `tbd1-<base64url>` that is never part of the package (E28).
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import io
@@ -16,9 +17,9 @@ import tarfile
 import uuid
 from dataclasses import dataclass
 
-from . import crypto, keys
-from .errors import IntegrityError, PackageError, SinceTooOld
-from .store import Store, _check_key, now_ms
+from . import blobs, crypto, keys
+from .errors import DataError, IntegrityError, PackageError, SinceTooOld
+from .store import Store, _check_key, key_range, now_ms
 
 COLS = ("ns", "key", "val", "blob", "size", "ts", "dev", "prev_ts", "prev_dev", "deleted", "seq")
 KEY_RE = re.compile(r"tbd1-([A-Za-z0-9_-]{43})=?\Z")
@@ -111,8 +112,8 @@ def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=No
             where += f" AND ns IN ({','.join('?' * len(namespaces))})"
             args += list(namespaces)
         if key_prefix:
-            where += " AND substr(key, 1, ?) = ?"
-            args += [len(key_prefix), key_prefix]
+            cond, more = key_range(key_prefix)
+            where, args = f"{where} AND {cond}", args + more
         raw = os.urandom(32)
         seal = _Seal(raw)
         count = con.execute(f"SELECT count(*) FROM kv WHERE {where}", args).fetchone()[0]
@@ -121,23 +122,23 @@ def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=No
                 for ns, kid in con.execute(
                     f"SELECT ns, key_id FROM deks WHERE ns IN (SELECT DISTINCT ns FROM kv "
                     f"WHERE {where})", args).fetchall()]
+        known = {(d["ns"], keys.unb64(d["key_id"])) for d in deks}
         man = {"v": 1, "device_id": store.device_id, "created": now_ms(), "since": since,
                "until_seq": until, "selection": {"namespaces": namespaces, "key_prefix": key_prefix},
                "check": keys.b64(keys.wrap(raw, CHECK, CHECK)), "deks": deks, "count": count}
         with tarfile.open(fileobj=out, mode="w|") as tar:
             _add(tar, "manifest.json", seal.seal_manifest(man))
             for r in con.execute(f"SELECT {', '.join(COLS)} FROM kv WHERE {where} ORDER BY seq", args):
-                row = dict(zip(COLS, r))
-                blob = row.pop("blob")
-                row["val"] = keys.b64(row["val"]) if row["val"] is not None else None
-                if blob:
-                    row["blob_sha256"] = _sha256_file(store.blob_dir / blob)
-                _add(tar, f"r/{row['seq']}.json", seal.seal_row(f"r/{row['seq']}.json", row))
-                if blob:
-                    path = store.blob_dir / blob
-                    info = tarfile.TarInfo(f"b/{row['seq']}")
-                    info.size = path.stat().st_size
-                    with open(path, "rb") as f:
+                row, f = _open_row(store, dict(zip(COLS, r)), known)
+                with f or contextlib.nullcontext():
+                    row["val"] = keys.b64(row["val"]) if row["val"] is not None else None
+                    if f:
+                        row["blob_sha256"] = _sha256(f)
+                    _add(tar, f"r/{row['seq']}.json", seal.seal_row(f"r/{row['seq']}.json", row))
+                    if f:
+                        info = tarfile.TarInfo(f"b/{row['seq']}")
+                        info.size = f.tell()
+                        f.seek(0)
                         tar.addfile(info, f)
     finally:
         if con.in_transaction:
@@ -222,12 +223,47 @@ def import_(store: Store, inp, package_key: str) -> ImportReport:
     return rep
 
 
-def _sha256_file(path) -> str:
+def _sha256(f) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+        h.update(chunk)
     return h.hexdigest()
+
+
+def _open_row(store: Store, row: dict, known: set):
+    """-> (row without "blob", open blob file or None). If a writer replaced the blob since the
+    snapshot, its file is gone: the current version of the key is exported instead. Its seq is
+    larger than until_seq, so the next delta brings it again (unchanged there)."""
+    snap, gone = row, None
+    while True:
+        blob = row.pop("blob")
+        f = None
+        if blob:
+            try:
+                f = open(store.blob_dir / blob, "rb")
+            except FileNotFoundError:
+                if blob == gone:
+                    raise blobs.BlobMissing(f"value {row['ns']}/{row['key']}: blob file "
+                                            f"{store.blob_dir / blob} is missing") from None
+                gone = blob
+                con = store.connect()                 # our own one still reads the snapshot
+                try:
+                    row = dict(zip(COLS, con.execute(
+                        f"SELECT {', '.join(COLS)} FROM kv WHERE ns=? AND key=?",
+                        (row["ns"], row["key"])).fetchone()))
+                finally:
+                    con.close()
+                continue
+        if row is not snap and not row["deleted"]:
+            kid = f.read(crypto.BLOB_HEAD)[2:10] if f else crypto.key_id_of(row["val"])
+            if f:
+                f.seek(0)
+            if (row["ns"], kid) not in known:         # an import ran meanwhile
+                if f:
+                    f.close()
+                raise DataError(f"{row['ns']}/{row['key']} got a new data key during the export: "
+                                f"run the export again")
+        return row, f
 
 
 def _receive_blob(store: Store, src, sha256) -> str:
@@ -256,9 +292,7 @@ def _apply(store: Store, row: dict, blob, rep: ImportReport) -> None:
     ns, key = row["ns"], row["key"]
     val = keys.unb64(row["val"]) if row["val"] is not None else None
     inc, inc_prev = (row["ts"], row["dev"]), (row["prev_ts"], row["prev_dev"])
-    with store._tx() as tx:
-        if blob:
-            tx.new_files.append(blob)                   # removed on rollback
+    with store._tx(*([blob] if blob else [])) as tx:
         local = tx.con.execute("SELECT val, blob, deleted, ts, dev FROM kv WHERE ns=? AND key=?",
                                (ns, key)).fetchone()
 
