@@ -49,18 +49,24 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | Suche | über Befehle, Werkzeuge, Abläufe, Funktionen, Mods und Apps; Angeheftetes zuerst, dann zuletzt Genutztes |
 | Wahlbefehle | Kennt ein Befehl feste Aktionen, ist jede ein eigener Treffer: `workers status`, `workers live`, `logs server up`. In der CLI ist `workers` heute ein einziger Eintrag |
 | Ohne Suchtext | Angeheftetes, dann zuletzt Genutztes. Ist beides leer: `status`, `services status`, `workers status`, `logs` und `manifest`, soweit es sie gibt |
-| Kein Treffer | nennt die ähnlichsten |
+| Kein Treffer | nennt die ähnlichsten. Enter startet davon **nie** etwas von selbst (`quit` startete sonst `gui init`), sondern meldet „gibt es nicht“. Mit den Pfeiltasten gewählt, startet auch ein ähnlicher |
+| `tb` davor | `tb logs` findet dasselbe wie `logs` |
+| `clear` | auch `cls` oder Strg+L auf jeder Seite: leert Log-Bereich, Meldungen, Suche und die fertigen Aufträge auf der Startseite. Gelöscht wird nichts, F3 und die Log-Dateien behalten alles |
+| Log | Was der Prozess druckt oder loggt, steht nie quer im Bild, sondern in einem festen Bereich über den Tasten: die letzten drei Einträge mit Uhrzeit, Warnungen gelb, Fehler rot. Unter 24 Zeilen Höhe ist es einer. Ohne Einträge gibt es den Bereich nicht. Fortschrittsbalken zählen nur mit ihrem Endstand, ein Traceback gehört zu seiner Meldung |
+| F9 | alle Einträge dieser Sitzung (höchstens 500), Enter zeigt den vollen Text, `c` leert, `l` öffnet die Log-Dateien |
+| Farben | nur die 16 Farben des Terminals, damit helles und dunkles Thema stimmen. `NO_COLOR` schaltet sie ab, in Pipes sind `tb help` und `tb status` farblos |
+| Fehler in der CLI | ein Fehler in Seite, Taste oder Vordergrund-Befehl wird gemeldet und geloggt; das Menü läuft weiter |
 | `!` am Anfang | der Rest ist ein Gedanke und landet mit Enter im Vault, in derselben Tagesnotiz wie bei localUI. Ohne Vault-Ordner steht dort, wie man ihn wählt |
 | `+` | heftet an oder löst. Dieselbe Sammlung wie in localUI |
 | Aufträge | die letzten fünf mit letzter Ausgabezeile; aktualisieren sich von selbst |
 | F2 Dienste | Enter startet oder stoppt, `a` Autostart, `n` eigener Dienst (Name, Befehl, Autostart), `m` übernimmt die Autostart-Liste des Manifests (nur sichtbar, wenn sie abweicht, B11). Bei Fehlstart steht der Grund darunter |
 | F3 Aufträge | alle; Enter zeigt die laufende Ausgabe, `x` oder Entf stoppt |
-| F4 Fehler | letzte 24 Stunden, gleiche zusammengefasst, Enter zeigt den vollen Text und führt weiter ins Log |
+| F4 Fehler | letzte 24 Stunden, gleiche zusammengefasst, auch Fehlstart und Absturz eines Dienstes aus F2 (überwacht, solange die CLI offen ist), Enter zeigt den vollen Text und führt weiter ins Log |
 | F5 Geräte | §4 |
 | F6 Terminal | der markierte Befehl bekommt das ganze Terminal, danach kommt das Menü zurück |
 | F7 Browser | öffnet localUI, nur auf dem Desktop |
 | F8 Werkzeuge | alle Werkzeuge mit ihrer Stufe (automatisch, angebunden, nativ); Enter öffnet die native Seite oder die Befehle des Werkzeugs |
-| Ersatztasten | Alt+2 bis Alt+8, weil manche Terminals und SSH-Programme F-Tasten abfangen |
+| Ersatztasten | Alt+2 bis Alt+9, weil manche Terminals und SSH-Programme F-Tasten abfangen |
 | Buchstaben | auf dem Startbild suchen sie. Auf allen anderen Seiten sind sie Tasten, dort öffnet `/` die Suche |
 | Eingaben | Pflichtfelder werden gefragt, Tab zeigt alle Felder. Geheime Werte bleiben verdeckt |
 | isaa aus | dann nennt die CLI es nirgends, auch nicht in Suche, Diensten und Werkzeugen. Aus ist es, wenn der Feature-Loader es abschaltet **oder** die Einstellung in localUI aus ist. Das Manifest entscheidet nichts (B15) |
@@ -120,6 +126,7 @@ ToolBox auch direkt ändern. Der echte Schutz ist die Anmeldung am System und de
 |---|---|
 | `localCLI/menu.py` | Bildschirm, Startseite, F2 bis F5 |
 | `localCLI/pages.py` | zeigt die Seite irgendeines Werkzeugs; kennt keines beim Namen |
+| `localCLI/output.py` | fängt stdout und stderr des Prozesses für den Log-Bereich auf |
 | `cliAdapter/` | Vertrag, Prüfungen und die Werkzeuge `manifest`, `data`, `logs` |
 | `localCLI/jobs.py` | Aufträge: starten, lesen, stoppen, aufräumen |
 | `localCLI/devices.py` | Geräte und SSH |

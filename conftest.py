@@ -61,6 +61,8 @@ AREAS = {
                   "toolboxv2/tests/test_core/test_tb_logger_unwritable_home.py"),
     # tb_data (specs §16): eigener Prozess (Regel 11), App startet tb_data mit
     "data": ("toolboxv2/tb_data/tests", "toolboxv2/tests/test_data_umstellung"),
+    # tb_com (specs §13): eigener Prozess, misst Zeiten und startet echte Kindprozesse
+    "com": ("toolboxv2/tb_com/tests",),
     # tb_core/localUI (specs §10): lokale Oberflaeche + Terminal-Menue
     "localui": ("toolboxv2/tb_core/localUI/tests", "toolboxv2/tests/test_localui",
                 "toolboxv2/tb_core/localCLI/tests", "toolboxv2/tb_core/cliAdapter/tests"),
@@ -90,7 +92,8 @@ OWN_RUN = {
 # Bereiche im eigenen pytest-Prozess, gleiche venv (E21, README-Regel 11): tb_logger (D1);
 # kurse ersetzt beim Import sys.modules["toolboxv2"] durch einen Stub (test_store.py);
 # data: tb_data (Store-Cache, Poll-Thread, Uhr-Double) wie tb_logger.
-OWN_PROCESS = ("tb_logger", "kurse", "data")
+# com: misst Umlaufzeiten zwischen echten Prozessen, vertraegt keine Nachbarn.
+OWN_PROCESS = ("tb_logger", "kurse", "data", "com")
 
 # Nicht gesammelt (E15, F8/F9). Pfad -> Grund.
 EXCLUDED = {
@@ -187,6 +190,24 @@ SLOW = frozenset({
     'toolboxv2/tb_data/tests/test_cli.py',
     'toolboxv2/tb_data/tests/test_concurrency.py',
     'toolboxv2/tb_data/tests/test_keys.py::RekeyTest::test_rekey_is_audited_without_key_material',
+    # tb_com P5 (V4): >= 1,3 s gemessen (Kindprozesse, Ausfaelle, Wartezeiten nach Spec)
+    'toolboxv2/tb_com/tests/test_link.py',
+    'toolboxv2/tb_com/tests/test_cli.py',
+    'toolboxv2/tb_com/tests/test_share.py',
+    'toolboxv2/tb_com/tests/test_hub.py::LoadTest',
+    'toolboxv2/tb_com/tests/test_hub.py::FailoverTest',
+    'toolboxv2/tb_com/tests/test_streams.py::StreamTest::test_one_gib_fast_and_small_memory',
+    'toolboxv2/tb_com/tests/test_streams.py::StreamTest::test_hub_killed_breaks_the_stream_loudly',
+    'toolboxv2/tb_com/tests/test_streams.py::StreamTest::test_wrong_checksum_is_an_error_on_both_sides',
+    'toolboxv2/tb_com/tests/test_settings.py::SettingsTest::test_wrong_values_are_loud',
+    'toolboxv2/tb_com/tests/test_security.py::KeyFileTest',
+    'toolboxv2/tb_com/tests/test_security.py::LocalBusTest',
+    'toolboxv2/tb_com/tests/test_security.py::RightsTest::test_block',
+    'toolboxv2/tb_com/tests/test_security.py::PairTest::test_without_invitation_no_entry',
+    'toolboxv2/tb_com/tests/test_security.py::PairTest::test_rights_by_manifest',
+    'toolboxv2/tb_com/tests/test_tasks.py::StatusTest',
+    'toolboxv2/tb_com/tests/test_tasks.py::FailTest',
+    'toolboxv2/tb_com/tests/test_tasks.py::CancelTest::test_cancel_while_waiting_never_runs',
     # OODA 5: Waechter B1/B2 (echte Unterprozesse)
     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestAbbruchOhneWaisen',
     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestEigeneVenvSammeltEigenenBaum',

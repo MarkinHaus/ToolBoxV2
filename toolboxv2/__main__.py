@@ -473,12 +473,14 @@ def _help() -> int:
             text = commands.summary(d["help"] or (d["parser"] or {}).get("help") or d["doc"])
             group = next((g for g, names in commands.GROUPS.items() if d["name"] in names), d.get("group") or commands.OTHER)
             groups.setdefault(group, []).append((d["name"], text))
-    print("ToolBox. `tb` öffnet die CLI, `tb <befehl> -h` zeigt mehr zu einem Befehl.")
+    from toolboxv2.tb_core.localCLI.status import tint_for
+    tint = tint_for(sys.stdout)
+    print(f"{tint('ToolBox.', 1, 36)} `tb` öffnet die CLI, `tb <befehl> -h` zeigt mehr zu einem Befehl.")
     for group in [*commands.GROUPS, commands.OTHER]:
         if rows := groups.get(group):
-            print(f"\n{group}")
-            print("\n".join(f"  {name:<14}{text[:100]}".rstrip() for name, text in rows))
-    print("\nAußerdem\n  -c Mod funktion --kwargs a=1    Funktion aufrufen\n  -m ablauf                       Ablauf starten\n"
+            print(f"\n{tint(group, 1)}")
+            print("\n".join(f"  {tint(f'{name:<14}', 36)}{text[:100]}".rstrip() for name, text in rows))
+    print(f"\n{tint('Außerdem', 1)}\n  -c Mod funktion --kwargs a=1    Funktion aufrufen\n  -m ablauf                       Ablauf starten\n"
           "  @gerät [befehl]                 auf einem anderen Gerät, über SSH\n  --help                          alle Schalter")
     return 0
 
@@ -2550,7 +2552,8 @@ def main_runner():
         if unknown_runner:
             import difflib
             near = difflib.get_close_matches(unknown_runner, runner_keys, 3, 0.5)
-            print(f"Den Befehl {unknown_runner!r} gibt es nicht."
+            from toolboxv2.tb_core.localCLI.status import tint_for
+            print(tint_for(sys.stderr)(f"Den Befehl {unknown_runner!r} gibt es nicht.", 31)
                   + (f" Ähnlich: {', '.join(near)}." if near else "") + " Alle: tb help", file=sys.stderr)
             os._exit(1)
 

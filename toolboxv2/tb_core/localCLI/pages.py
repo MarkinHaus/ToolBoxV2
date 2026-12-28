@@ -3,6 +3,7 @@
 Everything a tool does runs in a thread of its own; the screen only draws what has arrived.
 """
 import asyncio
+import contextlib
 import re
 import shlex
 import signal
@@ -27,9 +28,12 @@ from prompt_toolkit.utils import get_cwidth
 from ..cliAdapter import Command, Goto, Page, Tool, ToolError, guard
 from ..localUI.problem import Problem
 
-LIMIT, SLOW = 300, 0.2
-STYLE = {"head": "bold", "ssh": "bold bg:ansiyellow fg:ansiblack", "dim": "ansibrightblack", "on": "reverse",
-         "ok": "ansigreen", "warn": "ansiyellow", "error": "ansired", "off": "ansibrightblack"}
+LIMIT, SLOW, LOG = 300, 0.2, "Log dieser Sitzung"
+# The 16 colours of the terminal, so its own light or dark theme decides; NO_COLOR switches them off (prompt_toolkit).
+STYLE = {"head": "bold ansicyan", "ssh": "bold bg:ansiyellow fg:ansiblack", "dim": "ansibrightblack", "on": "reverse",
+         "ok": "ansigreen", "warn": "ansiyellow", "error": "ansired", "off": "ansibrightblack", "title": "bold ansicyan",
+         "key": "bold ansicyan", "command": "ansicyan", "function": "ansigreen", "flow": "ansimagenta", "mod": "ansiblue",
+         "app": "ansiyellow", "tool": "bold ansimagenta"}
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -56,6 +60,11 @@ class Home:
     message: str = ""
 
 
+@dataclass(frozen=True)
+class Clear:
+    """Empty the screen: log, messages, what was typed."""
+
+
 class Confirm(ToolError):
     """The form has to ask for this line to be typed."""
 
@@ -76,7 +85,15 @@ class Local(Tool):
     typing = False                     # letters search, they are no keys
 
     def head(self):
+        """The first line, as text or [(style, text)]; empty: made from the title."""
         return ""
+
+    def paint(self, row):
+        """Styles of the cells of a row, for as many cells as there are."""
+        return ()
+
+    def clear(self):
+        """Forget what is only shown, nothing that is stored."""
 
     def below(self):
         """[(style, text)] under the list."""
@@ -149,14 +166,17 @@ class Screen:
     """start: the first page. run(argv, env): a Command of a tool -> result. admin(): may this person do it.
 
     veil(page): takes out what must not be named. device: shown on every page; ssh: coloured head line.
+    log() -> (number of changes, entries) of output.py, already without what must not be named; wipe() empties it;
+    paused(): context in which a command has the terminal. output: the terminal, when stdout is caught.
     """
 
-    def __init__(self, start, *, run, admin, veil=lambda p: p, device="", ssh=False, tools=None, failed=lambda e: None):
+    def __init__(self, start, *, run, admin, veil=lambda p: p, device="", ssh=False, tools=None, failed=lambda e: None,
+                 log=lambda: (0, ()), wipe=lambda: None, paused=contextlib.nullcontext, output=None):
         self.stack, self.run_command, self.admin, self.veil = [Place(start)], run, admin, veil
         self.device, self.ssh, self.failed, self.form, self.reveal, self.buffers = device, ssh, failed, None, False, {}
         self.line = Buffer(multiline=False, on_text_changed=self._typed)
-        self.quiet = False
-        self.app = self._app(tools or {})
+        self.quiet, self.log, self.wipe, self.paused, self.broken = False, log, wipe, paused, ""
+        self.app = self._app(tools or {}, output)
 
     # ------------------------------------------------------------ state
 
@@ -279,6 +299,20 @@ class Screen:
             self.app.invalidate()
         self._thread(work, done)
 
+    def clear(self):
+        """Log, messages and search text; pages stay open."""
+        self.wipe()
+        for p in self.stack:
+            p.message = ""
+            if isinstance(p.tool, Local):
+                p.tool.clear()
+        if self.form is None and self.place.text:
+            self.line.text = ""                 # reads the page again
+        else:
+            self.load(self.place, fresh=False)
+        self.app.renderer.clear()
+        self.app.invalidate()
+
     def result(self, r, p):
         if isinstance(r, Form):
             if p is self.place:
@@ -296,6 +330,8 @@ class Screen:
             self.load(self.place)
             self._enter_place()
             self.say(r.message)
+        elif isinstance(r, Clear):
+            self.clear()
         elif isinstance(r, Command):
             self.do(lambda: self.run_command(r.argv, r.env))
         elif isinstance(r, Foreground):
@@ -311,13 +347,16 @@ class Screen:
         async with in_terminal():
             before = signal.signal(signal.SIGINT, lambda *_: None)      # Ctrl+C belongs to the command, not to the menu
             try:
-                code = r.fn()
-                if r.hold or code:
-                    print(f"\nExit-Code {code}" if code else "")
-                    try:
-                        input("Enter zurück zum Menü ")
-                    except EOFError:
-                        print()
+                with self.paused():
+                    code = r.fn()
+                    if r.hold or code:
+                        print(f"\nExit-Code {code}" if code else "")
+                        try:
+                            input("Enter zurück zum Menü ")
+                        except EOFError:
+                            print()
+            except (Exception, SystemExit) as e:        # a command that cannot start does not end the menu
+                self.say(self._reason(e), "error", p)
             finally:
                 signal.signal(signal.SIGINT, before)
         p.fresh = getattr(p.tool, "typing", False)
@@ -344,7 +383,7 @@ class Screen:
                 if not (whole or all):
                     self.push(p.tool, (*p.path, row_id))
             elif isinstance(p.tool, Local) and not (p.searching and not p.tool.typing):
-                more = {"whole": whole, "all": all, **({"text": p.text} if p.tool.typing else {})}
+                more = {"whole": whole, "all": all, **({"text": p.text, "chosen": p.moved} if p.tool.typing else {})}
                 self.do(lambda: p.tool.enter(p.path, row_id, **more))
             elif p.searching:
                 p.searching = False
@@ -464,9 +503,32 @@ class Screen:
 
     # ------------------------------------------------------------ drawing
 
+    def _safe(self, draw, broken):
+        """A fault while drawing becomes a line on the page; drawn again and again it is reported once."""
+        def safe():
+            try:
+                return draw()
+            except Exception as e:
+                text = f"Fehler: {type(e).__name__}: {e}"
+                if text != self.broken:
+                    self.broken = text
+                    self.failed(e)
+                return broken(_clean(text))
+        return safe
+
+    def _crash(self, loop, context):
+        """Faults in keys and callbacks: told on the page, the menu goes on."""
+        e = context.get("exception")
+        self.say(self._reason(e) if isinstance(e, Exception) else f"Fehler: {context.get('message')}", "error")
+
     def _head(self):
         p, size = self.place, self.app.output.get_size()
         text = p.tool.head() if isinstance(p.tool, Local) else ""
+        if text and not isinstance(text, str):
+            whole = _clean("".join(t for _, t in text))
+            if not self.ssh and get_cwidth(whole) <= size.columns:
+                return [(f"class:{s}" if s else "", _clean(t)) for s, t in text]
+            text = whole
         if not text:
             text = " · ".join(x for x in ("ToolBox", self.device, "SSH" if self.ssh else "",
                                           p.page.title if p.page else p.tool.title) if x)
@@ -487,6 +549,25 @@ class Screen:
             parts = ["↑↓ blättern" if text else "Enter öffnen", *parts, *([] if text else ["/ suchen"]), "Esc zurück"]
         return flow(parts, width)
 
+    def _key_line(self):
+        out = []
+        for line in self._keys():
+            for n, part in enumerate(line.split(" · ")):
+                key, _, label = part.partition(" ")
+                out += [("class:dim", " · " if n else ""), ("class:key", key), ("class:dim", f" {label}" if label else "")]
+            out.append(("", "\n"))
+        return out[:-1]
+
+    def _strip(self):
+        """The newest log entries, always at the same place under the page. -> [(style, text)]"""
+        size, entries = self.app.output.get_size(), self.log()[1]
+        if not entries or self.form or self.place.tool.title == LOG:
+            return []
+        width, shown = size.columns - 1, entries[-(3 if size.rows >= 24 else 1):]
+        title = f"── Log ({len(entries)}) · F9 alles · Strg+L leeren "
+        return [("class:dim", _pad(title + "─" * max(0, width - get_cwidth(title)), width))] + [
+            (f"class:{e.style}", _cut(f"{e.at} {e.text}", width)) for e in shown]
+
     def _message(self):
         p, size = self.place, self.app.output.get_size()
         if p.message:
@@ -501,7 +582,8 @@ class Screen:
 
     def _room(self):
         size = self.app.output.get_size()
-        return max(3, size.rows - 2 - self.place.searching - len(self._message()[1]) - len(self._keys()) - 1)
+        return max(3, size.rows - 2 - self.place.searching - len(self._message()[1]) - len(self._keys()) - 1
+                   - len(self._strip()))
 
     def _body(self):
         p, size = self.place, self.app.output.get_size()
@@ -524,11 +606,24 @@ class Screen:
         def line(row):
             text = "  ".join(_pad(c, wide[n]) if n < len(row) - 1 else c for n, c in enumerate(row))
             return _cut(text.rstrip(), width - 3)
+
+        def painted(row, styles):
+            """The same line, cell by cell."""
+            text, parts, at = line(row), [], 0
+            for n, style in enumerate(styles[:len(row)]):
+                end = len(text) if n == len(row) - 1 else at + len(_pad(row[n], wide[n])) + 2
+                parts.append((f"class:{style}" if style else "", text[at:end]))
+                at = end
+            return [*parts, ("", text[at:] + "\n")]
         out = []
         if p.page.columns:
-            out.append(("class:dim", "  " + line(p.page.columns) + "\n"))
+            out.append(("class:title", "  " + line(p.page.columns) + "\n"))
         for n, (r, c) in enumerate(zip(shown, cells), p.top):
             on = n == p.i
+            styles = p.tool.paint(r) if isinstance(p.tool, Local) and not on and not r.state else ()
+            if styles:
+                out += [("", "  "), *painted(c, styles)]
+                continue
             out.append((" ".join([f"class:{r.state}" if r.state else "", "class:on" if on else ""]),
                         ("❯ " if on else "  ") + line(c) + "\n"))
         total = max(p.page.total or 0, len(rows))
@@ -549,7 +644,7 @@ class Screen:
 
     # ------------------------------------------------------------ keys and layout
 
-    def _app(self, tools):
+    def _app(self, tools, output):
         busy_form = Condition(lambda: self.form is not None)
         typing = Condition(lambda: self.form is None and self.place.searching)
         start = Condition(lambda: self.form is None and getattr(self.place.tool, "typing", False))
@@ -597,6 +692,7 @@ class Screen:
                 self.pop()
             else:
                 e.app.exit(result=0)
+        kb.add("c-l")(lambda e: self.clear())
         kb.add("c-c")(lambda e: e.app.exit(result=0))
         kb.add("c-d")(lambda e: e.app.exit(result=0))
 
@@ -626,9 +722,10 @@ class Screen:
             kb.add(f"f{n}")(go)
             kb.add("escape", str(n))(go)
 
-        self.search = Window(BufferControl(self.line, input_processors=[BeforeInput("> ")]), height=1)
-        self.body = Window(FormattedTextControl(self._body, focusable=True, show_cursor=False), wrap_lines=False,
-                           always_hide_cursor=True)
+        self.search = Window(BufferControl(self.line, input_processors=[BeforeInput("> ", "class:key")]), height=1)
+        broken = lambda text: [("class:error", text)]       # noqa: E731
+        self.body = Window(FormattedTextControl(self._safe(self._body, broken), focusable=True, show_cursor=False),
+                           wrap_lines=False, always_hide_cursor=True)
         self.pane = Window()
         form = HSplit([Window(FormattedTextControl(self._form_top), dont_extend_height=True),
                        DynamicContainer(lambda: self.pane),
@@ -638,21 +735,32 @@ class Screen:
         message = ConditionalContainer(
             lines(lambda: self._message()[1], lambda: f"class:{self._message()[0]}" if self._message()[0] else ""),
             Condition(lambda: bool(self._message()[1])))
+        strip = Window(FormattedTextControl(lambda: [x for s, t in self._strip() for x in ((s, t), ("", "\n"))][:-1]),
+                       height=lambda: len(self._strip()), dont_extend_height=True)
+        head = self._safe(self._head, broken)
         layout = Layout(HSplit([
-            Window(FormattedTextControl(self._head), height=1),
+            Window(FormattedTextControl(head), height=1),
             ConditionalContainer(self.search, typing),
             Window(height=1),
             ConditionalContainer(form, busy_form), ConditionalContainer(self.body, ~busy_form),
-            message, lines(self._keys, lambda: "class:dim")]), focused_element=self.search if self.place.searching else self.body)
-        app = Application(layout=layout, key_bindings=kb, full_screen=True, mouse_support=False, style=Style.from_dict(STYLE))
+            message,
+            ConditionalContainer(strip, Condition(lambda: bool(self._strip()))),
+            Window(FormattedTextControl(self._key_line), height=lambda: len(self._keys()), dont_extend_height=True)]),
+            focused_element=self.search if self.place.searching else self.body)
+        app = Application(layout=layout, key_bindings=kb, full_screen=True, mouse_support=False, style=Style.from_dict(STYLE),
+                          output=output)
         app.ttimeoutlen, app.timeoutlen = 0.05, 0.08      # Esc alone at once, Alt+2 still one key
         return app
 
     async def _tick(self):
         """Pages that change by themselves, and "lädt …" after a moment."""
+        logged = 0
         while True:
             await asyncio.sleep(0.2)
             p = self.place
+            if self.log()[0] != logged:
+                logged = self.log()[0]
+                self.app.invalidate()
             if p.tool.live and not p.loading and time.monotonic() - p.at >= p.tool.live and not self.form:
                 self.load(p, fresh=False)
             if p.since or p.busy:
@@ -660,12 +768,13 @@ class Screen:
 
     async def run(self):
         self.loop = asyncio.get_running_loop()
+        self.loop.set_exception_handler(self._crash)
         first = self.stack[0]
         self._show(first, self.veil(first.tool.page((), "", LIMIT)), False)     # must be cheap: it is the first picture
         for p in self.stack[1:]:
             self.load(p)
         tick = asyncio.create_task(self._tick())
         try:
-            return await self.app.run_async(handle_sigint=False)
+            return await self.app.run_async(handle_sigint=False, set_exception_handler=False)
         finally:
             tick.cancel()

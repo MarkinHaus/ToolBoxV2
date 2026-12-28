@@ -2,6 +2,7 @@
 import json
 import os
 import platform
+import sys
 import time
 
 
@@ -57,12 +58,20 @@ def read():
             "errors": sum(e["count"] for e in hub.errors()), "jobs": sum(j["status"] == "running" for j in jobs.all())}
 
 
+def tint_for(stream):
+    """tint(text, *codes): coloured on a terminal, plain in a pipe, a file or with NO_COLOR."""
+    on = stream.isatty() and not os.environ.get("NO_COLOR")
+    return lambda text, *codes: f"\x1b[{';'.join(map(str, codes))}m{text}\x1b[0m" if on else text
+
+
 def main(argv):
     s = {**read(), "admin": admin()}
     if argv == ["--json"]:
         print(json.dumps(s, ensure_ascii=False))
         return 0
-    print(f"ToolBox {s['version']} · {s['device']} · {(s['profile'] or 'kein Profil').title()}{' · Admin' if s['admin'] else ''}\n"
-          f"Dienste {s['services']['running']}/{s['services']['expected']} · Fehler 24 h: {s['errors']} · "
+    tint, run, told, bad = tint_for(sys.stdout), s["services"]["running"], s["services"]["expected"], s["errors"]
+    print(f"{tint('ToolBox ' + s['version'], 1, 36)} · {s['device']} · {(s['profile'] or 'kein Profil').title()}"
+          f"{' · Admin' if s['admin'] else ''}\n"
+          f"Dienste {tint(f'{run}/{told}', 33 if run < told else 32)} · Fehler 24 h: {tint(bad, 31 if bad else 32)} · "
           f"laufende Aufträge: {s['jobs']}")
     return 0

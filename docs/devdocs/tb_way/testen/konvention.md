@@ -33,7 +33,7 @@ tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
 ## 3. Bereiche (Namespace)
 
 - Bereich und Stufe stehen als **Namespace in der Wurzel-`conftest.py`** (sie sieht alle Testorte): eine Tabelle Bereich → Pfade + einzelne Dateien, dazu die slow- und online-Einträge.
-- Bereiche: `core`, `mini`, `web`, `isaa`, `clis`, `exotic`, `manifest`, `tb_logger`, `localui`, `container`, `isaa_ui`, `videoflow`, `desktop`, `repo`, `kurse`, `registry`, `llm_gateway`. `com` kommt mit tb_com dazu.
+- Bereiche: `core`, `mini`, `web`, `isaa`, `clis`, `exotic`, `manifest`, `tb_logger`, `data`, `com`, `localui`, `container`, `isaa_ui`, `videoflow`, `desktop`, `repo`, `kurse`, `registry`, `llm_gateway`.
 - `registry` und `llm_gateway` laufen in ihrer eigenen venv. Fehlt der Checkout oder die venv, meldet `tb --test` das und überspringt nur diesen Bereich.
 - Die Testdateien bleiben reines unittest, ohne pytest-Marker im Testcode.
 - Ein Bereich ist mehr als ein Ordner. Beispiel `manifest`: `tb_manifest/tests` plus die zugehörigen Dateien in `toolboxv2/tests`.
