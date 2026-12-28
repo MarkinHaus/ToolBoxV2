@@ -70,6 +70,21 @@ class ValueBlockTest(Browser):
         r = self.ui.run("flow", "anlegen")
         self.assertEqual("Target h:80 SAFE [('Step', 1.5)] None", r["output"]["value"], r)
 
+    def test_the_last_click_wins_while_a_flow_is_still_loading(self):
+        self.ui.post("flow/save", name="langsam", title="", blocks=[])
+        page = self.page("flows")
+        held = []
+        page.route("**/api/local/flow?*", held.append)
+        box = page.locator("#flows aside.left input[type=search]")
+        box.fill("langsam")
+        page.locator("#flows [data-kind=flow][data-name=langsam]").click()
+        box.fill("Probe")
+        page.locator("#flows aside.left [data-kind=mod][data-name=Probe]").click()
+        page.locator("[data-fn='Probe.add']").wait_for()
+        held[0].continue_()
+        page.wait_for_timeout(1000)
+        self.assertTrue(page.locator("[data-fn='Probe.add']").is_visible(), "the flow pushed the mod away")
+
 
 if __name__ == "__main__":
     unittest.main()

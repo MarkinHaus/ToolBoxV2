@@ -229,10 +229,8 @@ def set_profile(name):
 
 def set_language(name):
     from toolboxv2.tb_manifest import ManifestError, set_values
-    if name not in LANGUAGES:
-        raise Problem(400, T("{0!r} gibt es nicht", name))
     try:
-        set_values({"app.language": name})
+        set_values({"app.language": name})          # the manifest knows the allowed ones
     except ManifestError as e:
         raise Problem(400, str(e)) from None
     return language()

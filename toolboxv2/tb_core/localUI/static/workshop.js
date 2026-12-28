@@ -161,10 +161,13 @@ export function view() {
   const tabsOf = i => !i ? [['flow', T`Ablauf`], ['runs', T`Verlauf`], ['triggers', T`Auslöser`]]
     : i.kind === 'flow' ? [i.blocks && ['flow', T`Ablauf`], ['source', T`Quelltext`], ['runs', T`Verlauf`], ['triggers', T`Auslöser`]].filter(Boolean)
       : [['about', T`Überblick`], i.path && ['source', T`Quelltext`], i.kind === 'function' && ['runs', T`Verlauf`]].filter(Boolean);
+  let turn = 0;
   async function open(i, to, at = null) {
     if (!i) return;
     if (ed?.dirty && ed.name !== i.name && i.blocks && !confirm(T`Änderungen am offenen Ablauf verwerfen?`)) return;
+    const mine = ++turn;
     if (i.blocks && (ed?.name !== i.name || !ed.dirty)) await load(i);
+    if (mine !== turn) return;  // meanwhile something else was clicked
     if (!i.blocks) ed?.select(null);
     item = i;
     runBox = null;

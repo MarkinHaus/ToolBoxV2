@@ -21,6 +21,7 @@ tb -init server        # or: local, developer; prints one line of JSON
 
 ```bash
 tb manifest set app.profile developer
+tb manifest set app.language en      # de or en: local web interface and CLI
 tb -init config        # keys, models, paths
 ```
 
