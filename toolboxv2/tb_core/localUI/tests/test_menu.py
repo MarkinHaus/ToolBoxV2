@@ -100,7 +100,8 @@ class TerminalTest(unittest.TestCase):
         os.write(self.fd, text.encode())
 
     def quit(self):
-        for _ in range(100):
+        end = time.monotonic() + 20         # seconds, not reads: a closed terminal answers every read at once
+        while time.monotonic() < end:
             pid, status = os.waitpid(self.pid, os.WNOHANG)
             if pid:
                 self.code = os.waitstatus_to_exitcode(status)
@@ -109,7 +110,7 @@ class TerminalTest(unittest.TestCase):
                 try:
                     os.read(self.fd, 65536)
                 except OSError:
-                    pass
+                    time.sleep(0.1)
         self.fail("Menue endet nicht")
 
     def test_search_fill_run_and_leave(self):

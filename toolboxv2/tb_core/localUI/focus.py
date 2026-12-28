@@ -7,12 +7,13 @@ import asyncio
 import functools
 import hashlib
 
+from ..lang import N_, T
 from . import blocks as B
 from .problem import Problem
 
-NAME, TITLE, OWNER = "tagesauswahl", "Aufgabe des Tages", "DayFocus"
-DESC = ("Wählt die Aufgabe auf der Übersicht: Der erste Eintrag der Liste ist dran, „Anderer Vorschlag“ geht zum "
-        "nächsten. modus ist der Schalter dort: star, quick oder system. Löschen holt die mitgelieferte Auswahl zurück.")
+NAME, TITLE, OWNER = "tagesauswahl", N_("Aufgabe des Tages"), "DayFocus"
+DESC = N_("Wählt die Aufgabe auf der Übersicht: Der erste Eintrag der Liste ist dran, „Anderer Vorschlag“ geht zum "
+          "nächsten. modus ist der Schalter dort: star, quick oder system. Löschen holt die mitgelieferte Auswahl zurück.")
 MARKS, MAX_CARDS, MAX_SECONDS = ("star", "p1", "quick", "block"), 500, 20
 
 
@@ -26,7 +27,7 @@ def _only(id_, title, **args):
 
 
 def _join(id_, *parts):
-    return {"id": id_, "type": "function", "target": f"{OWNER}.join", "title": "In dieser Reihenfolge",
+    return {"id": id_, "type": "function", "target": f"{OWNER}.join", "title": N_("In dieser Reihenfolge"),
             "args": {k: _ref(p) for k, p in zip(("first", "second", "third"), parts)}}
 
 
@@ -37,19 +38,26 @@ def _mode(id_, title, mode, then, other):
 
 FLOW = [
     {"id": "start", "type": "start", "inputs": [{"name": "modus", "type": "str", "default": "star"}]},
-    {"id": "alle", "type": "function", "target": f"{OWNER}.open_tasks", "title": "Offene Aufgaben holen", "args": {}},
-    _mode("wahl", "North Star gewählt?", "star",
-          [_only("ziel_p1", "P1 aus der Roadmap", marks="star,p1"), _only("p1", "P1 aus allen Notizen", marks="p1"),
-           _only("ziel", "Rest der Roadmap", marks="star"), _join("liste_star", "ziel_p1", "p1", "ziel")],
-          [_mode("wahl2", "10-Min-Win gewählt?", "quick",
-                 [_only("schnell", "Als schnell markiert", marks="quick"),
-                  _only("kurz", "Kurz und ohne Druck", without="p1,block", max_length=60),
+    {"id": "alle", "type": "function", "target": f"{OWNER}.open_tasks", "title": N_("Offene Aufgaben holen"), "args": {}},
+    _mode("wahl", N_("North Star gewählt?"), "star",
+          [_only("ziel_p1", N_("P1 aus der Roadmap"), marks="star,p1"), _only("p1", N_("P1 aus allen Notizen"), marks="p1"),
+           _only("ziel", N_("Rest der Roadmap"), marks="star"), _join("liste_star", "ziel_p1", "p1", "ziel")],
+          [_mode("wahl2", N_("10-Min-Win gewählt?"), "quick",
+                 [_only("schnell", N_("Als schnell markiert"), marks="quick"),
+                  _only("kurz", N_("Kurz und ohne Druck"), without="p1,block", max_length=60),
                   _join("liste_quick", "schnell", "kurz")],
-                 [_only("blocker", "Blocker aus den Notizen", marks="block"),
-                  {"id": "stoerung", "type": "function", "target": f"{OWNER}.incidents", "title": "Störungen der ToolBox",
-                   "args": {}},
+                 [_only("blocker", N_("Blocker aus den Notizen"), marks="block"),
+                  {"id": "stoerung", "type": "function", "target": f"{OWNER}.incidents",
+                   "title": N_("Störungen der ToolBox"), "args": {}},
                   _join("liste_system", "blocker", "stoerung")])]),
 ]
+
+
+def _named(x):
+    """The blocks with their titles in the chosen language."""
+    if isinstance(x, list):
+        return [_named(v) for v in x]
+    return {k: T(v) if k == "title" else _named(v) for k, v in x.items()} if isinstance(x, dict) else x
 
 
 # ---------------------------------------------------------------- steps
@@ -58,7 +66,7 @@ def _marks(text):
     names = [m for m in str(text or "").replace(",", " ").lower().split()]
     for m in names:
         if m not in MARKS:
-            raise ValueError(f"Merkmal {m!r} gibt es nicht, nur {', '.join(MARKS)}")
+            raise ValueError(T("Merkmal {0!r} gibt es nicht, nur {1}", m, ', '.join(MARKS)))
     return names
 
 
@@ -119,9 +127,9 @@ class Source:
             if card is None:
                 text = " ".join(str(x.get("text") or "").split())[:500]
                 if not text:
-                    raise ValueError("Das Ergebnis muss eine Liste von Aufgaben sein, jede mit text")
+                    raise ValueError(T("Das Ergebnis muss eine Liste von Aufgaben sein, jede mit text"))
                 card = {"id": hashlib.sha1(f"flow|{text}".encode()).hexdigest()[:12], "text": text,
-                        "source": str(x.get("source") or TITLE)[:200]}
+                        "source": str(x.get("source") or T(TITLE))[:200]}
             out.setdefault(card["id"], card)
         return list(out.values())
 
@@ -160,7 +168,7 @@ def choose(svc, mode, source):
 def as_file(svc):
     """The flow to look at and change; written the first time somebody asks for it."""
     if _own() is None:
-        svc.save_flow(NAME, TITLE, FLOW, create=True, desc=DESC)
+        svc.save_flow(NAME, T(TITLE), _named(FLOW), create=True, desc=T(DESC))
     return {"name": NAME}
 
 

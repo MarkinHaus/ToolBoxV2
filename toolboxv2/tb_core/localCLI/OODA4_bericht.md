@@ -47,6 +47,8 @@ Gruppen und Hilfetexte liest `tb help` aus den Befehlen selbst.
 | Fehler in einer Seite oder `sys.exit()` im Vordergrund | nicht abgefangen, prompt_toolkit zeigte einen Traceback und wartete | behoben |
 | Logs quer im Bild | Threads (z. B. nach `tb -l`) schrieben direkt auf das Terminal | Log-Bereich und F9 |
 | F2-Fehler fehlten in F4 | F2 schrieb nichts in den Logger, F4 liest nur ihn | behoben. Ein gewolltes Stoppen steht als `── Gestoppt ──` im Log des Dienstes und zählt nicht |
+| Ablauf im Terminal nicht zu verlassen | Die CLI wartete ohne Grenze. `icli`, `icli2`, `chain`, `cli`, `notebooks`, `toolbox_admin` beenden sich mit Strg+C nicht | 3× Strg+C, an allen sechs geprüft. Tests: `test_cli_foreground.py` |
+| Unter Windows leerer Bildschirm beim Start eines Ablaufs | `toolboxv2/__init__.py` startet dort jeden Prozess mit `CREATE_NO_WINDOW`: Der Ablauf bekam eine unsichtbare Konsole, keine Taste kam an. Ebenso F5 (SSH) und Fenster mit `CREATE_NEW_CONSOLE` (Tray) | `utils/system/terminal.py: TerminalPopen`. Mit Windows-Python unter Wine nachgestellt und geprüft, nicht auf echtem Windows |
 
 Tests: `tests/test_localui/test_cli_output.py`. Gegenprobe: 8 Fehler eingebaut, alle rot. `test_menu::test_collection_is_shared_with_the_browser`
 wackelt unter Last, vor dem Nachtrag gleich oft wie danach. Unter Windows wird nur aufgefangen, was Python selbst druckt; ungeprüft.
@@ -64,3 +66,13 @@ wackelt unter Last, vor dem Nachtrag gleich oft wie danach. Unter Windows wird n
 ## Nicht geprüft
 
 Windows, macOS und ein echtes Tray: Dafür gibt es hier keinen Rechner.
+
+## F5 schlägt Server aus der SSH-Konfiguration vor
+
+`c0` aus `~/.ssh/config` steht in F5 unter den Geräten, Enter übernimmt; `tb @c0` geht sofort. Gespeichert wird nur der Name.
+
+| Fund | Behoben |
+|---|---|
+| Die CLI übergab immer `-p 22` und überschrieb damit einen anderen Port aus der SSH-Konfiguration | ja |
+
+Geprüft gegen einen echten `sshd` mit eigenem Port. Nicht geprüft: Windows.

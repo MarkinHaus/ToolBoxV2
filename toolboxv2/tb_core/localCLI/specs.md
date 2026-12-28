@@ -20,9 +20,9 @@ Manifest, Daten und Logger sind von Anfang an nativ dabei, weitere Werkzeuge fol
 | `tb status --json` | dieselben Daten als eine JSON-Zeile, sonst nichts auf der Ausgabe |
 | `tb help` | alle Befehle nach Gruppen, aus der CLI selbst gelesen. Geht auch ohne Terminal |
 | `tb <unbekannt>` | nennt die ähnlichsten Befehle, Exit-Code 1 |
-| `tb @web1` | öffnet die CLI auf dem Gerät |
+| `tb @web1` | öffnet die CLI auf dem Gerät; geht auch mit einem Namen aus der SSH-Konfiguration, der nicht eingetragen ist |
 | `tb @web1 <befehl …>` | führt einen Befehl dort aus, mit dessen Ausgabe und Exit-Code |
-| `tb @` | listet die Geräte |
+| `tb @` | listet die Geräte und die Server, die `ssh` außerdem kennt |
 | `tb manifest`, `tb data`, `tb logs` | ohne Unterbefehl im Terminal: native Seite des Werkzeugs. Mit Unterbefehl wie bisher |
 | `tb default`, `tb event` | entfallen |
 
@@ -64,6 +64,7 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | F4 Fehler | letzte 24 Stunden, gleiche zusammengefasst, auch Fehlstart und Absturz eines Dienstes aus F2 (überwacht, solange die CLI offen ist), Enter zeigt den vollen Text und führt weiter ins Log |
 | F5 Geräte | §4 |
 | F6 Terminal | der markierte Befehl bekommt das ganze Terminal, danach kommt das Menü zurück |
+| Zurück aus dem Terminal | Oben steht sofort, was läuft und wie man zurückkommt. Ein Strg+C bekommt der Befehl selbst. **Drei innerhalb von 2 s beenden ihn immer**, auch wenn er hängt oder Strg+C abfängt; danach steht das Menü wieder da. Beendet wird nur seine eigene Sitzung, gestartete Dienste laufen weiter. Unter Windows zählt die Taste nur, solange das Fenster vorn ist |
 | F7 Browser | öffnet localUI, nur auf dem Desktop |
 | F8 Werkzeuge | alle Werkzeuge mit ihrer Stufe (automatisch, angebunden, nativ); Enter öffnet die native Seite oder die Befehle des Werkzeugs |
 | Ersatztasten | Alt+2 bis Alt+9, weil manche Terminals und SSH-Programme F-Tasten abfangen |
@@ -72,6 +73,11 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | isaa aus | dann nennt die CLI es nirgends, auch nicht in Suche, Diensten und Werkzeugen. Aus ist es, wenn der Feature-Loader es abschaltet **oder** die Einstellung in localUI aus ist. Das Manifest entscheidet nichts (B15) |
 | Schmales Terminal | ab 80 × 24 voll bedienbar. Darunter entfällt zuerst die Beschreibung, nie eine Taste |
 | Tempo | erstes Bild in höchstens 2 s (heute 3,7 s), Tastendruck unter 100 ms, auch während Aufträge laufen |
+
+### Sprache
+
+`app.language` im Manifest gilt für alle Seiten, Meldungen und Befehle von localCLI und cliAdapter. Der erste Start fragt auf Deutsch und
+nimmt `en` als Antwort; danach geht es auf Englisch weiter. Regeln: [`lang/README.md`](../lang/README.md).
 
 ## 3. Aufträge
 
@@ -93,6 +99,8 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | Punkt | Regel |
 |---|---|
 | Anlegen | F5: Name, `nutzer@adresse`, Port, Pfad zu `tb` (Standard `tb`). Mehr wird nicht gespeichert, nie ein Schlüssel oder Passwort |
+| Vorschläge | Darunter stehen Server, die `ssh` schon kennt: Namen aus `~/.ssh/config` und `/etc/ssh/ssh_config` samt `Include`, dann unverschlüsselte aus `known_hosts`. Enter übernimmt, `e` übernimmt mit Änderungen. Vorher wird nicht verbunden. Gespeichert wird nur der Name (`c0`); Nutzer, Adresse, Port und Schlüssel kommen bei jedem Aufruf aus der SSH-Konfiguration. Muster (`*`), `User git` und schon Eingetragenes fehlen |
+| Port 22 | wird nicht übergeben, damit der Port aus der SSH-Konfiguration gilt |
 | Prüfung | Name: Kleinbuchstaben, Ziffern, `-`, `_`. Keine Angabe darf mit `-` beginnen; Leer- und Steuerzeichen sind verboten |
 | Bearbeiten | `n` neu, `e` ändern, `d` löschen (nur den Eintrag, nichts auf dem Gerät) |
 | Verbinden | Enter öffnet die CLI des Geräts. Esc auf dessen Startbild beendet sie, dann ist die eigene CLI wieder da (`l` entfiel: Auf dem Startbild suchen Buchstaben) |
@@ -126,10 +134,12 @@ ToolBox auch direkt ändern. Der echte Schutz ist die Anmeldung am System und de
 |---|---|
 | `localCLI/menu.py` | Bildschirm, Startseite, F2 bis F5 |
 | `localCLI/pages.py` | zeigt die Seite irgendeines Werkzeugs; kennt keines beim Namen |
+| `localCLI/foreground.py` | reicht das Terminal an einen Befehl durch und holt es zurück |
 | `localCLI/output.py` | fängt stdout und stderr des Prozesses für den Log-Bereich auf |
 | `cliAdapter/` | Vertrag, Prüfungen und die Werkzeuge `manifest`, `data`, `logs` |
 | `localCLI/jobs.py` | Aufträge: starten, lesen, stoppen, aufräumen |
 | `localCLI/devices.py` | Geräte und SSH |
+| `localCLI/ssh_names.py` | Vorschläge aus der SSH-Konfiguration |
 | `localCLI/status.py` | die eine Übersicht, für `tb status`, Kopfzeile und Geräte |
 | `localCLI/login.py` | Anmeldung aus `local_cli.py`. Druckt keine Antwort und keinen Token mehr (S1). „Gast“ heißt dann „Lokaler Admin dieses Rechners“ (S2) |
 | `localCLI/setup.py` | die drei Fragen beim ersten Start, einheitlich deutsch |

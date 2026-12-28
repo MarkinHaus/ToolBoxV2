@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 
+from ...lang import N_, T
 from .. import Action, Command, Goto, Page, Row, Tool, ToolError
 from ..guard import MASK, is_secret
 
@@ -56,7 +57,7 @@ def _cut(rows, query, limit):
 
 
 class Manifest(Tool):
-    title, group = "Manifest", "Konfiguration & Daten"
+    title, group = "Manifest", N_("Konfiguration & Daten")
     secret_output = frozenset({"show"})
 
     def parser(self):
@@ -75,14 +76,14 @@ class Manifest(Tool):
         if path == (FEATURES,):
             rows, title = self._features(), "Features"
         elif path == (CHECK,):
-            rows, title = self._messages(), "Prüfung"
+            rows, title = self._messages(), T("Prüfung")
         elif path:
             rows, title = self._values(path[0]), path[0]
         else:
             rows, title = self._sections(), "Manifest"
         rows, total = _cut(rows, query, limit)
-        columns = {"Manifest": ("Abschnitt", "Werte"), "Features": ("Feature", "Zustand", "Version", "Hinweis"),
-                   "Prüfung": ("Meldung",)}.get(title, ("Schlüssel", "Wert", "Art", "Herkunft"))
+        columns = {"Manifest": (T("Abschnitt"), T("Werte")), "Features": ("Feature", T("Zustand"), "Version", T("Hinweis")),
+                   T("Prüfung"): (T("Meldung"),)}.get(title, (T("Schlüssel"), T("Wert"), T("Art"), T("Herkunft")))
         return Page(title, columns, rows, total=total)
 
     def _sections(self):
@@ -90,7 +91,7 @@ class Manifest(Tool):
         model, _ = _models()
         for name in type(model).model_fields:
             if name == FEATURES:
-                yield Row(FEATURES, ("Features", "an / aus"), opens=True)
+                yield Row(FEATURES, ("Features", T("an / aus")), opens=True)
             elif isinstance(getattr(model, name), BaseModel):
                 yield Row(name, (name, str(len(list(_flat(getattr(model, name)))))), opens=True)
 
@@ -98,15 +99,15 @@ class Manifest(Tool):
         model, raw = _models()
         section = getattr(model, name, None)
         if name == FEATURES or section is None or not hasattr(type(section), "model_fields"):
-            raise ToolError(f"Den Abschnitt {name!r} gibt es nicht")
+            raise ToolError(T("Den Abschnitt {0!r} gibt es nicht", name))
         return section, raw.get(name) or {}
 
     def _values(self, name):
         section, raw = self._section(name)
         for key, value, info in _flat(section):
             written, hidden = _raw(raw, key), is_secret(key) and value not in (None, "")
-            origin = ("Standard" if written is None else
-                      str(written) if isinstance(written, str) and "${" in written and not hidden else "Datei")
+            origin = (T("Standard") if written is None else
+                      str(written) if isinstance(written, str) and "${" in written and not hidden else T("Datei"))
             yield Row(key, (key, MASK if hidden else _show(value), _kind(info), origin))
 
     def _features(self):
@@ -115,8 +116,8 @@ class Manifest(Tool):
         for name, f in sorted(features().items()):
             told = _raw(raw, f"features.{name}.enabled")
             differs = isinstance(told, bool) and told != f["enabled"]
-            yield Row(name, (name, "an" if f["enabled"] else "aus", str(f["version"]),
-                             f"Manifest sagt {'an' if told else 'aus'}, das wirkt nicht" if differs else ""),
+            yield Row(name, (name, T("an") if f["enabled"] else T("aus"), str(f["version"]),
+                             T("Manifest sagt {0}, das wirkt nicht", T("an") if told else T("aus")) if differs else ""),
                       "warn" if differs else "ok" if f["enabled"] else "off")
 
     def _messages(self):
@@ -125,15 +126,15 @@ class Manifest(Tool):
         for i, m in enumerate(messages):
             yield Row(str(i), (m,), "error" if m.startswith("ERROR") else "warn")
         if not messages:
-            yield Row("ok", ("Keine Meldungen",), "ok")
+            yield Row("ok", (T("Keine Meldungen"),), "ok")
 
     def _field(self, path, key):
         if not path:
-            raise ToolError("Öffne zuerst einen Abschnitt")
+            raise ToolError(T("Öffne zuerst einen Abschnitt"))
         section, raw = self._section(path[0])
         found = next(((v, i) for k, v, i in _flat(section) if k == key), None)
         if found is None:
-            raise ToolError(f"{key!r} gibt es in {path[0]} nicht")
+            raise ToolError(T("{0!r} gibt es in {1} nicht", key, path[0]))
         return (*found, _raw(raw, key))
 
     def _start(self, path, key):
@@ -164,24 +165,24 @@ class Manifest(Tool):
             set_values({f"{path[0]}.{key}": new})
         except ManifestError as e:
             raise ToolError(str(e)) from e
-        return f"{path[0]}.{key} gespeichert"
+        return T("{0}.{1} gespeichert", path[0], key)
 
     def _switch(self, path, name):
         from toolboxv2.tb_core.localUI.commands import features
         f = features().get(name)
         if f is None:
-            raise ToolError(f"Das Feature {name!r} gibt es nicht")
+            raise ToolError(T("Das Feature {0!r} gibt es nicht", name))
         return Command(("manifest", "disable" if f["enabled"] else "enable", name))
 
     def actions(self, path):
-        general = (Action("p", "prüfen", lambda p, r: Goto((CHECK,)), needs_row=False),
-                   Action("a", "anwenden", lambda p, r: Command(("manifest", "apply", "--dry-run")), needs_row=False))
+        general = (Action("p", T("prüfen"), lambda p, r: Goto((CHECK,)), needs_row=False),
+                   Action("a", T("anwenden"), lambda p, r: Command(("manifest", "apply", "--dry-run")), needs_row=False))
         if path == (FEATURES,):
-            return (Action("x", "an/aus", self._switch), *general)
+            return (Action("x", T("an/aus"), self._switch), *general)
         if path and path != (CHECK,):
-            return (Action("e", "ändern", self._edit, ({"dest": "value", "kind": "text", "help": "Neuer Wert"},),
+            return (Action("e", T("ändern"), self._edit, ({"dest": "value", "kind": "text", "help": T("Neuer Wert")},),
                            values=self._start),
-                    Action("v", "zeigen", lambda p, r: _show(self._field(p, r)[0])), *general)
+                    Action("v", T("zeigen"), lambda p, r: _show(self._field(p, r)[0])), *general)
         return general
 
 

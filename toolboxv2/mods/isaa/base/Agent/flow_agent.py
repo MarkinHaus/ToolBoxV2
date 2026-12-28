@@ -34,6 +34,7 @@ from toolboxv2.mods.isaa.base.audio_io.audioIo import (
     setup_isaa_audio, LocalPlayer, WebPlayer, NullPlayer, AudioStreamPlayer
 )
 from toolboxv2.mods.isaa.base.Agent.observability import ObservabilityLayer
+from toolboxv2.mods.isaa.base.Agent.sub_agent import current_sub
 from toolboxv2.mods.isaa.base.audio_io.Tts import TTSConfig, TTSBackend
 
 # Layer 2 Router
@@ -957,8 +958,8 @@ class FlowAgent:
                     tc_id = tc.get("id")
                     if tc_id:
                         known_tool_ids.add(tc_id)
-                if tcs:
-                    m["tool_calls"] = tcs
+                if any(new is not old for new, old in zip(tcs, m.get("tool_calls") or [])):
+                    m["tool_calls"] = tcs          # only if converted: the list object marks known messages
 
         for i, m in enumerate(llm_kwargs["messages"]):
             if m.get("role") == "tool" and m.get("tool_call_id") not in known_tool_ids:
@@ -1283,6 +1284,9 @@ class FlowAgent:
                 self.total_tokens_out += output_tokens
                 self.total_cost_accumulated += cost
                 self.total_llm_calls += (continuation_count + 1)
+                sub = current_sub.get()
+                if sub is not None:
+                    sub.tokens_used += input_tokens + output_tokens
 
                 # --- Obs: LLM call end ---
                 if _obs:
@@ -3317,7 +3321,8 @@ class FlowAgent:
 
         # ── Web Shell (optional) ──────────────────────────────────────────
         web_shell_fn = None
-        if self.amd.web_config.enable_web:
+        parent = vars(session).get("parent_session")       # sub-agent: shares the web shell too
+        if self.amd.web_config.enable_web and parent is None:
             try:
                 from toolboxv2.mods.isaa.base.patch.web_shell_tool import make_web_shell
                 web_shell_fn = make_web_shell(
@@ -4225,9 +4230,13 @@ class FlowAgent:
 
         # Einmal pro Session registrieren - als Eintraege DIESER Session, damit
         # eine weitere Session desselben Agenten sie nicht ueberschreibt.
-        for t in tools:
-            t["session_id"] = session.session_id
-        self.add_tools(tools)
+        if parent is not None:
+            self.tool_manager.bind_session(session.session_id, parent.session_id,
+                                           {t["name"]: t["tool_func"] for t in tools if t.get("name")})
+        else:
+            for t in tools:
+                t["session_id"] = session.session_id
+            self.add_tools(tools)
         session.tools_initialized = True
 
         # ── Refresh VFS guide based on actually-registered tools ──────────

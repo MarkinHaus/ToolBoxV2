@@ -16,9 +16,9 @@ class FileHandler:
         if not (filename.endswith(".config") or filename.endswith(".data")):
             raise ValueError(f"Filename must end with .config or .data: {filename}")
         self.file_handler_filename = filename
-        self.name = name.replace('.', '-')
+        owner = name.replace('.', '-')     # not self.name: mods inherit from this class and own that attribute
         kind = "config" if filename.endswith(".config") else "data"
-        self._fh_ns_name = f"fh.{re.sub(r'[^a-z0-9_.-]', '_', self.name.lower())}.{kind}"
+        self._fh_ns_name = f"fh.{re.sub(r'[^a-z0-9_.-]', '_', owner.lower())}.{kind}"
         self._data: Dict[str, Any] = {}
         self.file_handler_key_mapper: Dict[str, str] = {}
         if keys or defaults:

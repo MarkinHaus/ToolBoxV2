@@ -5,7 +5,7 @@ from pathlib import Path
 
 # ── Nuclear window suppression (Windows only) ──────────────────────────
 # Must run BEFORE any subprocess or multiprocessing usage.
-# 1. Patch subprocess.Popen.__init__ to always inject CREATE_NO_WINDOW
+# 1. Patch subprocess.Popen.__init__ to inject CREATE_NO_WINDOW unless a terminal is wanted
 # 2. Patch os.system to use subprocess with CREATE_NO_WINDOW
 # 3. Patch multiprocessing spawn to inject CREATE_NO_WINDOW into CreateProcess
 if sys.platform == "win32":
@@ -18,6 +18,9 @@ if sys.platform == "win32":
     _orig_popen_init = _sp.Popen.__init__
     def _no_window_popen(self, *a, **kw):
         cf = kw.get("creationflags", 0)
+        # Meant to be seen: utils/system/terminal.py, or a window of its own.
+        if getattr(self, "shares_terminal", False) or cf & _sp.CREATE_NEW_CONSOLE:
+            return _orig_popen_init(self, *a, **kw)
         cf &= ~_DP          # strip DETACHED_PROCESS (else CREATE_NO_WINDOW is ignored)
         cf |= _CNW          # force CREATE_NO_WINDOW
         kw["creationflags"] = cf

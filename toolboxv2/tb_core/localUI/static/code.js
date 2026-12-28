@@ -1,5 +1,6 @@
 // Quelltext lesen und schreiben: Farben und Zeilennummern liegen hinter einem normalen Textfeld.
 import { h } from './core.js';
+import { T } from './text.js';
 
 const TOKEN = /(#[^\n]*)|([rbfuRBFU]{0,2}(?:"""[\s\S]*?(?:"""|(?![\s\S]))|'''[\s\S]*?(?:'''|(?![\s\S]))|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?))|(^[ \t]*@[\w.]+)|\b(def|class)([ \t]+)(\w+)|\b(False|None|True|and|as|assert|async|await|break|continue|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield)\b|\b(\d[\w.]*)/gm;
 const BIG = 300000;  // darüber ohne Farben, damit Tippen flott bleibt
@@ -19,7 +20,7 @@ function colour(text) {
 }
 
 /** {el, value, mark(von, bis), focus}. mark hebt Zeilen hervor und rollt hin. */
-export function codeView(text, { editable = false, label = 'Quelltext', oninput = () => {} } = {}) {
+export function codeView(text, { editable = false, label = T`Quelltext`, oninput = () => {} } = {}) {
   const back = h('pre', { 'aria-hidden': 'true' }), nums = h('div', { className: 'nums', 'aria-hidden': 'true' }), at = h('div', { className: 'at', hidden: true });
   const area = h('textarea', { value: text, readOnly: !editable, spellcheck: false, 'aria-label': label, wrap: 'off', autocomplete: 'off' });
   let lines = 0, later;

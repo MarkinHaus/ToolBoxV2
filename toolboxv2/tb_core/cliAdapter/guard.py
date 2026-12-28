@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from ..lang import T
 from . import ToolError, load, names
 
 _WORDS = {"secret", "key", "token", "password", "salt"}
@@ -47,30 +48,30 @@ def _check(field, value):
     name = field["dest"]
     if value in (None, ""):
         if field.get("required"):
-            raise ToolError(f"{name} fehlt")
+            raise ToolError(T("{0} fehlt", name))
         return
     if field.get("choices") and value not in field["choices"]:
-        raise ToolError(f"{name}: erlaubt sind {', '.join(field['choices'])}")
+        raise ToolError(T("{0}: erlaubt sind {1}", name, ', '.join(field['choices'])))
     if field.get("kind") in ("int", "float"):
         try:
             float(value) if field["kind"] == "float" else int(value)
         except (TypeError, ValueError):
-            raise ToolError(f"{name}: Zahl erwartet") from None
+            raise ToolError(T("{0}: Zahl erwartet", name)) from None
 
 
 def run(tool, path, key, row_id, values, *, admin, confirm=None):
     """The only way an action runs: rights, typed word, row and fields first, then the tool."""
     action = next((a for a in tool.actions(tuple(path)) if a.key == key), None)
     if action is None:
-        raise ToolError(f"Die Taste {key!r} gibt es hier nicht")
+        raise ToolError(T("Die Taste {0!r} gibt es hier nicht", key))
     if action.needs_row and row_id is None:
-        raise ToolError(f"{action.label}: keine Zeile gewählt")
+        raise ToolError(T("{0}: keine Zeile gewählt", action.label))
     if action.admin and not admin:
-        raise ToolError(f"{action.label}: dafür brauchst du Admin-Rechte")
+        raise ToolError(T("{0}: dafür brauchst du Admin-Rechte", action.label))
     if action.confirm is not None:
         want = action.confirm.replace("{id}", str(row_id))
         if confirm != want:
-            raise ToolError(f"{action.label}: zur Bestätigung eintippen: {want}")
+            raise ToolError(T("{0}: zur Bestätigung eintippen: {1}", action.label, want))
     for f in action.fields:
         _check(f, values.get(f["dest"]))
     return action.run(tuple(path), row_id, **values)

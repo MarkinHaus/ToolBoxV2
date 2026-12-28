@@ -18,20 +18,21 @@ from pathlib import Path
 
 from toolboxv2.tb_logger import get_logger
 
+from ..lang import N_, T
 from . import catalog as C
 from .problem import Problem
 from .store import new_id
 
 GROUPS = {
-    "Status & Übersicht": ("status", "logs", "login", "logout", "user", "help", "local-cli", "local-ui"),
-    "Module & Funktionen": ("", "mods", "registry", "fl", "browser"),
+    N_("Status & Übersicht"): ("status", "logs", "login", "logout", "user", "help", "local-cli", "local-ui"),
+    N_("Module & Funktionen"): ("", "mods", "registry", "fl", "browser"),
     "Services, Workers & Infra": ("services", "workers", "http_worker", "ws_worker", "broker", "llm-gateway", "mcp",
                                   "p2p", "LiveSync", "tray", "ytss"),
-    "Konfiguration & Daten": ("manifest", "session", "db", "data", "access", "venv", "depsy"),
-    "Flows & Automatisierung": ("flow", "run"),
+    N_("Konfiguration & Daten"): ("manifest", "session", "db", "data", "access", "venv", "depsy"),
+    N_("Flows & Automatisierung"): ("flow", "run"),
     "Build, Docker & Dev": ("build", "version", "docker-image", "docksh", "gui", "jsx", "mkdocs", "analyze"),
 }
-OTHER, DANGER_ZONE = "Weitere", "⚠️ Danger Zone"
+OTHER, DANGER_ZONE = N_("Weitere"), "⚠️ Danger Zone"
 ADMIN_COMMANDS = {"user"}
 _DANGER = re.compile(r"(^|[-_])(delete|remove|rm|uninstall|purge|revoke|yank|wipe|clean|cleanup|prune|destroy)([-_]|$)")
 _ANSI = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07|[()][A-Z0-9])")
@@ -88,7 +89,7 @@ def definitions():
                                    env={**os.environ, "TB_HOME": home, "PYTHONIOENCODING": "utf-8", "CI": "1"})
             rows = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
             if not rows:
-                raise Problem(500, "Die Befehle lassen sich nicht lesen: " + p.stderr.strip()[-400:])
+                raise Problem(500, T("Die Befehle lassen sich nicht lesen: ") + p.stderr.strip()[-400:])
             _cache.update(stamp=stamp, rows=rows)
         return _cache["rows"]
 
@@ -101,7 +102,7 @@ def summary(text):
 
 def _entries_of(row):
     """One entry per thing a person can run: `manifest enable`, `workers`, `--delete-data` …"""
-    group = next((g for g, names in GROUPS.items() if row["name"] in names), row.get("group") or OTHER)
+    group = T(next((g for g, names in GROUPS.items() if row["name"] in names), row.get("group") or OTHER))
     base = {"name": row["name"], "feature": row["feature"], "group": group, "doc": row["doc"]}
 
     def walk(parser, path, inherited):
@@ -139,17 +140,17 @@ def entries():
 def _value(field, value):
     label = _flag(field) or field["dest"]
     if type(value) not in (str, int, float):
-        raise Problem(400, f"{label}: Text oder Zahl erwartet")
+        raise Problem(400, T("{0}: Text oder Zahl erwartet", label))
     text = str(value)
     if "\0" in text:
-        raise Problem(400, f"{label}: unerlaubtes Zeichen")
+        raise Problem(400, T("{0}: unerlaubtes Zeichen", label))
     if field["choices"] and text not in field["choices"]:
-        raise Problem(400, f"{label}: erlaubt sind {', '.join(field['choices'])}")
+        raise Problem(400, T("{0}: erlaubt sind {1}", label, ', '.join(field['choices'])))
     if field["kind"] in ("int", "float"):
         try:
             (int if field["kind"] == "int" else float)(text)
         except ValueError:
-            raise Problem(400, f"{label}: Zahl erwartet") from None
+            raise Problem(400, T("{0}: Zahl erwartet", label)) from None
     return text
 
 
@@ -165,11 +166,11 @@ def build(entry, values=None, extra="", names=()):
             v, label = values.pop(f["key"], None), _flag(f) or f["dest"]
             if v is None or v == "" or v is False or v == []:
                 if f["required"]:
-                    raise Problem(400, f"{label} fehlt")
+                    raise Problem(400, T("{0} fehlt", label))
                 continue
             if f["kind"] == "bool":
                 if v is not True:
-                    raise Problem(400, f"{label}: an oder aus")
+                    raise Problem(400, T("{0}: an oder aus", label))
                 options.append(([label], [label]))
                 danger = danger or _is_danger(label)
                 continue
@@ -180,9 +181,9 @@ def build(entry, values=None, extra="", names=()):
             else:
                 # Without "=" a value like --force would be read as a switch.
                 if bad := next((x for x in texts if x.startswith("-")), None):
-                    raise Problem(400, f"{label}: {bad!r} darf nicht mit - beginnen")
+                    raise Problem(400, T("{0}: {1!r} darf nicht mit - beginnen", label, bad))
                 if not entry["name"] and (bad := next((x for x in texts if x in names), None)):
-                    raise Problem(400, f"{label}: {bad!r} ist selbst ein Befehl von tb")
+                    raise Problem(400, T("{0}: {1!r} ist selbst ein Befehl von tb", label, bad))
                 head = [label] if f["flags"] else []
                 (options if f["flags"] else positional).append((head + texts, head + hidden))
             danger = danger or bool(f["choices"]) and _is_danger(*texts) or _is_danger(label)
@@ -193,16 +194,16 @@ def build(entry, values=None, extra="", names=()):
             argv.append(entry["path"][depth])
             shown.append(entry["path"][depth])
     if values:
-        raise Problem(400, f"{next(iter(values))!r} kennt dieser Befehl nicht")
+        raise Problem(400, T("{0!r} kennt dieser Befehl nicht", next(iter(values))))
     if extra:
         if not entry["free"]:
-            raise Problem(400, "Dieser Befehl hat ein Formular")
+            raise Problem(400, T("Dieser Befehl hat ein Formular"))
         try:
             more = shlex.split(str(extra))
         except ValueError:
-            raise Problem(400, "Ein Anführungszeichen fehlt") from None
+            raise Problem(400, T("Ein Anführungszeichen fehlt")) from None
         if any("\0" in m for m in more):
-            raise Problem(400, "Unerlaubtes Zeichen")
+            raise Problem(400, T("Unerlaubtes Zeichen"))
         danger = danger or _is_danger(*more)
         argv += more
         shown += more
@@ -214,13 +215,13 @@ def function_argv(item, kwargs):
     mod, _, fn = item["name"].rpartition(".")
     known, argv = {p["name"]: p for p in item["params"]}, ["-c", mod, fn]
     if unknown := next((k for k in kwargs if k not in known), None):
-        raise Problem(400, f"{unknown!r} kennt die Funktion nicht")
+        raise Problem(400, T("{0!r} kennt die Funktion nicht", unknown))
     if missing := next((p["name"] for p in item["params"] if p["required"] and kwargs.get(p["name"]) in (None, "")),
                        None):
-        raise Problem(400, f"{missing} fehlt")
+        raise Problem(400, T("{0} fehlt", missing))
     pairs = [(k, v if isinstance(v, str) else json.dumps(v)) for k, v in kwargs.items() if v not in (None, "")]
     if any("\0" in v for _, v in pairs):
-        raise Problem(400, "Unerlaubtes Zeichen")
+        raise Problem(400, T("Unerlaubtes Zeichen"))
     shown = list(argv)
     if pairs:
         argv += ["--kwargs", *(f"{k}={v}" for k, v in pairs)]
@@ -268,18 +269,18 @@ def resolve(d, admin):
     """(argv, argv with hidden secrets, info) for {"id", "values", "extra"}, {"function", "values"} or {"flow", "values"}."""
     values = d.get("values") or {}
     if not isinstance(values, dict):
-        raise Problem(400, "values: Objekt erwartet")
+        raise Problem(400, T("values: Objekt erwartet"))
     danger = needs_admin = False
     feature = None
     if d.get("flow"):
         item = C.find(C.load(), "flow", d["flow"])
         if item is None:
-            raise Problem(404, f"{d['flow']!r} gibt es nicht")
+            raise Problem(404, T("{0!r} gibt es nicht", d['flow']))
         argv, shown = flow_argv(item, values)
     elif d.get("function"):
         item = C.find(C.load(), "function", d["function"])
         if item is None:
-            raise Problem(404, f"{d['function']!r} gibt es nicht")
+            raise Problem(404, T("{0!r} gibt es nicht", d['function']))
         argv, shown = function_argv(item, values)
         danger = _is_danger(d["function"].rpartition(".")[2])
         needs_admin = item.get("mod", "").startswith("CloudM") and danger or ".Auth." in d["function"]
@@ -287,7 +288,7 @@ def resolve(d, admin):
         all_entries = entries()
         entry = next((e for e in all_entries if e["id"] == d.get("id")), None)
         if entry is None:
-            raise Problem(404, f"{d.get('id')!r} gibt es nicht")
+            raise Problem(404, T("{0!r} gibt es nicht", d.get('id')))
         argv, shown, danger = build(entry, values, d.get("extra") or "", {e["name"] for e in all_entries} - {""})
         feature = entry["feature"] if entry["feature"] and not features().get(entry["feature"], {}).get("enabled") else None
         needs_admin = entry["admin"] or any(a.startswith("--delete") for a in argv)
@@ -308,11 +309,12 @@ class Commands:
     def run(self, d, admin):
         argv, info = self.prepare(d, admin)
         if not info["allowed"]:
-            raise Problem(403, "Dafür brauchst du Admin-Rechte: Melde dich an oder verknüpfe dieses Gerät mit deinem Konto")
+            raise Problem(403, T(
+                "Dafür brauchst du Admin-Rechte: Melde dich an oder verknüpfe dieses Gerät mit deinem Konto"))
         if info["feature"]:
-            raise Problem(409, f"Das Feature {info['feature']!r} ist aus. Einschalten: tb manifest enable {info['feature']}")
+            raise Problem(409, T("Das Feature {0!r} ist aus. Einschalten: tb manifest enable {0}", info["feature"]))
         if info["danger"] and d.get("confirm") != info["line"]:
-            raise Problem(428, f"Zur Bestätigung den Befehl eintippen: {info['line']}")
+            raise Problem(428, T("Zur Bestätigung den Befehl eintippen: {0}", info['line']))
         return self.start(argv, info["line"])
 
     def start(self, argv, line):
@@ -350,7 +352,7 @@ class Commands:
             status = "stopped" if r.get("_stop") else "ok" if code == 0 else "error"
             r.update(status=status, code=code, seconds=round(time.monotonic() - r["_t"], 2),
                      output={"type": "text", "value": "".join(list(r["_lines"]))},
-                     error=None if status == "ok" else "Gestoppt" if status == "stopped" else f"Exit-Code {code}")
+                     error=None if status == "ok" else T("Gestoppt") if status == "stopped" else T("Exit-Code {0}", code))
         run = self.public(r)
         self.store.save_run(run)
         self.emit({"type": "result" if status == "ok" else "error", "run_id": r["id"], "status": status, "code": code,
@@ -368,7 +370,7 @@ class Commands:
         with self.lock:
             r = self.live.get(run_id)
         if r is None:
-            raise Problem(404, "Dieser Lauf ist schon beendet")
+            raise Problem(404, T("Dieser Lauf ist schon beendet"))
         return r
 
     def send(self, run_id, text):
@@ -378,7 +380,7 @@ class Commands:
             r["_p"].stdin.write(str(text) + "\n")
             r["_p"].stdin.flush()
         except (OSError, ValueError):
-            raise Problem(409, "Der Befehl nimmt keine Eingabe mehr an") from None
+            raise Problem(409, T("Der Befehl nimmt keine Eingabe mehr an")) from None
 
     def stop(self, run_id):
         r = self._get(run_id)

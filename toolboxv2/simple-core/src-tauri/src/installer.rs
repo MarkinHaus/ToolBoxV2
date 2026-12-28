@@ -20,6 +20,9 @@ pub struct InstallConfig {
     pub mode: Option<String>,
     #[serde(default)]
     pub optional: Vec<String>,
+    /// Language of web UI and CLI (manifest app.language): "de" | "en"
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// tb-install.yaml Keys (installer.ps1 L245-258 / installer.sh L296-301):
@@ -58,6 +61,10 @@ pub fn config_to_yaml(cfg: &InstallConfig) -> String {
     yaml.push_str("instance_id: tbv2_main\n");
     // installer.sh/ps1 run `tb -init <profile>` after install -> no CLI questions.
     yaml.push_str(&format!("profile: {}\n", canon_profile(&cfg.profile)));
+    // Only known values reach the installer's command line.
+    if let Some(l) = cfg.language.as_deref().filter(|l| ["de", "en"].contains(l)) {
+        yaml.push_str(&format!("language: {}\n", l));
+    }
     // T5/F1: Feature-Set fuer uv-Installationen; developer baut aus Source.
     if canon_profile(&cfg.profile) != "developer" {
         yaml.push_str("tb_features: cli,web,isaa,desktop\n");
@@ -370,8 +377,10 @@ mod tests {
             install_path: Some("C:\\Users\\x\\TB".into()),
             mode: None,
             optional: vec!["nginx".into()],
+            language: Some("en".into()),
         };
         let yaml = config_to_yaml(&cfg);
+        assert!(yaml.contains("language: en\n"));
         assert!(yaml.contains("install_mode: uv"));
         assert!(yaml.contains("install_path: C:/Users/x/TB"));
         assert!(yaml.contains("optional.nginx: true"));
