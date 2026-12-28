@@ -310,7 +310,7 @@ class FastTBHandler:
         # except the link flow is closed. State: first_run.onboarding_state().
         if (getattr(self._app, "require_device_account", False)
                 and not self._is_account_exempt(request)):
-            from toolboxv2.utils.clis.first_run import onboarding_state
+            from toolboxv2.utils.system.profile import onboarding_state
             if onboarding_state().get("needs_account"):
                 if (request.method.upper() == "GET"
                         and "text/html" in request.headers.get("accept", "").lower()):

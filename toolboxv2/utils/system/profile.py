@@ -1,18 +1,11 @@
-"""
-First-Run Onboarding — runs on the first bare 'tb' (manifest has no app.profile).
+"""Profile of this ToolBox and state of its account: read and set, without a screen.
 
-Max 3 questions:
-  1. Profile    (local | server | developer)
-  2. LLM key    (optional, validated, written to .env)
-  3. Account    (optional, hands off to the login flow)
-
-Non-interactive (no TTY, CI, AI assistants): apply_profile(profile) does the
-same persistence without any prompt. Both paths return a plain dict result.
+The questions of the first start are in tb_core/localCLI/setup.py. Non-interactive (no TTY, CI, AI
+assistants): apply_profile(profile) does the same without any prompt.
 """
 import sys
 from typing import Optional
 
-from .cli_printing import print_box_header, print_box_footer, print_status, c_print, Colors
 from toolboxv2.tb_manifest.schema import ProfileType, PROFILE_DEFAULTS, PROFILE_ALIASES
 
 PROFILES = {
@@ -20,9 +13,6 @@ PROFILES = {
     "server":    ("🖥️  Server",    "Ich betreibe ein System / Infrastruktur (headless)."),
     "developer": ("🛠️  Developer", "Ich entwickle Mods, Features oder den Core."),
 }
-
-# Providers offered in question 2 (subset of config_wizard.LLM_PROVIDERS).
-_LLM_CHOICES = ["openrouter", "anthropic", "openai", "gemini", "groq", "ollama"]
 
 
 def normalize_profile(profile: Optional[str]) -> str:
@@ -129,7 +119,7 @@ def onboarding_state(app=None) -> dict:
         try:
             profile = get_manifest().app.profile
         except ManifestError as e:
-            print(f"[first_run] manifest unreadable ({manifest_file()}): {e}", file=sys.stderr)
+            print(f"[profile] manifest unreadable ({manifest_file()}): {e}", file=sys.stderr)
         profile = profile.value if profile is not None else None
     owner = _read_device_owner(app)
     return {"installed": True, "first_run": profile is None, "profile": profile,
@@ -156,82 +146,14 @@ def apply_profile(profile: str) -> dict:
     return {"ok": not errors, "profile": chosen, "errors": errors, "manifest": str(path)}
 
 
-def _ask(prompt: str, default: str = "") -> str:
-    try:
-        return input(f"{Colors.CYAN}❯{Colors.RESET} {prompt}").strip() or default
-    except (KeyboardInterrupt, EOFError):
-        return default
-
-
-def _ask_profile() -> str:
-    keys = list(PROFILES)
-    c_print(f"\n  {Colors.BOLD}1/3 · Wofür nutzt du die Toolbox?{Colors.RESET}\n")
-    for i, key in enumerate(keys, 1):
-        label, desc = PROFILES[key]
-        c_print(f"  {Colors.CYAN}{i}){Colors.RESET} {label}  {Colors.DIM}{desc}{Colors.RESET}")
-    raw = _ask(f"Choose [1-{len(keys)}] (default: 1): ", "1")
-    idx = int(raw) - 1 if raw.isdigit() and 1 <= int(raw) <= len(keys) else 0
-    return keys[idx]
-
-
-def _ask_llm_key() -> Optional[str]:
-    """Question 2. Returns provider key if something was saved, else None."""
-    from toolboxv2.utils.clis.config_wizard import LLM_PROVIDERS, validate_llm_key, save_env_file
-    from toolboxv2.init_onboarding import _writable_env_path
-
-    choices = [p for p in _LLM_CHOICES if p in LLM_PROVIDERS]
-    c_print(f"\n  {Colors.BOLD}2/3 · LLM-Provider für ISAA (optional){Colors.RESET}\n")
-    for i, key in enumerate(choices, 1):
-        c_print(f"  {Colors.CYAN}{i}){Colors.RESET} {LLM_PROVIDERS[key]['name']}")
-    raw = _ask("Choose (Enter = später): ")
-    if not (raw.isdigit() and 1 <= int(raw) <= len(choices)):
-        return None
-
-    provider = choices[int(raw) - 1]
-    spec = LLM_PROVIDERS[provider]
-    env_vars = {}
-    if spec.get("key_vars"):
-        key = _ask(f"{spec['key_vars'][0]}: ")
-        if not key:
-            return None
-        env_vars[spec["key_vars"][0]] = key
-    ok, msg, _ = validate_llm_key(provider, env_vars.get((spec.get("key_vars") or [""])[0], ""))
-    print_status(msg, "success" if ok else "warning")
-    if spec.get("url_var"):
-        env_vars.setdefault(spec["url_var"], spec.get("default_url", ""))
-    save_env_file(_writable_env_path(), env_vars)  # saved even if offline-validation failed
-    return provider
-
-
 def run_first_run(interactive: Optional[bool] = None) -> dict:
-    """Onboarding entry. Returns {"ok", "profile", "llm", "login", "errors", "manifest"}.
+    """First start. Without a terminal: profile local. Returns {"ok", "profile", "llm", "login", "errors", "manifest"}.
 
     interactive=None → auto (TTY on stdin and stdout).
     """
     if interactive is None:
         interactive = sys.stdin.isatty() and sys.stdout.isatty()
-
-    if not interactive:
-        res = apply_profile("local")
-        res.update(llm=None, login=False)
-        return res
-
-    print_box_header("Welcome to ToolBoxV2", "🚀")
-    chosen = _ask_profile()
-    res = apply_profile(chosen)
-    print_status(f"Profile: {PROFILES[chosen][0]}", "success" if res["ok"] else "warning")
-
-    try:
-        res["llm"] = _ask_llm_key()
-    except Exception as e:
-        res["llm"] = None
-        print_status(f"LLM setup skipped ({e}) — later: tb -init config", "warning")
-
-    c_print(f"\n  {Colors.BOLD}3/3 · Account anlegen / einloggen? (optional){Colors.RESET}")
-    res["login"] = _ask("[y/N]: ", "n").lower() in ("y", "j", "yes", "ja")
-
-    print_box_footer()
-    if chosen == "server":
-        c_print(f"  {Colors.DIM}Server setup: bash setup_tb_server.sh · Status: tb status{Colors.RESET}")
-    c_print(f"  {Colors.DIM}Alle Einstellungen später: tb -init config{Colors.RESET}\n")
-    return res
+    if interactive:
+        from toolboxv2.tb_core.localCLI.setup import ask
+        return ask()
+    return {**apply_profile("local"), "llm": None, "login": False}

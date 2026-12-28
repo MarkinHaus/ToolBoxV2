@@ -54,7 +54,7 @@ toolboxv2 = [
     "utils/extras/event_manager.py",
 
     # ── CLI einzelne Files ──
-    "utils/clis/first_run.py",
+    "utils/system/profile.py",
     "utils/clis/config_wizard.py",
 
     # ── Daemon einzelne Files (exotic) ──
@@ -102,6 +102,8 @@ exclude = [
     "toolboxv2.tb_manifest.tests*",
     "toolboxv2.tb_logger.tests*",
     "toolboxv2.tb_core.localUI.tests*",
+    "toolboxv2.tb_core.localCLI.tests*",
+    "toolboxv2.tb_core.cliAdapter.tests*",
     "toolboxv2.tb_data.tests*",  # Fixtures enthalten ein bösartiges pickle (P5 F4)
 
     # ── Exclude external projects ──

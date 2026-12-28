@@ -20,7 +20,7 @@ class TestManifestAutoInit(unittest.TestCase):
         # product path used it (App start fell back to an in-memory TBManifest).
         import os
         from toolboxv2 import tb_manifest as tm
-        from toolboxv2.utils.clis.first_run import onboarding_state
+        from toolboxv2.utils.system.profile import onboarding_state
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"TB_HOME": tmp}):
             self.assertFalse(tm.manifest_file().exists())
             manifest = tm.get_manifest(reload=True)

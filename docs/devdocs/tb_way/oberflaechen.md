@@ -8,8 +8,8 @@
 | Oberfläche | Für wen | Woher sie weiß, was es gibt | Stand |
 |---|---|---|---|
 | **localUI** (`tb local-ui`) | Menschen, isaa | Quelltext der Mods, `tb --help`, `feature.yaml` | gebaut: [Specs](../../../toolboxv2/tb_core/localUI/specs.md) |
-| **localCLI** (Terminal) | Menschen | derselbe Katalog wie localUI | Menü gebaut, Ausbau ist der nächste Auftrag |
-| **MCP-Tool für Agenten** | Agenten | soll dieselbe Quelle nutzen wie localCLI | **offen**, kommt mit localCLI |
+| **localCLI** (Terminal) | Menschen | derselbe Katalog wie localUI | Menü gebaut, Umbau läuft: [Specs](../../../toolboxv2/tb_core/localCLI/specs.md); CLI-Werkzeuge werden über den [cliAdapter](../../../toolboxv2/tb_core/cliAdapter/specs.md) angebunden |
+| **MCP-Tool für Agenten** | Agenten | soll dieselbe Quelle nutzen wie localCLI | **offen**, eigener Auftrag nach localCLI |
 
 Nichts davon führt eine eigene Liste. Neues erscheint, weil es richtig angemeldet ist, nicht weil es jemand einträgt.
 

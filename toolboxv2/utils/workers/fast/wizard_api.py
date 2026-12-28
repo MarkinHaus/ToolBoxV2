@@ -98,7 +98,7 @@ def register_wizard_routes(app) -> None:
         sess = _load_session()
         draft = sess.get("draft") or _manifest_data()
         profile = _current_profile(draft, sess)
-        from toolboxv2.utils.clis.first_run import onboarding_state
+        from toolboxv2.utils.system.profile import onboarding_state
         inst = onboarding_state()  # same source as CLI: manifest app.profile
         return {"first_run": inst["first_run"], "installed": inst["installed"],
                 "profile": profile or inst["profile"],
@@ -110,7 +110,7 @@ def register_wizard_routes(app) -> None:
         err = _ensure_local(request)
         if err is not None:
             return err
-        from toolboxv2.utils.clis.first_run import PROFILE_DEFAULTS, normalize_profile
+        from toolboxv2.utils.system.profile import PROFILE_DEFAULTS, normalize_profile
         data = _json(request)
         try:  # accepts legacy names (consumer/homelab/business) like the manifest
             if not data.get("profile"):
@@ -175,7 +175,7 @@ def register_wizard_routes(app) -> None:
         err = _ensure_local(request)
         if err is not None:
             return err
-        from toolboxv2.utils.clis.first_run import account_state
+        from toolboxv2.utils.system.profile import account_state
         return account_state()
 
     @app.post("/api/account/sync", auth=False)
@@ -198,7 +198,7 @@ def register_wizard_routes(app) -> None:
         err = _ensure_local(request)
         if err is not None:
             return err
-        from toolboxv2.utils.clis.first_run import start_account_link_bg, account_state
+        from toolboxv2.utils.system.profile import start_account_link_bg, account_state
         data = _json(request)
         method = data.get("method")
         if method is not None and method not in ("discord", "google", "passkey"):

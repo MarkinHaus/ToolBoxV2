@@ -57,7 +57,9 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("--since", type=int)
     i = cmd("import", "read a tar package (file or - for stdin)")
     i.add_argument("source")
-    i.add_argument("--key", required=True)
+    k = i.add_mutually_exclusive_group(required=True)
+    k.add_argument("--key")
+    k.add_argument("--key-env", help="env var holding the package key; keeps it out of the command line")
     return p
 
 
@@ -112,10 +114,11 @@ def _run(a, app_id: str) -> int:
             print(f"package key: {info.package_key}")
         print(f"exported {info.count} rows up to seq {info.until_seq}", file=sys.stderr)
     elif a.cmd == "import":
+        key = a.key or os.environ.get(a.key_env, "")
         if a.source == "-":
-            rep = store.import_(sys.stdin.buffer, a.key)
+            rep = store.import_(sys.stdin.buffer, key)
         else:
             with open(a.source, "rb") as f:
-                rep = store.import_(f, a.key)
+                rep = store.import_(f, key)
         print(f"imported: {rep.taken} taken, {rep.unchanged} unchanged, {rep.conflicts} conflicts")
     return 0

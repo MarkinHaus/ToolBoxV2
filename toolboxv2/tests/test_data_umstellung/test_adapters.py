@@ -193,6 +193,28 @@ class BlobStorageUsersTest(UmstellungCase):
         self.assertEqual(out, [["doc.txt"], "chunk-geheim-zwei", []])
         self.assert_not_plain("chunk-geheim-zwei")
 
+    def test_filewidget_download_streams_in_pieces(self):
+        """§19.4 L8: Download in Stücken mit Länge und Dateiname; gelöschte Datei = 404."""
+        out = self.app_py("""
+            import asyncio, hashlib, importlib, os
+            from types import SimpleNamespace
+            fw = importlib.import_module("toolboxv2.mods.FileWidget")
+            files, mod = fw.UserFiles(app.id, "u"), SimpleNamespace(app=app)
+            data = os.urandom(3 * 2**20 + 5)
+            with files.open_writer("ä 1.bin") as w:
+                w.write(data)
+            async def load():
+                res = (await fw._prepare_file_response(mod, files, "ä 1.bin", row=True)).get()
+                return res["headers"], [p async for p in res["generator"]]
+            head, parts = asyncio.run(load())
+            files.ns.delete("u/ä 1.bin")
+            gone = asyncio.run(fw._prepare_file_response(mod, files, "ä 1.bin", row=True))
+            out = [head, b"".join(parts) == data, max(map(len, parts)), gone.info.exec_code]
+        """)
+        self.assertEqual(out, [{"Content-Length": str(3 * 2**20 + 5),
+                                "Content-Disposition": "attachment; filename*=UTF-8''%C3%A4%201.bin"},
+                               True, 2**20, 404])
+
     def test_o2_intel_reports_survive_restart(self):
         self.app_py("""
             import time

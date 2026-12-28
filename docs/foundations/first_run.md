@@ -2,91 +2,35 @@
 
 > What happens when you run `tb` for the first time.
 
-## What Happens on First `tb`
+`tb` reads `app.profile` from `tb-manifest.yaml`. Without a profile it asks three questions, writes the answers and then
+opens the CLI:
 
-1. **Profile Check**: `_get_profile()` reads `app.profile` from `tb-manifest.yaml`.
-   - If profile is `None` or manifest missing → triggers first-run.
-2. **Profile Selection**: `run_first_run()` displays the profile picker.
-3. **Profile Persisted**: Choice written to manifest via `cmd_set()`.
-4. **Config Wizard**: Offered to configure database, workers, auth.
+1. **Profile**: `local`, `server` or `developer`
+2. **Access to a language model** (optional): checked and saved to `.env`
+3. **Account** (optional): starts the login
 
-```python
-# __main__.py::main_helper()
-from toolboxv2.__main__ import _get_profile
-profile = _get_profile()
-if profile is None:
-    from toolboxv2.utils.clis.first_run import run_first_run
-    profile = run_first_run()
-```
+Without a terminal nothing is asked: the profile becomes `local`, and `tb` prints the same overview as `tb status`.
 
-<!-- verified: __main__.py::_get_profile -->
-<!-- verified: __main__.py::main_helper -->
-
----
-
-## Profile Selection
-
-| # | Key | Label | Description |
-|---|-----|-------|-------------|
-| 1 | `consumer` | 👤 Consumer | App/Mod users — launches GUI |
-| 2 | `homelab` | 🏠 Homelab | Local multi-mod setup — interactive dashboard |
-| 3 | `server` | 🖥️ Server | Infrastructure — ASCII overview, exit |
-| 4 | `business` | 💼 Business | Quick status — 3-line health summary, exit |
-| 5 | `developer` | 🛠️ Developer | Core/Mod dev — dashboard + hints |
-
-Default: `homelab`.
-
-```python
-PROFILES = {
-    "consumer":  ("👤 Consumer",  "Ich nutze eine App / eine Mod. Einfach starten."),
-    "homelab":   ("🏠 Homelab",   "Ich betreibe mehrere Mods, Features, Flows lokal."),
-    "server":    ("🖥️  Server",    "Ich manage ein verteiltes System / IT-Infrastruktur."),
-    "business":  ("💼 Business",  "Ich brauche einen schnellen Gesundheitsstatus."),
-    "developer": ("🛠️  Developer", "Ich entwickle Mods, Features oder den Core."),
-}
-```
-
-
-<!-- verified: first_run.py::PROFILES -->
-<!-- verified: schema.py::ProfileType -->
-
----
-
-## Change Profile Later
-
-### Via CLI
+## Without questions (scripts, CI, assistants)
 
 ```bash
-tb manifest set app.profile <profile_name>
+tb -init server        # or: local, developer; prints one line of JSON
 ```
 
-### Via Code
+## Change it later
 
-```python
-from toolboxv2.utils.manifest import ManifestLoader, ProfileType
-from toolboxv2 import tb_root_dir
-
-loader = ManifestLoader(tb_root_dir)
-manifest = loader.load()
-manifest.app.profile = ProfileType.DEVELOPER
-loader.save(manifest)
+```bash
+tb manifest set app.profile developer
+tb -init config        # keys, models, paths
 ```
 
-<!-- verified: schema.py::AppConfig -->
+## Where it is in the code
 
----
+| What | Where |
+|---|---|
+| Profiles, read and set, state of the account | `toolboxv2/utils/system/profile.py` |
+| The three questions | `toolboxv2/tb_core/localCLI/setup.py` |
+| The CLI itself | `toolboxv2/tb_core/localCLI/` ([specs](../../toolboxv2/tb_core/localCLI/specs.md)) |
 
-## Config Wizard
-
-After profile selection you are asked:
-
-```
-Run config wizard now? [Y/n]:
-```
-
-The wizard (`run_config_wizard()`) configures:
-
-- **Database mode**: LC (local JSON), LR (local Redis), RR (remote Redis), CB (MinIO)
-- **Workers**: HTTP/WebSocket port configuration
-- **Auth provider**: Custom, Local, or None
-- **Paths**: data/, config/, logs/ directories
+<!-- verified: toolboxv2/utils/system/profile.py::PROFILES,run_first_run,apply_profile -->
+<!-- verified: toolboxv2/tb_core/localCLI/setup.py::ask -->

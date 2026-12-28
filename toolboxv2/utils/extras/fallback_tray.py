@@ -16,6 +16,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -210,15 +211,84 @@ def open_dashboard(icon=None, item=None) -> None:
     webbrowser.open(url)
 
 
-def open_workers_network(icon=None, item=None) -> None:
-    """Launch the workers live view without blocking the tray thread."""
+JOB_STATES = {"running": "läuft", "ok": "fertig", "error": "fehlgeschlagen", "stopped": "gestoppt", "lost": "abgebrochen"}
+
+
+def wanted(profile, running, autostart=None) -> bool:
+    """May a CLI start the tray? Only on a desktop, never on a server or over SSH (localCLI/specs.md §5)."""
+    if profile == "server" or running or autostart is False or os.getenv("SSH_CONNECTION") or os.getenv("SSH_TTY"):
+        return False
+    if sys.platform.startswith("linux") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+        return False
     try:
-        subprocess.Popen(
-            [sys.executable, "-m", "toolboxv2", "workers", "live"],
-            start_new_session=True,
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.error("could not start workers live view: %s", exc)
+        import pystray  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _jobs():
+    try:
+        from toolboxv2.tb_core.localCLI import jobs
+        return jobs.all()
+    except Exception as exc:  # noqa: BLE001 - tray must survive
+        log.debug("jobs unavailable: %s", exc)
+        return []
+
+
+def job_notices(jobs, known) -> list:
+    """Texts for jobs that ended since the last look and took more than 10 s. known: {id: status}, kept by the caller."""
+    out = [f"{j['line']}: {JOB_STATES.get(j['status'], j['status'])}" for j in jobs
+           if known.get(j["id"]) == "running" and j["status"] != "running" and j["seconds"] > 10]
+    known.clear()
+    known.update((j["id"], j["status"]) for j in jobs)
+    return out
+
+
+def terminal_command(argv):
+    """Argument list that shows `argv` in a visible terminal, None if there is no terminal program."""
+    import shlex
+    import shutil
+    if sys.platform == "darwin":
+        line = shlex.join(argv).replace("\\", "\\\\").replace('"', '\\"')
+        return ["osascript", "-e", f'tell application "Terminal" to do script "{line}"',
+                "-e", 'tell application "Terminal" to activate']
+    for name, flag in (("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"), ("xterm", "-e")):
+        if path := shutil.which(name):
+            return [path, flag, *argv]
+    return None
+
+
+def open_terminal(icon=None, item=None, argv=()) -> None:
+    """`tb <argv>` in a terminal window of its own."""
+    cmd = [sys.executable, "-m", "toolboxv2", *argv]
+    try:
+        if sys.platform == "win32":
+            python = cmd[0].replace("pythonw.exe", "python.exe")        # the tray itself runs without a console
+            subprocess.Popen([python, *cmd[1:]], creationflags=subprocess.CREATE_NEW_CONSOLE)
+        elif cmd := terminal_command(cmd):
+            subprocess.Popen(cmd, start_new_session=True)
+        else:
+            log.error("no terminal program found")
+    except OSError as exc:
+        log.error("cannot open a terminal: %s", exc)
+
+
+def open_workers_network(icon=None, item=None) -> None:
+    """The live view of the workers in a terminal that can be seen."""
+    open_terminal(argv=("workers", "live"))
+
+
+def _watch_jobs(icon, every: float = 3.0) -> None:
+    """Says when a long job has ended, as long as the icon is there."""
+    known: dict = {}
+    while _active_tray_icon is icon:
+        for text in job_notices(_jobs(), known):
+            try:
+                icon.notify(text, "ToolBox")
+            except Exception as exc:  # noqa: BLE001 - not every desktop shows notices
+                log.debug("no notice: %s", exc)
+        time.sleep(every)
 
 
 def cleanup_active_tray() -> None:
@@ -293,7 +363,13 @@ def build_menu_items(tb_app):
     import pystray
 
     yield pystray.MenuItem("Open Dashboard", open_dashboard)
+    yield pystray.MenuItem("Terminal öffnen", open_terminal)
     yield pystray.MenuItem("Workers Network", open_workers_network)
+    if jobs := _jobs()[:5]:
+        running = sum(j["status"] == "running" for j in jobs)
+        yield pystray.MenuItem(f"Aufträge ({running} laufen)", pystray.Menu(*(
+            pystray.MenuItem(f"{j['line']} · {JOB_STATES.get(j['status'], j['status'])}", None, enabled=False)
+            for j in jobs)))
     yield pystray.Menu.SEPARATOR
 
     try:
@@ -431,6 +507,7 @@ def run_fallback_tray(tb_app) -> None:
         )
         _active_tray_icon = icon
         log.info("fallback tray starting (api=%s)", tray_base_url())
+        threading.Thread(target=_watch_jobs, args=(icon,), daemon=True).start()
         icon.run()
         log.info("fallback tray stopped")
     except Exception as exc:  # noqa: BLE001

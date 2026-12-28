@@ -114,7 +114,7 @@ def create_app(prefix="main"):
 
     @app.get("/")
     async def index(request: ParsedRequest):
-        from toolboxv2.utils.clis.first_run import onboarding_state
+        from toolboxv2.utils.system.profile import onboarding_state
         if blocked := _ensure_local(request):
             return blocked
         if onboarding_state().get("first_run", True):
@@ -296,7 +296,7 @@ def create_app(prefix="main"):
 
     @route("GET", "heartbeat")
     async def heartbeat(q):
-        return await later(hub.heartbeat, svc, app.serving_port)
+        return {**await later(hub.heartbeat, svc, app.serving_port), "outdated": await later(hub.outdated)}
 
     @route("GET", "compass")
     async def compass(q):
@@ -371,6 +371,27 @@ def is_localui(port):
         return False
 
 
+def _pid_on(port):
+    import psutil
+    try:
+        return next((c.pid for c in psutil.net_connections("tcp") if c.status == psutil.CONN_LISTEN and c.laddr.port == port), None)
+    except psutil.Error:  # macOS only tells the owner of the machine
+        return None
+
+
+def outdated_note(port):
+    """Text when the running server is older than the installed files, else None."""
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                f"http://{HOST}:{port}/api/local/heartbeat", timeout=20) as r:
+            old = json.load(r).get("outdated", True)  # servers from before this check do not say anything
+    except (OSError, ValueError):
+        return None
+    pid = _pid_on(port) if old else None
+    return (f"Auf Port {port} läuft noch ein älterer Stand{f' (PID {pid})' if pid else ''}. "
+            "Beende ihn und starte `tb local-ui` neu.") if old else None
+
+
 def free_port(wanted):
     """Der Wunschport oder der naechste freie. Ein fremdes Programm dort bleibt unberuehrt."""
     for port in range(wanted, min(wanted + 100, 65536)):
@@ -406,6 +427,8 @@ def serve(tb_app=None, port=None, browser=True):
             import webbrowser
             webbrowser.open(url)
     if is_localui(wanted):
+        if note := outdated_note(wanted):
+            print(note, file=sys.stderr, flush=True)
         show(f"http://{HOST}:{wanted}")
         return 0
     try:

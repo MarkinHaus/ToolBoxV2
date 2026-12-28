@@ -45,7 +45,7 @@ def local_trust_provider(app, is_production: bool) -> Optional[dict]:
     device account. No local-admin fallback (account is mandatory)."""
     if is_production:
         return None
-    from toolboxv2.utils.clis.first_run import onboarding_state
+    from toolboxv2.utils.system.profile import onboarding_state
     # Profile from the same fresh source as the UI (not the manifest loaded at boot).
     if onboarding_state(app).get("profile") not in ("local", "developer"):
         return None

@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 # Assuming toolboxv2 and its components are in the Python path
 from toolboxv2 import App, MainTool, RequestData, Result, get_app
@@ -27,6 +28,10 @@ class UserFiles:
 
     def read(self, path: str) -> bytes:
         return self.ns.get(self.prefix + path)
+
+    def open_reader(self, path: str):
+        """File-like with .size; KeyError if there is no such file."""
+        return self.ns.open_reader(self.prefix + path)
 
     def open_writer(self, path: str):
         return self.ns.open_writer(self.prefix + path)
@@ -738,6 +743,12 @@ async def handle_upload(self, request: RequestData, form_data: dict[str, Any] | 
         return Result.default_internal_error(info="An unexpected error occurred during upload.")
 
 
+def _pieces(reader, size: int = 1 << 20):
+    with reader:
+        while piece := reader.read(size):
+            yield piece
+
+
 async def _prepare_file_response(self, storage: UserFiles, blob_path: str, row=False) -> Result:
     try:
         # Basic sanitization for blob_path. BlobFile should handle sandboxing.
@@ -757,10 +768,16 @@ async def _prepare_file_response(self, storage: UserFiles, blob_path: str, row=F
         content_type, _ = mimetypes.guess_type(filename)
         if content_type is None:
             content_type = 'application/octet-stream'
+        if row:                                        # in pieces, never the whole file in RAM
+            try:
+                reader = storage.open_reader(blob_path)
+            except KeyError:                           # deleted since exists()
+                raise FileNotFoundError(blob_path) from None
+            return Result.stream(_pieces(reader), content_type=content_type, headers={
+                "Content-Length": str(reader.size),
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
         data = storage.read(blob_path)
         file_size = len(data)
-        if row:
-            return Result.file(data, filename)
 
         self.app.logger.info(f"Preparing file download '{blob_path}' ({content_type}, {file_size} bytes).")
 

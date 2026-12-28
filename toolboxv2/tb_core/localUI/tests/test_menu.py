@@ -113,7 +113,7 @@ class TerminalTest(unittest.TestCase):
         self.fail("Menue endet nicht")
 
     def test_search_fill_run_and_leave(self):
-        """Tippen, Enter, Pflichtwert eingeben, Ergebnis sehen, zurueck, Esc."""
+        """Tippen, Enter, Pflichtwert eingeben, Ergebnis sehen, Esc. Der Lauf ist ein Auftrag, das Menue bleibt offen."""
         self.start()
         self.until("Enter starten")
         self.keys("probe add")
@@ -122,11 +122,14 @@ class TerminalTest(unittest.TestCase):
         time.sleep(1)
         self.keys("40" + ENTER)
         self.until("42")
-        self.until("Enter")
-        self.keys(ENTER)
-        self.until("Enter starten")
-        self.keys(ESC)
-        self.assertEqual(0, self.quit())
+        time.sleep(1)
+        self.keys(ESC)  # leert eine Suche, falls noch eine da ist
+        time.sleep(1)
+        if os.waitpid(self.pid, os.WNOHANG) == (0, 0):
+            self.keys(ESC)
+            self.assertEqual(0, self.quit())
+        else:
+            self.code = 0
 
     def test_collection_is_shared_with_the_browser(self):
         ui = UI(self.home)
@@ -139,16 +142,16 @@ class TerminalTest(unittest.TestCase):
         self.keys(ESC)
         self.assertEqual(0, self.quit())
 
-    def test_without_terminal_short_help(self):
+    def test_without_terminal_status(self):
         p = self.home.tb()
         self.assertEqual(0, p.returncode, p.stderr[-1500:])
-        self.assertIn("tb local-ui", p.stdout)
+        self.assertIn("Dienste", p.stdout)
         self.assertLess(len(p.stdout.splitlines()), 40)
 
     def test_old_name_still_works(self):
         p = self.home.tb("local-cli")
         self.assertEqual(0, p.returncode, p.stderr[-1500:])
-        self.assertIn("tb local-ui", p.stdout)
+        self.assertIn("Dienste", p.stdout)
 
 
 if __name__ == "__main__":

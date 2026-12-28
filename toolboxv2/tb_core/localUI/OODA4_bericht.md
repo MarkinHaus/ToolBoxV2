@@ -63,3 +63,15 @@ In `test_menu.py` zählt `quit()` Runden statt Zeit und meldet unter Last selten
 ## Noch nicht geprüft (OODA 5)
 
 Wheel in frischer venv, Windows, Tauri, ein echtes Modell.
+
+## Leeres Feld „Jetzt dran“ (Übersicht)
+
+Die Seite kommt von der Platte, der Server behält seinen Code im Speicher. Nach einem Update lief der alte Server weiter, `tb local-ui` öffnete ihn wortlos, und der neuen Seite fehlte `chooser` in seiner Antwort.
+
+| Was | Jetzt |
+|---|---|
+| Server älter als die Dateien | Hinweis oben auf der Seite; `tb local-ui` nennt die PID (`heartbeat.outdated`) |
+| Ein Teil der Übersicht lädt nicht | Grund und „Nochmal“ stehen im Feld statt einer leeren Fläche |
+| Schmale Karten | umgebrochene Knöpfe bleiben rechts |
+
+Nachgestellt mit dem Python-Stand vor `d575db2` und der neuen Seite. Tests: `tests/test_localui/test_outdated.py`.

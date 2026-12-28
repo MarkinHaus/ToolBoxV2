@@ -42,7 +42,7 @@ class ArgumentTest(unittest.TestCase):
 
     def test_every_command_of_the_cli_is_there(self):
         import toolboxv2.__main__ as cli
-        self.assertEqual(set(cli.runner_setup()) - {"!"}, self.names - {"data"})
+        self.assertEqual(set(cli.runner_setup()) - {"!"}, self.names)
         self.assertIn("data", self.names)
         self.assertEqual("isaa", self.by["mcp"]["feature"])
         self.assertEqual("web", self.by["workers"]["feature"])

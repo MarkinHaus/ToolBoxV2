@@ -14,9 +14,10 @@ import sqlite3
 import threading
 import time
 import uuid
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from toolboxv2 import tb_manifest as tm
 
@@ -76,6 +77,26 @@ def _check_value(value) -> bytes:
     return bytes(value)
 
 
+def key_range(prefix: str) -> Tuple[str, list]:
+    """SQL condition for "key starts with prefix" that the (ns, key) index can answer."""
+    head = prefix.rstrip("\U0010ffff")
+    if not head:                                       # no upper bound: "" or only U+10FFFF
+        return "key >= ?", [prefix]
+    nxt = ord(head[-1]) + 1
+    end = head[:-1] + chr(0xE000 if 0xD800 <= nxt <= 0xDFFF else nxt)
+    return "key >= ? AND key < ?", [prefix, end]
+
+
+class _Con:
+    """Connection of one thread. Only the thread holds it, so it closes when the thread ends."""
+
+    def __init__(self, con: sqlite3.Connection):
+        self.con = con
+
+    def __del__(self):
+        self.con.close()
+
+
 class _Tx:
     def __init__(self, con):
         self.con, self.changes, self.seqs, self.drop, self.new_files = con, [], [], [], []
@@ -89,7 +110,8 @@ class Store:
         self.s = _settings.load()
         self.blob_dir.mkdir(parents=True, exist_ok=True)
         self._dev_key, self.key_wrapped = keys.load_device_key(os.path.exists(self.path))
-        self._local, self._cons, self._mu = threading.local(), [], threading.Lock()
+        self._local, self._cons, self._mu = threading.local(), weakref.WeakSet(), threading.Lock()
+        self._stale: set = set()                 # replaced blob files that were still open
         self._deks: dict = {}
         self.closed, self._cleaned = False, time.monotonic()
         self.notify = Notifier(self.path, self.s.notify_poll_ms / 1000)
@@ -107,32 +129,51 @@ class Store:
 
     # -- connections / transactions ------------------------------------------------
     def _con(self) -> sqlite3.Connection:
-        con = getattr(self._local, "con", None)
-        if con is None:
-            con = sqlite3.connect(self.path, timeout=self.s.busy_timeout_s, isolation_level=None,
-                                  check_same_thread=False)
-            self._local.con = con
+        own = getattr(self._local, "own", None)
+        if own is None:
+            own = self._local.own = _Con(self.connect())
             with self._mu:
-                self._cons.append(con)
-        return con
+                self._cons.add(own)
+        return own.con
+
+    def connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=self.s.busy_timeout_s, isolation_level=None,
+                               check_same_thread=False)
 
     def meta(self, k: str, con=None):
         row = (con or self._con()).execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
         return row[0] if row else None
 
+    def _remove_blobs(self, names) -> None:
+        """Delete replaced files. One that is still open elsewhere is tried again with the
+        next write; what is left when the process ends goes with `tb data status --fix`."""
+        with self._mu:
+            names, self._stale = self._stale.union(names), set()
+        left = {n for n in names if not blobs.remove(self.blob_dir, n)}
+        if left:
+            with self._mu:
+                self._stale |= left
+
     @contextmanager
-    def _tx(self):
+    def _tx(self, *new_files: str):
+        """new_files: finished blob files this transaction refers to; removed if it fails."""
         con = self._con()
         try:
             con.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as e:
+            self._remove_blobs(new_files)
             if "locked" not in str(e) and "busy" not in str(e):
                 raise
             raise StoreBusy(f"{self.path} is busy: another writer held the lock longer than "
                             f"database.busy_timeout_s={self.s.busy_timeout_s}. Retry, or raise "
                             f"busy_timeout_s in tb-manifest.yaml") from None
         tx = _Tx(con)
+        tx.new_files += new_files
         try:
+            for name in new_files:                 # `status --fix` ran before this commit
+                if not (self.blob_dir / name).is_file():
+                    raise blobs.BlobMissing(f"blob file {name} was removed before its value was "
+                                            f"saved: write the value again")
             yield tx
             self.notify.mark_own(tx.seqs)
             con.execute("COMMIT")
@@ -140,11 +181,10 @@ class Store:
             if con.in_transaction:
                 con.execute("ROLLBACK")
             self.notify.mark_own(tx.seqs, own=False)
-            for name in tx.new_files:
-                blobs.remove(self.blob_dir, name)
+            self._remove_blobs(tx.new_files)
             raise
-        for name in tx.drop:
-            blobs.remove(self.blob_dir, name)
+        if tx.drop or self._stale:
+            self._remove_blobs(tx.drop)
         self.notify.emit(tx.changes)
         if time.monotonic() - self._cleaned > 86400:          # daily (T3)
             self.cleanup_tombstones()
@@ -225,10 +265,7 @@ class Store:
         return crypto.open_value(self.dek(con, ns, crypto.key_id_of(val)), ns, key, val)
 
     def reader(self, con, ns: str, key: str, blob: str):
-        path = self.blob_dir / blob
-        if not path.is_file():
-            raise IntegrityError(f"value {ns}/{key}: blob file {path} is missing")
-        return blobs.BlobReader(path, lambda kid: self.dek(con, ns, kid), ns, key)
+        return blobs.BlobReader(self.blob_dir / blob, lambda kid: self.dek(con, ns, kid), ns, key)
 
     # -- public --------------------------------------------------------------------
     def namespace(self, name: str) -> "Namespace":
@@ -249,10 +286,10 @@ class Store:
                "tombstones": one("SELECT count(*) FROM kv WHERE deleted=1"),
                "conflicts": one("SELECT count(*) FROM conflicts")}
         if fix:                                   # §5.2: orphaned blob files
-            used = {r[0] for r in con.execute("SELECT blob FROM kv WHERE blob IS NOT NULL")}
-            out["removed"] = [p.name for p in blobs.orphans(self.blob_dir, used)]
-            for name in out["removed"]:
-                blobs.remove(self.blob_dir, name)
+            with self._tx() as tx:                # locked: no commit between query and delete
+                used = {r[0] for r in tx.con.execute("SELECT blob FROM kv WHERE blob IS NOT NULL")}
+                out["removed"] = [p.name for p in blobs.orphans(self.blob_dir, used)
+                                  if blobs.remove(self.blob_dir, p.name)]
         return out
 
     def cleanup_tombstones(self) -> None:
@@ -305,9 +342,9 @@ class Store:
         self.closed = True
         self.notify.close()
         with self._mu:
-            cons, self._cons = self._cons, []
-        for con in cons:
-            con.close()
+            cons, self._cons = list(self._cons), weakref.WeakSet()
+        for own in cons:
+            own.con.close()
 
 
 class Namespace:
@@ -317,17 +354,35 @@ class Namespace:
     def _row(self, key: str, con=None):
         _check_key(key)
         row = (con or self.store._con()).execute(
-            "SELECT val, blob, deleted FROM kv WHERE ns=? AND key=?", (self.name, key)).fetchone()
+            "SELECT val, blob, deleted, size FROM kv WHERE ns=? AND key=?",
+            (self.name, key)).fetchone()
         return None if row is None or row[2] else row
 
+    def _load(self, key: str, fn):
+        """fn(con, row), or None without a value. A writer may replace a blob between our row
+        and opening its file: then the row names another file, so read it again (§5.2)."""
+        con, gone = self.store._con(), None
+        while True:
+            row = self._row(key, con)
+            if row is None:
+                return None
+            try:
+                return fn(con, row)
+            except blobs.BlobMissing:
+                if row[1] == gone:                     # same row twice: the file is really lost
+                    raise
+                gone = row[1]
+
     def get(self, key: str) -> Optional[bytes]:
-        con = self.store._con()
-        row = self._row(key, con)
-        return None if row is None else self.store.read(con, self.name, key, row[0], row[1])
+        return self._load(key, lambda con, row: self.store.read(con, self.name, key, row[0], row[1]))
 
     def set(self, key: str, value: bytes) -> None:
         _check_key(key)
         value = _check_value(value)
+        if len(value) > self.store.s.inline_max:       # file first, lock only for the row
+            with self.open_writer(key) as w:
+                w.write(value)
+            return
         with self.store._tx() as tx:
             self.store.set_value(tx, self.name, key, value)
 
@@ -356,9 +411,10 @@ class Namespace:
         return self._row(key) is not None
 
     def list(self, prefix: str = "") -> List[str]:
+        where, args = key_range(prefix)
         return [r[0] for r in self.store._con().execute(
-            "SELECT key FROM kv WHERE ns=? AND deleted=0 AND substr(key, 1, ?)=? ORDER BY key",
-            (self.name, len(prefix), prefix))]
+            f"SELECT key FROM kv WHERE ns=? AND deleted=0 AND {where} ORDER BY key",
+            [self.name, *args])]
 
     def get_json(self, key: str):
         raw = self.get(key)
@@ -375,13 +431,16 @@ class Namespace:
         return None if new is None else json.loads(new.decode("utf-8"))
 
     def open_reader(self, key: str):
-        con = self.store._con()
-        row = self._row(key, con)
-        if row is None:
+        """File-like; .size = length of the value."""
+        def open_(con, row):
+            r = (self.store.reader(con, self.name, key, row[1]) if row[1] else
+                 _Inline(self.store.read(con, self.name, key, row[0], None)))
+            r.size = row[3]
+            return r
+        r = self._load(key, open_)
+        if r is None:
             raise KeyError(key)
-        if row[1]:
-            return self.store.reader(con, self.name, key, row[1])
-        return io.BytesIO(self.store.read(con, self.name, key, row[0], None))
+        return r
 
     def open_writer(self, key: str, size: Optional[int] = None) -> "_Writer":
         _check_key(key)
@@ -412,6 +471,10 @@ class Namespace:
         return b"tbd1-extra\0" + self.name.encode() + b"\0" + name.encode() + b"\0" + key_id
 
 
+class _Inline(io.BytesIO):
+    size: int
+
+
 class _Writer:
     """open_writer: inline until inline_max, then a streamed blob; visible after close (P11)."""
 
@@ -422,14 +485,16 @@ class _Writer:
         st = self.ns.store
         if self.w is not None:
             return self.w.write(data)
-        self.buf += data
-        if len(self.buf) > st.s.inline_max:
+        if len(self.buf) + len(data) <= st.s.inline_max:
+            self.buf += data
+        else:
             with st._tx() as tx:
                 key_id, dek = st.write_dek(tx, self.ns.name)
             self.w = blobs.BlobWriter(st.blob_dir, dek, key_id, self.ns.name, self.key,
                                       st.s.chunk_size)
             self.w.write(self.buf)
             self.buf = bytearray()
+            self.w.write(data)
         return len(data)
 
     def close(self) -> None:
@@ -445,8 +510,7 @@ class _Writer:
         except BaseException:
             self.w.abort()
             raise
-        with st._tx() as tx:
-            tx.new_files.append(name)
+        with st._tx(name) as tx:
             st.put(tx, self.ns.name, self.key, blob=name, size=self.w.size)
 
     def abort(self) -> None:
@@ -471,7 +535,7 @@ def _after_fork() -> None:
     global _lock
     _lock = threading.Lock()
     for store in _stores.values():
-        store._local, store._cons, store._mu = threading.local(), [], threading.Lock()
+        store._local, store._cons, store._mu = threading.local(), weakref.WeakSet(), threading.Lock()
         store.notify = Notifier(store.path, store.notify.poll_s)
 
 

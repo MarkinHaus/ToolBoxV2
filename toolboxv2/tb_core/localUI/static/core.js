@@ -35,6 +35,13 @@ export const guard = fn => async (...a) => {
   try { return await fn(...a) } catch (e) { notice(e.message) }
 };
 
+/** Füllt einen Teil der Seite. Klappt das nicht, steht der Grund dort statt einer leeren Fläche. */
+export const fill = (el, load) => async () => {
+  try { return await load() } catch (e) {
+    el.replaceChildren(h('div', { className: 'row', role: 'alert' }, h('span', { className: 'grow bad' }, `Das lässt sich gerade nicht laden: ${e.message}`), button('Nochmal', fill(el, load))));
+  }
+};
+
 export async function api(path, body) {
   let r;
   try {

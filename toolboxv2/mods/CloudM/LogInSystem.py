@@ -99,7 +99,7 @@ async def cli_login(app: App = None, email: str = None, method: str = None):
 
     # Choose login method
     if not method:
-        from toolboxv2.utils.clis.local_cli import login
+        from toolboxv2.tb_core.localCLI.login import login
         await login()
         return None
     else:

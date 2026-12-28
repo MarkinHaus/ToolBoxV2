@@ -12,6 +12,18 @@ from .problem import Problem
 MODES = ("star", "quick", "system")
 
 
+def _code():
+    return {f.name: f.stat().st_mtime_ns for f in Path(__file__).parent.glob("*.py")}
+
+
+_LOADED = _code()
+
+
+def outdated():
+    """The files were replaced while this process runs: the page is new, the server is not."""
+    return _code() != _LOADED
+
+
 # ---------------------------------------------------------------- apps and services
 
 def _feature_files():
@@ -105,7 +117,7 @@ def incidents(svc, rows=None):
 
 def heartbeat(svc, port):
     from toolboxv2.mods.CloudM.LiveSync.share_store import load_shares
-    from toolboxv2.utils.clis.first_run import onboarding_state
+    from toolboxv2.utils.system.profile import onboarding_state
     rows = services(svc.isaa_on())
     shares = load_shares()
     return {"port": port, "profile": onboarding_state().get("profile"), "vault": str(vault.current() or "") or None,
@@ -180,7 +192,7 @@ def focus(svc, action, card_id):
 
 def person(session):
     """Who is asking. level as in the session: -1 is admin."""
-    from toolboxv2.utils.clis.first_run import account_state
+    from toolboxv2.utils.system.profile import account_state
     known = bool(session and not session.anonymous and session.user_id)
     level = int(session.level) if known else 0
     return {"signed_in": known, "name": session.user_name if known else None, "level": level,
@@ -188,19 +200,22 @@ def person(session):
 
 
 def settings(svc, session):
-    from toolboxv2.utils.clis.first_run import PROFILES, onboarding_state
+    from toolboxv2.utils.system.profile import PROFILES, onboarding_state
     prefs, profile = svc.store.state()["settings"], onboarding_state().get("profile")
     root = vault.current()
     on = svc.isaa_on()
     return {"profile": profile, "profiles": [{"id": k, "title": t, "desc": d} for k, (t, d) in PROFILES.items()],
             "advanced": prefs["advanced"] == "on" or prefs["advanced"] == "auto" and profile not in (None, "local"),
-            "prefs": prefs, "vault": str(root) if root else None, "places": vault.places(root) if root else [],
+            "prefs": {**prefs, "isaa": on},
+            "isaa_off": "" if commands.isaa_feature() else
+            "Das Feature isaa ist abgeschaltet. Einschalten: tb manifest enable isaa",
+            "vault": str(root) if root else None, "places": vault.places(root) if root else [],
             "features": [{"name": n, **f} for n, f in sorted(commands.features().items()) if on or n != "isaa"],
             "person": person(session)}
 
 
 def set_profile(name):
-    from toolboxv2.utils.clis.first_run import apply_profile
+    from toolboxv2.utils.system.profile import apply_profile
     try:
         r = apply_profile(str(name or "-"))
     except ValueError:

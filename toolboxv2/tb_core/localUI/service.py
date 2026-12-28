@@ -18,7 +18,7 @@ from toolboxv2.tb_manifest._fileio import atomic_write_text
 from . import blocks as B
 from . import catalog as C
 from . import functions as F
-from . import tips, triggers as T
+from . import commands, tips, triggers as T
 from .commands import Commands
 from .outbox import Outbox
 from .problem import Problem
@@ -71,7 +71,7 @@ class Files:
         self.store = Store(store_id(prefix))
 
     def isaa_on(self):
-        return self.store.state()["settings"]["isaa"]
+        return self.store.state()["settings"]["isaa"] and commands.isaa_feature()
 
     def catalog(self):
         """Fuer die Anzeige: ohne isaa, wenn es aus ist (E22)."""
@@ -555,7 +555,7 @@ class Service(Files):
 
     def state(self):
         s = self.store.state()
-        on = s["settings"]["isaa"]
+        on = s["settings"]["isaa"] = s["settings"]["isaa"] and commands.isaa_feature()
         runs = [r for r in self.runs() if r["kind"] != "ask"]
         s["tip"] = tips.pick({"collection": s["collection"], "runs": runs, "triggers": self.store.triggers(),
                               "dismissed": s.pop("dismissed"), "isaa": on and not C.isaa_problem(), "now": now()})
@@ -563,7 +563,7 @@ class Service(Files):
 
     def ask(self, text):
         s = self.store.state()["settings"]
-        if not s["isaa"]:
+        if not self.isaa_on():
             raise Problem(403, "Das ist abgeschaltet")
         if not isinstance(text, str) or not text.strip():
             raise Problem(400, "Schreib erst eine Frage")
