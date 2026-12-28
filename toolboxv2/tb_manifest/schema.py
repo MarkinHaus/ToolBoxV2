@@ -182,6 +182,32 @@ class DatabaseConfig(BaseModel):
     busy_timeout_s: int = Field(default=30, description="Wait this long for the write lock")
 
 
+class ComRights(BaseModel):
+    """What another node may do here (tb_com specs §7). Names, `*` at the end = prefix."""
+    run: List[str] = Field(default_factory=list, description="Functions it may start")
+    channel: List[str] = Field(default_factory=list, description="Channels it may send to and hear")
+    stream: List[str] = Field(default_factory=list, description="Streams it may send")
+
+
+class ComNode(ComRights):
+    """A paired node. The key is its identity; `blocked` keeps it out for good."""
+    key: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    address: str = Field(default="", description="host:port where it always listens, if any")
+    blocked: bool = Field(default=False)
+
+
+class ComConfig(BaseModel):
+    """Block `com:`, owner tb_com (tb_com specs §11)."""
+    listen: Literal["local", "lan"] = Field(default="local")
+    port: int = Field(default=0, ge=0, le=65535, description="0 = any free port")
+    relay: str = Field(default="", description="host:port of your own relay")
+    dead_s: float = Field(default=10, gt=0, description="A node counts as gone after this")
+    max_message: int = Field(default=1024 * 1024, gt=0, description="Bytes; larger: send_stream")
+    queue: int = Field(default=1000, gt=0, description="Messages per receiver before they expire")
+    allow: ComRights = Field(default_factory=ComRights, description="Rights for newly paired nodes")
+    nodes: Dict[str, ComNode] = Field(default_factory=dict)
+
+
 class ZMQConfig(BaseModel):
     """ZeroMQ IPC configuration."""
     pub_endpoint: str = Field(default="tcp://127.0.0.1:5555")
@@ -897,6 +923,7 @@ class TBManifest(BaseModel):
     autostart: AutostartConfig = Field(default_factory=AutostartConfig)
     mods: ModsConfig = Field(default_factory=ModsConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+    com: ComConfig = Field(default_factory=ComConfig)
     services: ServicesConfig = Field(default_factory=ServicesConfig)
     workers: WorkersConfig = Field(default_factory=WorkersConfig)
     nginx: NginxConfig = Field(default_factory=NginxConfig)

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tb-com"
+version = "0.1.29"   # = toolboxv2 version (specs.md §3)
+description = "ToolBoxV2 process bus: channels, streams, tasks, encrypted node links"
+readme = "README.MD"
+requires-python = ">=3.10"
+dependencies = [
+    "pyzmq>=27.1.0",
+    "cryptography>=45.0.7",   # relay login only (X25519 with the node key)
+    "tb-manifest",
+    "tb-logger",
+]
+
+# Import name is toolboxv2.tb_com (shipped inside the toolboxv2 wheel).
+[tool.setuptools]
+package-dir = { "toolboxv2.tb_com" = "." }
+packages = ["toolboxv2.tb_com"]
+
+[tool.uv.sources]
+tb-manifest = { workspace = true }
+tb-logger = { workspace = true }

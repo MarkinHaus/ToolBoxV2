@@ -495,7 +495,7 @@ def split_args_by_runner(
     return args, None, []
 
 
-EARLY_RUNNERS = ["obs", "data"]   # handled before the App starts, without RUNNER_KEYS entry
+EARLY_RUNNERS = ["obs", "data", "com"]   # handled before the App starts, without RUNNER_KEYS entry
 
 
 def _early_runner(args: List[str]):
@@ -2730,7 +2730,7 @@ def main_runner():
             rc = run_service_manager_startup()
             os._exit(rc if isinstance(rc, int) else 0)
 
-    elif _early_runner(sys.argv[1:]) in ("logs", "obs", "data"):
+    elif _early_runner(sys.argv[1:]) in ("logs", "obs", "data", "com"):
         # tb_logger: `tb logs` needs no App (F29) and keeps its exit code (F28);
         # `tb obs` was replaced by `tb logs` (F30). tb_data: `tb data` likewise (specs §13).
         _, name, rest = split_args_by_runner(sys.argv[1:], list(RUNNER_KEYS) + EARLY_RUNNERS)
@@ -2739,6 +2739,14 @@ def main_runner():
             os._exit(2)
         if name == "data":
             from toolboxv2.tb_data import cli as _early_cli
+        elif name == "com" and not rest and sys.stdin.isatty() and sys.stdout.isatty():
+            from toolboxv2.tb_core.localCLI.menu import nodes_menu
+            from toolboxv2 import tb_com
+            asyncio.run(nodes_menu())
+            tb_com.open("localCLI").close()     # hand over the hub, os._exit skips atexit
+            os._exit(0)
+        elif name == "com":
+            from toolboxv2.tb_com import cli as _early_cli
         else:
             from toolboxv2.tb_logger import cli as _early_cli
         rc = _early_cli.main(rest)

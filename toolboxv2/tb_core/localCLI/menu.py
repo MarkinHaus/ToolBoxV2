@@ -270,11 +270,70 @@ async def services_menu():
                     await _line(f"Gespeichert, startet aber nicht: {r.error}\nEnter zurück ")
 
 
+# ---------------------------------------------------------------- Nodes (tb_com)
+
+WAYS = {"lan": "Netzwerk", "direkt": "direkt", "relay": "Relay", None: "nicht da"}
+
+
+async def nodes_menu():
+    """Andere Rechner: sehen, koppeln, Rechte setzen, sperren. Alles liegt in tb_com."""
+    from toolboxv2 import tb_com
+    com, text = tb_com.open("localCLI"), ""
+
+    async def rights(who):
+        """-> dict oder None bei Esc"""
+        out, node = {}, known().get(who)
+        for key, label in (("run", "Funktionen"), ("channel", "Kanäle"), ("stream", "Ströme")):
+            t = await _line(f"{label}, die {who} benutzen darf (Leerzeichen trennt, bild.* geht, leer = keine): ",
+                            default=" ".join(getattr(node, key)) if node else "")
+            if t is None:
+                return None
+            out[key] = t.split()
+        return out
+
+    def known():
+        return {n.name: n for n in tb_com.settings.nodes().values()}
+    while True:
+        try:
+            found = com.status()["nodes"]
+
+            def rows(t, found=found):
+                return [(n["name"], "gesperrt" if n["blocked"] else WAYS[n["way"]],
+                         "darf: " + (" ".join(known()[n["name"]].run + known()[n["name"]].channel
+                                              + known()[n["name"]].stream) or "nichts"), n)
+                        for n in found if t.lower() in n["name"].lower()]
+            key, n, text = await pick(rows, "Nodes", {"enter": "Rechte", "+": "einladen", "f3": "beitreten",
+                                                      "tab": "sperren"}, text)
+            if key == "escape":
+                return
+            if key == "+":
+                r = await rights("der neue Node")
+                if r is not None:
+                    print("\nDiesen Text auf dem anderen Rechner eingeben (gilt 10 Minuten, einmal):\n\n"
+                          + com.invite(**r) + "\n")
+                    await _line("Enter zurück ")
+            elif key == "f3":
+                invitation = ((await _line("Einladung (tbc1-…): ")) or "").strip()
+                if invitation:
+                    name = await asyncio.to_thread(com.join, invitation)
+                    await _line(f"Gekoppelt mit {name}. Rechte vergibst du in der Liste. Enter zurück ")
+            elif key == "enter" and n:
+                r = await rights(n["name"])
+                if r is not None:
+                    com.allow(n["name"], **r)
+            elif key == "tab" and n:
+                if ((await _line(f"{n['name']} für immer sperren? [j/N] ")) or "").strip().lower() in ("j", "ja", "y"):
+                    com.block(n["name"])
+        except tb_com.ComError as e:
+            await _line(f"Fehler: {e}\nEnter zurück ")
+
+
 # ---------------------------------------------------------------- Menue
 
 def commands():
     """Was kein Mod und kein Flow ist. Konto nur, wenn ein Server eingestellt ist (sonst keine Anmeldung, E4)."""
     rows = [("Dienste", "Starten, stoppen, Autostart, eigener Befehl", "services"),
+            ("Nodes", "Andere Rechner koppeln, Rechte, sperren", "nodes"),
             ("Browser", "Oberfläche im Browser öffnen", "browser")]
     if os.getenv("TOOLBOXV2_REMOTE_BASE"):
         rows += [("Anmelden", "Am Server anmelden", "login"), ("Abmelden", "Vom Server abmelden", "logout"),
@@ -286,6 +345,8 @@ def commands():
 async def _command(app, do):
     if do == "services":
         return await services_menu()
+    if do == "nodes":
+        return await nodes_menu()
     if do == "browser":
         await open_browser()
     elif do == "login":
