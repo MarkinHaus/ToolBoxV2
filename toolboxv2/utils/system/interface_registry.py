@@ -3,6 +3,7 @@ import asyncio
 import inspect
 import json
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, List, Optional, Tuple
 
@@ -21,7 +22,7 @@ def get_registry() -> "InterfaceRegistry":
 class InterfaceRegistry:
 
     def __init__(self):
-        self._com = None
+        self._com, self._listening, self._lock = None, False, threading.Lock()
         self._subs: List[Tuple[str, bool, Callable]] = []
         self._sender = ThreadPoolExecutor(1, thread_name_prefix="iface")    # one: keeps the order
 
@@ -29,13 +30,15 @@ class InterfaceRegistry:
         return self._com is not None and not self._com.closed
 
     def _connect(self) -> bool:
-        if not self.is_online():
-            from toolboxv2 import tb_com
+        """Open the connection, and the channel as soon as somebody listens. Any thread may call it."""
+        from toolboxv2 import tb_com
+        with self._lock:
             try:
-                com = tb_com.open("iface")
-                if self._subs:
-                    com.openchannel(_CHANNEL, self._receive, hidden=True)
-                self._com = com
+                if not self.is_online():
+                    self._com, self._listening = tb_com.open("iface"), False
+                if self._subs and not self._listening:
+                    self._com.openchannel(_CHANNEL, self._receive, hidden=True)
+                    self._listening = True
             except tb_com.ComError as e:
                 logger.warning(f"interface registry offline: {e}")
                 return False
@@ -46,10 +49,14 @@ class InterfaceRegistry:
 
     async def stop(self) -> None:
         """Forget all subscriptions; the tb_com connection belongs to the process and stays."""
-        com, self._com = self._com, None
-        if com is not None and self._subs and not com.closed:
-            await asyncio.to_thread(com.closechannel, _CHANNEL)
-        self._subs.clear()
+        def end():
+            with self._lock:
+                com, listening = self._com, self._listening
+                self._com, self._listening = None, False
+                self._subs.clear()
+                if com is not None and listening and not com.closed:
+                    com.closechannel(_CHANNEL)
+        await asyncio.to_thread(end)
 
     def _publish(self, id: str, data: dict) -> bool:
         try:
@@ -84,13 +91,8 @@ class InterfaceRegistry:
                 loop.call_soon_threadsafe(callback, data)   # asyncio queues are not thread safe
             else:
                 callback(data)
-        first = not self._subs
         self._subs.append((id, filter_prefix, call))
-        if not self.is_online():
-            return self._connect()
-        if first:
-            self._com.openchannel(_CHANNEL, self._receive, hidden=True)
-        return True
+        return self._connect()
 
     def _receive(self, message) -> None:
         got = message.data["id"]

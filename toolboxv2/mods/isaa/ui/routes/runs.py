@@ -38,7 +38,7 @@ def register(app, ctx):
         if not run:
             return 404, {"error": "no such run"}
         try:
-            await agent_run.take_back(await ctx["bridge"].agent(run.args["agent"]), run)
+            await ctx["bridge"].take_back(run)
         except RuntimeError as e:
             return 409, {"error": str(e)}
         return _look(run)

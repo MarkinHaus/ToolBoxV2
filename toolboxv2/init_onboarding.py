@@ -236,11 +236,10 @@ def launch_ui(app, prefer: str = "auto", host: str = "127.0.0.1",
         try:
             from toolboxv2.utils.clis.tauri_cli import get_installed_app_path, run_app
             if get_installed_app_path():
-                run_app(with_worker=True, http_port=port, ws_port=port + 1,
-                        download_if_missing=False)
+                run_app(with_worker=True, http_port=port, download_if_missing=False)
                 return "tauri"
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"Desktop app does not start ({type(e).__name__}: {e}), using the browser")
 
     # 2) Local web UI + tray + browser.
     if prefer in ("auto", "web", "browser"):

@@ -40,6 +40,23 @@ class InterfaceRegistryTest(WebCase):
         self.assertTrue(b("wait(reg.start())"))
         self.assertEqual(b("got"), [])
 
+    def test_many_threads_connect_at_once(self):
+        p = self.spawn(1)
+        p = p[0] if isinstance(p, (list, tuple)) else p
+        p.do(START + '''
+fails = []
+def sub(n):
+    try:
+        assert reg.register_sub(f"t.{n}", got.append)
+    except Exception as e:
+        fails.append(repr(e))
+ts = [threading.Thread(target=sub, args=(n,)) for n in range(8)]
+for t in ts: t.start()
+wait(reg.start())
+for t in ts: t.join()
+''')
+        self.assertEqual(p("fails"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

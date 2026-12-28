@@ -97,7 +97,6 @@ services:
       - TB_IS_HOST=1
     ports:
       - "${TB_HOST_HTTP_PORT:-8467}:8467"
-      - "${TB_HOST_WS_PORT:-6587}:6587"
     depends_on:
       tb-worker:
         condition: service_started

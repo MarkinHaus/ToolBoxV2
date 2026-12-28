@@ -148,3 +148,24 @@ class NginxTest(WebCase):
         got = [http(self.port, "/wer").status for _ in range(20)]
         self.assertEqual(got, [200] * 20)
         type(self).b = self.spawn(home=self.home).serve(host="127.0.0.1", port=port)
+
+
+class OldFileTest(unittest.TestCase):
+
+    def test_file_from_before_tb_web_is_named_loudly(self):
+        import tempfile
+        from unittest import mock
+        from toolboxv2.tb_web import nginx
+        from toolboxv2.tb_web.settings import load
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.multiple(nginx, DEFAULT_BOX_AVAILABLE=f"{d}/a", DEFAULT_BOX_ENABLED=f"{d}/e"):
+            m, site = nginx.NginxManager(load()), Path(d, "a", "toolbox")
+            self.assertTrue(m.write_site_config(2, 8000))
+            with self.assertNoLogs(nginx.logger, "WARNING"):
+                self.assertTrue(m.write_site_config(2, 8000))
+            site.write_text("upstream toolbox_ws { server 127.0.0.1:8100; }")
+            with self.assertLogs(nginx.logger, "ERROR") as log:
+                m.write_site_config(2, 8000)
+            self.assertIn("nginx-config --force", log.output[0])
+            m.write_site_config(2, 8000, force=True)
+            self.assertNotIn("toolbox_ws", site.read_text())

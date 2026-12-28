@@ -3,6 +3,7 @@
     python -m toolboxv2.tb_core.localUI.desktop --http-port 8467
 
 worker_manager.rs starts it as the sidecar `tb-worker` and reads the port from local_ui.json.
+`tb gui build` packs this file as a script, so it imports by full name.
 """
 import argparse
 import logging
@@ -32,7 +33,7 @@ def _cmd_start_worker(name: str = "workers", **_) -> dict:
 
 def _cmd_stop_worker(worker_id: str, **_) -> dict:
     """Ask the named worker to stop via its pid in the tray state."""
-    from .tray_api import get_store
+    from toolboxv2.tb_core.localUI.tray_api import get_store
     info = get_store().workers.get(worker_id)
     if not info:
         return {"error": f"unknown worker_id: {worker_id}"}
@@ -48,7 +49,7 @@ def _cmd_stop_worker(worker_id: str, **_) -> dict:
 
 def _cmd_open_url(url: str, target: str = "main", **_) -> dict:
     """Have Tauri navigate to the given URL via the open_url tray event."""
-    from .tray_api import emit_open_url
+    from toolboxv2.tb_core.localUI.tray_api import emit_open_url
     emit_open_url(url, target=target)
     return {"emitted": url, "target": target}
 
@@ -79,7 +80,7 @@ def _only_one(port: int):
 
 def serve(host: str, port: int, standby: bool = False, with_parent: bool = False) -> None:
     """Blocks until SIGINT/SIGTERM."""
-    from .app import build, free_port, until_end
+    from toolboxv2.tb_core.localUI.app import build, free_port, until_end
     running = []
     if with_parent:
         from toolboxv2.tb_web.bg import end_with_parent
@@ -94,7 +95,7 @@ def serve(host: str, port: int, standby: bool = False, with_parent: bool = False
     from toolboxv2 import get_app
     from toolboxv2.tb_web.endpoint import publish_endpoint
 
-    from .tray_api import TrayClient, register_command_handler
+    from toolboxv2.tb_core.localUI.tray_api import TrayClient, register_command_handler
     for name, fn in (("start_worker", _cmd_start_worker), ("stop_worker", _cmd_stop_worker),
                      ("open_url", _cmd_open_url), ("health", _cmd_health)):
         register_command_handler(name, fn)

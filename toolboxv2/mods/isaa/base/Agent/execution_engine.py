@@ -2567,6 +2567,7 @@ BEISPIELE:
             # Helper to enrich chunks
             def enrich(chunk):
                 chunk.setdefault("agent", agent_name)
+                chunk.setdefault("run_id", ctx.run_id)
                 chunk.setdefault("iter", ctx.current_iteration)
                 chunk.setdefault("max_iter", ctx.max_iterations)
                 chunk.setdefault("is_sub", is_sub)
@@ -3090,6 +3091,7 @@ BEISPIELE:
         # --- enrich (same as stream_generator) ---
         def enrich(chunk):
             chunk.setdefault("agent", agent_name)
+            chunk.setdefault("run_id", ctx.run_id)
             chunk.setdefault("iter", ctx.current_iteration)
             chunk.setdefault("max_iter", ctx.max_iterations)
             chunk.setdefault("is_sub", is_sub)

@@ -108,7 +108,7 @@ class LifeTest(WorkersCase):
         self.until(lambda: any(n["port"] == w["port"] and n["pid"] != w["pid"] for n in self.workers("web")), 30)
 
     def test_3_update_without_outage(self):
-        old = {w["pid"] for w in self.ready("web", 2)}
+        old, uis = {w["pid"] for w in self.ready("web", 2)}, {w["pid"] for w in self.workers("ui", healthy=False)}
         (self.home / "stand").write_text("2")
         self.tb("update")
         seen, end = set(), time.monotonic() + 40
@@ -126,6 +126,8 @@ class LifeTest(WorkersCase):
             time.sleep(0.05)
         self.assertEqual(seen, {self.port, self.port + 1})
         self.assertEqual(len(self.ready("web", 2)), 2)
+        self.until(lambda: (n := {w["pid"] for w in self.workers("ui", healthy=False)}) and not n & uis
+                   and len(n) == len(uis), 45, "localUI ist auch neu")
 
     def test_4_background_worker_comes_when_there_is_work(self):
         self.ready("web", 2)
@@ -180,6 +182,13 @@ class LifeTest(WorkersCase):
 class ManagerDiesTest(WorkersCase):
     WEB, BACKGROUND, APP_CODE = 1, {"min": 1, "max": 2}, PLAIN
 
+    @staticmethod
+    def _answers(port):
+        try:
+            return http(port, "/", timeout=2).status == 200
+        except OSError:
+            return False
+
     def test_nothing_survives_the_manager_and_no_bg_without_tasks(self):
         self.ready("web", 1)
         self.until(lambda: "has no background tasks" in (self.tmp / "manager.log").read_text()
@@ -187,5 +196,19 @@ class ManagerDiesTest(WorkersCase):
         self.assertEqual(self.workers("bg", healthy=False), [])
         pids = [w["pid"] for w in self.status()["workers"].values()]
         self.assertEqual(len(pids), 3)
+
+        import socket
+        other = socket.create_server(("127.0.0.1", self.port + 1))      # somebody else has the next port
+        self.addCleanup(other.close)
+        old = self.ready("web", 1)[0]
+        self.tb("update")                                           # the only one: its successor comes first
+        end = time.monotonic() + 45
+        while (now := self.workers("web")) and [w["pid"] for w in now] == [old["pid"]] or len(now) != 1:
+            self.assertTrue([w for w in now if self._answers(w["port"])], "kein Web-Worker antwortet")
+            self.assertLess(time.monotonic(), end, "kein Nachfolger")
+            time.sleep(0.1)
+        self.assertEqual(now[0]["port"], self.port + 2)
+        self.ready("ui", 2)
+        pids = [w["pid"] for w in self.status()["workers"].values()]
         self.manager.kill()
         self.until(lambda: not any(alive(p) for p in pids), 20, "alle Worker beendet")

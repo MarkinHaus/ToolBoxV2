@@ -301,7 +301,12 @@ server {{
         symlink_path = enabled_dir / site_name
 
         if config_path.exists() and not force:
-            logger.info(f"Site config exists at {config_path} — skipping (use force=True)")
+            if "toolbox_ws" in config_path.read_text(encoding="utf-8", errors="replace"):
+                logger.error(f"{config_path} is from before tb_web and sends /ws to ports nobody listens on: "
+                             "WebSockets do not work. Write it anew: tb workers nginx-config --force (then run "
+                             "certbot again, if it had changed the file)")
+            else:
+                logger.info(f"Site config exists at {config_path} — skipping (use force=True)")
             self._ensure_symlink(config_path, symlink_path)
             return True
 

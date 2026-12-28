@@ -36,12 +36,15 @@ class StepLLM(FakeLLM):
 
     def __init__(self):
         super().__init__()
+        self.crash = False
         self.at, self.hold, self.reached, self.rounds = None, threading.Event(), threading.Event(), []
 
     def _decide(self, body):
         msgs = json.dumps(body.get("messages", []))
         if "STEPS" not in msgs or not body.get("tools"):
             return super()._decide(body)
+        if self.crash:
+            raise ConnectionAbortedError("model gone")
         done = len(set(re.findall(r"round-(\d+)", msgs)))
         self.rounds.append(done)
         if done == self.at and not self.hold.is_set():
@@ -176,6 +179,74 @@ class AgentRuns(unittest.TestCase):
         self.assertEqual(self.look(web, id_)["status"], "abgebrochen")
         self.assertEqual(http(web.port, "/api/agent_runs/unknown").status, 404)
         self.assertEqual(http(web.port, "/api/agent_runs", data={}).status, 400)
+
+    def test_two_runs_of_one_session_keep_apart(self):
+        web, _ = self.spawn("web"), self.spawn("bg")
+        self.llm.at = 1
+        one = self.start(web, "STEPS eins")
+        self.assertTrue(self.llm.reached.wait(60))
+        two, three = self.start(web, "STEPS zwei #new-ctx"), self.start(web, "STEPS drei #new-ctx")
+        self.reaches(web, two, "läuft")
+        http(web.port, f"/api/agent_runs/{two}/cancel", data={})
+        self.reaches(web, two, "abgebrochen")
+        self.llm.at = None
+        self.llm.hold.set()
+        self.assertIn("finished after 4", self.reaches(web, one, "fertig")["result"]["answer"])
+        self.assertIn("finished after 4", self.reaches(web, three, "fertig")["result"]["answer"])
+        ids = [self.look(web, i)["result"]["run_id"] for i in (one, three)]
+        self.assertEqual(len({*ids, ""}), 3, "the second one saved the first one's work")
+
+    def test_model_that_breaks_off_is_an_error(self):
+        web, _ = self.spawn("web"), self.spawn("bg")
+        self.llm.crash = True
+        id_ = self.start(web, "STEPS")
+        self.assertTrue(self.reaches(web, id_, "fehler", 90)["error"])
+
+    def test_answer_that_is_over_is_not_handed_over(self):
+        web = self.spawn("web")
+        chat, ws = self.chat(web)
+        ws.send({"op": "send", "text": "STEPS"})
+        self.pause_model_at(4)
+        got = []
+        t = threading.Thread(target=lambda: got.append(
+            http(web.port, f"/api/chats/{chat}/to_background", data={}, timeout=60)))
+        t.start()
+        time.sleep(1)
+        self.llm.hold.set()
+        t.join(60)
+        self.assertEqual(got[0].status, 409, got[0].text)
+
+    def test_taking_back_twice_at_once_and_before_the_start(self):
+        web = self.spawn("web")
+        id_ = self.start(web, "STEPS")
+        http(web.port, f"/api/agent_runs/{id_}/pause", data={})
+        self.assertEqual(http(web.port, f"/api/agent_runs/{id_}/take_back", data={}).status, 409, "no state yet")
+        http(web.port, f"/api/agent_runs/{id_}/resume", data={})
+        self.llm.at = 2
+        self.spawn("bg")
+        self.assertTrue(self.llm.reached.wait(60))
+        http(web.port, f"/api/agent_runs/{id_}/pause", data={})
+        self.llm.at = None
+        self.llm.hold.set()
+        self.reaches(web, id_, "pausiert")
+        got = []
+        ts = [threading.Thread(target=lambda: got.append(
+            http(web.port, f"/api/agent_runs/{id_}/take_back", data={}).status)) for _ in range(4)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(40)
+        self.assertEqual(sorted(got), [200, 409, 409, 409])
+        chat, ws = self.chat(web)
+        ws.send({"op": "send", "text": "STEPS"})
+        self.until(lambda: "finished after 4" in http(web.port, f"/api/chats/{chat}").text, 60, "chats still work")
+
+    def chat(self, web):
+        chat = http(web.port, "/api/chats", data={}).json["chat_id"]
+        ws = Ws(web.port, "/ws/chat")
+        self.addCleanup(ws.close)
+        ws.send({"op": "hello", "chat_id": chat})
+        return chat, ws
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ import os
 import platform
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -48,6 +49,7 @@ DEFAULT_APP = "toolboxv2.tb_web.default_app:app"
 START_S = 60.0          # imports of a big app on a slow disk
 NOTHING_TO_DO = 3       # exit code of a bg worker whose app registers no task (tb_web/__main__.py)
 STOP_S = 15.0           # a worker gives running requests 5 s, a run is handed back at once
+NGINX_AVOIDS_S = 5.5    # fail_timeout in tb_web/nginx.py is 5 s
 
 
 class WorkerType(str, Enum):
@@ -67,6 +69,12 @@ class WorkerState(str, Enum):
 def _type(name: Optional[str]) -> WorkerType:
     """"http" is the old name of web."""
     return WorkerType({"http": "web", None: "web"}.get(name, name))
+
+
+def _nobody_on(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) != 0
 
 
 def _port(value: Any) -> int:
@@ -242,7 +250,7 @@ class WorkerManager:
     def _free_port(self) -> int:
         with self._lock:
             used = {w.port for w in self._workers.values() if w.worker_type is WorkerType.WEB}
-        return next((p for p in self._web_ports() if p not in used), 0)
+        return next((p for p in self._web_ports() if p not in used and _nobody_on(p)), 0)
 
     def start(self, kind: WorkerType, port: int = 0, worker_id: str = "") -> Optional[WorkerInfo]:
         if kind is WorkerType.UI:
@@ -448,17 +456,29 @@ class WorkerManager:
         return True
 
     def rolling_update(self) -> None:
-        """One web worker after the other, on its own port, so nginx always has the rest."""
+        """One web worker after the other, on its own port. A single one gets its successor first, on a
+        free port. nginx avoids a port for a while after it was dead, so the next old worker ends only
+        after that."""
         logger.info("Starting rolling update...")
-        for w in self._of(WorkerType.WEB):
-            new = self.restart_worker(w.worker_id)
+        web = self._of(WorkerType.WEB)
+        for w in web:
+            free = self._free_port() if len(web) == 1 else 0
+            new = self.start(WorkerType.WEB, free) if free else self.restart_worker(w.worker_id)
             end = time.monotonic() + START_S
             while new and not (_ask(new.port, "/health", 2) or {}).get("pid") == new.pid:
                 if time.monotonic() > end or new.process.poll() is not None:
-                    logger.error(f"Rolling update stopped: {w.worker_id} does not come back. The others still "
-                                 "run the old version")
+                    if free:
+                        self.stop_worker(new.worker_id)
+                    logger.error(f"Rolling update stopped: the new {new.worker_id} does not answer. The others "
+                                 "still run the old version")
                     return
                 time.sleep(0.2)
+            time.sleep(NGINX_AVOIDS_S)
+            if free:
+                self.stop_worker(w.worker_id)
+        for w in self._of(WorkerType.UI):           # the new one waits for the port and takes over
+            self.start(WorkerType.UI)
+            self.stop_worker(w.worker_id)
         for w in self._of(WorkerType.BG):
             self.restart_worker(w.worker_id)
         logger.info("Rolling update complete")

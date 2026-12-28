@@ -10,6 +10,7 @@ LOOK_S, FIRST_S, EVERY_S = 2, 30, 600
 class AccountSync:
     def __init__(self, tb_app):
         self._app, self._end, self._stop = tb_app, threading.Event(), None
+        self._thread = None
         threading.Thread(target=self._watch, daemon=True, name="account-watch").start()
 
     def close(self) -> None:
@@ -26,9 +27,11 @@ class AccountSync:
         while True:
             try:
                 linked = self._linked()
-                if linked and self._stop is None:
+                if linked and self._stop is None and not (self._thread and self._thread.is_alive()):
                     self._stop = threading.Event()
-                    threading.Thread(target=self._sync, args=(self._stop,), daemon=True, name="account-sync").start()
+                    self._thread = threading.Thread(target=self._sync, args=(self._stop,), daemon=True,
+                                                    name="account-sync")
+                    self._thread.start()
                 elif not linked and self._stop:
                     self._stop.set()
                     self._stop = None

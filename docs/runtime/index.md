@@ -92,7 +92,8 @@ There is no `config.yaml` any more. `workers.websocket`, `nginx.max_ws_workers` 
 | `server_worker.ParsedRequest`, `session.SessionData` | `tb_web.request`, `tb_web.session` |
 | HTTP worker and WS worker, two ports | one worker, one port |
 | ZeroMQ broker, `event_manager`, `ws_bridge` | `toolboxv2.tb_com`, nothing to start |
-| `tb broker`, `tb session`, `tb http_worker`, `tb ws_worker` | dropped |
+| `tb broker`, `tb session`, `tb ws_worker` | dropped; `tb http_worker` starts one web worker |
+| nginx site from before | sends `/ws` to a dead port. Once: `tb workers nginx-config --force`, then certbot again if it had changed the file |
 | `config.yaml` | `tb-manifest.yaml` |
 
 ## Related

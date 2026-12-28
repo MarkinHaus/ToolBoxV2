@@ -43,16 +43,13 @@ Default: `homelab`.
 | `tb status` | System-Health-Check |
 | `tb user` | User-Management |
 | `tb login` / `tb logout` | CloudM-Authentifizierung |
-| `tb session` | Session-Verwaltung |
 | `tb build` | Build & Packaging |
 | `tb gui` | Desktop/Web GUI starten |
 | `tb browser` | Browser-Client starten |
 | `tb venv` | Virtual Environment verwalten |
 | `tb mcp` | MCP-Server starten |
 | `tb access` | Zugriffsrechte verwalten |
-| `tb broker` | ZeroMQ Event Broker |
-| `tb http_worker` | HTTP Worker direkt starten |
-| `tb ws_worker` | WebSocket Worker direkt starten |
+| `tb http_worker` | Einen Web-Worker (HTTP, WS, SSE) direkt starten |
 
 ## Häufige Befehle
 
