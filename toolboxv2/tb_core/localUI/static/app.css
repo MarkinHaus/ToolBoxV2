@@ -178,6 +178,8 @@ pre.log, pre.yaml { max-height: 480px; overflow: auto; font-size: 13px; line-hei
 .card.open { grid-column: 1 / -1 }
 .card > p { color: var(--soft); font-size: 15px }
 .card > .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px }
+.card > .foot > .row { justify-content: flex-end }
+.outdated { padding: 10px 24px; border-bottom: 1px solid var(--edge); border-left: 4px solid var(--amber); background: var(--lift) }
 .empty { color: var(--soft); max-width: 60ch }
 
 /* Lauf */

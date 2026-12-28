@@ -12,6 +12,18 @@ from .problem import Problem
 MODES = ("star", "quick", "system")
 
 
+def _code():
+    return {f.name: f.stat().st_mtime_ns for f in Path(__file__).parent.glob("*.py")}
+
+
+_LOADED = _code()
+
+
+def outdated():
+    """The files were replaced while this process runs: the page is new, the server is not."""
+    return _code() != _LOADED
+
+
 # ---------------------------------------------------------------- apps and services
 
 def _feature_files():
@@ -108,7 +120,7 @@ def heartbeat(svc, port):
     from toolboxv2.utils.system.profile import onboarding_state
     rows = services(svc.isaa_on())
     shares = load_shares()
-    return {"port": port, "profile": onboarding_state().get("profile"), "vault": str(vault.current() or "") or None,
+    return {"port": port, "outdated": outdated(), "profile": onboarding_state().get("profile"), "vault": str(vault.current() or "") or None,
             "services": {"running": [s["name"] for s in rows if s["running"]], "total": len(rows)},
             "scheduler": {"on": svc.schedule, "triggers": len([t for t in svc.store.triggers() if not t.get("paused")])},
             "livesync": {"shares": len(shares), "running": _livesync_running()}, "incidents": len(incidents(svc, rows))}

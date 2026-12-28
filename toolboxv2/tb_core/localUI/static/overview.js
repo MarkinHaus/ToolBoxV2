@@ -1,5 +1,5 @@
 // Übersicht: ein Impuls, ein Fokus, die Apps. Mehr erst, wenn die Profi-Werkzeuge an sind.
-import { S, api, button, collect, dialog, find, guard, h, loadCatalog, notice, openApp, redraw, runner } from './core.js';
+import { S, api, button, collect, dialog, fill, find, guard, h, loadCatalog, notice, openApp, redraw, runner } from './core.js';
 
 const MODES = [['star', 'North Star (P1)'], ['quick', '10-Min-Win'], ['system', 'Blocker / System']];
 
@@ -42,10 +42,10 @@ export function view({ go }) {
     await loadCatalog();
     await (await go('flows')).open(find('flow', name));
   };
-  const loadCard = guard(async () => {
+  const loadCard = fill(compass, async () => {
     const r = await api(`compass?mode=${mode}&skip=${skip.join(',')}`);
     if (r.round_over) skip = [];
-    const c = r.card, act = (action, after) => guard(async () => { const a = await api('compass/do', { action, id: c.id }); await after?.(a); await loadCard() });
+    const chooser = r.chooser ?? {}, c = r.card, act = (action, after) => guard(async () => { const a = await api('compass/do', { action, id: c.id }); await after?.(a); await loadCard() });
     compass.replaceChildren(...[h('div', { className: 'row' }, h('h2', { className: 'grow' }, 'Jetzt dran'),
       h('div', { className: 'switch', role: 'group', 'aria-label': 'Auswahl' }, MODES.map(([id, t]) => h('button', { type: 'button', 'data-mode': id, 'aria-pressed': String(id === mode), onclick: () => {
         mode = id; skip = []; localStorage.setItem('localui_mode', id); loadCard() } }, t)))),
@@ -58,15 +58,15 @@ export function view({ go }) {
           button('Verwerfen', act('drop'), 'quiet')))
         : h('p', { className: 'soft' }, !r.vault && mode !== 'system' ? 'Wähle zuerst deinen Vault-Ordner. Offene Aufgaben („- [ ] …“) aus deinen Notizen erscheinen dann hier.'
           : { star: 'Keine offene Aufgabe in Roadmap oder North Star und nichts mit „P1“.', quick: 'Keine kleine offene Aufgabe gefunden. „#quick“ hinter einer Aufgabe macht sie zum 10-Min-Win.', system: 'Kein Blocker, keine Störung.' }[mode]),
-      r.chooser.error && h('p', { className: 'bad' }, `Deine Auswahl geht gerade nicht, die mitgelieferte springt ein: ${r.chooser.error}`),
-      S.settings.advanced && h('div', { className: 'row' }, h('small', { className: 'grow' }, r.chooser.own ? 'Gewählt von deinem Ablauf „Aufgabe des Tages“.' : 'Gewählt von der mitgelieferten Auswahl.'), button('Auswahl als Ablauf öffnen', guard(openChooser), 'quiet'))].filter(Boolean));
+      chooser.error && h('p', { className: 'bad' }, `Deine Auswahl geht gerade nicht, die mitgelieferte springt ein: ${chooser.error}`),
+      S.settings.advanced && h('div', { className: 'row' }, h('small', { className: 'grow' }, chooser.own ? 'Gewählt von deinem Ablauf „Aufgabe des Tages“.' : 'Gewählt von der mitgelieferten Auswahl.'), button('Auswahl als Ablauf öffnen', guard(openChooser), 'quiet'))].filter(Boolean));
   });
 
   // ---- Apps, Dienste, Mods
   const lamp = (on, yes = 'läuft', no = 'aus') => h('span', { className: `pill ${on ? 'good' : ''}` }, on ? yes : no);
   const yaml = guard(async name => { const f = await api('feature?name=' + encodeURIComponent(name)); dialog('feature.yaml', h('div', {}, h('small', { className: 'mono' }, f.path), h('pre', { className: 'yaml' }, f.text))) });
   const command = (id, values) => guard(async () => (await go('cli')).pick(id, values));
-  const drawHub = guard(async () => {
+  const drawHub = fill(apps, async () => {
     const hub = await api('hub'), pro = S.settings.advanced;
     apps.replaceChildren(h('h2', {}, 'Apps'), h('div', { className: 'cards' }, hub.apps.filter(a => pro || a.installed).map(a =>
       h('div', { className: 'card', 'data-app': a.name }, h('div', { className: 'row' }, h('h2', { className: 'grow' }, a.title), a.installed ? lamp(a.running, 'läuft', 'startet beim Öffnen') : lamp(false, '', 'nicht installiert')),

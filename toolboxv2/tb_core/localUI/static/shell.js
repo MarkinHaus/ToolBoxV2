@@ -113,6 +113,7 @@ async function beat() {
   try { b = await api('heartbeat') } catch (e) {
     return $('beat').replaceChildren(h('span', { className: 'pill bad' }, 'Keine Verbindung'), h('span', { className: 'soft' }, e.message));
   }
+  $('outdated').hidden = b.outdated === false;  // an older server does not know the field
   const n = b.services.running.length, sync = b.livesync;
   $('beat').replaceChildren(
     h('span', { className: 'pill good' }, `FastTB :${b.port ?? location.port}`),
