@@ -23,8 +23,12 @@ Stand: 2026-12-27 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.m
 | E15 | **Ausfall:** tb_com misst je Funktion die Laufzeit (Zeittabelle). Nach **1,7 × Standardzeit** fragt es den Status ab: Lebt der Node, lebt der Prozess, wie weit ist die Aufgabe? Ein klarer Fehler kommt erst, wenn der Node nicht erreichbar oder der Prozess tot ist. **Je Funktion wählbar:** nur Fehler oder automatisch wiederholen | B3, 27.12. |
 | E16 | Verbindung zwischen Rechnern: **ZMQ mit CURVE und eigenes Relay**. Das Relay vermittelt die direkte Verbindung; klappt sie nicht, leitet es Verschlüsseltes weiter. Kein iroh | B1/B2, 27.12. |
 | E17 | tb_data bleibt, wie es ist: Bei Löschen gegen Ändern gewinnt das Spätere, die Änderung bleibt als Kopie | R5, 27.12. |
+| E18 | **Hängt eine Funktion** (Node und Prozess leben), bekommt der Aufrufer den Status und kann abbrechen. Je Funktion ist ein Höchstlimit möglich | H1, 28.12. |
+| E19 | Ohne gemessene Zeit gilt ein **Startwert von 10 s**, bei der Anmeldung änderbar | H2, 28.12. |
+| E20 | **Auch der lokale Bus läuft mit CURVE.** Der Schlüssel liegt in einer Datei, die nur der eigene Benutzer lesen kann | S1, 28.12. |
+| E21 | Verpasste Pub/Sub-Nachrichten **verfallen**. Nach dem Verbinden gleicht tb_data über `since` ab; tb_com speichert nichts | D1, 28.12. |
 
-## Zielsatz (folgt aus E1–E17)
+## Zielsatz (folgt aus E1–E21)
 
 > **tb_com transportiert Daten zwischen TB-Prozessen und teilt ihnen Arbeit zu, über eine API: auf demselben Rechner über ZMQ, zwischen Rechnern Ende-zu-Ende verschlüsselt, direkt wo es geht, sonst über das eigene Relay. Kommt eine Nachricht nicht an, gibt es einen Fehler, nie Stille.**
 
@@ -67,20 +71,22 @@ Nachgebaut im Container: zwei Nodes hinter je einem eigenen Router (Linux-NAT, e
 - Den Verbinder pflegen wir selbst. Das ist der Preis gegenüber iroh.
 - Das Relay sieht, wer wann mit wem spricht. Es braucht selbst einen Zugangsschutz (Block C).
 
-## Runde 4 — offen
+## Runde 5 — offen (letzte vor den Specs)
 
 | # | Frage | Kontext | Optionen | Empfehlung |
 |---|---|---|---|---|
-| H1 | Funktion hängt, Node und Prozess leben aber | Nach E15 kommt dann nie ein Fehler, der Aufrufer wartet ewig | a) Status melden, Aufrufer kann abbrechen, dazu optionales Höchstlimit je Funktion · b) festes Limit für alle · c) ewig warten | **a** |
-| H2 | Noch keine gemessene Zeit (erster Lauf) | Ohne Standardzeit gibt es kein 1,7× | a) Startwert 10 s, bei der Anmeldung änderbar · b) Angabe ist Pflicht | **a**: Eine Statusabfrage ist billig, ein falscher Startwert schadet nicht |
-| S1 | Schutz des lokalen Busses | Heute kann jeder lokale Prozess senden und das Cluster-Secret mitlesen (F4). Betrifft auch andere Benutzer desselben Rechners | a) CURVE auch lokal, Schlüssel in einer nur für den Benutzer lesbaren Datei · b) lokal offen lassen | **a**: ein Weg statt zwei; gemessen 0,107 statt 0,076 ms |
-| D1 | Was gilt, wenn der Empfänger kurz weg ist? | Betrifft Pub/Sub, nicht Aufgaben (E15) | a) Nachricht verfällt, danach gleicht tb_data über `since` ab · b) tb_com speichert und liefert nach | **a**: Speichern ist Aufgabe von tb_data (E11) |
+| N1 | Wer zählt bei Reichweite `netzwerk` dazu? | In einem WLAN hängen auch Gäste und fremde Geräte | a) nur gekoppelte Nodes, die gerade im selben Netz sind (nie über das Relay) · b) jedes Gerät im Netz | **a**: Nähe ist kein Ausweis |
+| N2 | Wie heißen die Ebenen? | Rohfassung: 0 = local, 1 = global, 2 = network, 3 = process. Größer heißt dort nicht weiter | a) Namen `prozess < lokal < netzwerk < global` · b) die Zahlen behalten | **a**: E14 nutzt sie schon, Zahlen verwechselt man |
+| U1 | Was wird aus `tb p2p`? | 2 187 Zeilen: Chat, Voice, Datei, Relay. TCM darunter verbindet nicht (F8) | a) kleines `tb com`: einladen, Nodes zeigen, sperren, Relay starten, Status · b) Chat und Voice neu auf tb_com | **a**: Chat und Voice können später als Mod darauf aufsetzen |
+| U2 | Wann fällt LiveSync? | Tot (E10), aber Account-Sync, icli-Shares und Dashboard hängen noch daran | a) Phase 8 löscht D–H und J, LiveSync danach als eigener Auftrag · b) alles in Phase 8 | **a**: Anmeldung und Sync-Umbau gehören nicht in denselben Patch wie der Bus |
+
+**Ohne Einspruch gilt für die Specs:**
+- API-Namen aus deiner Rohfassung bleiben, `get_adress` wird `get_address`. Neu dazu: Funktion anmelden, Aufgabe starten, Strom senden.
+- Aufgabenstatus beantwortet tb_com selbst, nicht die laufende Funktion. Sonst wirkt ein beschäftigter Prozess tot.
+- Automatisch wiederholt wird nur, was bei der Anmeldung so markiert ist. Standard ist: nur Fehler.
+- Die Server-Seite des Instanz-Vertrags (`POST /instances`) ist HTTP und gehört zu tb_web. tb_com liefert die `com_address`.
+- Das Relay lässt nur Nodes herein, die es kennt (Schlüssel, einzeln sperrbar).
 
 ## Danach
 
-| Block | Fragen |
-|---|---|
-| B Verbindung | Test auf zwei echten Rechnern · Adressen und Ebenen |
-| C Sicherheit | Node-Schlüssel, Pairing (nach E12), wer darf was aufrufen, Schutz des lokalen Busses (F4, F13) |
-| D API | Namen aus deiner Rohfassung (`openchannel`, `connect`, `send` …), Zustellgarantie, Fehlertypen |
-| U Umstellung | Reihenfolge, was gelöscht wird, `tb p2p`, LiveSync (daran hängen noch Account-Sync, icli, Dashboard), Instanz-Vertrag Server-Seite |
+Phase 4: `specs.md` mit Zielwerten, Adressformat, API, Fehlertypen und Sicherheitsmodell. Vor der Freigabe in Phase 9 steht der Test auf zwei echten Rechnern mit echten Routern.
