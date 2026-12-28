@@ -296,7 +296,7 @@ def create_app(prefix="main"):
 
     @route("GET", "heartbeat")
     async def heartbeat(q):
-        return await later(hub.heartbeat, svc, app.serving_port)
+        return {**await later(hub.heartbeat, svc, app.serving_port), "outdated": await later(hub.outdated)}
 
     @route("GET", "compass")
     async def compass(q):
