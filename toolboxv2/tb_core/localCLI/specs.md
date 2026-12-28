@@ -74,6 +74,11 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | Schmales Terminal | ab 80 × 24 voll bedienbar. Darunter entfällt zuerst die Beschreibung, nie eine Taste |
 | Tempo | erstes Bild in höchstens 2 s (heute 3,7 s), Tastendruck unter 100 ms, auch während Aufträge laufen |
 
+### Sprache
+
+`app.language` im Manifest gilt für alle Seiten, Meldungen und Befehle von localCLI und cliAdapter. Der erste Start fragt auf Deutsch und
+nimmt `en` als Antwort; danach geht es auf Englisch weiter. Regeln: [`lang/README.md`](../lang/README.md).
+
 ## 3. Aufträge
 
 | Punkt | Regel |

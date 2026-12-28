@@ -5,6 +5,7 @@ Kein Loeschen, kein Starten, keine Ausloeser. Beim Bau des Agenten registriert w
 import functools
 import json
 
+from ..lang import T
 from . import catalog as C
 from .service import Files, Problem
 
@@ -32,7 +33,7 @@ def _tool(fn):
         try:
             return fn(*args, **kwargs)
         except (Problem, ValueError) as e:
-            return f"Fehler: {e}"
+            return T("Fehler: {0}", e)
     return safe
 
 
@@ -41,7 +42,7 @@ def _blocks(blocks):
         try:
             blocks = json.loads(blocks)
         except ValueError as e:
-            raise ValueError(f"blocks ist kein JSON: {e}") from None
+            raise ValueError(T("blocks ist kein JSON: {0}", e)) from None
     return blocks
 
 
@@ -51,7 +52,7 @@ def list_flows() -> str:
     rows = [f"{i['name']}({', '.join(p['name'] for p in i['params'])}) – {i['title']}. {i['desc']}"
             + (" [editierbar]" if i["editable"] and i.get("blocks") else "")
             for i in C.load()["items"] if i["kind"] == "flow" and i["callable"]]
-    return "\n".join(rows) or "Keine Abläufe"
+    return "\n".join(rows) or T("Keine Abläufe")
 
 
 @_tool
@@ -78,20 +79,20 @@ def search_functions(query: str) -> str:
     items = [i for i in C.load()["items"] if i["kind"] == "function" and i["callable"]]
     rows = [f"{i['name']}({', '.join(p['name'] + ': ' + (p['type'] or 'any') + _fields(p) + ('' if p['required'] else ' = ' + repr(p['default'])) for p in i['params'])}) – {i['desc']}"
             for i in search(items, [], query)[:30]]
-    return "\n".join(rows) or "Keine Treffer. Versuche weniger oder andere Wörter."
+    return "\n".join(rows) or T("Keine Treffer. Versuche weniger oder andere Wörter.")
 
 
 @_tool
 def create_flow(name: str, title: str, blocks: str) -> str:
     _files().save_flow(name, title, _blocks(blocks), by_isaa=True, create=True)
-    return f"Ablauf {name!r} ist gespeichert. Er läuft erst, wenn der Nutzer ihn startet."
+    return T("Ablauf {0!r} ist gespeichert. Er läuft erst, wenn der Nutzer ihn startet.", name)
 
 
 @_tool
 def edit_flow(name: str, blocks: str, title: str = "") -> str:
     f = _files()
     f.save_flow(name, title or f.get_flow(name)["title"], _blocks(blocks), by_isaa=True, create=False)
-    return f"Ablauf {name!r} ist geändert. Die alte Fassung lässt sich zurückholen."
+    return T("Ablauf {0!r} ist geändert. Die alte Fassung lässt sich zurückholen.", name)
 
 
 def get_tools() -> list:

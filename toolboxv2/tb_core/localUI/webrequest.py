@@ -1,3 +1,4 @@
+from ..lang import T
 """A web request without the web: lets steps use functions that read one.
 
 A flow describes what is sent (check). Who sends it is never part of that: the session comes from the signed-in
@@ -10,13 +11,13 @@ _WHO = ("user_id", "user_name", "level", "session_id", "cloudm_user_id", "spec")
 def check(given):
     """The described request without empty fields. ValueError with one sentence."""
     if not isinstance(given, dict):
-        raise ValueError("Web-Anfrage: Zuordnung erwartet, z. B. {\"query\": {\"id\": 1}}")
+        raise ValueError(T("Web-Anfrage: Zuordnung erwartet, z. B. {\"query\": {\"id\": 1}}"))
     if extra := given.keys() - FIELDS.keys():
-        raise ValueError(f"Web-Anfrage: {sorted(map(str, extra))[0]!r} gibt es nicht, nur {', '.join(FIELDS)}")
+        raise ValueError(T("Web-Anfrage: {0!r} gibt es nicht, nur {1}", sorted(map(str, extra))[0], ', '.join(FIELDS)))
     out = {k: x for k, x in given.items() if x not in (None, "")}
     for k, x in out.items():
         if not isinstance(x, FIELDS[k]):
-            raise ValueError(f"Web-Anfrage: {k} muss {'eine Zuordnung' if FIELDS[k] is dict else 'Text'} sein")
+            raise ValueError(T("Web-Anfrage: {0} muss {1} sein", k, T("eine Zuordnung") if FIELDS[k] is dict else 'Text'))
     return out
 
 

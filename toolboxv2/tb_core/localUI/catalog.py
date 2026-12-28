@@ -9,6 +9,7 @@ import threading
 import warnings
 from pathlib import Path
 
+from ..lang import T, language
 from . import shapes
 from .blocks import read_flow, to_bool, walk
 
@@ -72,8 +73,8 @@ def _unusable(kw):
     """Why nobody can start this function by hand, or None."""
     on = lambda k: isinstance(kw.get(k), ast.Constant) and bool(kw[k].value)  # noqa: E731
     if on("websocket_handler"):
-        return "Nur für WebSocket-Verbindungen"
-    return "Läuft nur beim Beenden der ToolBox" if on("exit_f") else None
+        return T("Nur für WebSocket-Verbindungen")
+    return T("Läuft nur beim Beenden der ToolBox") if on("exit_f") else None
 
 
 def _request(fn, kw):
@@ -146,7 +147,7 @@ def _functions(tree, names, mod, stem):
             owner = (_str(kw["mod_name"], names) or mod) if "mod_name" in kw else stem
             reason = None
             if "mod_name" not in kw and fn.args.args and fn.args.args[0].arg == "self":
-                reason = "Ohne Mod angemeldet: mod_name fehlt"  # nobody knows the object it belongs to
+                reason = T("Ohne Mod angemeldet: mod_name fehlt")  # nobody knows the object it belongs to
             yield fn, _entry(fn, owner, _str(named, names) or fn.name, kw, reason)
     for name, fn in _tools(tree):
         yield fn, _entry(fn, mod, name, {})
@@ -186,7 +187,7 @@ def parse(text):
             warnings.simplefilter("ignore", SyntaxWarning)
             return ast.parse(text)
     except SyntaxError as e:
-        raise ValueError(f"Zeile {e.lineno}: {e.msg}") from None
+        raise ValueError(T("Zeile {0}: {1}", e.lineno, e.msg)) from None
 
 
 _cache, _lock = {}, threading.RLock()
@@ -195,7 +196,7 @@ _cache, _lock = {}, threading.RLock()
 def _cached(p, tag, make):
     """Ergebnis je Datei behalten, bis sie sich aendert."""
     st = p.stat()
-    stamp, key = (st.st_mtime_ns, st.st_size), (str(p), tag)
+    stamp, key = (st.st_mtime_ns, st.st_size, language()), (str(p), tag)   # reasons are texts
     hit = _cache.get(key)
     if hit is None or hit[0] != stamp:
         hit = _cache[key] = stamp, make(p.read_text(encoding="utf-8-sig"))
@@ -252,7 +253,7 @@ def _flow_file(text):
                                "steps": sum(1 for _ in walk(own["blocks"])),
                                "uses": sorted({b["target"] for b in walk(own["blocks"]) if b.get("target")})}
     return _item("flow", name, title=names.get("TITLE") or name, desc=own.get("desc", "") if own else _doc(tree), params=params,
-                 callable=not term, terminal=term, reason="Braucht ein Terminal" if term else None,
+                 callable=not term, terminal=term, reason=T("Braucht ein Terminal") if term else None,
                  command=f"tb -m {name}", **more)
 
 
@@ -326,7 +327,7 @@ def read(roots):
             return True
 
         def hidden(p, name):
-            errors.append({"path": str(p), "message": f"{name!r} gibt es schon, dieser Eintrag wird nicht benutzt"})
+            errors.append({"path": str(p), "message": T("{0!r} gibt es schon, dieser Eintrag wird nicht benutzt", name)})
 
         for p in sorted(mods.iterdir()) if mods.is_dir() else []:
             main = p / "__init__.py" if p.is_dir() else p
@@ -413,12 +414,12 @@ def convert(param, value):
             try:
                 return to(value)
             except ValueError:
-                raise ValueError(f"{param['name']}: {value!r} ist kein {word}") from None
+                raise ValueError(T("{0}: {1!r} ist kein {2}", param['name'], value, word)) from None
     if words & {"list", "dict", "tuple", "set"}:
         try:
             return json.loads(value)
         except ValueError:
-            raise ValueError(f"{param['name']}: JSON erwartet, z. B. [1, 2] oder {{\"a\": 1}}") from None
+            raise ValueError(T("{0}: JSON erwartet, z. B. [1, 2] oder {{\"a\": 1}}", param['name'])) from None
     return value
 
 
@@ -435,7 +436,7 @@ def _chosen(name, shape, text):
         except ValueError:
             if shape.get("open"):
                 return text
-            raise ValueError(f"{name}: JSON erwartet, z. B. [1, 2] oder {{\"a\": 1}}") from None
+            raise ValueError(T("{0}: JSON erwartet, z. B. [1, 2] oder {{\"a\": 1}}", name)) from None
     if wrong := shapes.problems(shape, value, name):
         raise ValueError(wrong[0])
     return value
@@ -444,23 +445,23 @@ def _chosen(name, shape, text):
 def arguments(item, args):
     """Formularwerte pruefen und umwandeln. ValueError mit einem Satz."""
     if not isinstance(args, dict):
-        raise ValueError("args muss eine Zuordnung sein")
+        raise ValueError(T("args muss eine Zuordnung sein"))
     params = {p["name"]: p for p in item["params"]}
     if extra := args.keys() - params.keys():
-        raise ValueError(f"Parameter {sorted(extra)[0]!r} gibt es nicht")
+        raise ValueError(T("Parameter {0!r} gibt es nicht", sorted(extra)[0]))
     if missing := [n for n, p in params.items() if p["required"] and n not in args]:
-        raise ValueError(f"Parameter {missing[0]!r} fehlt")
+        raise ValueError(T("Parameter {0!r} fehlt", missing[0]))
     return {n: convert(params[n], x) for n, x in args.items()}
 
 
 def isaa_problem():
     """None, wenn isaa bereit ist, sonst Grund und naechster Schritt (specs §4b)."""
     if importlib.util.find_spec("numpy") is None:
-        return 'isaa ist nicht installiert: pip install "toolboxv2[isaa]"'
+        return T("isaa ist nicht installiert: pip install \"toolboxv2[isaa]\"")
     model = os.getenv("FASTMODEL", "ollama/llama3.1")
     key = f"{model.split('/')[0].upper()}_API_KEY"
     if model.split("/")[0] in _PROVIDERS and not os.getenv(key):
-        return f"Das Modell {model} braucht {key} in der .env"
+        return T("Das Modell {0} braucht {1} in der .env", model, key)
     return None
 
 

@@ -4,6 +4,7 @@ import json
 import time
 from pathlib import Path
 
+from ..lang import LANGUAGES, T, language
 from . import catalog as C
 from . import commands, vault
 from . import focus as F
@@ -54,7 +55,7 @@ def apps(app, isaa=True):
 def feature_yaml(name):
     f = next((f for f in _feature_files() if f.parent.name == name), None)
     if f is None:
-        raise Problem(404, f"{name!r} gibt es nicht")
+        raise Problem(404, T("{0!r} gibt es nicht", name))
     return {"path": str(f), "text": f.read_text(encoding="utf-8")}
 
 
@@ -102,7 +103,7 @@ def incidents(svc, rows=None):
             "source": e["logger"], "command": {"id": "logs show", "values": {"1.since": "24h"}}} for e in errors()]
     for s in rows if rows is not None else services(svc.isaa_on()):
         if s["auto_start"] and not s["running"]:
-            out.append({"id": "svc-" + s["name"], "kind": "service", "text": f"Dienst {s['name']} soll laufen, steht aber",
+            out.append({"id": "svc-" + s["name"], "kind": "service", "text": T("Dienst {0} soll laufen, steht aber", s['name']),
                         "detail": s["description"], "ts": None, "count": 1, "source": "services",
                         "command": {"id": "services start", "values": {"1.name": s["name"]}}})
     latest = {}
@@ -110,7 +111,7 @@ def incidents(svc, rows=None):
         latest.setdefault((r["kind"], r["name"]), r)
     for r in latest.values():
         if r["status"] == "error" and r["trigger"] in ("schedule", "after"):
-            out.append({"id": r["id"], "kind": "run", "text": f"Ablauf {r['name']} ist fehlgeschlagen",
+            out.append({"id": r["id"], "kind": "run", "text": T("Ablauf {0} ist fehlgeschlagen", r['name']),
                         "detail": r["error"] or "", "ts": r["started"], "count": 1, "source": "flows", "command": None})
     return out if svc.isaa_on() else [i for i in out if "isaa" not in json.dumps(i).lower()]
 
@@ -157,7 +158,7 @@ def _public(card):
 def compass(svc, mode, skip=()):
     """Exactly one card. skip: ids the person has already passed over in this round."""
     if mode not in MODES:
-        raise Problem(400, f"{mode!r} gibt es nicht")
+        raise Problem(400, T("{0!r} gibt es nicht", mode))
     focus = svc.store.focus()
     chosen, own, error = F.choose(svc, mode, F.Source(svc))
     cards = [c for c in chosen if c["id"] not in focus["dropped"]]
@@ -173,7 +174,7 @@ def focus(svc, action, card_id):
     source = F.Source(svc)  # what the notes say first; only a card made by an own flow needs the flow again
     card = source.known(card_id) or next((c for m in MODES for c in F.choose(svc, m, source)[0] if c["id"] == card_id), None)
     if card is None:
-        raise Problem(404, "Diese Karte gibt es nicht mehr")
+        raise Problem(404, T("Diese Karte gibt es nicht mehr"))
     if action == "start":
         svc.store.set_focus(started=card_id)
         return {"ok": True}
@@ -181,7 +182,7 @@ def focus(svc, action, card_id):
         svc.store.set_focus(drop=card_id)
         return {"ok": True}
     if action != "done":
-        raise Problem(400, f"{action!r} gibt es nicht")
+        raise Problem(400, T("{0!r} gibt es nicht", action))
     note = vault.journal(f"✅ {card['text']} ({card['source']})")
     ticked = vault.tick(card) if card.get("file") else False
     svc.store.set_focus(drop=card_id)
@@ -204,11 +205,12 @@ def settings(svc, session):
     prefs, profile = svc.store.state()["settings"], onboarding_state().get("profile")
     root = vault.current()
     on = svc.isaa_on()
-    return {"profile": profile, "profiles": [{"id": k, "title": t, "desc": d} for k, (t, d) in PROFILES.items()],
+    return {"profile": profile, "profiles": [{"id": k, "title": t, "desc": T(d)} for k, (t, d) in PROFILES.items()],
+            "language": language(), "languages": list(LANGUAGES.items()),
             "advanced": prefs["advanced"] == "on" or prefs["advanced"] == "auto" and profile not in (None, "local"),
             "prefs": {**prefs, "isaa": on},
             "isaa_off": "" if commands.isaa_feature() else
-            "Das Feature isaa ist abgeschaltet. Einschalten: tb manifest enable isaa",
+            T("Das Feature isaa ist abgeschaltet. Einschalten: tb manifest enable isaa"),
             "vault": str(root) if root else None, "places": vault.places(root) if root else [],
             "features": [{"name": n, **f} for n, f in sorted(commands.features().items()) if on or n != "isaa"],
             "person": person(session)}
@@ -219,10 +221,21 @@ def set_profile(name):
     try:
         r = apply_profile(str(name or "-"))
     except ValueError:
-        raise Problem(400, f"Profil {name!r} gibt es nicht") from None
+        raise Problem(400, T("Profil {0!r} gibt es nicht", name)) from None
     if not r["ok"]:
         raise Problem(400, "; ".join(r["errors"]))
     return r["profile"]
+
+
+def set_language(name):
+    from toolboxv2.tb_manifest import ManifestError, set_values
+    if name not in LANGUAGES:
+        raise Problem(400, T("{0!r} gibt es nicht", name))
+    try:
+        set_values({"app.language": name})
+    except ManifestError as e:
+        raise Problem(400, str(e)) from None
+    return language()
 
 
 def mods(isaa=True):

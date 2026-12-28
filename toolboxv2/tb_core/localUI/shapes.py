@@ -17,6 +17,7 @@ import sys
 import types
 import typing
 from pathlib import Path
+from ..lang import T
 
 DEPTH = 5       # classes inside classes; one that holds itself ends here
 _PLAIN = {"str": "str", "int": "int", "float": "float", "bool": "bool"}
@@ -233,26 +234,27 @@ def problems(shape, value, at=""):
     where = f"{at}: " if at else ""
     if kind == "object":
         if not isinstance(value, dict):
-            return [f"{where}Felder von {shape['name']} erwartet"]
+            return [T("{0}Felder von {1} erwartet", where, shape['name'])]
         out, known = [], {f["name"]: f for f in shape["fields"]}
         for n, f in known.items():
             path = f"{at}.{n}" if at else n
             if n in value:
                 out += problems(f["shape"], value[n], path)
             elif f["required"]:
-                out.append(f"{path} fehlt")
+                out.append(T("{0} fehlt", path))
         return out
     if kind == "enum":
-        return [] if value in shape["options"] else [f"{where}{value!r} steht nicht zur Wahl"]
+        return [] if value in shape["options"] else [T("{0}{1!r} steht nicht zur Wahl", where, value)]
     if kind in ("list", "dict"):
         if not isinstance(value, list if kind == "list" else dict):
-            return [f"{where}{'Liste' if kind == 'list' else 'Zuordnung'} erwartet"]
+            return [T("{0}{1} erwartet", where, T("Liste") if kind == 'list' else T("Zuordnung"))]
         items = enumerate(value, 1) if kind == "list" else value.items()
         return [p for k, x in items for p in problems(shape["of"], x, f"{at}[{k}]" if at else f"[{k}]")]
     ok = {"str": isinstance(value, str), "bool": isinstance(value, bool),
           "int": isinstance(value, int) and not isinstance(value, bool),
           "float": isinstance(value, (int, float)) and not isinstance(value, bool)}[kind]
-    return [] if ok else [f"{where}{ {'str': 'Text', 'bool': 'Ja oder Nein', 'int': 'ganze Zahl', 'float': 'Zahl'}[kind]} erwartet"]
+    return [] if ok else [T("{0}{1} erwartet", where, {"str": "Text", "bool": T("Ja oder Nein"), "int": T("ganze Zahl"),
+                                                             "float": T("Zahl")}[kind])]
 
 
 # ---------------------------------------------------------------- at the call

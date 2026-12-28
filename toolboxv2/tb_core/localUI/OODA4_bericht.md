@@ -75,3 +75,13 @@ Die Seite kommt von der Platte, der Server behält seinen Code im Speicher. Nach
 | Schmale Karten | umgebrochene Knöpfe bleiben rechts |
 
 Nachgestellt mit dem Python-Stand vor `d575db2` und der neuen Seite. Tests: `tests/test_localui/test_outdated.py`.
+
+## Block „Wert“ und Sprache
+
+| Was | Jetzt |
+|---|---|
+| Wert-Block | bietet die Felder der folgenden Funktion an, auch für `BaseModel` und eigene Klassen (specs §4c) |
+| Sprache | `app.language` im Manifest, `de` oder `en`, für Web und CLI (specs §4d) |
+
+Tests: `test_shapes.py`, `test_value_block_ui.py`, `test_language.py`, `test_language_ui.py`. Gefunden beim Übersetzen: Die Gruppen im CLI-Studio
+kamen aus zwei Listen; auf Englisch fehlten dadurch drei. Behoben.

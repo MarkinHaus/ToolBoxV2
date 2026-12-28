@@ -1,6 +1,7 @@
 // Gemeinsames: Elemente bauen, API, Läufe, Formulare. Texte landen nie als HTML in der Seite.
+import { LANG, T } from './text.js';
 export const S = { items: [], errors: [], templates: [], state: null, runs: new Map(), recent: [], triggers: [], views: {} };
-export const KIND = { function: 'Funktion', flow: 'Ablauf', mod: 'Mod', app: 'App' };
+export const KIND = { function: T`Funktion`, flow: T`Ablauf`, mod: 'Mod', app: 'App' };
 
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -38,7 +39,7 @@ export const guard = fn => async (...a) => {
 /** Füllt einen Teil der Seite. Klappt das nicht, steht der Grund dort statt einer leeren Fläche. */
 export const fill = (el, load) => async () => {
   try { return await load() } catch (e) {
-    el.replaceChildren(h('div', { className: 'row', role: 'alert' }, h('span', { className: 'grow bad' }, `Das lässt sich gerade nicht laden: ${e.message}`), button('Nochmal', fill(el, load))));
+    el.replaceChildren(h('div', { className: 'row', role: 'alert' }, h('span', { className: 'grow bad' }, T`Das lässt sich gerade nicht laden: ${e.message}`), button(T`Nochmal`, fill(el, load))));
   }
 };
 
@@ -47,10 +48,10 @@ export async function api(path, body) {
   try {
     r = await fetch('/api/local/' + path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch {
-    throw new Error('Keine Verbindung. Läuft `tb local-ui` noch?');
+    throw new Error(T`Keine Verbindung. Läuft \`tb local-ui\` noch?`);
   }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `Fehler ${r.status}`);
+  if (!r.ok) throw new Error(data.error || T`Fehler ${r.status}`);
   return data;
 }
 export const setState = change => { Object.assign(S.state, change); return api('state', change) };
@@ -72,7 +73,7 @@ export async function refresh() {
   S.state = state;
   redraw();
 }
-export const copy = text => navigator.clipboard.writeText(text).then(() => notice('Kopiert.'), () => notice(text));
+export const copy = text => navigator.clipboard.writeText(text).then(() => notice(T`Kopiert.`), () => notice(text));
 /** Startet die App bei Bedarf. Der Tab muss beim Klick aufgehen, sonst sperrt ihn der Browser. */
 export async function openApp(name, hash = '') {
   const tab = window.open('', '_blank');
@@ -158,13 +159,13 @@ function table(rows) {
   return h('div', { className: 'wide' }, h('table', {},
     h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
     h('tbody', {}, rows.slice(0, 500).map(r => h('tr', {}, cols.map(c => h('td', {}, cell(r[c]))))))),
-    rows.length > 500 && h('small', {}, `500 von ${rows.length} Zeilen`));
+    rows.length > 500 && h('small', {}, T`500 von ${rows.length} Zeilen`));
 }
 export function show(out, item) {
   const v = out.value;
   if (out.type === 'html') return frame(v, item);
   if (Array.isArray(v) && v.length && v.every(r => r && typeof r === 'object' && !Array.isArray(r))) return table(v);
-  if (v == null) return h('p', { className: 'soft' }, 'Fertig, ohne Rückgabe.');
+  if (v == null) return h('p', { className: 'soft' }, T`Fertig, ohne Rückgabe.`);
   if (typeof v === 'object') return h('pre', {}, JSON.stringify(v, null, 2));
   return h('div', { className: 'result' }, String(v));
 }
@@ -185,7 +186,7 @@ async function answer(f, item, msg) {
     let to;
     if (item.kind === 'flow' && (!msg.path || m && m[1] === 'flow' && m[2] === item.name)) to = item;
     else if (m && item.kind === 'function' && m[1] === item.mod) to = find('function', `${m[1]}.${m[2]}`);
-    if (!to) throw new Error(`Das eingebettete HTML darf ${JSON.stringify(msg.path)} nicht aufrufen.`);
+    if (!to) throw new Error(T`Das eingebettete HTML darf ${JSON.stringify(msg.path)} nicht aufrufen.`);
     const args = Object.fromEntries(to.params.filter(p => p.name in msg.values).map(p => [p.name, msg.values[p.name]]));
     end = await ended((await api('run', { kind: to.kind, name: to.name, args })).run_id);
     if (end.status !== 'ok') throw new Error(end.error);
@@ -196,7 +197,7 @@ async function answer(f, item, msg) {
 }
 function frame(html, item) {
   const css = getComputedStyle(document.documentElement);
-  const f = h('iframe', { title: 'Ergebnis' });
+  const f = h('iframe', { title: T`Ergebnis` });
   f.setAttribute('sandbox', 'allow-scripts allow-forms');
   frameCode().then(js => {
     frames.set(f, item);
@@ -215,7 +216,7 @@ const isBool = p => { const w = typeWords(p); return w.has('bool') && !w.has('st
 export function input(p, value) {
   const id = { 'data-param': p.name, 'aria-label': p.name, autocomplete: 'off', spellcheck: false };
   if (isBool(p)) return h('input', { ...id, type: 'checkbox', checked: value ?? p.default ?? false });
-  if (p.shape?.kind === 'enum') return select([['', p.required ? 'bitte wählen' : 'Vorgabe'], ...p.shape.options.map(o => [String(o), String(o)])], value == null ? '' : String(value), null, id);
+  if (p.shape?.kind === 'enum') return select([['', p.required ? T`bitte wählen` : T`Vorgabe`], ...p.shape.options.map(o => [String(o), String(o)])], value == null ? '' : String(value), null, id);
   const w = typeWords(p), num = !w.has('str') && (w.has('int') || w.has('float'));
   return h('input', { ...id, type: p.secret ? 'password' : 'text', inputMode: num ? 'decimal' : 'text', value: value == null ? '' : cell(value),
     placeholder: p.shape ? cell(blank(p.shape)) : p.required || p.default == null ? '' : cell(p.default) });
@@ -225,7 +226,7 @@ export function blank(s) {
   if (s.kind === 'object') return Object.fromEntries(s.fields.filter(f => f.required && f.shape.kind !== 'str').map(f => [f.name, blank(f.shape)]).filter(([, v]) => v !== undefined));
   return { str: '', bool: false, list: [], dict: {} }[s.kind];
 }
-const WORDS = { str: '', int: 'ganze Zahl', float: 'Zahl', bool: '', list: 'Liste als JSON', dict: 'JSON' };
+const WORDS = { str: '', int: T`ganze Zahl`, float: T`Zahl`, bool: '', list: T`Liste als JSON`, dict: 'JSON' };
 /** raw: Typ wie im Code (Profi), sonst in Worten. */
 const paramField = (p, value, raw) => {
   const word = raw ? p.type : WORDS[p.type.split('[')[0]] ?? '';
@@ -238,16 +239,16 @@ export function runner(item, { all = false, last = null, before = null, onstart 
   const box = h('div', { className: 'runner' }), out = h('div');
   const need = item.params.filter(p => p.required), rest = item.params.filter(p => !p.required);
   const given = p => last?.args?.[p.name] === '•••' ? null : last?.args?.[p.name];
-  const go = h('button', { type: 'submit', className: 'main' }, 'Starten');
+  const go = h('button', { type: 'submit', className: 'main' }, T`Starten`);
   const limit = timeout && h('input', { type: 'number', min: 1, max: 86400, placeholder: '300' });
   const form = h('form', { noValidate: true, onsubmit: e => { e.preventDefault(); start() } },
     h('div', { className: 'fields' }, (all ? item.params : need).map(p => paramField(p, given(p), all)),
-      !all && rest.length > 0 && h('details', {}, h('summary', {}, 'Mehr'), h('div', { className: 'fields' }, rest.map(p => paramField(p, given(p), all)))),
-      limit && field('Zeitgrenze in Sekunden', limit), h('div', { className: 'row' }, go)));
+      !all && rest.length > 0 && h('details', {}, h('summary', {}, T`Mehr`), h('div', { className: 'fields' }, rest.map(p => paramField(p, given(p), all)))),
+      limit && field(T`Zeitgrenze in Sekunden`, limit), h('div', { className: 'row' }, go)));
   const watch = (id, note) => {
     const log = h('pre', { hidden: true });
-    const panel = h('div', { 'data-run': id }, h('div', { className: 'row' }, h('span', { className: 'soft grow' }, 'läuft …'),
-      button('Stoppen', guard(() => api('stop', { run_id: id })))), log);
+    const panel = h('div', { 'data-run': id }, h('div', { className: 'row' }, h('span', { className: 'soft grow' }, T`läuft …`),
+      button(T`Stoppen`, guard(() => api('stop', { run_id: id })))), log);
     out.replaceChildren(panel);
     const draw = r => {
       if (!r.end) {
@@ -258,10 +259,10 @@ export function runner(item, { all = false, last = null, before = null, onstart 
       }
       const e = r.end, [head, ...tail] = String(e.error || '').split('\n');
       panel.replaceChildren(...[note && h('small', {}, note),
-        e.status === 'ok' ? show(e.output, item) : h('p', { className: 'bad' }, e.status === 'stopped' ? head : `Fehler: ${head}`),
-        tail.length > 0 && h('details', {}, h('summary', {}, 'Einzelheiten'), h('pre', {}, tail.join('\n'))),
-        r.log && h('details', {}, h('summary', {}, 'Protokoll'), h('pre', {}, r.log)),
-        all && e.output && h('details', {}, h('summary', {}, 'Rohausgabe'), h('pre', {}, JSON.stringify(e.output, null, 2)))].filter(Boolean));
+        e.status === 'ok' ? show(e.output, item) : h('p', { className: 'bad' }, e.status === 'stopped' ? head : T`Fehler: ${head}`),
+        tail.length > 0 && h('details', {}, h('summary', {}, T`Einzelheiten`), h('pre', {}, tail.join('\n'))),
+        r.log && h('details', {}, h('summary', {}, T`Protokoll`), h('pre', {}, r.log)),
+        all && e.output && h('details', {}, h('summary', {}, T`Rohausgabe`), h('pre', {}, JSON.stringify(e.output, null, 2)))].filter(Boolean));
     };
     const r = known(id);
     r.watch.add(draw);
@@ -288,7 +289,7 @@ export function runner(item, { all = false, last = null, before = null, onstart 
   if (last) {
     const r = known(last.id);
     if (last.status !== 'running') r.end ??= last;
-    watch(last.id, `Lauf ${when(last.started)}`);
+    watch(last.id, T`Lauf ${when(last.started)}`);
   }
   box.append(form, out);
   Object.assign(box, { start, needs: need.length > 0, first: () => form.querySelector('[data-param]') });
@@ -296,10 +297,10 @@ export function runner(item, { all = false, last = null, before = null, onstart 
 }
 
 export const when = iso => {
-  const d = new Date(iso), t = d.toLocaleTimeString('de', { hour: '2-digit', minute: '2-digit' });
-  return d.toDateString() === new Date().toDateString() ? `heute ${t}` : `${d.toLocaleDateString('de', { day: '2-digit', month: '2-digit' })} ${t}`;
+  const d = new Date(iso), t = d.toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? T`heute ${t}` : `${d.toLocaleDateString(LANG, { day: '2-digit', month: '2-digit' })} ${t}`;
 };
-export const STATUS = { ok: 'fertig', error: 'Fehler', stopped: 'gestoppt', running: 'läuft' };
+export const STATUS = { ok: T`fertig`, error: T`Fehler`, stopped: T`gestoppt`, running: T`läuft` };
 
 export function dialog(title, body, okText, onok) {
   const wrong = h('p', { className: 'bad', role: 'alert' });
@@ -307,7 +308,7 @@ export function dialog(title, body, okText, onok) {
     onsubmit: async e => {
       e.preventDefault();
       try { await onok(); d.close() } catch (x) { wrong.textContent = x.message }
-    } }, h('h2', {}, title), body, wrong, h('div', { className: 'row' }, button('Abbrechen', () => d.close()),
+    } }, h('h2', {}, title), body, wrong, h('div', { className: 'row' }, button(T`Abbrechen`, () => d.close()),
       okText && h('button', { type: 'submit', className: 'main' }, okText))));
   document.body.append(d);
   d.showModal();

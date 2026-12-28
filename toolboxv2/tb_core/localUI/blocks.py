@@ -5,6 +5,7 @@ import pprint
 import re
 import time
 
+from ..lang import T
 from . import shapes
 from . import webrequest as W
 
@@ -34,9 +35,9 @@ OPS = {"eq": operator.eq, "ne": operator.ne, "gt": operator.gt, "lt": operator.l
 def to_bool(x):
     if isinstance(x, str):
         t = x.strip().lower()
-        if t not in ("true", "false", "1", "0", "ja", "nein"):
+        if t not in ("true", "false", "1", "0", "ja", "nein", "yes", "no"):
             raise ValueError(x)
-        return t in ("true", "1", "ja")
+        return t in ("true", "1", "ja", "yes")
     return bool(x)
 
 
@@ -51,14 +52,14 @@ def validate(blocks, functions=None, flows=None, name=None):
 
     def value(b, x, seen, what):
         if not isinstance(x, dict) or len(x) != 1 or next(iter(x)) not in ("value", "ref"):
-            err(b, f"{what}: Wert fehlt")
+            err(b, T("{0}: Wert fehlt", what))
         elif "ref" in x and x["ref"] not in seen:
-            err(b, f"{what}: {x['ref']!r} gibt es an dieser Stelle nicht")
+            err(b, T("{0}: {1!r} gibt es an dieser Stelle nicht", what, x['ref']))
 
     def args(b, seen):
         a = b.get("args", {})
         if not isinstance(a, dict):
-            err(b, "args muss eine Zuordnung sein")
+            err(b, T("args muss eine Zuordnung sein"))
             return {}
         for k, x in a.items():
             value(b, x, seen, k)
@@ -66,23 +67,23 @@ def validate(blocks, functions=None, flows=None, name=None):
 
     def walk(items, seen):
         if not isinstance(items, list):
-            errors.append({"block": None, "message": "Liste von Blöcken erwartet"})
+            errors.append({"block": None, "message": T("Liste von Blöcken erwartet")})
             return
         seen = set(seen)
         for b in items:
             if not isinstance(b, dict) or not isinstance(b.get("id"), str) or not b["id"]:
-                err(b, "Block ohne id")
+                err(b, T("Block ohne id"))
                 continue
             if b["id"] in ids:
-                err(b, f"id {b['id']!r} ist doppelt")
+                err(b, T("id {0!r} ist doppelt", b['id']))
             ids.add(b["id"])
             t = b.get("type")
             if not isinstance(b.get("title", ""), str):
-                err(b, "Bezeichnung muss Text sein")
+                err(b, T("Bezeichnung muss Text sein"))
             if t == "start":
                 for i in b.get("inputs", []):
                     if not isinstance(i, dict) or not i.get("name") or i.get("type") not in TYPES:
-                        err(b, "Eingabe braucht Name und Typ")
+                        err(b, T("Eingabe braucht Name und Typ"))
                     else:
                         seen.add(f"{b['id']}.{i['name']}")
                 continue
@@ -90,15 +91,15 @@ def validate(blocks, functions=None, flows=None, name=None):
                 a, target = args(b, seen), b.get("target")
                 known = functions if t == "function" else flows
                 if not target or (known is not None and target not in known):
-                    err(b, f"{target!r} gibt es nicht")
+                    err(b, T("{0!r} gibt es nicht", target))
                 elif t == "flow" and target == name:
-                    err(b, "Ein Ablauf darf sich nicht selbst aufrufen")
+                    err(b, T("Ein Ablauf darf sich nicht selbst aufrufen"))
                 elif t == "function" and known is not None:
                     params = {p["name"]: p["required"] for p in known[target]}
                     for k in a.keys() - params.keys():
-                        err(b, f"Parameter {k!r} gibt es nicht")
+                        err(b, T("Parameter {0!r} gibt es nicht", k))
                     for k in [k for k, need in params.items() if need and k not in a]:
-                        err(b, f"Parameter {k!r} fehlt")
+                        err(b, T("Parameter {0!r} fehlt", k))
                     for p in known[target]:
                         x = a.get(p["name"])
                         if p.get("shape") and isinstance(x, dict):
@@ -108,36 +109,36 @@ def validate(blocks, functions=None, flows=None, name=None):
                                 err(at, text)
             elif t == "value":
                 if "value" not in b:
-                    err(b, "Wert fehlt")
+                    err(b, T("Wert fehlt"))
                 else:
                     values[b["id"]] = b
             elif t == "request":
                 for k in args(b, seen).keys() - W.FIELDS.keys():
-                    err(b, f"{k!r} gibt es in einer Web-Anfrage nicht")
+                    err(b, T("{0!r} gibt es in einer Web-Anfrage nicht", k))
             elif t == "text":
                 a = args(b, seen)
                 if not isinstance(b.get("template"), str):
-                    err(b, "Vorlage fehlt")
+                    err(b, T("Vorlage fehlt"))
                 else:
                     for k in set(_VAR.findall(b["template"])) - set(a):
-                        err(b, f"{{{k}}} hat keinen Wert")
+                        err(b, T("{{{0}}} hat keinen Wert", k))
             elif t == "if":
                 if b.get("op") not in OPS:
-                    err(b, f"Vergleich {b.get('op')!r} gibt es nicht")
+                    err(b, T("Vergleich {0!r} gibt es nicht", b.get('op')))
                 value(b, b.get("left"), seen, "links")
                 if b.get("op") not in ("empty", "not_empty"):
-                    value(b, b.get("right"), seen, "rechts")
+                    value(b, b.get("right"), seen, T("rechts"))
                 walk(b.get("then", []), seen)
                 walk(b.get("else", []), seen)
             elif t == "each":
-                value(b, b.get("list"), seen, "Liste")
+                value(b, b.get("list"), seen, T("Liste"))
                 walk(b.get("do", []), seen | {f"{b['id']}.item"})
             elif t == "output":
                 if b.get("format") not in FORMATS:
-                    err(b, f"Format {b.get('format')!r} gibt es nicht")
-                value(b, b.get("content"), seen, "Inhalt")
+                    err(b, T("Format {0!r} gibt es nicht", b.get('format')))
+                value(b, b.get("content"), seen, T("Inhalt"))
             else:
-                err(b, f"Blockart {t!r} gibt es nicht")
+                err(b, T("Blockart {0!r} gibt es nicht", t))
             seen.add(b["id"])
 
     walk(blocks, set())
@@ -169,11 +170,11 @@ async def run(blocks, args, call, on_block=None, on_step=None):
             for i in b["inputs"]:
                 n = i["name"]
                 if n not in args and "default" not in i:
-                    raise ValueError(f"Eingabe {n!r} fehlt")
+                    raise ValueError(T("Eingabe {0!r} fehlt", n))
                 try:
                     env[f"{b['id']}.{n}"] = TYPES[i["type"]](args.get(n, i.get("default")))
                 except (TypeError, ValueError):
-                    raise ValueError(f"Eingabe {n!r}: {args.get(n)!r} ist kein {i['type']}") from None
+                    raise ValueError(T("Eingabe {0!r}: {1!r} ist kein {2}", n, args.get(n), i['type'])) from None
             return None
         if t in ("function", "flow"):
             return await call(t, b["target"], {k: val(x, env) for k, x in b.get("args", {}).items()})
@@ -190,9 +191,9 @@ async def run(blocks, args, call, on_block=None, on_step=None):
         if t == "each":
             items = val(b["list"], env)
             if not isinstance(items, (list, tuple)):
-                raise ValueError("„Für jedes“ braucht eine Liste")
+                raise ValueError(T("„Für jedes“ braucht eine Liste"))
             if len(items) > MAX_EACH:
-                raise ValueError(f"Höchstens {MAX_EACH} Einträge, es sind {len(items)}")
+                raise ValueError(T("Höchstens {0} Einträge, es sind {1}", MAX_EACH, len(items)))
             return [await seq(b["do"], {**env, f"{b['id']}.item": x}) for x in items]
         x = val(b["content"], env)
         out.update(type=b["format"], value=x if b["format"] == "table" else str(x))
@@ -222,7 +223,7 @@ async def run(blocks, args, call, on_block=None, on_step=None):
 
 def render_flow(name, blocks, title="", by_isaa=False, desc="", timeout=None):
     data = pprint.pformat(blocks, width=110, sort_dicts=False)
-    return (f'"""Ablauf aus localUI. Ändern in der Oberfläche: `tb local-ui`."""\n'
+    return (f'"""{T("Ablauf aus localUI. Ändern in der Oberfläche: `tb local-ui`.")}"""\n'
             f"NAME = {name!r}\nTITLE = {title!r}\nBY_ISAA = {by_isaa!r}\n"
             + (f"DESC = {desc!r}\n" if desc else "") + (f"TIMEOUT = {timeout!r}\n" if timeout else "") +
             f"BLOCKS = {data}\n\n\n"

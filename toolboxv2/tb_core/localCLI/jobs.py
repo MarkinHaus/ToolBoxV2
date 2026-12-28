@@ -9,13 +9,15 @@ import sys
 import time
 from pathlib import Path
 
+from ..lang import N_, T
 from ..cliAdapter import ToolError, guard
 
 KEEP = 50
 _RULER = re.compile(r"^[\s\-=═─]*(EndOfD)?[\s\-=═─]*$|^System\$\S+ Running in")      # frame around a result, not the result
 
 
-STATES = {"ok": "fertig", "stopped": "gestoppt", "lost": "abgebrochen"}
+NO_TERMINAL = N_("braucht ein Terminal")            # part of the message of a command that wants a person
+STATES = {"ok": N_("fertig"), "stopped": N_("gestoppt"), "lost": N_("abgebrochen")}
 
 
 def short(line):
@@ -29,11 +31,11 @@ def short(line):
 def state(job):
     s = job["seconds"]
     if job["status"] == "running":
-        return f"läuft {int(s // 60)}:{int(s % 60):02}"
+        return T("läuft {0}:{1:02}", int(s // 60), int(s % 60))
     if job["status"] == "error":
-        return f"Exit-Code {job['code']}"
+        return T("Exit-Code {0}", job['code'])
     took = f"{s:.1f} s".replace(".", ",") if s < 60 else f"{int(s // 60)}:{int(s % 60):02} min"
-    return f"{STATES.get(job['status'], job['status'])} {took if job['status'] == 'ok' else ''}".strip()
+    return f"{T(STATES.get(job['status'], job['status']))} {took if job['status'] == 'ok' else ''}".strip()
 
 
 def _root():
@@ -68,7 +70,7 @@ def start(argv, shown=None, env=None):
     from ..localUI.commands import _python, command_line
     from ..localUI.store import new_id
     if guard.terminal_only(argv):
-        raise ToolError(f"tb {' '.join(argv[:2])} gibt ein Geheimnis aus und läuft nur im Terminal")
+        raise ToolError(T("tb {0} gibt ein Geheimnis aus und läuft nur im Terminal", ' '.join(argv[:2])))
     _prune()
     id = new_id()
     folder = _root() / id
@@ -105,7 +107,8 @@ def get(id):
     return {"id": id, "line": job["line"], "started": job["started"], "status": end.get("status", "running"),
             "code": end.get("code"), "seconds": end.get("seconds", round(time.time() - job["started"], 1)),
             "last": next((x.strip() for x in reversed(text.split("\n")) if x.strip() and not _RULER.match(x)), ""),
-            "asked": bool(end.get("code")) and any(x in text for x in ("EOFError", "EOF when reading", "braucht ein Terminal")),
+            "asked": bool(end.get("code")) and any(
+                x in text for x in ("EOFError", "EOF when reading", NO_TERMINAL, T(NO_TERMINAL))),
             "pid": proc.get("pid")}
 
 
@@ -135,14 +138,14 @@ def _text(folder, last=None):
 
 def output(id):
     folder = _root() / id
-    return ("… Anfang gekürzt\n" if (folder / "out.cut").exists() else "") + _text(folder)
+    return (T("… Anfang gekürzt\n") if (folder / "out.cut").exists() else "") + _text(folder)
 
 
 def stop(id):
     """Ends the job and what it started, only if the number still belongs to it."""
     proc = _json(_root() / id / "proc.json")
     if not _alive(proc):
-        raise ToolError("Dieser Auftrag läuft nicht mehr")
+        raise ToolError(T("Dieser Auftrag läuft nicht mehr"))
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc["pid"])], capture_output=True)
     else:
