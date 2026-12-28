@@ -2,7 +2,7 @@
 
 Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), [`P3_entscheidungen.md`](P3_entscheidungen.md) (E1–E22, mit Karte), Freigabe E23–E27 in §18. Diese Datei ist die **Source of Truth**; die Tests aus Phase 5 prüfen genau sie. ✔ = hier ausgeführt · ◆ = im Code gelesen
 
-**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · **▶ 5 Tests** · 6 Bauen · 7 Validieren · 8 Umstellen · 9 Validieren
+**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · **▶ 7 Validieren** · 8 Umstellen · 9 Validieren
 
 ## 1. Auftrag in einem Satz
 
