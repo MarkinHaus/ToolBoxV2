@@ -50,7 +50,7 @@ Je Agent eine eigene `FlowAgent`-Instanz, kein Main-Agent darüber, alle in eine
 | 1.500 Agenten | nicht gemessen | alle laufen, CPU 88 %, 1.578 MB | nicht gemessen |
 | 2.000 Agenten | nicht gemessen | 1.770 in 180 s | Abbruch bei Agent 1.533, zu viele offene Dateien |
 
-Grenzen, gefunden und **nicht geändert**:
+Grenzen, gefunden (die ersten beiden sind mit `OODA7_bericht.md` behoben):
 
 | Grenze | Beleg | Stelle |
 |---|---|---|

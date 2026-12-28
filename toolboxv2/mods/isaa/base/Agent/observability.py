@@ -66,7 +66,7 @@ class _RunSlot:
     step: StepRecord | None = None
     llm: LLMCallRecord | None = None
     tools: dict[str, ToolCallRecord] = field(default_factory=dict)
-    live_fd: Any = None
+    live_file: str | None = None                      # reopened per step: no file handle per agent
     vfs: Any = None                                   # VFS of this run (step ids for its deltas)
     msg_ids: dict = field(default_factory=dict)       # messages of the previous prompt -> number on disk
     msg_next: int = 0
@@ -539,9 +539,10 @@ class ObservabilityLayer:
 
         # Open live JSONL file ("a" = append-only, crash-safe log)
         try:
-            slot.live_fd = open(live_path, "a", encoding="utf-8")
-            if resume_step and slot.live_fd.tell():
-                slot.live_fd.write("\n")         # letzte Zeile kann bei einem Absturz halb geschrieben sein
+            with open(live_path, "a", encoding="utf-8") as f:
+                if resume_step and f.tell():
+                    f.write("\n")                # letzte Zeile kann bei einem Absturz halb geschrieben sein
+            slot.live_file = live_path
             for step in earlier:
                 self._write_live_step(step, sync=False)
             # Wenn es ein Resume war, den Marker-Step direkt ins live File pushen
@@ -549,7 +550,7 @@ class ObservabilityLayer:
                 self._write_live_step(resume_step)
         except OSError as e:
             logger.warning(f"[Obs] Cannot open live file: {e}")
-            slot.live_fd = None
+            slot.live_file = None
 
         self._audit("RUN_RESUME" if is_resume else "RUN_START", run_id, details={
             "query": query, "session_id": session_id, "persona": persona,
@@ -623,13 +624,7 @@ class ObservabilityLayer:
                         entry["status"] = "completed" if success else "failed"
                         break
 
-        # Close live file
-        if slot.live_fd:
-            try:
-                slot.live_fd.close()
-            except OSError:
-                pass
-            slot.live_fd = None
+        slot.live_file = None
 
         # Persist completed run
         self._persist_run(run)
@@ -696,7 +691,7 @@ class ObservabilityLayer:
         self._write_live_step(step)
         step.ctx_snapshot = None          # on disk
 
-        if run and slot.live_fd is None:  # no file: RAM is the only place left
+        if run and slot.live_file is None:  # no file: RAM is the only place left
             run.steps.append(step)
         elif run:
             run.add_step(step)
@@ -1280,7 +1275,7 @@ class ObservabilityLayer:
     def _write_live_step(self, step: StepRecord, sync: bool = True):
         """Append step to live JSONL; the ctx snapshot goes to its own file (only the last one counts)."""
         slot = self._slot()
-        if slot is None or slot.live_fd is None:
+        if slot is None or slot.live_file is None:
             return
         try:
             llm, step.llm = step.llm, None
@@ -1294,10 +1289,12 @@ class ObservabilityLayer:
                     d["llm"].update(self._reference_messages(slot, llm.input_messages))
                 else:
                     d["llm"]["input_messages"] = llm.input_messages
-            slot.live_fd.write(json.dumps(d, ensure_ascii=False, separators=(",", ":"), default=str) + "\n")
-            slot.live_fd.flush()
-            if sync:
-                os.fsync(slot.live_fd.fileno())
+            line = json.dumps(d, ensure_ascii=False, separators=(",", ":"), default=str) + "\n"
+            with open(slot.live_file, "a", encoding="utf-8") as f:
+                f.write(line)
+                f.flush()
+                if sync:
+                    os.fsync(f.fileno())
             if step.ctx_snapshot:
                 path = self._ctx_path(slot.run.run_id)
                 with open(path + ".tmp", "w", encoding="utf-8") as f:

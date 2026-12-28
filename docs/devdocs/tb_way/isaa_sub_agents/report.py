@@ -58,7 +58,7 @@ rrow = lambda n, name, r: (f"<tr><td>{de(n)}</td><td>{name}</td><td>{r['stop']} 
     f"<td>{de(r['actions_per_s'],1)}</td><td>{de(r['cpu_pct'])} %</td><td>{de(r['cpu_ms_per_action'],1)}</td><td>{de(r['rss_peak_mb'])}</td><td>{de(r['write_mb'])}</td><td>{de(r['lag_ms']['p95'])}</td><td>{de(max(p['threads'] for p in r['series']))}</td></tr>")
 RH = "<tr><th>Agenten</th><th>Stand</th><th>Ende durch</th><th>gestartet</th><th>Aktionen</th><th>Ergebnisse korrekt</th><th>Aktionen/s</th><th>CPU</th><th>CPU ms/Aktion</th><th>RSS MB</th><th>geschrieben MB</th><th>Loop p95 ms</th><th>Threads</th></tr>"
 rawrows = "".join(rrow(n, name, runs[k][n]) for n in rsteps for k, _, name in RAW if n in runs.get(k, {}))
-shrows = "".join(rrow(n, name, runs[k][n]) for n in sorted(runs.get("rawshared", {})) for k, name in (("raw", "eigene Dateien"), ("rawshared", "alle in /global")) if n in runs[k])
+shrows = "".join(rrow(n, name, runs[k][n]) for n in sorted(runs.get("rawshared", {})) if n < 500 for k, name in (("raw", "eigene Dateien"), ("rawsharedalt", "alle in /global, vorher"), ("rawshared", "alle in /global, jetzt")) if n in runs[k])
 ende = lambda r, k: (lambda v: sum(v) / len(v))([p[k] for p in r["series"] if p["t"] > r["wall_s"] - 30])
 RE = "<tr><th>Agenten</th><th>Stand</th><th>gestartet</th><th>alle da nach</th><th>Aktionen</th><th>CPU letzte 30 s</th><th>CPU ms/Aktion</th><th>RSS MB</th><th>Loop Median ms</th><th>Loop p95 ms</th><th>Threads</th></tr>"
 rerows = "".join(
@@ -101,11 +101,12 @@ th{{color:var(--t2);font-weight:500;white-space:normal;vertical-align:bottom}}th
 <p class="s">Umgebung: 4 Kerne, 15 GB RAM, Python 3.13, je Lauf ein eigener Prozess. Page und V3 liefen je Stufe gleichzeitig. Narrator, Docker und LSP waren aus. Ein echtes LLM antwortet langsamer: Dann ist die CPU weniger ausgelastet, der Speicherbedarf bleibt. Skript: bench_sub_agents.py, Rohdaten: messung/.</p>
 <h1 id="raw" style="margin-top:56px">Getrennte Agenten</h1>
 <p>Jeder Agent ist eigenständig, ohne Main-Agent darüber. Alle laufen in einem Prozess.</p>
-<p><b>Ergebnis:</b> Mit realistischer LLM-Wartezeit (2–8 s) laufen auf einem Kern rund 1 000 V3-Agenten flüssig und 1 500 ausgelastet. Bei 2 000 ist die Grenze erreicht: Nur 1 770 kamen in 180 s zum Arbeiten. V3 braucht dafür etwa 1 MB je Agent.</p>
+<p><b>Ergebnis:</b> Mit realistischer LLM-Wartezeit (2–8 s) laufen auf einem Kern rund 1 000 V3-Agenten flüssig (695 MB) und 1 500 ausgelastet (976 MB). Bei 2 000 ist die Grenze erreicht: Nur 1 831 kamen in 180 s zum Arbeiten.</p>
+<p><b>Gemeinsames /global</b> bremst nicht mehr: 250 Agenten schaffen 128 statt 12 Aktionen je Sekunde.</p>
 <p><b>Mit 0,01–0,06 s Wartezeit</b> ist der Kern schon ab etwa 50 Agenten voll. Mehr Agenten laufen dann, aber jeder einzelne wird langsamer.</p>
 <div class="l">{rlegend}</div><div class="g" id="r"></div>
 <h2>Realistische LLM-Wartezeit: 2–8 s je Antwort</h2><div class="w"><table>{RE}{rerows}</table></div>
-<p class="s">Page mit 2 000 Agenten brach ab: Je Page-Agent sind 13 Dateien offen, je V3-Agent 7. Das Limit der Messumgebung (20 000 offene Dateien) war bei Agent 1 533 erreicht.</p>
+<p class="s">Offene Dateien je laufendem Agenten: V3 0 (vorher 7), Page 1 (vorher 13). Dazu kommen höchstens 64 offene Datenbanken je Thread. Beim üblichen Limit von 1 024 offenen Dateien liefen 1 000 V3- und 600 Page-Agenten; vorher brach V3 bei Agent 141 ab.</p>
 <h2>Eigene Dateien gegen gemeinsames /global (V3, nach den Fixes)</h2><div class="w"><table>{RH}{shrows}</table></div>
 <h2>Alle Werte, getrennte Agenten</h2><div class="w"><table>{RH}{rawrows}</table></div>
 <p class="s">Je Agent eine eigene FlowAgent-Instanz mit eigener Session und eigenem Protokoll, alle in einem Prozess, je 200 Aktionen. Drei Läufe gleichzeitig auf 4 Kernen. „V3, vorher“ ist master e3a0863.</p>

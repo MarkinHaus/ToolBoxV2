@@ -6,37 +6,50 @@ import os
 import re
 import sqlite3
 import time
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 
 class Fts:
-    """SQLite FTS5 index ranked by bm25(). Standard library, no custom scoring."""
+    """SQLite FTS5 index ranked by bm25(). Standard library, no custom scoring.
+
+    A file-backed index is opened per call, so many agents in one process do not add up to open files."""
 
     def __init__(self, path: str | Path = ":memory:"):
-        self.db = sqlite3.connect(str(path), check_same_thread=False)
-        self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS d USING fts5(key UNINDEXED, body)")
+        self.path = str(path)
+        self.db = self._connect() if self.path == ":memory:" else None
+        with self._open() as db, db:
+            db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS d USING fts5(key UNINDEXED, body)")
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, check_same_thread=False)
+
+    def _open(self):
+        return nullcontext(self.db) if self.path == ":memory:" else closing(self._connect())
 
     def add(self, key: str, body: str) -> None:
-        with self.db:
-            self.db.execute("DELETE FROM d WHERE key = ?", (key,))
-            self.db.execute("INSERT INTO d VALUES (?, ?)", (key, body))
+        with self._open() as db, db:
+            db.execute("DELETE FROM d WHERE key = ?", (key,))
+            db.execute("INSERT INTO d VALUES (?, ?)", (key, body))
 
     def delete_prefix(self, prefix: str) -> None:
-        with self.db:
-            self.db.execute("DELETE FROM d WHERE key LIKE ?", (prefix + "%",))
+        with self._open() as db, db:
+            db.execute("DELETE FROM d WHERE key LIKE ?", (prefix + "%",))
 
     def search(self, query: str, k: int = 5, prefix: str = "") -> list[tuple[str, str]]:
         terms = re.findall(r"\w+", query or "")  # FTS5 query escaping, not relevance logic
         if not terms:
             return []
-        return self.db.execute(
-            "SELECT key, snippet(d, 1, '', '', '...', 12) FROM d "
-            "WHERE d MATCH ? AND key LIKE ? ORDER BY bm25(d) LIMIT ?",
-            (" OR ".join(f'"{t}"' for t in terms), prefix + "%", k),
-        ).fetchall()
+        with self._open() as db:
+            return db.execute(
+                "SELECT key, snippet(d, 1, '', '', '...', 12) FROM d "
+                "WHERE d MATCH ? AND key LIKE ? ORDER BY bm25(d) LIMIT ?",
+                (" OR ".join(f'"{t}"' for t in terms), prefix + "%", k),
+            ).fetchall()
 
     def close(self) -> None:
-        self.db.close()
+        if self.db is not None:
+            self.db.close()
 
 
 class DirStore:
@@ -117,14 +130,23 @@ class JsonlEvents:
     def __init__(self, path: Path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.f = open(path, "a", encoding="utf-8")
+        path.touch()
+        self.path = path
+        self._lines: list[str] = []           # written in blocks; the file is only open while writing
+        self._size = 0
 
     def __call__(self, type: str, **data) -> None:
-        self.f.write(
-            json.dumps({"t": round(time.time(), 3), "type": type, **data}, default=str) + "\n"
-        )
-        if type == "run_end":
-            self.f.flush()
+        line = json.dumps({"t": round(time.time(), 3), "type": type, **data}, default=str) + "\n"
+        self._lines.append(line)
+        self._size += len(line)
+        if type == "run_end" or self._size >= 8192:
+            self.flush()
+
+    def flush(self) -> None:
+        lines, self._lines, self._size = self._lines, [], 0
+        if lines:
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write("".join(lines))
 
     def close(self) -> None:
-        self.f.close()
+        self.flush()

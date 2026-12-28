@@ -276,6 +276,9 @@ class AISemanticMemory(metaclass=Singleton):
             if not text.strip():
                 continue
             try:
+                if store.has_content(text):      # add() would only return the existing entry
+                    added += 1
+                    continue
                 emb = await self.get_embeddings(text)
                 # Determine content_type heuristic
                 content_type = "code" if _looks_like_code(text) else "text"
