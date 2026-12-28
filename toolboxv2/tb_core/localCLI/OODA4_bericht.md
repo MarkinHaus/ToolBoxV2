@@ -23,13 +23,13 @@ Gruppen und Hilfetexte liest `tb help` aus den Befehlen selbst.
 
 | Prüfung | Ergebnis |
 |---|---|
-| Eingefrorene Tests | grün bis auf die 5 unten; mit echtem `sshd` und Browser |
+| Eingefrorene Tests | grün, nach den freigegebenen Korrekturen unten; mit echtem `sshd` und Browser |
 | Neu: `tests/test_localui/test_cli_more.py` | 4, grün |
 | Gegenprobe an Bildschirm, Menü, Anmeldung | 17 Fehler eingebaut, 14 rot. Übrig: Aufträge mit Eingabe (dafür gibt es jetzt einen Test), Schritte während des Ladens (nur unter Last sichtbar), Geheimnis im Auftrag (`jobs.start` lehnt es ein zweites Mal ab) |
-| core, clis, mini, manifest, tb_logger, data, desktop, web gegen den Stand davor | neu rot: 1, siehe unten |
+| core, clis, mini, manifest, tb_logger, data, desktop, web gegen den Stand davor | neu rot: 1, war ein Testfehler (letzte Zeile unten), jetzt grün |
 | Wheel | enthält alle neuen Dateien, keine alten |
 
-**Offen, Freigabe nötig: Fehler in den Tests, nicht im Code.** Die Korrekturen sind in Kopien geprüft und grün (der letzte Fall ist ein alter Test und nur beschrieben):
+**Freigegeben und korrigiert: Fehler in den Tests, nicht im Code.** localUI/localCLI/cliAdapter: `--fast` 143, `--slow` 102, `--online` 121 grün. Gegenprobe: mit eingebautem Fehler werden die Tests für Anheften, isaa aus, Manifest-Schalter und Tray rot.
 
 | Test | Fehler | Korrektur |
 |---|---|---|
@@ -37,7 +37,7 @@ Gruppen und Hilfetexte liest `tb help` aus den Befehlen selbst.
 | `test_screen::test_the_manifest_copy_of_the_switch_decides_nothing` | vergleicht ein Trefferobjekt mit `True` | `bool(…)` |
 | `test_calls::test_same_output_and_exit_code`, Fall `data status` | Dateigröße ändert sich zwischen zwei Aufrufen, auch beim alten Befehl | Zeile `size` nicht vergleichen |
 | `test_localui/test_shell::test_every_command_of_the_cli_is_there` | nimmt `data` aus, weil es kein normaler Befehl war | Ausnahme streichen |
-| `tests/gui_tray/test_fallback_tray::test_workers_network_blockiert_den_tray_thread_nicht` | verlangt den unsichtbaren Prozess, den B10 als Fehler nennt | Terminal-Programm davor erlauben |
+| `tests/gui_tray/test_fallback_tray::test_workers_network_blockiert_den_tray_thread_nicht` | verlangt den unsichtbaren Prozess, den B10 als Fehler nennt | verlangt jetzt das sichtbare Terminal mit genau diesem Befehl |
 
 ## Gefunden
 

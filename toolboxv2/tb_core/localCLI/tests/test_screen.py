@@ -96,8 +96,8 @@ class SearchTest(CLICase):
         got = self.home.python("""
 from toolboxv2.tb_core.localUI.store import Store
 from toolboxv2.tb_data.cli import default_app_id
-from toolboxv2 import get_app
-out(Store(get_app("t").prefix).state()["collection"])""")
+from toolboxv2.tb_data.cli import default_app_id
+out(Store(default_app_id()).state()["collection"])""")
         self.assertIn({"kind": "function", "name": "Probe.add"}, got)
         t = self.open()
         self.assertRegex(t.text(), r"★ Probe\.add")
@@ -125,8 +125,8 @@ out(Store(get_app("t").prefix).state()["collection"])""")
         """A16: off by the setting of the person ..."""
         self.home.python("""
 from toolboxv2.tb_core.localUI.store import Store
-from toolboxv2 import get_app
-Store(get_app("t").prefix).change_state({"settings": {"isaa": False}})
+from toolboxv2.tb_data.cli import default_app_id
+Store(default_app_id()).change_state({"settings": {"isaa": False}})
 out(1)""")
         self.nowhere()
 
@@ -140,7 +140,7 @@ out(1)""")
             "app:\n  profile: server\nfeatures:\n  isaa: {name: isaa, enabled: false}\n")
         t = self.open()
         t.press("isaa")
-        t.until(lambda s: re.search(r"isaa\S*\s+(Mod|Funktion|Ablauf)", s), 15)
+        t.until(lambda s: bool(re.search(r"isaa\S*\s+(Mod|Funktion|Ablauf)", s)), 15)
 
     def nowhere(self):
         t = self.open()

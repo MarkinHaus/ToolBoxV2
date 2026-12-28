@@ -128,6 +128,11 @@ class ToolCallTest(CLICase):
                                f"from {module} import {fn}\nsys.exit({call})"], cwd=self.home.root, env=self.home.env(),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
+    @staticmethod
+    def seen(run):
+        """Exit code and output; the database grows between two calls, so its size in bytes is left out."""
+        return run.returncode, re.sub(r"(?m)^size: \d+$", "size", run.stdout)
+
     def test_same_output_and_exit_code(self):
         for call in ("data status", "data gibtsnicht", "data conflicts list", "data import fehlt.tar --key x",
                      "logs tail gibtsnicht", "logs show --since quatsch", "logs send on gibtsnicht",
@@ -136,7 +141,7 @@ class ToolCallTest(CLICase):
             name, *argv = call.split()
             with self.subTest(call):
                 old, new = self.before(name, *argv), self.home.tb(name, *argv)
-                self.assertEqual((old.returncode, old.stdout), (new.returncode, new.stdout), new.stderr[-800:])
+                self.assertEqual(self.seen(old), self.seen(new), new.stderr[-800:])
 
     def test_without_sub_command_and_terminal(self):
         self.assertEqual(2, self.home.tb("data").returncode)
