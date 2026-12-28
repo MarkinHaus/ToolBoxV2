@@ -179,6 +179,7 @@ SLOW = frozenset({
     'toolboxv2/tb_core/localCLI/tests/test_run.py',
     'toolboxv2/tb_core/localCLI/tests/test_screen.py',
     'toolboxv2/tb_core/localCLI/tests/test_tray.py::NoTrayTest',
+    'toolboxv2/tb_core/cliAdapter/tests/test_com_tool.py',
     'toolboxv2/tb_core/cliAdapter/tests/test_contract.py::CostTest',
     'toolboxv2/tb_core/cliAdapter/tests/test_logs_tool.py::LargeLogTest',
     # isaa bench: Befehl und Web-UI als echte Unterprozesse
@@ -192,6 +193,7 @@ SLOW = frozenset({
     'toolboxv2/tb_data/tests/test_keys.py::RekeyTest::test_rekey_is_audited_without_key_material',
     # tb_com P5 (V4): >= 1,3 s gemessen (Kindprozesse, Ausfaelle, Wartezeiten nach Spec)
     'toolboxv2/tb_com/tests/test_link.py',
+    'toolboxv2/tb_com/tests/test_p6.py::ManifestInUseTest::test_broken_manifest_does_not_stop_the_bus',
     'toolboxv2/tb_com/tests/test_cli.py',
     'toolboxv2/tb_com/tests/test_share.py',
     'toolboxv2/tb_com/tests/test_hub.py::LoadTest',

@@ -6,7 +6,7 @@
 #
 # external_key_mode: open   -> unknown keys are kept, validate() warns
 #                    strict -> unknown keys are a load error
-# Database modes: LC local JSON | LR local Redis | RR remote Redis | CB MinIO
+# database: tb_data store settings (old database.mode: tb data migrate --manifest)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 manifest_version: 1.0.0
@@ -215,7 +215,7 @@ features:
   desktop:
     name: desktop
     version: 0.1.25
-    enabled: false
+    enabled: true
     immutable: false
     description: Desktop UI with PyQt6
     files: []

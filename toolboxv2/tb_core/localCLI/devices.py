@@ -68,9 +68,11 @@ def connect(device, argv):
     """`tb <argv>` over there, with this terminal; without a command its CLI. -> exit code."""
     import subprocess
     import sys
+
+    from toolboxv2.utils.system.terminal import TerminalPopen
     tty = sys.stdin.isatty() and sys.stdout.isatty()
     try:
-        p = subprocess.Popen(command(device, argv, tty), stderr=subprocess.PIPE)
+        p = TerminalPopen(command(device, argv, tty), stderr=subprocess.PIPE)
     except FileNotFoundError:
         print("Es ist kein `ssh` installiert", file=sys.stderr)
         return 1

@@ -349,7 +349,7 @@ class Screen:
             try:
                 with self.paused():
                     code = r.fn()
-                    if r.hold or code:
+                    if (r.hold or code) and not getattr(code, "early", False):
                         print(f"\nExit-Code {code}" if code else "")
                         try:
                             input("Enter zurück zum Menü ")

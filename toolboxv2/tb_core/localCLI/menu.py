@@ -7,13 +7,12 @@ import os
 import platform
 import re
 import shlex
-import subprocess
 import sys
 import threading
 import time
 
 from ..cliAdapter import Action, Page, Row, Tool, ToolError, guard, load, names
-from . import devices, jobs, status
+from . import devices, foreground, jobs, status
 from .output import Output
 from .pages import LOG, Clear, Confirm, Foreground, Form, Home, Local, Open, Place, Screen
 
@@ -53,12 +52,12 @@ def desktop():
 
 def _python(argv):
     from ..localUI.commands import _python
-    return _python(BOOT, *argv)
+    return _python(foreground.CTTY + BOOT, *argv)
 
 
 def _whole(argv, env=None):
     """`tb <argv>` with this terminal."""
-    return Foreground(lambda: subprocess.run(_python(argv), env={**os.environ, **(env or {})}).returncode)
+    return Foreground(lambda: foreground.run(_python(argv), {**os.environ, **(env or {})}, jobs.short(shlex.join(argv))))
 
 
 def run_command(argv, env=None):
