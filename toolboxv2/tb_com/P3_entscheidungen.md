@@ -83,6 +83,14 @@ Nachgebaut im Container: zwei Nodes hinter je einem eigenen Router (Linux-NAT, e
 - Die Server-Seite des Instanz-Vertrags (`POST /instances`) ist HTTP und gehört zu tb_web. tb_com liefert die `com_address`.
 - Das Relay lässt nur Nodes herein, die es kennt (Schlüssel, einzeln sperrbar).
 
+## Freigabe (2026-12-28)
+
+| # | Frage | Entschieden |
+|---|---|---|
+| **E26** | Wo läuft der Vermittler? | Im ersten TB-Prozess, dazu `tb com hub` |
+| **E27** | Rechte beim Koppeln | Nur in eine Richtung, zurück ausdrücklich. Auch per API und **im Manifest** einstellbar |
+| **E28** | Zielwerte | wie in den Specs |
+
 ## Danach
 
 Phase 4: Entwurf in [`specs.md`](specs.md). Vor der Freigabe in Phase 9 steht der Test auf zwei echten Rechnern mit echten Routern.

@@ -1,6 +1,6 @@
-# tb_com — Specs (Phase 4, ENTWURF, wartet auf Freigabe)
+# tb_com — Specs (freigegeben 2026-12-28)
 
-Stand: 2026-12-28 · Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E25). Nach der Freigabe ist diese Datei die **Source of Truth**; Phase 5 schreibt genau dagegen Tests. Offen ist nur §14.
+Stand: 2026-12-28 · Grundlage: `P1_bestand.md`, `P2_analyse.md`, `P3_entscheidungen.md` (E1–E28). Diese Datei ist die **Source of Truth**; die Tests aus Phase 5 prüfen genau sie. §17 hält fest, was beim Schreiben der Tests genauer geworden ist.
 
 ## 1. Auftrag in einem Satz
 
@@ -32,15 +32,16 @@ Rechner 1                                     Rechner 2
 
 ## 3. Paket
 
-`toolboxv2/tb_com/`, `pyproject.toml` Name `tb-com`, Version = toolboxv2, uv-Workspace-Member, Import `toolboxv2.tb_com`. Abhängigkeiten: stdlib, `pyzmq`, `toolboxv2.tb_manifest`, `toolboxv2.tb_logger`. `tb_data` nur lazy in `share.py`.
+`toolboxv2/tb_com/`, `pyproject.toml` Name `tb-com`, Version = toolboxv2, uv-Workspace-Member, Import `toolboxv2.tb_com`. Abhängigkeiten: stdlib, `pyzmq`, `cryptography` (Anmeldung am Relay), `toolboxv2.tb_manifest`, `toolboxv2.tb_logger`. `tb_data` nur lazy in `share.py`.
 
 | Datei | Inhalt |
 |---|---|
 | `__init__.py` | Public API §4, lädt lazy |
 | `hub.py` | Vermittler: Sperre, Weiterleiten, Rechte prüfen, Funktion zuteilen |
-| `client.py` | Prozess-Seite: `Com`, Kanäle, Ströme, Wiederverbinden |
+| `client.py` | Prozess-Seite: `Com`, Kanäle, Wiederverbinden |
+| `streams.py` | Ströme (§5) |
 | `tasks.py` | Aufgaben, Zeittabelle, Status, Abbrechen (§6) |
-| `nodes.py` | Schlüssel, Einladung, Rechte, `tb_com.json` (§7) |
+| `nodes.py` | Schlüssel, Einladung, `tb_com.json` (§7) |
 | `link.py` | Weg zu einem Node: LAN, Relay, direkt (§8) |
 | `relay.py` | der Relay-Dienst (§8) |
 | `share.py` | Brücke zu tb_data für gemeinsamen Zustand (§9) |
@@ -64,11 +65,16 @@ bild = com.run("render", {"id": 7}, reach="global").result()
 | `com.openchannel(name, callback, *, reach="lokal", hidden=False)` | zuhören. `reach` = von wie weit Nachrichten angenommen werden. `hidden` = taucht in keiner Liste auf |
 | `com.closechannel(name)` | aufhören |
 | `com.send(name, data, *, to=None, reach="lokal") -> int` | an den Kanal. Rückgabe = Zahl der erreichten Prozesse; 0 ist kein Fehler. Mit `to=` an genau einen Empfänger: nicht zugestellt → `NotReachable` |
-| `com.connect(address)` | Link zu einem gekoppelten Node jetzt aufbauen. Passiert sonst beim ersten Bedarf |
+| `com.connect(address)` | wartet, bis der Link zu einem gekoppelten Node steht, sonst `NotReachable`. Links hält tb_com von selbst |
 | `com.list_channels(address=None)`, `com.list_connections()` | ohne `hidden`. Verbindungen mit Weg: `lokal`, `lan`, `direkt`, `relay` |
 | `com.register(name, fn, *, reach="lokal", expect_s=10, limit_s=None, parallel=1, retry=False)` | Funktion zur Ausführung anmelden (E14, §6) |
 | `com.run(name, args=None, *, to=None, reach="lokal") -> Task` | Aufgabe starten (§6) |
-| `com.send_stream(to, name, reader, *, offset=0)` / `com.on_stream(name, callback)` | große Daten in Stücken, ohne alles im RAM (§5) |
+| `com.send_stream(to, name, reader, *, offset=0)` / `com.on_stream(name, callback, *, reach="lokal")` | große Daten in Stücken, ohne alles im RAM (§5) |
+| `com.unregister(name)`, `com.task(id) -> Task` | Funktion abmelden; Aufgabe wieder ansehen (§6) |
+| `com.invite(*, run, channel, stream) -> str`, `com.join(text, *, run, channel, stream) -> str` | koppeln (§7). `join` liefert den Namen des anderen Nodes |
+| `com.allow(node, *, run, channel, stream)`, `com.block(node)` | Rechte setzen, sperren. Schreibt ins Manifest (§11) |
+| `com.on_node(callback)` | `callback(address, da)`, wenn ein Node kommt oder als weg gilt |
+| `com.status()`, `com.is_hub`, `com.release_hub()` | wer ist da; bin ich Vermittler; Rolle abgeben |
 | `com.close(name=None)` | einen Kanal oder alles schließen. Alles auch per `atexit` |
 
 `data` und `args` sind `bytes` oder JSON-Werte, nie pickle. Der Callback bekommt `Message(channel, data, sender, missed)`. `missed=True` heißt: Davor ging etwas verloren, bitte abgleichen (E21).
@@ -114,9 +120,10 @@ Nachrichten über `max_message` (1 MiB) → `MessageTooLarge`, der Text verweist
 | `retry=True` und Prozess oder Node verloren | **einmal** automatisch neu, auf einem anderen, falls vorhanden. Nur für Funktionen, die man gefahrlos doppelt ausführen kann |
 
 - **Standardzeit** = Median der letzten 20 erfolgreichen Läufe je Funktion und Node, gespeichert in `tb_com.json`. Bis zum ersten Lauf gilt `expect_s`.
-- **Status kommt von tb_com, nicht von der Funktion.** Ob ein lokaler Prozess lebt, sagt das Betriebssystem (PID). Ein Prozess, der voll rechnet, gilt so nicht als tot.
+- **Status kommt von tb_com, nicht von der Funktion.** Ob ein lokaler Prozess lebt, sagt das Betriebssystem über die TCP-Verbindung. Ein Prozess, der voll rechnet, gilt so nicht als tot.
 - Nimmt `fn` einen Parameter `task`, kann sie `task.progress(0.4, "Text")` melden und `task.cancelled` prüfen.
 - **Grenze beim Abbrechen:** `async`-Funktionen werden wirklich abgebrochen. Eine normale Funktion lässt sich in Python nicht von außen stoppen: Der Aufrufer ist sofort frei, der Platz erst, wenn sie endet oder `task.cancelled` beachtet.
+- `args`: dict → benannte Argumente, `None` → keine, alles andere → ein Argument.
 - `Task`: `id`, `status`, `result(timeout=None)`, `cancel()`, auch `await task`.
 
 ## 7. Sicherheit (E6, E7, E12, E20, E22)
@@ -126,14 +133,14 @@ Nachrichten über `max_message` (1 MiB) → `MessageTooLarge`, der Text verweist
 | Node-Schlüssel | CURVE-Paar in `info_dir()/tb_com.key`, nur für den Benutzer lesbar. Datei kaputt oder zu offen → `ComKeyError` mit Behebung, nie still neu erzeugen |
 | Lokal | auch CURVE. Zutritt nur mit dem eigenen Node-Schlüssel, also nur eigene Prozesse (behebt F4, F13) |
 | Fremde Nodes | Zutritt nur mit bekanntem, nicht gesperrtem Schlüssel. Jede Nachricht wird im **empfangenden** Vermittler gegen die Rechte geprüft |
-| Rechte je Node | `run` (Funktionsnamen), `channel` (Kanäle), `stream` (Strom-Namen); Muster mit `*` am Ende. Standard: **nichts** |
+| Rechte je Node | stehen im Manifest (§11). `run` (Funktionsnamen), `channel` (Kanäle), `stream` (Strom-Namen); Muster mit `*` am Ende. Standard: **nichts** |
 | Einladung | Text `tbc1-…`: Schlüssel und Adressen des Einladenden, Relay, Einmal-Geheimnis (32 Byte). Gilt 10 min, genau einmal. Rechte stehen beim Einladenden, nicht im Text, und sind so nicht fälschbar |
-| Koppeln | `tb com join <text>`. Die Rechte gelten zuerst nur in eine Richtung: Der Einladende erlaubt dem Neuen etwas. Umgekehrt nur mit `--allow` beim Beitritt |
+| Koppeln | `tb com join <text>`. Die Rechte gelten zuerst nur in eine Richtung: Der Einladende erlaubt dem Neuen etwas. Umgekehrt nur, wenn der Beitretende bei `join` selbst Rechte nennt |
 | Sperren | `tb com block <node>`: Link sofort zu, laufende Aufgaben abgebrochen, Schlüssel bleibt gesperrt |
 | Blinde Nodes (E7) | bekommen tb_data-Pakete **ohne** Paket-Schlüssel, also nur Chiffretext. Rechnen dürfen nur Nodes, denen man Aufgaben schickt; die sehen die Argumente im Klartext |
 | Protokoll | koppeln, sperren, abgewiesene Schlüssel und Rechte → Audit in tb_logger. Nie Inhalte, nie Geheimnisse |
 
-`info_dir()/tb_com.json` (nur für den Benutzer lesbar): Nodes, Namen, Rechte, letzte Adressen, Zeittabelle. Nur der Vermittler schreibt.
+`info_dir()/tb_com.json` (nur für den Benutzer lesbar): offene Einladungen (nur Hash), letzte Adressen, Zeittabelle. Nur der Vermittler schreibt. Nodes und Rechte stehen im Manifest.
 
 ## 8. Verbindung zwischen Rechnern (E16)
 
@@ -172,13 +179,32 @@ Fehler in einem Callback → tb_logger, der Bus läuft weiter.
 | `max_message` | `1 MiB` | größte Nachricht |
 | `queue` | `1000` | Nachrichten je Empfänger, bevor sie verfallen |
 
-`workers.zmq` (vier Ports, `cluster_secret`) entfällt in Phase 8. Alte Werte werden mit einer Warnung ignoriert, der Start scheitert daran nicht.
+| `allow.run/channel/stream` | leer | Rechte für neu gekoppelte Nodes, wenn Einladung oder Beitritt nichts nennt |
+| `nodes.<name>` | leer | `key`, `run`, `channel`, `stream`, `blocked`, optional `address` (`host:port`) |
+
+```yaml
+com:
+  listen: lan
+  nodes:
+    werkstatt:
+      key: 3Fz…            # tb com status zeigt den eigenen
+      run: ["render", "bild.*"]
+      channel: ["news"]
+```
+
+- **Das Manifest ist die Quelle der Rechte** (E27). `invite`, `join`, `allow` und `block` schreiben genau dorthin; von Hand ändern geht auch. Beides wirkt ohne Neustart.
+- Tragen sich zwei Nodes gegenseitig ein, sind sie gekoppelt, auch ohne Einladung.
+- `com.nodes` gilt nur aus der **lokalen** Datei. Ein entferntes Manifest darf Grenzen setzen, aber niemanden hereinlassen.
+
+`services.zmq` (vier Ports, `cluster_secret`) entfällt in Phase 8. Alte Werte werden mit einer Warnung ignoriert, der Start scheitert daran nicht.
 
 ## 12. CLI `tb com`
 
-`status` · `hub` · `invite [--run …] [--channel …] [--stream …]` · `join <text> [--allow …]` · `nodes` · `block <node>` · `relay [--port] | relay allow <node>`
+`status` · `hub` · `invite [--run …] [--channel …] [--stream …] [--no-wait]` · `join <text> [--run …] …` · `nodes` · `allow <node> [--run …] …` · `block <node>` · `relay [--port] | relay allow <node>`
 
 `tb com` ohne Befehl öffnet im Terminal die Auswahlliste (`pick` aus `tb_core/localCLI/menu.py`): Nodes sehen, einladen, sperren. Im `tb`-Menü steht dafür der Eintrag „Nodes“. Die Seite liegt in `tb_core/localCLI`, damit tb_com nicht von tb_core abhängt.
+
+`invite` wartet, bis der andere beigetreten ist; mit `--no-wait` nur, wenn ToolBox weiterläuft. Exit: 0 ok, 1 Fehler (eine Zeile), 2 falsch bedient, 130 Strg+C.
 
 ## 13. Umstellung (Phase 8)
 
@@ -196,13 +222,13 @@ Fehler in einem Callback → tb_logger, der Bus läuft weiter.
 
 Zu löschen sind rund 6 700 Zeilen (P2 §5), dazu der alte Bus.
 
-## 14. Offen vor der Freigabe
+## 14. Entschieden bei der Freigabe (2026-12-28)
 
-| # | Frage | Empfehlung |
-|---|---|---|
-| Q1 | Wo läuft der Vermittler? a) Thread im ersten TB-Prozess · b) immer eigener Prozess | **a**: nichts Zusätzliches zu starten. Preis: Rechnet dieser Prozess ohne Pause, werden alle langsamer. Dafür gibt es `tb com hub` als eigenen Prozess, falls es stört |
-| Q2 | Rechte beim Koppeln: a) nur in eine Richtung, zurück mit `--allow` · b) gleich für beide | **a**: Niemand gibt aus Versehen etwas frei |
-| Q3 | Zielwerte §15 so richtig? | ja, sie sind lockerer als die Messungen aus §2, damit langsamere Rechner und Windows Luft haben |
+| # | Entscheidung |
+|---|---|
+| E26 | Der Vermittler ist ein Thread im ersten TB-Prozess. `tb com hub` macht ihn zum eigenen Prozess, falls das stört |
+| E27 | Rechte gelten nur in eine Richtung. Zurück nur ausdrücklich: beim Beitritt, mit `tb com allow`, per API oder im Manifest (§11) |
+| E28 | Zielwerte §15 wie vorgeschlagen |
 
 ## 15. Abnahme v1 (gemessen in Phase 7 und 9)
 
@@ -230,3 +256,20 @@ Echte Prozesse und Sockets, jede Prüfung mit Gegenprobe. Doubles nur für die U
 | `test_link.py` | LAN, Relay, Wechsel auf direkt, Relay sieht keinen Klartext. NAT-Nachbau nur unter Linux mit Rechten, sonst sichtbar übersprungen |
 | `test_share.py` | Fall C mit zwei tb_data-Speichern, Konflikt, Offline-Abgleich |
 | `test_cli.py`, `test_settings.py`, `test_isolation.py` | §12, §11, §3 |
+
+## 17. Präzisiert in Phase 5
+
+Beim Schreiben der Tests musste entschieden werden, was die Specs offen ließen:
+
+| Punkt | Festlegung |
+|---|---|
+| gleicher Name zweimal im selben Prozess | `ValueError` (Kanal, Funktion, Strom). Verschiedene Prozesse dürfen denselben Namen haben |
+| Vermittler fällt aus, während jemand sendet | Der Aufruf wird wiederholt, der Empfänger erkennt Doppelte an der laufenden Nummer. Eine Lücke trägt `missed=True` |
+| Port nach Neustart | derselbe, wenn frei. Andere Nodes kennen ihn |
+| Recht `channel` | gilt für Senden **und** Hören: `reach="global"` erreicht nur Nodes, denen der Sender den Kanal erlaubt. Mit `to=` zählt nur das Recht beim Empfänger |
+| `NoWorker` | direkt aus `run()`. Kennt nur der fremde Node den Grund (`to=`), kommt er über `result()` |
+| `result(timeout)` läuft ab | `TimeoutError`; die Aufgabe läuft weiter |
+| Statusfrage bleibt ohne Antwort | nach 1 s erneut, bis jemand antwortet; danach wieder im 1,7-Takt |
+| Wechsel vom Relay auf direkt | Der alte Weg bleibt noch `dead_s` offen, damit begonnene Ströme zu Ende gehen |
+| `share` mit mehreren Nodes | Jeder teilt mit jedem direkt. Marken je Gerät **und** Namensraum in `tb_com.share` (tb_data führt sie nur je Gerät) |
+| `share` und Paket-Schlüssel | gehen im selben Strom an vertraute Nodes; der ist zwischen den Nodes verschlüsselt |
