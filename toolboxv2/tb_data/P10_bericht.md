@@ -59,7 +59,29 @@ Im Container nicht prüfbar: OAuth/Passkey mit echten Anbietern, Docker, LiveSyn
 | Q3 | Specs-Nachtrag §19: `router.py`, `legacy_value`, neue Namensräume (P9 Q3), `running_app_id` | umgesetzt |
 | Q4 | Alte lokale UserDataAPI-Dateien (P9 Q2) | so lassen bis CloudM-Umbau (§19 C2) |
 
-## 7. Funde außerhalb (nicht behoben)
+## 7. Paket A: Grenzen und Leistung (2026-12-27/28, `test_p10_limits.py`, Specs §19.4)
+
+Gemessen im Container (4 Kerne, ext4). Stand `master` `aae13ca` ist eingearbeitet.
+
+| Fund | vorher | jetzt |
+|---|---|---|
+| Offene Dateien nach beendeten Threads | +2 je Thread, bei Limit 1024 Abbruch nach 510 | keine, 2 000 Threads ok |
+| Lesen, während ein großer Wert ersetzt wird (10 s Dauerlast) | 8 Fehler auf 8 700 | 0 auf 8 700 |
+| `get` 100 MB / 500 MB | 0,8 s / 20 s | 0,15 s / 0,75 s |
+| `list("X::")`, 1 Treffer unter 100 000 Keys | 20 ms | 0,02 ms |
+| `DB.get(<Key>)` im Adapter bei 100 000 Nutzern | 18 ms | 0,5 ms |
+| Andere Schreiber warten bei `set` mit 1 GB | 2,2 s | 0,2 s |
+| FileWidget-Download, 200 MB über HTTP | ganze Datei plus base64 im RAM | in Stücken, +24 MB RAM |
+
+`DB.get` brauchte keine eigene Suche nach dem exakten Key: die Index-Suche reicht, die Präfix-Bedeutung bleibt unverändert.
+
+Paket B (`scan`, Import, Token-Sperrliste) kommt mit dem CloudM-Umbau: Specs §19.3 C4–C6.
+
+Tests: `data` 213 und `manifest` 147 grün. `core`, `mini`, `web`, `clis`, `container`, `localui`: nichts neu rot gegenüber `master` `aae13ca`. Patch für `master`: `patches/P10_paketA.patch` (mit `git apply` einspielen, er enthält Binärdateien).
+
+**`master`:** Zwei Fixtures sind dort 0 Byte groß (`evil/blobs.db`, `srv1/offline.db`). Dieser Branch hat die richtigen Dateien.
+
+## 8. Funde außerhalb (nicht behoben)
 
 | # | Fund |
 |---|---|
