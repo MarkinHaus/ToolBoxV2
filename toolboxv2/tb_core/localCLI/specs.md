@@ -1,6 +1,6 @@
 # Specs — localCLI (OODA 2.1)
 
-Stand: 2026-12-27 · Sprint 3 · **wartet auf Freigabe**. Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md), die Vorlage des
+Stand: 2026-12-27 · **freigegeben** (Specs). Ergänzungen aus Sprint 4: B11-Taste `m`, B15 bis B17, A19 bis A21. Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md), die Vorlage des
 Owners (OODA 2.1 und Mockup). Das Mockup [`mockup.html`](mockup.html) zeigt echte Befehle, Abläufe, Funktionen, Dienste,
 Manifest-Werte, Daten und Logs aus einem frischen `TB_HOME`.
 
@@ -53,7 +53,7 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | `!` am Anfang | der Rest ist ein Gedanke und landet mit Enter im Vault, in derselben Tagesnotiz wie bei localUI. Ohne Vault-Ordner steht dort, wie man ihn wählt |
 | `+` | heftet an oder löst. Dieselbe Sammlung wie in localUI |
 | Aufträge | die letzten fünf mit letzter Ausgabezeile; aktualisieren sich von selbst |
-| F2 Dienste | Enter startet oder stoppt, `a` Autostart, `n` eigener Dienst. Bei Fehlstart steht der Grund darunter |
+| F2 Dienste | Enter startet oder stoppt, `a` Autostart, `n` eigener Dienst (Name, Befehl, Autostart), `m` übernimmt die Autostart-Liste des Manifests (nur sichtbar, wenn sie abweicht, B11). Bei Fehlstart steht der Grund darunter |
 | F3 Aufträge | alle; Enter zeigt die laufende Ausgabe, `x` oder Entf stoppt |
 | F4 Fehler | letzte 24 Stunden, gleiche zusammengefasst, Enter zeigt den vollen Text und führt weiter ins Log |
 | F5 Geräte | §4 |
@@ -63,7 +63,7 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | Ersatztasten | Alt+2 bis Alt+8, weil manche Terminals und SSH-Programme F-Tasten abfangen |
 | Buchstaben | auf dem Startbild suchen sie. Auf allen anderen Seiten sind sie Tasten, dort öffnet `/` die Suche |
 | Eingaben | Pflichtfelder werden gefragt, Tab zeigt alle Felder. Geheime Werte bleiben verdeckt |
-| isaa aus | dann nennt die CLI es nirgends, auch nicht in Suche, Diensten und Werkzeugen |
+| isaa aus | dann nennt die CLI es nirgends, auch nicht in Suche, Diensten und Werkzeugen. Aus ist es, wenn der Feature-Loader es abschaltet **oder** die Einstellung in localUI aus ist. Das Manifest entscheidet nichts (B15) |
 | Schmales Terminal | ab 80 × 24 voll bedienbar. Darunter entfällt zuerst die Beschreibung, nie eine Taste |
 | Tempo | erstes Bild in höchstens 2 s (heute 3,7 s), Tastendruck unter 100 ms, auch während Aufträge laufen |
 
@@ -139,10 +139,13 @@ statt eines Tracebacks (B6).
 
 | Nr. | Fund | Umgang |
 |---|---|---|
-| B11 | Autostart steht an zwei Stellen: `autostart.services` im Manifest (Profil Server: `daemon`, `workers`, `db`) und die Dienst-Konfiguration. `tb --sm` und der Daemon lesen nur die zweite, die leer ist. Auf einem frischen Server startet also nichts | F2 zeigt die Abweichung und bietet an, die Liste des Manifests zu übernehmen. Von selbst startet nichts neu |
+| B11 | Autostart steht an zwei Stellen: `autostart.services` im Manifest (Profil Server: `daemon`, `workers`, `db`) und die Dienst-Konfiguration. `tb --sm` und der Daemon lesen nur die zweite, die leer ist. Auf einem frischen Server startet also nichts | F2 zeigt die Abweichung und bietet mit `m` an, die Liste des Manifests zu übernehmen. Von selbst startet nichts neu |
 | B12 | `db` ist als Dienst eingetragen, ist aber ein Frage-Antwort-Programm. „started“ wird gemeldet, kurz darauf ist er weg | fällt aus der Dienst-Liste und aus dem Server-Profil; die Daten zeigt `tb data` |
 | B13 | „Gestartet“ wird schon nach 0,5 s gemeldet | localCLI prüft nach 5 s noch einmal und nennt einen Fehlstart |
 | B14 | Der Absturz eines Befehls steht in keinem Log | §3, „Fehlgeschlagen“ |
+| B15 | „Feature an/aus“ steht an zwei Stellen. Gemessen: Es entscheidet nur der Feature-Loader (`features/<name>/feature.yaml` im Paket, dazu `TB_ENABLED_FEATURES`). `tb manifest set features.isaa.enabled …` meldet Erfolg und bewirkt nichts; das Manifest nennt isaa ohne Eintrag „aus“, obwohl es läuft. Der Zustand gilt für die ganze Installation, nicht je `TB_HOME` | **Eine Quelle: der Feature-Loader.** localCLI, localUI und die Seite „Features“ lesen nur ihn. Geschaltet wird nur über `manifest enable` / `disable`, das beide Stellen schreibt. Ein abweichender Manifest-Eintrag wird als wirkungslos angezeigt |
+| B16 | Heißt eine Mod-Funktion wie ein Befehl, startet `tb -c Probe login` den Befehl `tb login`. Die Fehlermeldung wiederholt dabei das eingegebene Passwort | Nach `-c` wird kein Befehl mehr gesucht. Geheime Eingaben werden zusätzlich in der Ausgabe eines Auftrags verdeckt |
+| B17 | Auf Linux und macOS beendet eine Pfeiltaste das Auswahlmenü (`cli_input.read_key`), statt den nächsten Punkt zu wählen. Betrifft Anmeldung, `-init config`, `registry` und `p2p` | wird in `cli_input` behoben, also für alle |
 
 ## 9. Was mit dem alten Dashboard wegfällt
 
@@ -175,11 +178,15 @@ statt eines Tracebacks (B6).
 | A16 | isaa aus: der Name erscheint auf keiner Seite |
 | A17 | Abnahme des Adapters: D1 bis D11 in `cliAdapter/specs.md` |
 | A18 | localUI, Tauri-Einrichtung und Geräte-Anmeldung arbeiten nach dem Umzug von `first_run.py` wie vorher |
+| A19 | F2: `m`, `n`, `a` und Start/Stopp wirken im echten Terminal auf die Dienst-Konfiguration |
+| A20 | F5: `n`, `e` und `d` legen an, ändern und löschen; eine abgelehnte Eingabe bleibt zum Verbessern stehen |
+| A21 | Feature-Schalter: Anzeige und Wirkung stimmen überein, auch wenn das Manifest etwas anderes sagt (B15) |
 
 ## 11. Eingriffe in bestehende Tests
 
 Bestehende Tests ändern sich nur hier: der Importpfad in fünf Dateien, die `first_run` nutzen, und
 `localUI/tests/test_menu.py` sowie `test_menu_more.py`, wo ein Lauf bisher das Menü sperrte und das Ergebnis danach stand.
+**Neu, in Sprint 4 gefunden:** `test_clis/test_cli_service_manager.py` erwartet an drei Stellen `db` als Dienst. Das widerspricht B12; die drei Zeilen ändern sich mit.
 
 ## 12. Nicht dabei
 

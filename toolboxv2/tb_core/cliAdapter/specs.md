@@ -1,6 +1,6 @@
 # Specs — cliAdapter (OODA 2.1)
 
-Stand: 2026-12-27 · Sprint 3 · **wartet auf Freigabe** · gehört zu [`localCLI/specs.md`](../localCLI/specs.md).
+Stand: 2026-12-27 · **freigegeben** (Specs), Vertrag in Sprint 4 um vier Punkte ergänzt (§2) · gehört zu [`localCLI/specs.md`](../localCLI/specs.md).
 
 Der Adapter ist die eine Stelle, an der ein CLI-Werkzeug an die ToolBox angebunden wird. Zuerst **Manifest**, **Daten** und
 **Logger**. Danach kann jedes Werkzeug aus `utils/clis` einzeln folgen, ohne dass sich localCLI ändert.
@@ -41,11 +41,21 @@ class Page:
 class Action:
     key: str                   # one letter, e.g. "e"
     label: str
-    run: Callable[..., str]    # run(path, row_id, **values) -> message; raises ToolError
+    run: Callable              # run(path, row_id, **values) -> message, Goto or Command; raises ToolError
     fields: tuple[dict, ...] = ()   # same shape as the forms of the commands
     admin: bool = False
-    confirm: str | None = None      # text the person has to type
+    confirm: str | None = None      # text the person has to type; "{id}" stands for the row
     needs_row: bool = True
+    values: Callable | None = None  # values(path, row_id) -> what the form starts with
+
+@dataclass(frozen=True)
+class Goto:                    # result of an action: open this page, e.g. a filter of the logs
+    path: tuple[str, ...]
+
+@dataclass(frozen=True)
+class Command:                 # result of an action: run `tb <argv>` as a job or, with a secret, in the terminal
+    argv: tuple[str, ...]
+    env: dict = {}             # for secrets, so that none is in the command line
 
 class Tool:
     title: str
@@ -67,6 +77,7 @@ class Tool:
 | Blockieren | `page` und `run` laufen im Thread, nie im Bildschirm. Nach 200 ms steht „lädt …“, Tippen geht weiter. Eine ältere Antwort überschreibt nie eine neuere |
 | Fehler | `ToolError(text)` für Erwartbares. Alles andere zeigt localCLI als Fehler und schreibt es in den Logger; das Menü bleibt offen |
 | Tasten | Buchstaben einer Aktion gelten auf der Seite, `/` öffnet die Suche. `Esc`, Pfeile, `Enter`, `/` und F-Tasten sind vergeben; doppelte Tasten lehnt der Adapter beim Laden ab |
+| Ergänzt in Sprint 4 | `Goto` (Filter und Prüfung sind Seiten, so bleibt das Werkzeug ohne Zustand), `Command` (Aktionen, die als Auftrag laufen), `values` (Formular mit heutigem Wert; daran erkennt „ändern“ auch eine fremde Änderung), `{id}` in `confirm` |
 | Rechte | `admin` und `confirm` prüft der Adapter vor `run`, nicht das Werkzeug und nicht nur die Anzeige |
 
 ## 3. Anbinden
@@ -115,7 +126,7 @@ Quelle: `get_manifest`, `read_raw`, `set_values`, `validate`, `save_manifest`. K
 | `e` | Wert ändern. Schreibt nur über `set_values`: gesperrt, geprüft, ungültig schreibt nichts. Platzhalter bleiben erhalten |
 | `v` | verdeckten Wert zeigen |
 | `p` | prüfen (`validate`), Meldungen mit Sprung zum Schlüssel |
-| `x` | Feature ein- oder ausschalten. Läuft als Auftrag, weil dabei Pakete installiert werden |
+| `x` | Feature ein- oder ausschalten, nur über `manifest enable` / `disable`. Läuft als Auftrag, weil dabei Pakete installiert werden. Der Zustand kommt vom Feature-Loader; ein abweichender Manifest-Eintrag steht als Hinweis daneben (B15) |
 | `a` | `manifest apply` als Auftrag, vorher `--dry-run` zur Ansicht |
 
 Der Wert wird nach der Art des Schemas gelesen, nicht geraten: `tb manifest set` macht heute aus dem Text `123` immer eine Zahl,
@@ -158,6 +169,7 @@ Dateien ganz in den Speicher.
 |---|---|
 | `0` `1` `2` `3` | alle, `system`, `audit`, `error` |
 | `w` | nur Warnungen und Fehler |
+| `t` | Zustand der Kategorien |
 | `z` | Zeitraum: 15 min, 1 h, 24 h, 7 Tage |
 | `/` | Suche in Meldung, Logger und Traceback |
 | `s` | Senden der Kategorie an oder aus. Gilt ab dem nächsten Start, das steht dabei |

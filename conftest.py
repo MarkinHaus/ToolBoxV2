@@ -62,7 +62,8 @@ AREAS = {
     # tb_data (specs §16): eigener Prozess (Regel 11), App startet tb_data mit
     "data": ("toolboxv2/tb_data/tests", "toolboxv2/tests/test_data_umstellung"),
     # tb_core/localUI (specs §10): lokale Oberflaeche + Terminal-Menue
-    "localui": ("toolboxv2/tb_core/localUI/tests", "toolboxv2/tests/test_localui"),
+    "localui": ("toolboxv2/tb_core/localUI/tests", "toolboxv2/tests/test_localui",
+                "toolboxv2/tb_core/localCLI/tests", "toolboxv2/tb_core/cliAdapter/tests"),
     "container": ("toolboxv2/mods/ContainerManager/tests",),
     "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
     "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
@@ -154,6 +155,8 @@ ONLINE = frozenset({
     'toolboxv2/tb_data/tests/test_migrate.py::MinioTest',
     # localUI: echter Browser
     'toolboxv2/tb_core/localUI/tests/test_browser.py',
+    # localCLI: echter sshd
+    'toolboxv2/tb_core/localCLI/tests/test_ssh.py',
 })
 
 SLOW = frozenset({
@@ -165,6 +168,16 @@ SLOW = frozenset({
     'toolboxv2/tb_core/localUI/tests/test_menu.py::TerminalTest',
     'toolboxv2/tests/test_localui/test_menu_more.py',
     'toolboxv2/tests/test_localui/test_ask_lock.py',
+    # localCLI, cliAdapter: `tb` im Pseudo-Terminal, Auftraege als echte Prozesse
+    'toolboxv2/tb_core/localCLI/tests/test_calls.py',
+    'toolboxv2/tb_core/localCLI/tests/test_jobs.py',
+    'toolboxv2/tb_core/localCLI/tests/test_login.py',
+    'toolboxv2/tb_core/localCLI/tests/test_pages.py',
+    'toolboxv2/tb_core/localCLI/tests/test_run.py',
+    'toolboxv2/tb_core/localCLI/tests/test_screen.py',
+    'toolboxv2/tb_core/localCLI/tests/test_tray.py::NoTrayTest',
+    'toolboxv2/tb_core/cliAdapter/tests/test_contract.py::CostTest',
+    'toolboxv2/tb_core/cliAdapter/tests/test_logs_tool.py::LargeLogTest',
     # isaa bench: Befehl und Web-UI als echte Unterprozesse
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_laeufe.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',
