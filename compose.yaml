@@ -34,8 +34,8 @@ x-tb-common: &tb-common
     - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-}
     - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-}
     - CONTAINER_ADMIN_KEY=${CONTAINER_ADMIN_KEY:-}
-    - TB_COOKIE_SECRET=${TB_COOKIE_SECRET:-change-me-in-production}
-    - TB_JWT_SECRET=${TB_JWT_SECRET:-change-me-in-production}
+    - TB_COOKIE_SECRET=${TB_COOKIE_SECRET:?set it in .env, at least 32 random characters}
+    - TB_JWT_SECRET=${TB_JWT_SECRET:?set it in .env, at least 32 random characters}
   networks:
     - tb-internal
   restart: unless-stopped
@@ -92,8 +92,8 @@ services:
       - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-}
       - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-}
       - CONTAINER_ADMIN_KEY=${CONTAINER_ADMIN_KEY:-}
-      - TB_COOKIE_SECRET=${TB_COOKIE_SECRET:-change-me-in-production}
-      - TB_JWT_SECRET=${TB_JWT_SECRET:-change-me-in-production}
+      - TB_COOKIE_SECRET=${TB_COOKIE_SECRET:?set it in .env, at least 32 random characters}
+      - TB_JWT_SECRET=${TB_JWT_SECRET:?set it in .env, at least 32 random characters}
       - TB_IS_HOST=1
     ports:
       - "${TB_HOST_HTTP_PORT:-8467}:8467"

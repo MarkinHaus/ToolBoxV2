@@ -73,6 +73,8 @@ async def take_back(agent, run) -> str:
     """Put a paused run into this process. The next message in its session goes on with it."""
     if run.status != runs.PAUSED:
         raise RuntimeError(f"run {run.id} is {run.status}: call run.pause() and wait for {runs.PAUSED!r}")
+    if not (run.state or {}).get("ctx"):
+        raise RuntimeError(f"run {run.id} has no state yet: resume or cancel it")
     run_id = await agent._get_execution_engine().adopt_checkpoint(run.state["ctx"])
     run.cancel()
     return run_id

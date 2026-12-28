@@ -1,7 +1,7 @@
 /**
  * ISAA WS client — reconnects + sends `hello` with last_seq.
  *
- * The WS uses fixed path /ws/open_chat. The chat_id flows over the hello frame.
+ * The WS uses fixed path /ws/chat. The chat_id flows over the hello frame.
  */
 (function () {
   'use strict';
@@ -12,7 +12,7 @@
 
   function url() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${location.host}/ws/open_chat`;      // tb_web: HTTP and WS on one port
+    return `${proto}//${location.host}/ws/chat`;      // tb_web: HTTP and WS on one port
   }
 
   class WS {

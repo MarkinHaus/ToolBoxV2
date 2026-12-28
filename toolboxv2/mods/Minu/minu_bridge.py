@@ -38,6 +38,7 @@ Generated endpoints:
 
 import asyncio
 import json
+import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Type
 
@@ -61,6 +62,7 @@ class MinuBridge:
     default_style = "paper"  # "glass" or "paper" — initial style when no user preference saved
     public = True  # Default: views are public (no auth). False = all views require auth
     ws_public = True  # Default: WS connections allowed without auth. False = WS requires auth
+    MAX_SESSIONS = 5000
 
     def __init__(self, fast_tb_app, app_instance=None,
                  registration_name:str|None = None,
@@ -78,7 +80,8 @@ class MinuBridge:
 
         self._ftb: FastTB = fast_tb_app
         self._app = app_instance or fast_tb_app.app_instance or get_app()
-        self._sessions: Dict[str, Any] = {}  # session_id -> MinuSession
+        self._sessions: Dict[str, Any] = {}  # session_id -> MinuSession, the last MAX_SESSIONS used
+        self._sessions_lock = threading.Lock()
         self._view_registry: Dict[str, Dict[str, Any]] = {}  # path -> {class, icon, label, ...}
         self._nav_items: List[Dict[str, str]] = []  # extra static nav items [{path, icon, label}]
         self._nav_items_bottom: List[Dict[str, str]] = []  # items after views (Terms etc.)
@@ -261,7 +264,7 @@ class MinuBridge:
 
             # the page names its session: a frame or a desktop app may not send the cookie
             sid = body.get("sessionId") or getattr(session, "session_id", "")
-            minu_session = bridge._sessions.setdefault(sid, MinuSession(sid))
+            minu_session = bridge._session(sid)
             view, _ = await bridge._fetch(minu_session, view_id, session, request)
             if not view:                # another tab or a reload made a new one for this page
                 newest = await asyncio.to_thread(saved.find, minu_session.session_id, path)
@@ -386,7 +389,7 @@ class MinuBridge:
                     if not await asyncio.to_thread(saved.find, session_id, path):
                         logger.warning(f"[MinuBridge WS] init: session {session_id!r} has no view on {path}")
                         return {"type": "error", "message": f"Session not found (tried: {session_id})"}
-                    minu_session = bridge._sessions.setdefault(session_id, MinuSession(session_id))
+                    minu_session = bridge._session(session_id)
 
                     _conn_sessions[conn_id] = session_id
 
@@ -586,9 +589,17 @@ class MinuBridge:
     async def _save(minu_session, name, view):
         await asyncio.to_thread(saved.save, minu_session.session_id, name, view)
 
+    def _session(self, sid: str) -> MinuSession:
+        """The page names its id, so the number is limited. A dropped one loads its views again from `saved`."""
+        with self._sessions_lock:
+            session = self._sessions[sid] = self._sessions.pop(sid, None) or MinuSession(sid)
+            while len(self._sessions) > self.MAX_SESSIONS:
+                del self._sessions[next(iter(self._sessions))]
+        return session
+
     def _get_or_create_session(self, session) -> MinuSession:
         sid = getattr(session, "session_id", "") or f"anon-{uuid.uuid4().hex[:12]}"
-        return self._sessions.setdefault(sid, MinuSession(sid))
+        return self._session(sid)
 
     @staticmethod
     def _build_request_data(session, request=None):

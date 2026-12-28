@@ -63,7 +63,7 @@ def _greeting(lang: str = "de") -> dict:
 
 
 # ============================================================================
-# WS handler — fixed path /ws/open_chat
+# WS handler — fixed path /ws/chat
 # ============================================================================
 
 class ChatWSHandler:
@@ -356,7 +356,7 @@ def build_app(tb_app=None) -> FastTB:
         return idx.read_text(encoding="utf-8")
 
     # WebSocket
-    @app.websocket("/ws/open_chat")
+    @app.websocket("/ws/chat")
     class _WS:
         async def on_connect(self, conn_id, session, ctx=None, **kw):
             # Accept either signature; build a WebSocketContext-like accessor.

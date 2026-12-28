@@ -59,7 +59,7 @@ class TestOwnerMounts(unittest.TestCase):
         self.tray.set_owner_app(None)
 
     def _joiner(self, ws=True):
-        return SimpleNamespace(_ws_routes=["/ws/open_chat"] if ws else [], title="ISAA")
+        return SimpleNamespace(_ws_routes=["/ws/chat"] if ws else [], title="ISAA")
 
     def test_started_app_is_persisted_and_restored_by_new_owner(self):
         with mock.patch.object(self.tray, "reload_from_src", return_value=self._joiner()):

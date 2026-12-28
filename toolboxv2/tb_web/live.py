@@ -448,6 +448,8 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
 <script>
 (function(){
   const KEY = new URLSearchParams(location.search).get('key') || '';
+  // names, routes and ids come from other workers and nodes
+  const esc = (v) => String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   const STORE_KEY = 'live.state.v1';
   const RECONNECT_MS = 2000;
 
@@ -501,7 +503,7 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
     const workers = (mgrState && mgrState.workers) || [];
     const myPort = location.port || (location.protocol === 'https:' ? '443' : '80');
     const others = workers.filter(w =>
-      w.worker_type === 'http' && w.port && String(w.port) !== String(myPort)
+      w.worker_type === 'web' && w.port && String(w.port) !== String(myPort)
       && (!w.state || w.state === 'running')
     );
     if (!others.length) return false;
@@ -631,11 +633,11 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
       const stale = now - (w.last_status_at||0) > 15;
       const cls = 'node ' + (isLeader ? 'leader' : 'follower') + (stale ? ' stale' : '') + (k === selectedId ? ' selected' : '');
       const short = (k.length > 16 ? k.slice(0,14)+'…' : k);
-      svg += `<g class="${cls}" data-id="${k}" transform="translate(${n.x},${n.y})">
+      svg += `<g class="${cls}" data-id="${esc(k)}" transform="translate(${n.x},${n.y})">
         <circle class="halo" r="28"/>
         <circle class="core" r="22"/>
-        <text class="kind" y="-4">${w.worker_type||'?'}</text>
-        <text class="id" y="9">${short}</text>
+        <text class="kind" y="-4">${esc(w.worker_type||'?')}</text>
+        <text class="id" y="9">${esc(short)}</text>
       </g>`;
     }
     $graph.innerHTML = svg;
@@ -685,15 +687,15 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
     const chips = [
       isLeader ? '<span class="chip leader">LEADER</span>' : '<span class="chip">FOLLOWER</span>',
       stale ? '<span class="chip stale">STALE</span>' : '',
-      `<span class="chip">${w.worker_type||'?'}</span>`,
+      `<span class="chip">${esc(w.worker_type||'?')}</span>`,
       isSelf(selectedId) ? '<span class="chip" style="background: color-mix(in oklch, var(--warning) 25%, transparent);">SELF</span>' : '',
       myChainIdx >= 0 ? `<span class="chip">#${myChainIdx+1} / ${chain.length}</span>` : '',
     ].filter(Boolean).join('');
 
-    let html = `<h2>${selectedId}</h2><div class="sub">${chips}</div>`;
+    let html = `<h2>${esc(selectedId)}</h2><div class="sub">${chips}</div>`;
 
     html += `<details data-key="process"><summary>process</summary><dl class="kv">
-      <dt>pid</dt><dd>${w.pid ?? '—'}</dd>
+      <dt>pid</dt><dd>${esc(w.pid ?? '—')}</dd>
       <dt>uptime</dt><dd>${fmtUptime(w.started_at)}</dd>
       <dt>cpu</dt><dd>${(w.cpu_percent ?? 0).toFixed(1)}%</dd>
       <dt>memory</dt><dd>${(w.memory_mb ?? 0).toFixed(1)} MB</dd>
@@ -713,16 +715,16 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
 
     if (w.routes && w.routes.length) {
       html += `<details data-key="routes"><summary>routes <span style="color: var(--text-muted);">${w.routes.length}</span></summary>
-        <ul class="routes">${w.routes.map(r=>`<li>${r}</li>`).join('')}</ul></details>`;
+        <ul class="routes">${w.routes.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></details>`;
     }
 
     html += `<details data-key="websocket"><summary>websocket</summary><dl class="kv">
-      <dt>connections</dt><dd>${w.connections ?? 0}</dd>
+      <dt>connections</dt><dd>${esc(w.connections ?? 0)}</dd>
     </dl></details>`;
 
     if (chain.length) {
       html += `<details data-key="chain"><summary>failover chain</summary><ul class="chain">${
-        chain.map((k,i)=>`<li class="${k===selectedId?'current':''}"><span style="color: var(--text-muted);">#${i+1}</span> ${k}${k===state.leader?' <span class="chip leader" style="margin-left: var(--space-2);">L</span>':''}</li>`).join('')
+        chain.map((k,i)=>`<li class="${k===selectedId?'current':''}"><span style="color: var(--text-muted);">#${i+1}</span> ${esc(k)}${k===state.leader?' <span class="chip leader" style="margin-left: var(--space-2);">L</span>':''}</li>`).join('')
       }</ul></details>`;
     }
 
@@ -735,7 +737,7 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
       </div>
     </details>`;
 
-    html += `<details data-key="raw"><summary>raw</summary><pre style="font-size: var(--text-xs); color: var(--text-muted); white-space: pre-wrap; word-break: break-all; margin: var(--space-2) 0 0;">${JSON.stringify(w, null, 2)}</pre></details>`;
+    html += `<details data-key="raw"><summary>raw</summary><pre style="font-size: var(--text-xs); color: var(--text-muted); white-space: pre-wrap; word-break: break-all; margin: var(--space-2) 0 0;">${esc(JSON.stringify(w, null, 2))}</pre></details>`;
 
     $detail.innerHTML = html;
     applyOpenStateTo($detail);
@@ -829,16 +831,16 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
     const m = mgrState.metrics || {};
     const h = mgrState.health || {};
     const s = mgrState.status || {};
-    const httpCount = (mgrState.workers || []).filter(w => w.worker_type === 'http').length;
-    const wsCount   = (mgrState.workers || []).filter(w => w.worker_type === 'ws').length;
+    const webCount = (mgrState.workers || []).filter(w => w.worker_type === 'web').length;
+    const bgCount  = (mgrState.workers || []).filter(w => w.worker_type === 'bg').length;
     const healthy   = h.healthy ? '<span class="chip" style="background: color-mix(in oklch, var(--success) 25%, transparent);">healthy</span>'
                                 : '<span class="chip stale">degraded</span>';
 
     let html = `<details data-key="mgr-overview" open><summary>overview</summary><dl class="kv">
       <dt>healthy</dt><dd>${healthy}</dd>
-      <dt>broker</dt><dd>${(h.broker && h.broker.alive) ? 'process' : (h.broker && h.broker.leader_id) ? 'p2p:' + h.broker.leader_id.slice(0,12) : 'none'}</dd>
-      <dt>http workers</dt><dd>${httpCount}</dd>
-      <dt>ws workers</dt><dd>${wsCount}</dd>
+      <dt>broker</dt><dd>${(h.broker && h.broker.alive) ? 'process' : (h.broker && h.broker.leader_id) ? 'p2p:' + esc(h.broker.leader_id.slice(0,12)) : 'none'}</dd>
+      <dt>web workers</dt><dd>${webCount}</dd>
+      <dt>bg workers</dt><dd>${bgCount}</dd>
       <dt>requests</dt><dd>${m.total_requests ?? 0}</dd>
       <dt>connections</dt><dd>${m.total_connections ?? 0}</dd>
       <dt>errors</dt><dd>${m.total_errors ?? 0}</dd>
@@ -847,15 +849,15 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
     </dl></details>`;
 
     html += `<details data-key="mgr-scale"><summary>scale</summary>
-      <div class="scale-row"><span class="lbl">http</span>
-        <button class="act-btn sm" data-scale="http" data-delta="-1">−</button>
-        <span class="count">${httpCount}</span>
-        <button class="act-btn sm" data-scale="http" data-delta="+1">+</button>
+      <div class="scale-row"><span class="lbl">web</span>
+        <button class="act-btn sm" data-scale="web" data-delta="-1">−</button>
+        <span class="count">${webCount}</span>
+        <button class="act-btn sm" data-scale="web" data-delta="+1">+</button>
       </div>
-      <div class="scale-row"><span class="lbl">ws</span>
-        <button class="act-btn sm" data-scale="ws" data-delta="-1">−</button>
-        <span class="count">${wsCount}</span>
-        <button class="act-btn sm" data-scale="ws" data-delta="+1">+</button>
+      <div class="scale-row"><span class="lbl">bg</span>
+        <button class="act-btn sm" data-scale="bg" data-delta="-1">−</button>
+        <span class="count">${bgCount}</span>
+        <button class="act-btn sm" data-scale="bg" data-delta="+1">+</button>
       </div>
     </details>`;
 
@@ -871,7 +873,7 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
 
     if (mgrState.workers && mgrState.workers.length) {
       html += `<details data-key="mgr-workers"><summary>workers <span style="color: var(--text-muted);">${mgrState.workers.length}</span></summary>
-        <ul class="routes">${mgrState.workers.map(w => `<li><span style="color: var(--text-muted);">${w.worker_type}</span> ${w.worker_id} <span style="color: var(--text-muted);">:${w.port || '—'}</span></li>`).join('')}</ul>
+        <ul class="routes">${mgrState.workers.map(w => `<li><span style="color: var(--text-muted);">${esc(w.worker_type)}</span> ${esc(w.worker_id)} <span style="color: var(--text-muted);">:${esc(w.port || '—')}</span></li>`).join('')}</ul>
       </details>`;
     }
 
@@ -882,7 +884,7 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
       b.addEventListener('click', () => {
         const t = b.dataset.scale;
         const delta = parseInt(b.dataset.delta);
-        const current = t === 'http' ? httpCount : wsCount;
+        const current = t === 'web' ? webCount : bgCount;
         const target = Math.max(0, current + delta);
         mgrPost('/scale', {type: t, count: target}, b);
       });

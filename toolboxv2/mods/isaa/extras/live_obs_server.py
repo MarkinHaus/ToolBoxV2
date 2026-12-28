@@ -51,7 +51,7 @@ _VIEWER_CSS = _css_m.group(1) if _css_m else ""
 
 class LiveObsHub:
     _instance: "LiveObsHub | None" = None
-    CHANNEL = "/ws/openLive"
+    CHANNEL = "/ws/live_obs"
 
     def __init__(self):
         self._registered: dict[str, ObservabilityLayer] = {}
@@ -488,7 +488,7 @@ def start_disk_scanner(*roots: str, interval: float = 2.0) -> None:
 # =============================================================================
 
 
-@app.websocket("/ws/openLive")
+@app.websocket("/ws/live_obs")
 class LiveHandler:
     async def on_connect(self, conn_id, session):
         hub = LiveObsHub.get()
@@ -1326,7 +1326,7 @@ let reconnectDelay=500;
 
 function wsConnect(){
   const proto=location.protocol==='https:'?'wss:':'ws:';
-  const url=proto+'//'+location.host+'/ws/openLive';
+  const url=proto+'//'+location.host+'/ws/live_obs';
   ws=new WebSocket(url);
   ws.onopen=()=>{
     const el=document.getElementById('conn-st');

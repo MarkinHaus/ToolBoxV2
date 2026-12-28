@@ -49,6 +49,12 @@ async def learn_page(coid: str):
     return _page("learn.html")
 
 
+@app.get("/static/kurse.js", auth=False)
+async def shared_script():
+    # the learner page needs it, the rest of /static is for the coach
+    return (200, {"Content-Type": "text/javascript; charset=utf-8"}, (STATIC / "kurse.js").read_bytes())
+
+
 @app.get("/api/skill")
 async def creation_skill():
     # the course-content creation skill, copy-pasteable on the coach page

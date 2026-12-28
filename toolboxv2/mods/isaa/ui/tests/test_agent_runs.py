@@ -144,7 +144,7 @@ class AgentRuns(unittest.TestCase):
         web, _ = self.spawn("web"), self.spawn("bg")
         self.assertEqual(http(web.port, "/api/chats/nothing/to_background", data={}).status, 409)
         chat = http(web.port, "/api/chats", data={}).json["chat_id"]
-        ws = Ws(web.port, "/ws/open_chat")
+        ws = Ws(web.port, "/ws/chat")
         self.addCleanup(ws.close)
         ws.send({"op": "hello", "chat_id": chat})
         ws.send({"op": "send", "text": "STEPS"})

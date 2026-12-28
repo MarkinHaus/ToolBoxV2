@@ -33,6 +33,8 @@ import time
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional
 
+from .local_only import _ensure_local
+
 
 # =============================================================================
 # Server-side state
@@ -257,6 +259,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
         Body: {"command": "start_worker"|"stop_worker"|"open_url"|..., "args": {...}}
         Handlers are added via `register_command_handler(name, callable)`.
         """
+        if (err := _ensure_local(request)) is not None:     # it imports and starts things on this machine
+            return err
         data = _read_body_as_dict(request)
         cmd = (data.get("command") or "").strip()
         args = data.get("args") or {}

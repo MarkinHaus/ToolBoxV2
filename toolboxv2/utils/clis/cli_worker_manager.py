@@ -69,6 +69,13 @@ def _type(name: Optional[str]) -> WorkerType:
     return WorkerType({"http": "web", None: "web"}.get(name, name))
 
 
+def _port(value: Any) -> int:
+    port = int(value or 0)
+    if not 0 <= port < 65536:
+        raise ValueError(f"no port: {value!r}")
+    return port
+
+
 @dataclass
 class WorkerInfo:
     worker_id: str
@@ -163,6 +170,7 @@ class ClusterManager:
                     conn.close()
                     for w in data:
                         w["node"] = node_id
+                        w["port"] = _port(w.get("port"))        # goes into the nginx file
                     with self._lock:
                         node.workers = data
                         node.healthy = True
@@ -641,7 +649,11 @@ class ManagerAPI(BaseHTTPRequestHandler):
             Thread(target=self.manager.restart_all, daemon=True).start()
             self._json({"status": "ok"})
         elif path == "/api/scale":
-            self._json(self.manager.scale_workers(_type(data.get("type")), data.get("count", 1)))
+            try:
+                kind, count = _type(data.get("type")), int(data.get("count", 1))
+            except (TypeError, ValueError) as e:
+                return self._json({"status": "error", "message": str(e)}, 400)
+            self._json(self.manager.scale_workers(kind, count))
         elif path == "/api/shutdown":
             self.manager._running = False       # the main thread stops everything
             self._json({"status": "ok"})

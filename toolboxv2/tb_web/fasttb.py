@@ -669,7 +669,7 @@ connect();
                 added_static.append(static)
 
         # WS routes merge top-level, path unchanged (clients connect to the
-        # original WS path, e.g. "/ws/openLive"); they are NOT relocated under
+        # original WS path, e.g. "/ws/live_obs"); they are NOT relocated under
         # the prefix. Dedup by path so re-mount can't duplicate a handler.
         added_ws = []
         own_ws_paths = {w.path for w in self._ws_routes}
