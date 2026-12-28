@@ -50,7 +50,7 @@ tb --test [bereich …] [--fast|--slow|--online] [-- pytest-optionen]
 
 | Was | Wo |
 |---|---|
-| Bereiche, Stufen-Listen, Ausschlüsse, Hooks | Wurzel-`conftest.py` (`AREAS`, `SLOW`, `ONLINE`, `EXCLUDED`, `OWN_PROCESS`, `OWN_RUN`) |
+| Bereiche, Stufen-Listen, Ausschlüsse, Hooks | Wurzel-`conftest.py` (`AREAS`, `SLOW`, `ONLINE`, `EXCLUDED`, `OWN_PROCESS`, `SPREAD`, `OWN_RUN`) |
 | Aufruf, Läufe, Exit-Codes | `toolboxv2/__main__.py` (`run_test_command`) |
 | Regeln im Detail | [`specs.md`](specs.md) |
 | Neuer langsamer Test | Nodeid in `SLOW` eintragen; der Wächter meldet ihn sonst |

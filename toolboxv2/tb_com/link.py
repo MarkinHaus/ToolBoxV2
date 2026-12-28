@@ -22,6 +22,7 @@ from .relay import PING_S, ask, read_line, splice
 
 PUNCH_S = 4
 PUNCH_EVERY_S = 60
+FIRST_RETRY_S = 0.1                 # doubles up to 30 s; the first ones must fit into dead_s / 2
 _LOG = get_logger().getChild("com")
 
 
@@ -128,7 +129,7 @@ class Linker:
         return r.best()[1] if r else None
 
     def _run(self) -> None:
-        delay, punch_at, relay = 1.0, 0.0, self.hub.cfg.relay
+        delay, punch_at, relay = FIRST_RETRY_S, 0.0, self.hub.cfg.relay
         while not self.stopped:
             self.wake.clear()
             try:
@@ -144,7 +145,7 @@ class Linker:
             except NotReachable as e:
                 _LOG.info("tb_com: %s", e)
             up = self._state()
-            delay = 1.0 if up else min(30.0, delay * 2)
+            delay = FIRST_RETRY_S if up else min(30.0, delay * 2)
             self.wake.wait(PUNCH_EVERY_S if up else delay)
 
     def _addresses(self) -> None:

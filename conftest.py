@@ -95,6 +95,10 @@ OWN_RUN = {
 # com: misst Umlaufzeiten zwischen echten Prozessen, vertraegt keine Nachbarn.
 OWN_PROCESS = ("tb_logger", "kurse", "data", "com")
 
+# Bereiche ohne geteilten Zustand zwischen Tests (kein setUpClass, eigenes TB_HOME je Test): freie Worker
+# nehmen einzelne Tests statt ganzer Dateien, sonst haengt der Lauf am Ende an der laengsten Datei.
+SPREAD = ("com",)
+
 # Nicht gesammelt (E15, F8/F9). Pfad -> Grund.
 EXCLUDED = {
     "toolboxv2/mods/videoFlow/tests/engine/generators/test_pdf_generator.py": "F8: Extra reportlab fehlt",
@@ -194,6 +198,7 @@ SLOW = frozenset({
     # tb_com P5 (V4): >= 1,3 s gemessen (Kindprozesse, Ausfaelle, Wartezeiten nach Spec)
     'toolboxv2/tb_com/tests/test_link.py',
     'toolboxv2/tb_com/tests/test_p6.py::ManifestInUseTest::test_broken_manifest_does_not_stop_the_bus',
+    'toolboxv2/tb_com/tests/test_p6.py::HubLivesTest::test_hub_outlives_a_node_that_leaves_or_dies',
     'toolboxv2/tb_com/tests/test_cli.py',
     'toolboxv2/tb_com/tests/test_share.py',
     'toolboxv2/tb_com/tests/test_hub.py::LoadTest',
@@ -368,7 +373,22 @@ from pathlib import Path as _Path  # noqa: E402
 
 # Das Checkout dieses Laufs ist der Ordner dieser conftest.py (bei einem Lauf in einem
 # fremden Baum, z. B. dem Fake-Baum der Testeingang-Tests, also nicht das echte Repo).
-_SCHREIBSCHUTZ = Schreibschutz(repo=_Path(__file__).resolve().parent)
+def _hat_worker(argv) -> bool:
+    n = "0"
+    for i, a in enumerate(argv):
+        if a in ("-n", "--numprocesses"):
+            n = argv[i + 1] if i + 1 < len(argv) else n
+        elif a.startswith("--numprocesses="):
+            n = a.partition("=")[2]
+        elif a.startswith("-n"):
+            n = a[2:]
+    return n != "0"
+
+
+# Nur der Controller vergleicht: vor dem Start und nach dem Ende aller Worker, also ueber alles, was sie tun.
+# In den Workern waere es derselbe Vergleich noch einmal, und xdist wertet deren Ergebnis nicht aus.
+_SCHREIBSCHUTZ = None if os.environ.get("PYTEST_XDIST_WORKER") else Schreibschutz(
+    repo=_Path(__file__).resolve().parent, genau=not _hat_worker(sys.argv))
 _isolate_tb_home()
 
 # Kein lokales Embedding-Modell im Testlauf (Config-Schalter, kein Mock). Echt: TB_EMBED_LOCAL=1.
@@ -506,11 +526,18 @@ SHOULD_MOCK = IS_CI or FORCE_MOCK
 # ---------------------------------------------------------------------------
 
 
+@pytest.hookimpl(trylast=True)                         # erst beendet xdist die Worker
 def pytest_sessionfinish(session, exitstatus):
     """Hat ein Test echte Zustandsordner veraendert, scheitert der Lauf (Regel 6.3)."""
+    if _SCHREIBSCHUTZ is None:
+        return
     text = _SCHREIBSCHUTZ.unterschiede()
+    tw = session.config.get_terminal_writer()
+    if _SCHREIBSCHUTZ.dauer > 5:                       # sonst sieht es aus, als waeren die Tests langsam
+        tw.line()
+        tw.line(f"Schreibschutz: {len(_SCHREIBSCHUTZ.vorher)} Eintraege in echten Zustandsordnern, "
+                f"{_SCHREIBSCHUTZ.dauer:.0f} s fuer zwei Durchgaenge")
     if text:
-        tw = session.config.get_terminal_writer()
         tw.line()                                  # eigene Zeile, nicht hinter der Fortschrittsanzeige
         tw.line(f"SCHREIBSCHUTZ: {text}", red=True)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED

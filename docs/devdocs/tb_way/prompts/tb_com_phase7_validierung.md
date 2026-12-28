@@ -27,7 +27,7 @@ Du validierst **`tb_com`** (Phase 7): auf meinem **Windows-Rechner**, in deiner 
 
 Schreibe auf: Windows-Version, Python-Version, CPU-Kerne, `git log -1`, `git status --short`. Prüfe, dass `toolboxv2/tb_com/hub.py` und `toolboxv2/tb_core/cliAdapter/tools/com.py` da sind. Fehlt eine, hör auf und sag es mir: Dann sind die Patches nicht angewendet.
 
-Nimm für alles das Python der Projekt-Umgebung (unten `PY`), z. B. `.venv\Scripts\python.exe`. Setze auf Windows für `--test` `$env:PYTHONUTF8 = "1"`, für §5 und §6 **nicht**: Dort soll tb_com so laufen wie bei mir. Lege einen Arbeitsordner **außerhalb** des Projekts an (unten `W`) und schreibe Anhang A als `feldtest.py` hinein.
+Nimm für alles das Python der Projekt-Umgebung (unten `PY`), z. B. `.venv\Scripts\python.exe`. `PYTHONUTF8` bleibt überall ungesetzt: tb_com und die Tests sollen so laufen wie bei mir. Lege einen Arbeitsordner **außerhalb** des Projekts an (unten `W`) und schreibe Anhang A als `feldtest.py` hinein.
 
 **Sandbox:** `sandbox_connect`, dann den Stand hinüberbringen: nur was Git kennt, dazu neue Dateien in `tb_com` und `tb_core`. So kommen keine Schlüssel mit, und es geht auch, wenn die Patches noch nicht committet sind. Der eigene Index lässt deinen Git-Zustand unberührt. In **einem** PowerShell-Aufruf, im Projekt:
 
@@ -53,20 +53,29 @@ Kontrolle: Die Prüfsumme von `toolboxv2/tb_com/hub.py` ist auf beiden Seiten gl
 
 | # | Wo | Befehl | Erwartet |
 |---|---|---|---|
-| T1 | Windows | `PY -m toolboxv2 --test com` | 144 Tests, rot nur K1. Übersprungen werden dürfen nur Tests mit Grund „nur unter Linux/Unix/fork“ |
+| T1 | Windows | `PY -m toolboxv2 --test com` | 147 Tests, alle grün. Schreibe die Gesamtdauer auf und die Zeile „Schreibschutz: …“, falls sie erscheint. Übersprungen werden dürfen nur Tests mit Grund „nur unter Linux/Unix/fork“ |
 | T2 | Windows | T1 noch 2 × | gleiches Ergebnis |
 | T3 | Windows | `PY -m toolboxv2 --test localui manifest` | `test_com_tool.py` und die Manifest-Tests grün. Andere rote Tests nur auflisten |
-| T4 | Sandbox | `venv/bin/python -m toolboxv2 --test com`, 2 × | 144 Tests, rot höchstens K2. `NatTest` braucht root, `unshare`, `ip`, `iptables`; sonst übersprungen mit Grund |
+| T4 | Sandbox | `venv/bin/python -m toolboxv2 --test com`, 2 × | 147 Tests, rot höchstens K2. `NatTest` braucht root, `unshare`, `ip`, `iptables`; sonst übersprungen mit Grund |
 
 **Schon bekannt, nicht suchen, nur bestätigen:**
 
 | | Test | Ursache |
 |---|---|---|
-| K1 | `test_one_gib_fast_and_small_memory` ist unter Windows immer rot | Der **Test** nutzt das Modul `resource`, das es unter Windows nicht gibt. Tempo und Speicher deshalb selbst messen (§7) |
-| K2 | derselbe Test verfehlt auf manchen CPUs 200 MiB/s | Die Prüfsumme SHA-256 bremst, wenn die CPU keine Befehle dafür hat (Linux: `grep -c sha_ni /proc/cpuinfo` ist 0). Gemessen: 180 statt 200 MiB/s |
-| K3 | Tests lesen Dateien mit der Standard-Kodierung | deshalb `PYTHONUTF8=1` für die Testläufe |
+| K2 | `test_one_gib_fast_and_small_memory` verfehlt auf manchen CPUs 200 MiB/s | Die Prüfsumme SHA-256 bremst, wenn die CPU keine Befehle dafür hat (Linux: `grep -c sha_ni /proc/cpuinfo` ist 0). Gemessen: 180 statt 200 MiB/s |
+| K4 | `test_tb_start_creates_no_backslash_entries` (Manifest) ist rot, auch unter Linux | `.info/pids` fehlt nach `tb manifest validate`; nicht tb_com |
 
-Auf Linux ist der Stand sonst 144 grün. **Unter Windows lief er noch nie**: Dort sind Funde wahrscheinlich und genau das, was ich wissen will.
+**Zweiter Durchgang:** Der erste fand F-Hub1 und Läufe von 35 Minuten. Beides ist behoben, Ursachen in `toolboxv2/tb_com/P7_bericht.md`. Wiederhole T1–T4 und **S1** (Dienst A hart beenden und neu starten: B muss weiterarbeiten). S2–S5 waren in Ordnung und brauchen nur einen kurzen Gegentest.
+
+Dauert `com` auf Windows noch über 5 Minuten, miss getrennt und melde die Zahlen, ändere nichts:
+
+```powershell
+Measure-Command { PY -c "import toolboxv2.__main__" }
+Measure-Command { PY -m toolboxv2 --test com -- --collect-only -q -n0 }
+Measure-Command { git status --porcelain --untracked-files=all }
+```
+
+Zum Umlauf (p50 war 1,7–2,15 ms) miss einmal rohes ZMQ, damit klar ist, wie viel davon tb_com ist: ROUTER und DEALER in zwei Threads über `tcp://127.0.0.1`, 500 × hin und zurück, p50 und p99.
 
 ## 5. Schritt 2: Zwei ToolBoxen auf Windows
 

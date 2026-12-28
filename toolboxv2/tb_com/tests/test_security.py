@@ -98,12 +98,12 @@ class KeyFileTest(ComCase):
         a, = self.spawn(h, "a")
         a.end()
         f = h / ".info" / "tb_com.key"
-        good = f.read_text()
+        good = f.read_text(encoding="utf-8")
         for bad in ("", "Unsinn", good.split()[0] + "\n" + zmq.curve_keypair()[1].decode()):
-            f.write_text(bad)
+            f.write_text(bad, encoding="utf-8")
             self._start_fails(h, "tb com invite")
-            self.assertEqual(f.read_text(), bad, "nie still neu erzeugt")
-        f.write_text(good)
+            self.assertEqual(f.read_text(encoding="utf-8"), bad, "nie still neu erzeugt")
+        f.write_text(good, encoding="utf-8")
         if os.name != "nt":
             f.chmod(0o644)
             self._start_fails(h, "chmod 600")
@@ -160,10 +160,10 @@ class PairTest(ComCase):
         self.assertAlmostEqual(d["until"] - time.time(), 600, delta=10)
         self.a.end()
         f = self.ha / ".info" / "tb_com.json"
-        state = json.loads(f.read_text())
+        state = json.loads(f.read_text(encoding="utf-8"))
         for i in state["invites"].values():
             i["until"] = time.time() - 1                # 10 Minuten spaeter
-        f.write_text(json.dumps(state))
+        f.write_text(json.dumps(state), encoding="utf-8")
         self.a, = self.spawn(self.ha, "a")
         self.fails("InviteError", self.b, f"com.join({text!r})")
         self.a("com.invite()")                              # auch nicht im Windschatten einer gueltigen
@@ -227,7 +227,7 @@ class PairTest(ComCase):
         for what in ("node.invite", "node.join", "node.denied", "node.block"):
             self.assertIn(what, rows)
         self.assertNotIn(text, rows)
-        state = json.loads((self.ha / ".info" / "tb_com.json").read_text())
+        state = json.loads((self.ha / ".info" / "tb_com.json").read_text(encoding="utf-8"))
         self.assertNotIn(text[5:40], json.dumps(state))
 
 

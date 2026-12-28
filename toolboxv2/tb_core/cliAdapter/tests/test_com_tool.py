@@ -61,7 +61,7 @@ class ComPageTest(CLICase):
 
     def test_invite_and_join_by_hand(self):
         """`tb com` on both machines: n on the one, j on the other."""
-        (self.home.path / "tb-manifest.yaml").write_text("app:\n  profile: server\ncom:\n  listen: lan\n")
+        (self.home.path / "tb-manifest.yaml").write_text("app:\n  profile: server\ncom:\n  listen: lan\n", encoding="utf-8")
         one = self.open("com", ready="Noch kein Rechner")
         one.press("n")
         one.until("Funktionen", 10)

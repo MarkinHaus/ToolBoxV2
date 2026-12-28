@@ -1,6 +1,7 @@
 """specs.md §5: Stroeme. Vollstaendig, in Reihenfolge, fortsetzbar, ohne alles im RAM."""
 import hashlib
 import secrets
+import sys
 import unittest
 
 from ._helpers import HELLO, ComCase, knock
@@ -177,9 +178,11 @@ class StreamTest(ComCase):
 
     def test_one_gib_fast_and_small_memory(self):
         """§15: >= 200 MiB/s, Speicherzuwachs <= 64 MiB je Prozess (auch im Vermittler)."""
-        c, = self.spawn(self.a.home, "c")
+        home = self.home("frisch")                     # der Hoechststand gilt ab Prozessstart: neue Prozesse
+        self.a, self.b, c = self.spawn(home, "a", "b", "c", fresh=True)
         c.do(SAVE)
-        peak = "__import__('resource').getrusage(__import__('resource').RUSAGE_SELF).ru_maxrss"
+        peak = ("__import__('psutil').Process().memory_info().peak_wset // 1024" if sys.platform == "win32" else
+                "__import__('resource').getrusage(__import__('resource').RUSAGE_SELF).ru_maxrss")
         self.b.do("""
             class Zeros:
                 left = 1 << 30
