@@ -69,10 +69,12 @@ if _feature_enabled("web"):
 # ── ISAA-Feature: MCP server ──────────────────────────────────────────────────
 cli_mcp_server = None
 if _feature_enabled("isaa"):
-    try:
-        from .mcp_server.__main__ import main as cli_mcp_server
-    except ImportError:
-        cli_mcp_server = lambda: None
+    def cli_mcp_server():
+        try:                            # only for `tb mcp`: loading it took half of every other tb start
+            from .mcp_server.__main__ import main
+        except ImportError:
+            return None
+        return main()
 else:
     cli_mcp_server = lambda: None
 
@@ -1453,7 +1455,8 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
         cmd = [python, "-m", "pytest", *paths,
                f"--tb-areas={','.join(areas)}", f"--tb-tiers={','.join(tiers)}"]
         if parallel:
-            cmd += ["-n", "auto", "--dist", "loadfile"]
+            spread = set(areas) <= set(getattr(ns, "SPREAD", ()) or ())
+            cmd += ["-n", "auto", "--dist", "worksteal" if spread else "loadfile"]
         # Sammelfehler bleiben rot (pytest 1), aber die uebrigen Tests laufen weiter,
         # seriell wie parallel gleich (E23).
         return cmd + ["-ra", "--color=yes", "-o", "console_output_style=count",

@@ -19,7 +19,7 @@ class CliTest(ComCase):
         a, = self.spawn(self.home(), "meine-app")
         a("com.register('rechne', lambda: 1)")
         out = self.ok(a.home, "status")
-        for part in (node(a), "meine-app", "rechne", str(a.p.pid), "tb com invite"):
+        for part in (node(a), "meine-app", "rechne", str(a.pid), "tb com invite"):
             self.assertIn(part, out)
 
     def test_whole_life_of_a_pairing(self):

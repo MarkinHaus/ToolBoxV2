@@ -15,7 +15,7 @@ import time
 import unittest
 from pathlib import Path
 
-from ._helpers import TB_PKG_DIR, ComCase, node
+from ._helpers import TB_PKG_DIR, ComCase, kill, node
 
 _RELAY = """
 import sys, types
@@ -111,12 +111,12 @@ class LanTest(ComCase):
         self.b.do(f"t = com.run('f', to={self.name_a!r})")
         self.until(lambda: c("got"))
         for p in (self.a, c):                       # eingefroren: wie Netz weg, aber nichts verloren
-            os.kill(p.p.pid, 19)
+            os.kill(p.pid, 19)
         try:
             self.fails("NodeLost", self.b, "t.result(20)")
         finally:
             for p in (self.a, c):
-                os.kill(p.p.pid, 18)
+                os.kill(p.pid, 18)
         self.linked(self.b, self.a)
         self.assertEqual(self.b("com.task(t.id).result(10)"), "da")
         self.assertEqual(c("got"), [1])
@@ -135,13 +135,15 @@ class LanTest(ComCase):
             def save(s):
                 with open({str(dst)!r}, "r+b" if s.offset else "wb") as f:
                     f.seek(s.offset)
-                    while d := s.read(1 << 20): f.write(d); f.flush(); got.append(s.offset); time.sleep(0.02)
+                    while d := s.read(1 << 20): f.write(d); f.flush(); got.append(s.offset); time.sleep(60 if len(got) == 15 and s.offset == 15 << 20 else 0)
             com.on_stream("d", save, reach="global")
         """
         self.a.do(code)
         call = f"com.send_stream({self.name_a!r}, 'd', open({str(src)!r}, 'rb'), offset={{}})"
         self.b.begin(call.format(0))
-        self.until(lambda: self.a("len(got)") >= 15)
+        self.until(lambda: self.a("len(got)") >= 15)     # haelt dort an; 14 Teile sind bestaetigt
+        self.a("com.status()")                           # gleicher Weg wie die Bestaetigungen, hinter ihnen
+        time.sleep(0.2)
         self.a.kill()
         with self.assertRaises(Exception) as cm:
             self.b._answer(20)
@@ -224,8 +226,7 @@ class RelayTest(ComCase):
 
     @staticmethod
     def _relay_stop(r):
-        r.kill()
-        r.wait(10)
+        kill(r)
         r.stdout.close()
 
     def _allow(self, p):
@@ -266,7 +267,7 @@ class RelayTest(ComCase):
     def test_ticket_is_for_one_call(self):
         """Eine Einladung oeffnet das Relay genau einmal; danach zaehlt der eingetragene Schluessel."""
         self._pair_over_relay()
-        allowed = json.loads((self.hr / ".info" / "tb_com_relay.json").read_text())
+        allowed = json.loads((self.hr / ".info" / "tb_com_relay.json").read_text(encoding="utf-8"))
         self.assertEqual(sorted(allowed), sorted([node(self.a), node(self.b)]))
 
     def test_forged_node_key_is_refused(self):
