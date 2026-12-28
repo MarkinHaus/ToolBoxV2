@@ -83,8 +83,7 @@ class TestApplyProfile(unittest.TestCase):
         self.assertEqual(onboarding_state(), {"installed": True, "first_run": False, "profile": "server", "needs_account": False, "account": None})
 
     def test_local_ui_and_wizard_use_same_state(self):
-        from toolboxv2.utils.system.profile import apply_profile
-        from toolboxv2.utils.workers.fast.local_ui import get_installation_state
+        from toolboxv2.utils.system.profile import apply_profile, onboarding_state as get_installation_state
         self.assertTrue(get_installation_state()["first_run"])
         apply_profile("local")
         self.assertFalse(get_installation_state()["first_run"])

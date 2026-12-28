@@ -36,7 +36,7 @@ def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, t
     """
     root = tmp_path
     pkg = root / "toolboxv2"
-    for sub in (pkg, pkg / "web", pkg / "tbjs"):
+    for sub in (pkg, pkg / "web", pkg / "tb_web" / "tbjs"):
         sub.mkdir(parents=True)
         (sub / "package.json").write_text("{}")
 
@@ -52,7 +52,7 @@ def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, t
 
     installs = {cwd for cmd, cwd in calls if cmd[:2] == ["npm", "install"]}
     builds = [(cmd, cwd) for cmd, cwd in calls if cmd[:2] == ["npm", "run"]]
-    assert installs == {pkg, pkg / "web", pkg / "tbjs"}
+    assert installs == {pkg, pkg / "web", pkg / "tb_web" / "tbjs"}
     assert builds == [(["npm", "run", "build"], pkg)]
 
 

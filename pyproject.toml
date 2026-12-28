@@ -68,7 +68,7 @@ toolboxv2 = [
     "tb_core/localUI/static/*",
 
     # ── tb_web: Aussehen der FastTB-Seiten ──
-    "tbjs/dist/tbjs.css",
+    "tb_web/tbjs/dist/tbjs.css",
 
     # ── Welcome (mini) ──
     "mods/welcome.py",
@@ -114,7 +114,7 @@ exclude = [
     # ── Exclude external projects ──
     "toolboxv2.simple-core*",
     "toolboxv2.tb_browser*",
-    "toolboxv2.tbjs*",
+    "toolboxv2.tb_web.tbjs*",
     "toolboxv2.tcm*",
     "toolboxv2.web*",  # Nur dist/ behalten via package_data
 
@@ -177,7 +177,6 @@ cli = [
 web = [
     "websockets>=15.0.1",
     "webauthn>=2.5.1",
-    "waitress>=3.0.2",
 ]
 
 desktop = [

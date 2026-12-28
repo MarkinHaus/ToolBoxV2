@@ -452,7 +452,7 @@ toolboxv2/mods/Minu/
 ├── shared.py            # SharedSection, SharedManager
 └── shared_api.py        # REST + WS endpoints for shared sections
 
-toolboxv2/tbjs/src/ui/
+toolboxv2/tb_web/tbjs/src/ui/
 └── components/Minu/
     └── MinuRenderer.js  # Client-side renderer, _applyPatches, _renderView
 ```

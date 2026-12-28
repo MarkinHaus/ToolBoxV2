@@ -557,7 +557,6 @@ def _fallback_to_local_ui(http_port: int = 8467) -> None:
 
 
 def run_app(with_worker: bool = True, http_port: int = 8467,
-            ws_port: int = 8468, no_ws: bool = False,
             download_if_missing: bool = True) -> None:
     """Run the Tauri app (download if needed)."""
     print_box_header("Starting SimpleCore Desktop App", "🚀")
@@ -607,8 +606,6 @@ def run_app(with_worker: bool = True, http_port: int = 8467,
                 worker_proc = run_worker_debug(project_root, http_port)
                 print_status(f"Worker started (PID: {worker_proc.pid})", "success")
                 print_status(f"  HTTP API: http://localhost:{http_port}", "info")
-                if not no_ws:
-                    print_status(f"  WebSocket: ws://localhost:{ws_port}", "info")
 
         # Start the app
         print_status(f"Launching: {app_path}", "launch")
@@ -854,7 +851,7 @@ def build_frontend(project_root: Path) -> bool:
         print_status("No package.json in toolboxv2 directory", "warning")
         return True
 
-    sub_packages = [d for d in (pkg_dir / "web", pkg_dir / "tbjs")
+    sub_packages = [d for d in (pkg_dir / "web", pkg_dir / "tb_web" / "tbjs")
                     if (d / "package.json").exists()]
 
     try:
@@ -1090,11 +1087,7 @@ Examples:
     run_parser.add_argument("--no-worker", action="store_true",
                             help="Don't start local worker (use remote API)")
     run_parser.add_argument("--http-port", type=int, default=8467,
-                            help="HTTP worker port (default: 8467)")
-    run_parser.add_argument("--ws-port", type=int, default=8468,
-                            help="WebSocket worker port (default: 8468)")
-    run_parser.add_argument("--no-ws", action="store_true",
-                            help="Disable WebSocket server")
+                            help="Worker port, HTTP and WebSocket (default: 8467)")
     run_parser.add_argument("--no-download", action="store_true",
                             help="Don't download if not installed")
 
@@ -1156,11 +1149,7 @@ Examples:
     dev_parser.add_argument("--worker-only", action="store_true",
                             help="Only start Python worker (no Tauri app)")
     dev_parser.add_argument("--http-port", type=int, default=8467,
-                            help="HTTP worker port (default: 8467)")
-    dev_parser.add_argument("--ws-port", type=int, default=8468,
-                            help="WebSocket worker port (default: 8468)")
-    dev_parser.add_argument("--no-ws", action="store_true",
-                            help="Disable WebSocket server (HTTP only)")
+                            help="Worker port, HTTP and WebSocket (default: 8467)")
 
     # clean
     subparsers.add_parser("clean", help="Clean build artifacts")
@@ -1226,8 +1215,6 @@ def main():
         run_app(
             with_worker=True,
             http_port=8467,
-            ws_port=8468,
-            no_ws=False,
             download_if_missing=True
         )
         print_box_footer()
@@ -1239,8 +1226,6 @@ def main():
         run_app(
             with_worker=not args.no_worker,
             http_port=args.http_port,
-            ws_port=args.ws_port,
-            no_ws=args.no_ws,
             download_if_missing=not args.no_download
         )
 
@@ -1326,9 +1311,7 @@ def main():
             project_root,
             no_worker=args.no_worker,
             worker_only=args.worker_only,
-            http_port=args.http_port,
-            ws_port=args.ws_port,
-            no_ws=args.no_ws
+            http_port=args.http_port
         )
 
     elif args.command == "clean":

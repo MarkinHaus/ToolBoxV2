@@ -344,7 +344,7 @@ class TestTokenBridge(unittest.TestCase):
     """Test the token bridge HTML that server_worker returns after OAuth callback."""
 
     def _get_bridge_html(self, **kwargs):
-        from toolboxv2.utils.workers.server_worker import AuthHandler
+        from toolboxv2.tb_web.auth import AuthHandler
         return AuthHandler._build_token_bridge_html(**kwargs)
 
     def test_bridge_html_contains_token(self):

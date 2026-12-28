@@ -39,7 +39,7 @@ FRAMEWORK_STUBS = {"App", "get_app", "ToolBox_over", "flows_dict"}
 # or runtime. When the keyed module lands in a closure, the files are vendored
 # into the package's tbv/ dir so the shim's tb_root_dir resolves them.
 _ASSETS: dict[str, list[str]] = {
-    "toolboxv2.tb_web.fasttb_pages": ["tbjs/dist/tbjs.css"],
+    "toolboxv2.tb_web.fasttb_pages": ["tb_web/tbjs/dist/tbjs.css"],
 }
 
 
@@ -284,7 +284,7 @@ def gen_shim(exports: dict[str, str], available: set[str]) -> str:
         "from pathlib import Path",
         "get_logger = logging.getLogger",
         "# Repo-root analogue: in a packed install, asset paths like",
-        "# tb_root_dir / 'tbjs/dist/...' resolve inside the installed tbv/ dir",
+        "# tb_root_dir / 'tb_web/tbjs/dist/...' resolve inside the installed tbv/ dir",
         "# (assets vendored there by tb_atomic's _ASSETS manifest).",
         "tb_root_dir = __tb_root_dir__ = Path(__file__).parent",
         "",

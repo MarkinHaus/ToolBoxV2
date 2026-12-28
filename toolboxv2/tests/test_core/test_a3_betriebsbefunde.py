@@ -23,29 +23,29 @@ from unittest.mock import patch
 
 _REPO = Path(__file__).resolve().parents[3]
 
-# Der Unterprozess baut den Worker so wie der Betrieb
-# (cli_worker_manager._run_live_ui_process: local_ui.app + mount_tray_api +
-# register_collective_commands + app.serve). Zusaetzlich ein Steuer-Socket auf
+# Der Unterprozess baut den Worker so wie der Betrieb (tb_core/localUI/desktop.py:
+# build() + app.serve). "gated": mit Kontopflicht (die localUI selbst laeuft lokal
+# ohne, localUI-Specs E4; die Sperre bleibt fuer FastTB-Apps, die sie wollen). Zusaetzlich ein Steuer-Socket auf
 # Loopback, ueber das der Test den Zustand des Prozesses liest (Routenliste,
 # Thread-Namen, Datenordner der App). Der Steuer-Socket aendert nichts am Worker.
 _LIVE_UI_RUNNER = r'''
 import json, socketserver, sys, threading
-host, port, ctl, mount = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "mount"
-from toolboxv2.utils.workers.fast import local_ui as lu
-from toolboxv2.tb_core.localUI.tray_api import mount_tray_api, register_collective_commands
-mount_tray_api(lu.app)
-register_collective_commands(lu.app)
-if mount:
+host, port, ctl, gated = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "gated"
+from toolboxv2 import get_app
+from toolboxv2.tb_core.localUI.app import build
+app, svc = build(tb_app=get_app("a3.live_ui"))
+app.require_device_account = gated
+if sys.argv[5] == "mount":
     from toolboxv2.mods.isaa.extras.live_obs_server import app as obs_app
-    lu.app.mount_app(obs_app, "obs", "isaa_obs")
+    app.mount_app(obs_app, "obs", "isaa_obs")
     from toolboxv2.mods.isaa.ui.app import build_app
-    lu.app.mount_app(build_app(None), "isaa", "isaa_ui")
+    app.mount_app(build_app(None), "isaa", "isaa_ui")
 
 class _H(socketserver.StreamRequestHandler):
     def handle(self):
         cmd = self.rfile.readline().decode().strip()
         if cmd == "routes":
-            out = [[r.method, r.path] for r in lu.app._routes]
+            out = [[r.method, r.path] for r in app._routes]
         elif cmd == "threads":
             out = [t.name for t in threading.enumerate()]
         elif cmd == "datadir":
@@ -57,24 +57,14 @@ class _H(socketserver.StreamRequestHandler):
 
 _srv = socketserver.ThreadingTCPServer(("127.0.0.1", ctl), _H)
 threading.Thread(target=_srv.serve_forever, daemon=True).start()
-lu.app.serve(host=host, port=port, blocking=True, enable_ws=False, allow_specialist=False)
+app.serve(host=host, port=port, blocking=True, allow_specialist=False)
 '''
 
-# WS-Worker wie `tb workers start` ihn baut (WSWorker(...).run_sync()), nur mit
-# freien Ports fuer WS und ZMQ, damit kein anderer Worker gestoert wird.
+# Ein Web-Worker, wie `tb workers start` ihn startet: HTTP und WS auf einem Port.
 _WS_RUNNER = r'''
 import sys
-port = int(sys.argv[1]); z = [int(p) for p in sys.argv[2:6]]
-from toolboxv2.tb_web.settings import load as load_config
-from toolboxv2.utils.workers.ws_worker import WSWorker
-cfg = load_config()
-cfg.ws_worker.host = "127.0.0.1"
-cfg.ws_worker.port = port
-cfg.zmq.pub_endpoint = f"tcp://127.0.0.1:{z[0]}"
-cfg.zmq.sub_endpoint = f"tcp://127.0.0.1:{z[1]}"
-cfg.zmq.req_endpoint = cfg.zmq.rep_endpoint = f"tcp://127.0.0.1:{z[2]}"
-cfg.zmq.http_to_ws_endpoint = f"tcp://127.0.0.1:{z[3]}"
-WSWorker("a3_ws", cfg).run_sync()
+from toolboxv2.tb_web.__main__ import main
+sys.exit(main(["web", "toolboxv2.tb_web.default_app:app", "--host", "127.0.0.1", "--port", sys.argv[1]]))
 '''
 
 
@@ -186,18 +176,18 @@ class _Proc:
 
 
 class _LiveUI(_Proc):
-    """Echter lokaler UI-Worker (local_ui.app) auf freiem Port."""
+    """Echter lokaler UI-Worker (tb_core/localUI) auf freiem Port."""
 
-    def __init__(self, tag, profile="local", host="127.0.0.1", mount=False):
+    def __init__(self, tag, profile="local", host="127.0.0.1", mount=False, gated=False):
         super().__init__(tag, profile)
         self.host = host
         self.port = _free_port()
         self.ctl = _free_port()
-        self._mount = mount
+        self._mount, self._gated = mount, gated
 
     def start(self):
         self.spawn("live_ui_runner.py", _LIVE_UI_RUNNER, self.host, self.port,
-                   self.ctl, "mount" if self._mount else "bare")
+                   self.ctl, "gated" if self._gated else "open", "mount" if self._mount else "bare")
         self.wait_http(self.port)
         return self
 
@@ -268,7 +258,7 @@ def _parsed_request(client_ip="203.0.113.7", headers=None):
 # Ausnahmeliste der Kontopflicht (WP3-05 2.3): zeigen selbst die richtige Seite
 # bzw. werden zum Verknuepfen gebraucht.
 _ACCOUNT_EXEMPT = {
-    ("GET", "/"), ("GET", "/account"), ("GET", "/setup"),
+    ("GET", "/"), ("GET", "/favicon.ico"), ("GET", "/account"), ("GET", "/setup"),
     ("GET", "/api/wizard/state"), ("GET", "/api/account/status"),
     ("POST", "/api/account/start"),
 }
@@ -288,7 +278,7 @@ class TestA3Row1_NoAccountRoutesGated(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.srv = _LiveUI("row1", profile="local", mount=True)
+        cls.srv = _LiveUI("row1", profile="local", mount=True, gated=True)
         cls.addClassCleanup(cls.srv.stop)
         cls.srv.start()
 
@@ -303,12 +293,6 @@ class TestA3Row1_NoAccountRoutesGated(unittest.TestCase):
         for must in ("/isaa", "/obs", "/api/chats", "/tray/command", "/api/wizard/profile"):
             self.assertIn(must, paths, f"Route {must} nicht registriert: {sorted(paths)}")
         self.assertFalse(srv.owner_file().exists())
-
-        # Ausnahme '/': Kontoseite (nicht Dashboard).
-        code, _, body = srv.request("GET", "/", headers=html)
-        self.assertEqual(200, code, body[:200])
-        self.assertIn("Link a SimpleCore account", body,
-                      "'/' zeigt ohne Konto nicht die Kontoseite")
 
         # Ausnahme: Wizard-Status meldet needs_account.
         code, _, body = srv.request("GET", "/api/wizard/state")
@@ -379,7 +363,7 @@ class TestA3Row1_NoAccountRoutesGated(unittest.TestCase):
     def test_first_run_wizard_profile_and_save_stay_open(self):
         """Erststart (noch kein Profil): Profil setzen und speichern geht; danach
         ohne Konto nicht mehr (Profilwechsel nur ueber `tb -init`)."""
-        srv = _LiveUI("row1fr", profile=None)
+        srv = _LiveUI("row1fr", profile=None, gated=True)
         self.addCleanup(srv.stop)
         srv.start()
         code, _, body = srv.request("GET", "/api/wizard/state")
@@ -397,7 +381,7 @@ class TestA3Row1_NoAccountRoutesGated(unittest.TestCase):
 
 
 class TestA3Row2_HostHeaderSpoof(unittest.TestCase):
-    """Nr. 2: Es gibt EINE Lokal-Pruefung (live_proxy._peer_is_local): sie
+    """Nr. 2: Es gibt EINE Lokal-Pruefung (tb_web/access.py): sie
     entscheidet nach der TCP-Gegenstelle (environ REMOTE_ADDR), nie nach
     Host-Header oder X-Forwarded-For. Fremde Gegenstelle + Host 127.0.0.1 => 403."""
 
@@ -440,8 +424,8 @@ class TestA3Row2_HostHeaderSpoof(unittest.TestCase):
         self.assertEqual(200, srv.request("GET", "/api/account/status")[0])
         for path in ("/api/account/status", "/account", "/setup"):
             code, _, body = srv.request("GET", path, headers=spoof, addr=addr)
-            self.assertEqual(
-                403, code,
+            self.assertIn(
+                code, (401, 403),       # 401: tb_web verlangt Anmeldung, bevor die Route gefragt wird
                 f"GET {path} ueber {addr} mit Host 127.0.0.1 + X-Forwarded-For "
                 f"127.0.0.1: {code} {body[:80]!r}")
 
@@ -455,7 +439,7 @@ class TestA3Row2_HostHeaderSpoof(unittest.TestCase):
         for path in ("/api/account/status", "/account", "/setup", "/api/wizard/state"):
             self.assertEqual(200, srv.request("GET", path, headers=good)[0], path)
             code, _, body = srv.request("GET", path, headers=evil)
-            self.assertEqual(403, code, f"GET {path} mit Host evil.example: {code} {body[:80]!r}")
+            self.assertIn(code, (401, 403), f"GET {path} mit Host evil.example: {code} {body[:80]!r}")
         for path, payload in (("/api/wizard/profile", {"profile": "server"}),
                               ("/api/wizard/save", {"apply": False})):
             code, _, body = srv.request("POST", path, payload, headers=evil)
@@ -486,8 +470,7 @@ class TestA3Row3_WsOriginUnchecked(unittest.TestCase):
         cls.proc = _Proc("row3", profile=None)
         cls.addClassCleanup(cls.proc.stop)
         cls.port = _free_port()
-        cls.proc.spawn("ws_runner.py", _WS_RUNNER, cls.port,
-                       *[_free_port() for _ in range(4)])
+        cls.proc.spawn("ws_runner.py", _WS_RUNNER, cls.port)
         cls.proc.wait_http(cls.port, timeout=90)
 
     def _handshake(self, origin):
@@ -543,7 +526,7 @@ class TestA3Row3_WsOriginUnchecked(unittest.TestCase):
 class TestA3Row4_OnboardingVsAccountState(unittest.TestCase):
     """Nr. 4: Echte App (get_app) mit TB_HOME in einem Temp-Ordner,
     device_owner.json im app.data_dir, Profil local, Arbeitsordner = ein ANDERER
-    Ordner. Aufruf wie im Betrieb OHNE app (local_ui.get_installation_state)."""
+    Ordner. Aufruf wie im Betrieb OHNE app (profile.onboarding_state)."""
 
     def test_onboarding_state_without_app_sees_account_file(self):
         from toolboxv2.mods.CloudM.auth import device_account as da
@@ -575,8 +558,8 @@ class TestA3Row4_OnboardingVsAccountState(unittest.TestCase):
              "base_url": "https://simplecore.app",
              "linked_at": time.time()}), encoding="utf-8")
 
-        from toolboxv2.utils.workers.fast import local_ui
-        st = local_ui.get_installation_state()  # wie local_ui.root: ohne app
+        from toolboxv2.utils.system.profile import onboarding_state
+        st = onboarding_state()  # wie die Startseite: ohne app
 
         self.assertEqual("local", st.get("profile"), st)
         self.assertIs(

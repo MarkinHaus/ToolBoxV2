@@ -247,6 +247,8 @@ class Files:
 class Service(Files):
     """Dazu: Laeufe im Kindprozess, Verlauf, Ausloeser."""
 
+    account_sync = None         # set by app.build()
+
     def __init__(self, prefix="main", schedule=False):
         super().__init__(prefix)
         self.live, self.listeners = {}, []
@@ -573,6 +575,8 @@ class Service(Files):
 
     def close(self):
         self.closed.set()
+        if self.account_sync:
+            self.account_sync.close()
         self.cli.close()
         with self.lock:
             p = self.proc

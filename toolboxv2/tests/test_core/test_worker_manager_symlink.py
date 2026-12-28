@@ -19,8 +19,8 @@ from unittest import mock
 
 
 def _load_nginx_manager():
-    from toolboxv2.utils.clis import cli_worker_manager as cwm
-    return cwm.NginxManager
+    from toolboxv2.tb_web.nginx import NginxManager
+    return NginxManager
 
 
 @unittest.skipUnless(os.name == "nt",

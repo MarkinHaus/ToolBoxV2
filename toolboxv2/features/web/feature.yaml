@@ -11,7 +11,7 @@ files:
   # ── Web Mods ───────────────────────────────────────────────
   - "mods/Minu/*"
   - "flows/web/*"
-  - "tbjs/dist/*"
+  - "tb_web/tbjs/dist/*"
 imports: []
 dependencies:
     - "websockets"

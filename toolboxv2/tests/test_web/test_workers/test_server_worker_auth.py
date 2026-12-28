@@ -16,7 +16,7 @@ class TestAuthEndpointRegistry(unittest.TestCase):
     """Verify AUTH_ENDPOINTS dict matches all expected custom auth routes."""
 
     def _get_auth_endpoints(self):
-        from toolboxv2.utils.workers.server_worker import HTTPWorker
+        from toolboxv2.tb_web.server import HTTPWorker
         return HTTPWorker.AUTH_ENDPOINTS
 
     def test_auth_endpoints_is_dict(self):
@@ -76,7 +76,7 @@ class TestAuthHandlerInit(unittest.TestCase):
     """Tests for AuthHandler initialization."""
 
     def test_auth_handler_reads_config(self):
-        from toolboxv2.utils.workers.server_worker import AuthHandler
+        from toolboxv2.tb_web.auth import AuthHandler
 
         mock_session_mgr = MagicMock()
         mock_app = MagicMock()
@@ -89,7 +89,7 @@ class TestAuthHandlerInit(unittest.TestCase):
         self.assertEqual(handler.verify_func, "validate_session")
 
     def test_auth_handler_default_config(self):
-        from toolboxv2.utils.workers.server_worker import AuthHandler
+        from toolboxv2.tb_web.auth import AuthHandler
 
         mock_session_mgr = MagicMock()
         mock_app = MagicMock()
@@ -107,7 +107,7 @@ class TestHTTPWorkerRouting(unittest.TestCase):
 
     def test_auth_endpoint_detection(self):
         """Auth paths should be recognized by the worker."""
-        from toolboxv2.utils.workers.server_worker import HTTPWorker
+        from toolboxv2.tb_web.server import HTTPWorker
         auth_paths = list(HTTPWorker.AUTH_ENDPOINTS.keys())
         non_auth = ["/api/some/func", "/health", "/metrics", "/ws"]
 
@@ -119,7 +119,7 @@ class TestHTTPWorkerRouting(unittest.TestCase):
 
     def test_api_path_not_in_auth_endpoints(self):
         """Regular /api/ paths must NOT be in AUTH_ENDPOINTS."""
-        from toolboxv2.utils.workers.server_worker import HTTPWorker
+        from toolboxv2.tb_web.server import HTTPWorker
         eps = HTTPWorker.AUTH_ENDPOINTS
         api_paths = [
             "/api/CloudM.Auth/validate_session",

@@ -15,7 +15,6 @@ from toolboxv2.tb_manifest.schema import (
     ServicesConfig,
     WorkersConfig,
     HTTPWorkerInstance,
-    WSWorkerInstance,
     NginxConfig,
     AuthConfig,
     AuthProvider,
@@ -95,9 +94,8 @@ class TestWorkersConfig:
         """Test default worker configuration."""
         config = WorkersConfig()
         assert len(config.http) == 1
-        assert len(config.websocket) == 1
         assert config.http[0].port == 8000
-        assert config.websocket[0].port == 8468
+        assert "websocket" not in WorkersConfig.model_fields   # tb_web: HTTP and WS on one port
 
     def test_multiple_workers(self):
         """Test multiple worker instances."""
@@ -105,9 +103,6 @@ class TestWorkersConfig:
             http=[
                 HTTPWorkerInstance(name="http1", port=8000),
                 HTTPWorkerInstance(name="http2", port=8001),
-            ],
-            websocket=[
-                WSWorkerInstance(name="ws1", port=8100),
             ],
         )
         assert len(config.http) == 2

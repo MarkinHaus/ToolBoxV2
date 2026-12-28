@@ -1,7 +1,7 @@
 """
-E2E: local_ui (onboarding routes, wizard_api, /live) over a real HTTP stack.
+E2E: localUI (onboarding routes, wizard_api, /live) over a real HTTP stack.
 
-Startet den FastTB local_ui-Server in einem Thread, spreicht die Endpunkte
+Startet den localUI-Server in einem Thread, spreicht die Endpunkte
 ueber echtes HTTP an und prueft JSON-Contracts. Danach sauberer Shutdown.
 """
 import json
@@ -21,11 +21,12 @@ def _free_port() -> int:
 
 class _Server:
     def __init__(self):
-        import toolboxv2.utils.workers.fast.local_ui as lu
-        self.lu = lu
+        from toolboxv2 import get_app
+        from toolboxv2.tb_core.localUI.app import build
+        self.app, self.svc = build(tb_app=get_app("e2e.local_ui"))
         self.port = _free_port()
         self.thread = threading.Thread(
-            target=lu.app.serve, kwargs={"host": "127.0.0.1", "port": self.port},
+            target=self.app.serve, kwargs={"host": "127.0.0.1", "port": self.port},
             daemon=True,
         )
         self.started = False
@@ -36,17 +37,17 @@ class _Server:
         for _ in range(50):
             try:
                 urllib.request.urlopen(
-                    f"http://127.0.0.1:{self.port}/live/health", timeout=1)
+                    f"http://127.0.0.1:{self.port}/api/local/ping", timeout=1)
                 break
             except Exception:
                 time.sleep(0.2)
         return self
 
     def __exit__(self, *exc):
-        # Stop the server: otherwise every test left its waitress + fasttb-loop
-        # threads running for the rest of the session.
+        # Stop the server: otherwise every test leaves its threads running.
         if self.started:
-            self.lu.app.close()
+            self.app.close()
+            self.svc.close()
             self.thread.join(timeout=5)
         return False
 
@@ -132,44 +133,25 @@ def test_removed_endpoints_are_gone():
         assert gone not in src, gone
 
 
-def test_e2e_live_health_over_http():
-    with _LinkedDeviceAccount(), _Server() as srv:
-        status, data = srv.get("/live/health")
-        assert status == 200
-        assert data["enabled"] in (True, False)
-        assert "workers" in data
-
-
-def test_e2e_live_redirect_or_disabled():
-    """Ohne Key: 403 disabled. Mit Key (kein Worker): 503. Redirect: 302+Location."""
+def test_e2e_live_dashboard_only_from_this_machine():
+    """/live comes from the UI worker itself (tb_web), no proxy to another one; localhost may read it."""
     with _Server() as srv:
-        try:
-            status, _ = srv.get("/live")
-            assert status == 200, f"unexpected direct 200 on /live: {status}"
-        except urllib.error.HTTPError as e:
-            assert e.code in (302, 403, 503), f"unexpected {e.code}"
-            if e.code == 302:
-                loc = e.headers.get("Location", "")
-                assert loc.startswith("http://127.0.0.1:") and "key=" in loc
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/live", timeout=10) as r:
+            assert r.status == 200 and "text/html" in r.headers["Content-Type"]
+        assert isinstance(srv.get("/live/snapshot")[1], dict)
 
 
-def test_e2e_loopback_guard_blocks_remote_environ():
-    """Guard-Modell: TCP-Peer (environ REMOTE_ADDR) entscheidet, nicht XFF/Host-Header.
-
-    Echter TCP-Test waere immer 127.0.0.1 (loopback) - darum unit-level:
-    environ REMOTE_ADDR=remote + spoofed client_ip/Host -> muss 403 sein.
-    (Detailabdeckung: test_live_proxy.py::test_xff_spoof_blocked)
-    """
+def test_e2e_foreign_host_header_is_refused():
+    """DNS rebinding: the peer is this machine, the page is not."""
     with _Server() as srv:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{srv.port}/live/health",
-            headers={"Host": "evil.example.com:1234",
-                     "X-Forwarded-For": "10.9.8.7"})
-        try:
-            with urllib.request.urlopen(req, timeout=10) as r:
-                assert r.status in (200, 403), f"unexpected {r.status}"
-        except urllib.error.HTTPError as e:
-            assert e.code in (400, 403)
+        for path in ("/live", "/api/wizard/state", "/account"):
+            req = urllib.request.Request(f"http://127.0.0.1:{srv.port}{path}",
+                                         headers={"Host": "evil.example.com:1234", "X-Forwarded-For": "127.0.0.1"})
+            try:
+                urllib.request.urlopen(req, timeout=10)
+                raise AssertionError(f"{path} answered a foreign host")
+            except urllib.error.HTTPError as e:
+                assert e.code in (401, 403), (path, e.code)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -184,16 +166,21 @@ def _get_html(srv, path):
         return r.status, r.read().decode("utf-8")
 
 
+def _root(first_run):
+    import tempfile
+    from pathlib import Path
+    import os
+    from unittest.mock import patch
+    home = Path(tempfile.mkdtemp(prefix="tb_root_"))
+    if not first_run:
+        (home / "tb-manifest.yaml").write_text("app:\n  profile: local\n", encoding="utf-8")
+    with patch.dict(os.environ, {"TB_HOME": str(home)}), _Server() as srv:
+        return _get_html(srv, "/")
+
+
 def test_root_serves_onboarding_on_first_run():
     """first_run (no manifest profile) -> '/' is the one onboarding UI."""
-    import toolboxv2.utils.workers.fast.local_ui as lu
-    from unittest.mock import patch
-
-    with _Server() as srv, patch.object(
-        lu, "get_installation_state",
-        return_value={"installed": True, "first_run": True, "profile": None},
-    ):
-        status, html = _get_html(srv, "/")
+    status, html = _root(first_run=True)
     assert status == 200
     assert "ToolBoxV2 Installer" in html
     assert "/api/wizard/state" in html
@@ -208,38 +195,9 @@ def test_setup_always_serves_onboarding():
     assert "ToolBoxV2 Installer" in html
 
 
-def test_old_ui_pages_are_gone():
-    import toolboxv2.utils.workers.fast.local_ui as lu
-    assert not hasattr(lu, "welcome")
-    assert not hasattr(lu, "install")
-
-
-def test_root_serves_account_page_without_device_account():
-    """WP1 K3: local/developer profile without a linked device account
-    gets the account-link page on '/'. Server profile stays untouched."""
-    import toolboxv2.utils.workers.fast.local_ui as lu
-    from unittest.mock import patch
-
-    with _Server() as srv, patch.object(
-        lu, "get_installation_state",
-        return_value={"installed": True, "first_run": False,
-                      "profile": "local", "needs_account": True},
-    ):
-        status, html = _get_html(srv, "/")
+def test_root_serves_the_ui_without_an_account():
+    """localUI E4: locally no sign-in; linking the device is offered in the settings (/account)."""
+    status, html = _root(first_run=False)
     assert status == 200
-    assert "ToolBoxV2 - Link account" in html
-
-
-def test_root_serves_dashboard_with_device_account():
-    """WP1 K3: with a linked device account '/' serves the dashboard,
-    never the account-link page."""
-    import toolboxv2.utils.workers.fast.local_ui as lu
-    from unittest.mock import patch
-
-    with _Server() as srv, patch.object(
-        lu, "get_installation_state",
-        return_value={"installed": True, "first_run": False,
-                      "profile": "local", "needs_account": False},
-    ):
-        status, html = _get_html(srv, "/")
-    assert "Link account" not in html
+    assert "ToolBoxV2 Installer" not in html and "Link account" not in html
+    assert "/localui/" in html

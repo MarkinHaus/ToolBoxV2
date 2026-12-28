@@ -20,8 +20,8 @@ from pathlib import Path
 
 tb_root_dir = Path(__file__).resolve().parents[1]
 
-_MAIN_CSS = (tb_root_dir / "tbjs" / "dist" / "tbjs.css").read_text(encoding="utf-8", errors="ignore")
-_PAPER_CSS = (tb_root_dir / "tbjs" / "dist" / "tbjs.css").read_text(encoding="utf-8", errors="ignore")
+_MAIN_CSS = (tb_root_dir / "tb_web" / "tbjs" / "dist" / "tbjs.css").read_text(encoding="utf-8", errors="ignore")
+_PAPER_CSS = (tb_root_dir / "tb_web" / "tbjs" / "dist" / "tbjs.css").read_text(encoding="utf-8", errors="ignore")
 _FONTS = (
     '<link rel="preconnect" href="https://fonts.googleapis.com">'
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'

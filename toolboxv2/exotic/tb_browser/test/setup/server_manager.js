@@ -59,12 +59,12 @@ function startMockServer(port) {
 }
 
 // ─── Try to start the real Tauri worker ──────────────────────────────────────
-async function startTauriWorker(httpPort = 5000, wsPort = 5001) {
-  // Look for tauri_integration.py relative to the workspace
+async function startTauriWorker(httpPort = 5000) {
+  // Look for desktop.py relative to the workspace
   const candidates = [
-    'C:\\Users\\Markin\\Workspace\\ToolBoxV2\\toolboxv2\\utils\\workers\\tauri_integration.py',
-    '/srv/toolboxv2/toolboxv2/utils/workers/tauri_integration.py',
-    path.join(process.env.HOME || '', 'Workspace/ToolBoxV2/toolboxv2/utils/workers/tauri_integration.py'),
+    'C:\\Users\\Markin\\Workspace\\ToolBoxV2\\toolboxv2\\tb_core\\localUI\\desktop.py',
+    '/srv/toolboxv2/toolboxv2/tb_core/localUI/desktop.py',
+    path.join(process.env.HOME || '', 'Workspace/ToolBoxV2/toolboxv2/tb_core/localUI/desktop.py'),
   ];
 
   let scriptPath = null;
@@ -77,12 +77,12 @@ async function startTauriWorker(httpPort = 5000, wsPort = 5001) {
   }
 
   if (!scriptPath) {
-    console.warn('[TauriWorker] tauri_integration.py not found — falling back to mock server on', httpPort);
+    console.warn('[TauriWorker] desktop.py not found — falling back to mock server on', httpPort);
     return startMockServer(httpPort);
   }
 
   return new Promise((resolve, reject) => {
-    const args = [scriptPath, `--http-port=${httpPort}`, `--ws-port=${wsPort}`];
+    const args = [scriptPath, `--port=${httpPort}`];
     const proc = spawn('python', args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: false,

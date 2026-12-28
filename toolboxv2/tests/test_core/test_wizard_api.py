@@ -1,6 +1,6 @@
 """Self-checks for wizard_api helpers (pure functions).
 
-Run: python -m unittest toolboxv2.utils.workers.fast.test_wizard_api -v
+Run: python -m unittest toolboxv2.tests.test_core.test_wizard_api -v
 """
 import unittest
 
