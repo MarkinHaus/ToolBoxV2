@@ -166,3 +166,7 @@ Quelle: `toolboxv2/tb_data/specs.md` §11. Gilt ab Freigabe der tb_data-Specs; g
 | N4 | Alte Keys aus N2/N3 sind unbekannte Keys: `external_key_mode` strict → `ManifestValidationError`, open → Warnung (bestehendes Verhalten, kein Sondercode). Die Meldung nennt `tb data migrate --manifest` (tb_data E42) |
 | N5 | Converter schreibt kein `DB_MODE_KEY`, `IS_OFFLINE_DB`, `MINIO_*` mehr in `.env`; `config.yaml` ohne `database.mode` |
 | N6 | `set_values({dotted: value}, path=None) -> {dotted: alter Wert}`: einziger Weg, einzelne Keys zu ändern. Rohdatei unter dem Manifest-Lock (`${VAR}` und unbekannte Keys bleiben wie geschrieben), Ergebnis wird vorher wie beim Laden geprüft (strict, alte Keys); ungültig → `ManifestValidationError`, nichts geschrieben. Fehlt das Manifest → `ManifestError` mit `tb manifest init`. Aufrufer: `first_run.apply_profile`, `manifest_cli set`, `toolbox_admin.manifest_set`, `feature_manager`. Tests: `tests/test_set_values.py` |
+
+## 13. Nachtrag tb_com (freigegeben 2026-12-28 · tb_com E27)
+
+Quelle: `toolboxv2/tb_com/specs.md` §11. Neuer Block `com:` (`ComConfig`, `ComRights`, `ComNode`), Eigentümer: tb_com. `com.nodes` wirkt nur aus der lokalen Datei; ein entferntes Manifest kann keine Nodes zulassen. `services.zmq` bleibt bis tb_com Phase 8.
