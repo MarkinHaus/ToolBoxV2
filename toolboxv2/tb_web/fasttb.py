@@ -168,8 +168,7 @@ class FastTB:
         self._route_index: Dict[str, List[Route]] = {}
         self._index_dirty = True
 
-        # Hot-reload: auto-enabled in development, disabled in production
-        self.hot_reload: bool = _environment() != "production"
+        self._hot_reload: Optional[bool] = None         # None: as the manifest says
         self.inject_style: bool = True  # Inject Paper CSS into default pages (/docs, welcome)
         # Auth: when True, all routes require an authenticated session except /health.
         # Per-route override via @app.get("/x", auth=False/True). None (default):
@@ -196,6 +195,15 @@ class FastTB:
     # =========================================================================
     # Background work (specs.md §6): runs in the bg worker, locally in this process
     # =========================================================================
+
+    @property
+    def hot_reload(self) -> bool:
+        """On, except in production. Read when needed: a wrong manifest fails at serve(), not at import."""
+        return _environment() != "production" if self._hot_reload is None else self._hot_reload
+
+    @hot_reload.setter
+    def hot_reload(self, on: bool) -> None:
+        self._hot_reload = on
 
     def background(self, name: str, *, parallel: int = 1, limit_s: Optional[float] = None):
         """Long work, started with `app.runs.start(name, ...)`. The function gets `run` first."""
