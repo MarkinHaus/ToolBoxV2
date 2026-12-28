@@ -838,6 +838,7 @@ def show_interactive_guide():
     │    mods          Module manager                                            │
     │    logs          Logs + OpenObserve (tb logs -h)                           │
     │    data          Data store: status, export/import, migrate (tb data -h)   │
+    │    com           Pair machines, rights, relay (tb com -h)                  │
     │    p2p           P2P mesh client                                           │
     │    registry      Package registry management                               │
     │    run           Execute .tbx files (TBX Lang)                             │

@@ -17,11 +17,11 @@ class UnknownTest(CLICase):
     def test_a_similar_name_never_starts_unasked(self):
         """`quit` is close to `gui init`, which downloads and installs."""
         t = self.open()
-        t.press("hallo")
+        t.press("hallo_home")
         t.until("Ähnlich", 40)
         t.until(marked("hello_home"), 10)
         t.press(ENTER)
-        t.until("Den Befehl „hallo“ gibt es nicht", 10)
+        t.until("Den Befehl „hallo_home“ gibt es nicht", 10)
         t.settle(1)
         self.assertEqual([], self.jobs())
         t.press(DOWN + "\x1b[A" + ENTER)                # chosen by hand: now it is meant

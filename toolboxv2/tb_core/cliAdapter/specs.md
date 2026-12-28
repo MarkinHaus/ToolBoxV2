@@ -154,6 +154,17 @@ Quelle: `open_store(default_app_id())`. Damit ist es derselbe Speicher wie in de
 
 `tb db` zeigt denselben Speicher und bleibt vorerst unverändert. Es ist der erste Kandidat zum Zusammenlegen (§8).
 
+### Werkzeug `com` (Nodes)
+
+Quelle: `tb_com.open()`. Die Seite `/` zeigt gekoppelte Rechner mit Weg und Rechten und aktualisiert sich alle zwei Sekunden.
+
+| Taste | Aktion |
+|---|---|
+| `e` | Rechte ändern. Namen mit Leerzeichen trennen, leer = keine |
+| `n` | einladen, im Terminal, weil die Einladung erscheint |
+| `j` | mit einer Einladung beitreten |
+| `b` | für immer sperren, abgetippter Name |
+
 ## 7. Werkzeug `logs`
 
 Quelle: `files.log_files`, `status`, `settings`. Einträge werden vom Ende der Dateien gelesen. `tb logs tail` lädt heute alle
