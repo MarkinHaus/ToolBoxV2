@@ -47,6 +47,7 @@ Gruppen und Hilfetexte liest `tb help` aus den Befehlen selbst.
 | Fehler in einer Seite oder `sys.exit()` im Vordergrund | nicht abgefangen, prompt_toolkit zeigte einen Traceback und wartete | behoben |
 | Logs quer im Bild | Threads (z. B. nach `tb -l`) schrieben direkt auf das Terminal | Log-Bereich und F9 |
 | F2-Fehler fehlten in F4 | F2 schrieb nichts in den Logger, F4 liest nur ihn | behoben. Ein gewolltes Stoppen steht als `── Gestoppt ──` im Log des Dienstes und zählt nicht |
+| Ablauf im Terminal nicht zu verlassen | Die CLI wartete ohne Grenze. `icli`, `icli2`, `chain`, `cli`, `notebooks`, `toolbox_admin` beenden sich mit Strg+C nicht | 3× Strg+C, an allen sechs geprüft. Tests: `test_cli_foreground.py`. Windows-Zweig ungeprüft |
 
 Tests: `tests/test_localui/test_cli_output.py`. Gegenprobe: 8 Fehler eingebaut, alle rot. `test_menu::test_collection_is_shared_with_the_browser`
 wackelt unter Last, vor dem Nachtrag gleich oft wie danach. Unter Windows wird nur aufgefangen, was Python selbst druckt; ungeprüft.

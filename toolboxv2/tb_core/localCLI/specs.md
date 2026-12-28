@@ -64,6 +64,7 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | F4 Fehler | letzte 24 Stunden, gleiche zusammengefasst, auch Fehlstart und Absturz eines Dienstes aus F2 (überwacht, solange die CLI offen ist), Enter zeigt den vollen Text und führt weiter ins Log |
 | F5 Geräte | §4 |
 | F6 Terminal | der markierte Befehl bekommt das ganze Terminal, danach kommt das Menü zurück |
+| Zurück aus dem Terminal | Oben steht sofort, was läuft und wie man zurückkommt. Ein Strg+C bekommt der Befehl selbst. **Drei innerhalb von 2 s beenden ihn immer**, auch wenn er hängt oder Strg+C abfängt; danach steht das Menü wieder da. Beendet wird nur seine eigene Sitzung, gestartete Dienste laufen weiter. Unter Windows zählt die Taste nur, solange das Fenster vorn ist |
 | F7 Browser | öffnet localUI, nur auf dem Desktop |
 | F8 Werkzeuge | alle Werkzeuge mit ihrer Stufe (automatisch, angebunden, nativ); Enter öffnet die native Seite oder die Befehle des Werkzeugs |
 | Ersatztasten | Alt+2 bis Alt+9, weil manche Terminals und SSH-Programme F-Tasten abfangen |
@@ -126,6 +127,7 @@ ToolBox auch direkt ändern. Der echte Schutz ist die Anmeldung am System und de
 |---|---|
 | `localCLI/menu.py` | Bildschirm, Startseite, F2 bis F5 |
 | `localCLI/pages.py` | zeigt die Seite irgendeines Werkzeugs; kennt keines beim Namen |
+| `localCLI/foreground.py` | reicht das Terminal an einen Befehl durch und holt es zurück |
 | `localCLI/output.py` | fängt stdout und stderr des Prozesses für den Log-Bereich auf |
 | `cliAdapter/` | Vertrag, Prüfungen und die Werkzeuge `manifest`, `data`, `logs` |
 | `localCLI/jobs.py` | Aufträge: starten, lesen, stoppen, aufräumen |
