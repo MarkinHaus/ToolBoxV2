@@ -117,6 +117,8 @@ class SessionManager:
         enable_docker: bool | None = None,
         docker_config: DockerConfig | None = None,
         personal_skills: bool = False,
+        vfs: Any = None,
+        parent: AgentSessionV2 | None = None,
     ) -> AgentSessionV2:
         """
         Get existing session or create new one.
@@ -129,6 +131,7 @@ class SessionManager:
             enable_docker: Override default Docker setting
             docker_config: Override default Docker config
             personal_skills: Whether to use personal skills for this session
+            vfs, parent: new session of a sub-agent, see AgentSessionV2
 
         Returns:
             AgentSessionV2 instance (initialized)
@@ -161,6 +164,8 @@ class SessionManager:
             docker_config=docker_config or self.docker_config,
             toolboxv2_wheel_path=self.toolboxv2_wheel_path,
             skills_manager=self.skills_manager if not personal_skills else None,
+            vfs=vfs,
+            parent=parent,
         )
 
         await session.initialize()

@@ -9,7 +9,7 @@ danach ein Folgeauftrag in derselben Session und ein Resume. Verglichen werden j
 und Werkzeug-Schemata, dazu alle Stream-Ereignisse und das von obs geladene Protokoll.
 Uhrzeiten, Pfade des Testordners und Zufalls-IDs werden vorher durch feste Platzhalter ersetzt.
 """
-import asyncio, hashlib, json, os, re, shutil, sys, tempfile
+import asyncio, hashlib, json, os, re, shutil, sys, tempfile, time
 
 if sys.argv[1] == "vergleichen":
     a, b = (json.load(open(p)) for p in sys.argv[2:4])
@@ -79,6 +79,8 @@ def drehbuch():
 
 def gross(n: int = 0) -> str:
     """grosse, feste Ausgabe"""
+    if n == 1:
+        time.sleep(0.3)                     # laeuft parallel zu einem anderen Tool: Reihenfolge festhalten
     return "\n".join(f"{n}:{i}:" + hashlib.md5(f"{n}{i}".encode()).hexdigest() for i in range(300))
 
 
@@ -135,6 +137,7 @@ async def main():
         async for c in stream:
             chunks.append(norm(c))
         await eng.wait_all_pending_finalizes()
+        await asyncio.sleep(2)                  # Lernen im Hintergrund schreibt nach /global/.memory
 
     for q in ("Erster Auftrag", "Zweiter Auftrag"):
         await lauf(agent.a_stream(q, session_id="g", max_iterations=60))

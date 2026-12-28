@@ -11,9 +11,16 @@ Provides:
 
 Storage layout:
     {obs_dir}/
-        live_{run_id}.jsonl     # append-only during execution
+        live_{run_id}.jsonl     # append-only during execution, one step per line
+        live_{run_id}.ctx.json  # latest ctx snapshot (cold resume)
         run_{run_id}.json       # completed run (replaces live file)
         _index.json             # ring buffer: ordered list of run_ids
+
+Every step is on disk as soon as it ends; RAM keeps only the last KEEP_STEPS of
+them in full, so memory does not grow with the length of a run. On disk a step
+names its prompt by reference: llm.new_messages holds the messages the previous
+step did not have yet, llm.input_refs the numbers of all of them. Readers get
+the full input_messages back through iter_steps()/expand_steps().
 
 Author: Observability V1
 """
@@ -27,7 +34,7 @@ import logging
 import os
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Iterable, Iterator, Optional
 
 from toolboxv2 import get_logger
 
@@ -60,6 +67,53 @@ class _RunSlot:
     llm: LLMCallRecord | None = None
     tools: dict[str, ToolCallRecord] = field(default_factory=dict)
     live_fd: Any = None
+    vfs: Any = None                                   # VFS of this run (step ids for its deltas)
+    msg_ids: dict = field(default_factory=dict)       # messages of the previous prompt -> number on disk
+    msg_next: int = 0
+
+
+# Steps kept in full in RAM per active run (older ones are read from the live file)
+KEEP_STEPS = 3
+
+# VFS set up last in the current async context (see hook_vfs / begin_run)
+_active_vfs: contextvars.ContextVar[Any] = contextvars.ContextVar("obs_active_vfs", default=None)
+
+
+def _message_key(m: Any) -> Any:
+    """Hashable identity of a chat message, cheap for the common role/content case."""
+    if not isinstance(m, dict):
+        return repr(m)
+    content = m.get("content")
+    rest = {k: v for k, v in m.items() if k not in ("role", "content", "tool_call_id")}
+    return (m.get("role"), content if isinstance(content, str) else repr(content),
+            m.get("tool_call_id"), repr(rest) if rest else "")
+
+
+def expand_steps(steps: Iterable[dict]) -> Iterator[dict]:
+    """Stored step dicts in file order -> steps with full llm.input_messages.
+    Files written before input_refs existed pass through unchanged."""
+    known: dict[int, Any] = {}
+    for sd in steps:
+        llm = sd.get("llm")
+        if llm and "input_refs" in llm:
+            refs = llm.pop("input_refs")
+            known.update((int(k), m) for k, m in llm.pop("new_messages", []))
+            known = {i: known[i] for i in refs if i in known}     # a step refers only to the step before it
+            llm["input_messages"] = [known[i] for i in refs if i in known]
+        yield sd
+
+
+def iter_steps(live_path: str) -> Iterator[dict]:
+    """Steps of a live_*.jsonl, one at a time; half-written lines are skipped."""
+    def raw():
+        with open(live_path, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    sd = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                yield sd
+    return expand_steps(raw())
 
 
 # =============================================================================
@@ -135,6 +189,20 @@ class StepRecord:
         # ctx_snapshot only in live file, not in summary dicts
         return d
 
+    @classmethod
+    def from_dict(cls, sd: dict) -> StepRecord:
+        return cls(
+            step_id=sd.get("step_id", 0),
+            t_start=sd.get("t_start", 0),
+            t_end=sd.get("t_end", 0),
+            duration_s=sd.get("duration_s", 0),
+            llm=LLMCallRecord(**sd["llm"]) if sd.get("llm") else None,
+            tool_calls=[ToolCallRecord(**tc) for tc in sd.get("tool_calls", [])],
+            vfs_deltas=sd.get("vfs_deltas", []),
+            compression=sd.get("compression"),
+            is_resume_point=sd.get("is_resume_point", False),
+        )
+
 
 @dataclass
 class RunRecord:
@@ -173,30 +241,47 @@ class RunRecord:
     sub_agent_runs: list[dict] = field(default_factory=list)
     # each: {"run_id": str, "task": str, "output_dir": str, "status": "running"|...}
 
-    def aggregate(self):
-        """Compute aggregated metrics from steps. Call once after all steps recorded."""
-        ttfts = []
-        for s in self.steps:
-            if s.llm:
-                self.total_llm_time_s += s.llm.duration_s
-                self.total_tokens_in += s.llm.tokens_in
-                self.total_tokens_out += s.llm.tokens_out
-                if s.llm.ttft_s > 0:
-                    ttfts.append(s.llm.ttft_s)
-            for tc in s.tool_calls:
-                self.total_tool_time_s += tc.duration_s
-                self.tool_call_count += 1
-            for vd in s.vfs_deltas:
-                p = vd.get("path", "?")
-                entry = self.files_modified.setdefault(p, {"actions": [], "net_lines_delta": 0})
-                entry["actions"].append(vd.get("action", "?"))
-                entry["net_lines_delta"] += vd.get("lines_added", 0) - vd.get("lines_removed", 0)
+    # Steps already counted by add_step (None = steps holds the whole run)
+    _counted: int | None = field(default=None, repr=False)
+    _ttft: list = field(default_factory=lambda: [0.0, 0], repr=False)     # [sum, count]
 
-        self.total_iterations = len(self.steps)
-        self.avg_ttft_s = round(sum(ttfts) / len(ttfts), 4) if ttfts else 0.0
+    def add_step(self, step: StepRecord):
+        """Append a finished step, count it and forget all but the last KEEP_STEPS."""
+        self._counted = (self._counted or 0) + 1
+        self._count(step)
+        self.steps.append(step)
+        del self.steps[:-KEEP_STEPS]
+
+    def _count(self, s: StepRecord):
+        if s.llm:
+            self.total_llm_time_s += s.llm.duration_s
+            self.total_tokens_in += s.llm.tokens_in
+            self.total_tokens_out += s.llm.tokens_out
+            if s.llm.ttft_s > 0:
+                self._ttft[0] += s.llm.ttft_s
+                self._ttft[1] += 1
+        for tc in s.tool_calls:
+            self.total_tool_time_s += tc.duration_s
+            self.tool_call_count += 1
+        for vd in s.vfs_deltas:
+            p = vd.get("path", "?")
+            entry = self.files_modified.setdefault(p, {"actions": [], "net_lines_delta": 0})
+            entry["actions"].append(vd.get("action", "?"))
+            entry["net_lines_delta"] += vd.get("lines_added", 0) - vd.get("lines_removed", 0)
+
+    def aggregate(self):
+        """Compute aggregated metrics. Call once after all steps recorded."""
+        if self._counted is None:
+            for s in self.steps:
+                self._count(s)
+        self.total_iterations = len(self.steps) if self._counted is None else self._counted
+        self.avg_ttft_s = round(self._ttft[0] / self._ttft[1], 4) if self._ttft[1] else 0.0
         self.duration_s = round(self.t_end - self.t_start, 3) if self.t_end else 0.0
 
     def to_dict(self) -> dict:
+        return {**self.summary(), "steps": [s.to_dict() for s in self.steps]}
+
+    def summary(self) -> dict:
         return {
             "run_id": self.run_id,
             "agent_name": self.agent_name,
@@ -219,7 +304,6 @@ class RunRecord:
             "skills_matched": self.skills_matched,
             "parent_run_id": self.parent_run_id,
             "sub_agent_runs": self.sub_agent_runs,
-            "steps": [s.to_dict() for s in self.steps],
         }
 
     @classmethod
@@ -248,20 +332,7 @@ class RunRecord:
             sub_agent_runs=d.get("sub_agent_runs", []),
         )
         # Steps without ctx_snapshot (those are only in live files)
-        for sd in d.get("steps", []):
-            llm = LLMCallRecord(**sd["llm"]) if sd.get("llm") else None
-            tcs = [ToolCallRecord(**tc) for tc in sd.get("tool_calls", [])]
-            r.steps.append(StepRecord(
-                step_id=sd.get("step_id", 0),
-                t_start=sd.get("t_start", 0),
-                t_end=sd.get("t_end", 0),
-                duration_s=sd.get("duration_s", 0),
-                llm=llm,
-                tool_calls=tcs,
-                vfs_deltas=sd.get("vfs_deltas", []),
-                compression=sd.get("compression"),
-                is_resume_point=sd.get("is_resume_point", False),
-            ))
+        r.steps = [StepRecord.from_dict(sd) for sd in expand_steps(d.get("steps", []))]
         return r
 
 
@@ -317,6 +388,30 @@ class ObservabilityLayer:
         # None and the records would be dropped. A sticky run id lets those
         # records still find their slot. Only used as a last-resort fallback.
         self._sticky_run_id: str | None = None
+        self._begun = 0                   # runs begun, see _cleanup_stale_live_files
+
+    def _live_path(self, run_id: str) -> str:
+        return os.path.join(self.obs_dir, f"live_{run_id}.jsonl")
+
+    def _ctx_path(self, run_id: str) -> str:
+        return os.path.join(self.obs_dir, f"live_{run_id}.ctx.json")
+
+    def _run_path(self, run_id: str) -> str:
+        return os.path.join(self.obs_dir, f"run_{run_id}.json")
+
+    def active_run_dicts(self) -> list[dict]:
+        """active_runs() as dicts with ALL steps (RAM only holds the last ones)."""
+        out = []
+        for run in self.active_runs():
+            path = self._live_path(run.run_id)
+            try:
+                steps = list(iter_steps(path))
+            except OSError:
+                steps = [s.to_dict() for s in run.steps]
+            for sd in steps:
+                sd.pop("ctx_snapshot", None)
+            out.append({**run.summary(), "steps": steps})
+        return out
 
     def set_sticky_run(self, run_id: str | None):
         """Set/clear the context-independent fallback run (see _slot)."""
@@ -384,26 +479,36 @@ class ObservabilityLayer:
                   persona: str = "", skills: list[str] | None = None,
                   is_resume: bool = False, parent_run_id: str = ""):
 
-        slot = _RunSlot()
+        slot = _RunSlot(vfs=_active_vfs.get())
         self._slots[run_id] = slot
         _active_run_id.set(run_id)
+        live_path = self._live_path(run_id)
 
         resume_step = None
+        earlier: list[StepRecord] = []
         if is_resume:
-            # Memory-State aus bestehendem Live-Log laden, um Historie zu behalten
+            # Bisherige Schritte nachzaehlen, um die Historie zu behalten
+            from_file = not os.path.exists(live_path)
             resumable = self.get_resumable_run(run_id)
             if resumable and resumable[0]:
-                slot.run = resumable[0]
+                slot.run, steps = resumable[0], resumable[0].steps
+                slot.run.steps, slot.run._counted = [], 0
+                slot.run.files_modified, slot.run._ttft = {}, [0.0, 0]
+                slot.run.total_llm_time_s = slot.run.total_tool_time_s = 0.0
+                slot.run.total_tokens_in = slot.run.total_tokens_out = slot.run.tool_call_count = 0
+                if from_file:
+                    earlier = steps               # Lauf war beendet: seine Schritte zurueck ins Live-Log
+                for step in steps:
+                    slot.run.add_step(step)
 
                 # Marker-Step hinzufügen
-                last_step_id = slot.run.steps[-1].step_id if slot.run.steps else 0
                 resume_step = StepRecord(
-                    step_id=last_step_id,
+                    step_id=steps[-1].step_id if steps else 0,
                     is_resume_point=True,
                     t_start=time.time(),
                     t_end=time.time()
                 )
-                slot.run.steps.append(resume_step)
+                slot.run.add_step(resume_step)
             else:
                 is_resume = False  # Fallback falls nicht gefunden
 
@@ -433,9 +538,12 @@ class ObservabilityLayer:
                 })
 
         # Open live JSONL file ("a" = append-only, crash-safe log)
-        live_path = os.path.join(self.obs_dir, f"live_{run_id}.jsonl")
         try:
             slot.live_fd = open(live_path, "a", encoding="utf-8")
+            if resume_step and slot.live_fd.tell():
+                slot.live_fd.write("\n")         # letzte Zeile kann bei einem Absturz halb geschrieben sein
+            for step in earlier:
+                self._write_live_step(step, sync=False)
             # Wenn es ein Resume war, den Marker-Step direkt ins live File pushen
             if resume_step:
                 self._write_live_step(resume_step)
@@ -452,41 +560,44 @@ class ObservabilityLayer:
         self._cleanup_stale_live_files(exclude_run_id=run_id)
 
     def _cleanup_stale_live_files(self, exclude_run_id: str = ""):
-        """Remove oldest live files if count exceeds max_runs."""
-        if not os.path.exists(self.obs_dir):
+        """Remove oldest live files of dead runs if their count exceeds max_runs.
+
+        Only a crashed or killed process leaves live files behind, so looking at the
+        first and then every 100th run is enough. Runs of this layer that are still
+        active, and files another process touched within the last hour, stay."""
+        self._begun += 1
+        if self._begun % 100 != 1 or not os.path.exists(self.obs_dir):
             return
 
         live_files = []
         for fname in os.listdir(self.obs_dir):
             if not fname.startswith("live_") or not fname.endswith(".jsonl"):
                 continue
-            rid = fname.replace("live_", "").replace(".jsonl", "")
-            if rid == exclude_run_id:
+            rid = fname[len("live_"):-len(".jsonl")]
+            if rid == exclude_run_id or rid in self._slots:
                 continue
             # Skip if already completed (has a run_*.json)
-            if os.path.exists(os.path.join(self.obs_dir, f"run_{rid}.json")):
-                try:
-                    os.remove(os.path.join(self.obs_dir, fname))
-                except OSError:
-                    pass
+            if os.path.exists(self._run_path(rid)):
+                self._remove_live(rid)
                 continue
-            fpath = os.path.join(self.obs_dir, fname)
             try:
-                mtime = os.path.getmtime(fpath)
+                live_files.append((os.path.getmtime(self._live_path(rid)), rid))
             except OSError:
-                mtime = 0
-            live_files.append((mtime, fpath))
+                continue
 
-        if len(live_files) < self.max_runs:
-            return
-
-        # Sort oldest first, remove excess
         live_files.sort()
-        for mtime, fpath in live_files[: len(live_files) - self.max_runs + 1]:
+        for mtime, rid in live_files[: max(0, len(live_files) - self.max_runs + 1)]:
+            if time.time() - mtime > 3600:
+                self._remove_live(rid)
+
+    def _remove_live(self, run_id: str):
+        for path in (self._live_path(run_id), self._ctx_path(run_id)):
             try:
-                os.remove(fpath)
-            except OSError:
-                pass
+                os.remove(path)
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                logger.warning(f"[Obs] live file not removable: {e}")
 
     def end_run(self, success: bool, final_answer: str = ""):
         slot = self._slot()
@@ -523,11 +634,7 @@ class ObservabilityLayer:
         # Persist completed run
         self._persist_run(run)
         # Remove live file (data is now in run file)
-        live_path = os.path.join(self.obs_dir, f"live_{run.run_id}.jsonl")
-        try:
-            os.remove(live_path)
-        except OSError:
-            pass
+        self._remove_live(run.run_id)
 
         # Rotate ring buffer
         self._rotate_runs()
@@ -559,7 +666,7 @@ class ObservabilityLayer:
         if slot is None:
             return
         slot.step = StepRecord(step_id=iteration, t_start=time.time())
-        vfs = getattr(self, "_hooked_vfs", None)
+        vfs = slot.vfs if slot.vfs is not None else getattr(self, "_hooked_vfs", None)
         if vfs is not None:
             vfs._current_step_id = iteration
 
@@ -585,11 +692,14 @@ class ObservabilityLayer:
         elif run and (step.step_id % self.snapshot_interval == 0):
             pass  # caller must provide; we don't fabricate one
 
-        if run:
-            run.steps.append(step)
-
         # Persist step to live JSONL
         self._write_live_step(step)
+        step.ctx_snapshot = None          # on disk
+
+        if run and slot.live_fd is None:  # no file: RAM is the only place left
+            run.steps.append(step)
+        elif run:
+            run.add_step(step)
 
         # Async callback
         if self.on_step and run:
@@ -792,6 +902,7 @@ class ObservabilityLayer:
         carry the correct step association.
         """
         self._hooked_vfs = vfs
+        _active_vfs.set(vfs)
 
         def _on_vfs_change(delta):
             # delta is a VFSDelta instance from vfs_v2
@@ -816,11 +927,22 @@ class ObservabilityLayer:
     # =========================================================================
 
     def _persist_run(self, run: RunRecord):
-        """Write completed RunRecord as JSON."""
-        path = os.path.join(self.obs_dir, f"run_{run.run_id}.json")
+        """Write completed run as JSON: summary from RAM, steps copied line by line from the live file."""
+        path, live_path = self._run_path(run.run_id), self._live_path(run.run_id)
+        head = json.dumps(run.summary(), ensure_ascii=False, indent=1, default=str)
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(run.to_dict(), f, ensure_ascii=False, indent=1)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(head[: head.rindex("}")].rstrip() + ',\n "steps": [')
+                sep = "\n"
+                if run._counted is None:
+                    lines = (json.dumps(s.to_dict(), ensure_ascii=False, default=str) for s in run.steps)
+                else:
+                    lines = self._stored_lines(live_path)
+                for line in lines:
+                    f.write(sep + line)
+                    sep = ",\n"
+                f.write("\n ]\n}")
+            os.replace(path + ".tmp", path)
         except OSError as e:
             logger.warning(f"[Obs] run persist failed: {e}")
             return
@@ -830,6 +952,21 @@ class ObservabilityLayer:
         if run.run_id not in index:
             index.append(run.run_id)
         self._save_index(index)
+
+    @staticmethod
+    def _stored_lines(live_path: str) -> Iterator[str]:
+        """Complete step lines of a live file, without ctx snapshots of older versions."""
+        with open(live_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not line.endswith("}") or '"ctx_snapshot":' in line:
+                    try:
+                        sd = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    sd.pop("ctx_snapshot", None)
+                    line = json.dumps(sd, ensure_ascii=False, separators=(",", ":"))
+                yield line
 
     def _rotate_runs(self):
         """Keep only max_runs newest completed runs."""
@@ -874,7 +1011,7 @@ class ObservabilityLayer:
             (RunRecord, ctx_snapshot_dict) or None
         """
         # 1. Try live file (run was interrupted)
-        live_path = os.path.join(self.obs_dir, f"live_{run_id}.jsonl")
+        live_path = self._live_path(run_id)
         if os.path.exists(live_path):
             return self._load_from_live(run_id, live_path)
 
@@ -898,50 +1035,20 @@ class ObservabilityLayer:
         """Reconstruct RunRecord from live JSONL + find last ctx_snapshot."""
         record = RunRecord(run_id=run_id, agent_name=self.agent_name)
         last_snapshot: dict | None = None
-
         try:
-            with open(live_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        sd = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    # Reconstruct StepRecord
-                    llm = LLMCallRecord(**sd["llm"]) if sd.get("llm") else None
-                    tcs = [ToolCallRecord(**tc) for tc in sd.get("tool_calls", [])]
-                    step = StepRecord(
-                        step_id=sd.get("step_id", 0),
-                        t_start=sd.get("t_start", 0),
-                        t_end=sd.get("t_end", 0),
-                        duration_s=sd.get("duration_s", 0),
-                        llm=llm, tool_calls=tcs,
-                        vfs_deltas=sd.get("vfs_deltas", []),
-                        compression=sd.get("compression"),
-                    )
-                    record.steps.append(step)
+            for sd in iter_steps(live_path):
+                last_snapshot = sd.get("ctx_snapshot") or last_snapshot      # files of older versions
+                record.steps.append(StepRecord.from_dict(sd))
         except OSError as e:
             logger.warning(f"[Obs] live read failed: {e}")
             return None
-
-        # Now scan for ctx_snapshot separately (stored in extended live format)
         try:
-            with open(live_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        sd = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if "ctx_snapshot" in sd and sd["ctx_snapshot"]:
-                        last_snapshot = sd["ctx_snapshot"]
-        except OSError:
-            pass
-
+            with open(self._ctx_path(run_id), "r", encoding="utf-8") as f:
+                last_snapshot = json.load(f)
+        except FileNotFoundError:
+            pass                                                             # run had no snapshot yet
+        except (OSError, json.JSONDecodeError) as e:
+            logger.warning(f"[Obs] ctx snapshot unreadable: {e}")
         return record, last_snapshot
 
     # =========================================================================
@@ -971,7 +1078,7 @@ class ObservabilityLayer:
             live_path = os.path.join(self.obs_dir, fname)
             step_count = 0
             last_step_id = 0
-            has_snapshot = False
+            has_snapshot = os.path.exists(self._ctx_path(run_id))
 
             try:
                 with open(live_path, "r", encoding="utf-8") as f:
@@ -1021,12 +1128,39 @@ class ObservabilityLayer:
                 summaries.append({"run_id": run_id, "error": "unreadable"})
         return summaries
 
-    def get_run(self, run_id: str) -> RunRecord | None:
-        """Load a completed run by ID."""
+    @staticmethod
+    def _read_without_prompts(f) -> dict | None:
+        """Run file (see _persist_run) step by step, dropping the prompts. None: another layout."""
+        head = []
+        for line in f:
+            if line.strip() == '"steps": [':
+                break
+            head.append(line)
+        try:
+            data = json.loads("".join(head).rstrip().rstrip(",") + "}")
+            data["steps"] = []
+            for line in f:
+                if line.strip() == "]":
+                    return data
+                step = json.loads(line.strip().rstrip(","))
+                for key in ("input_refs", "new_messages", "input_messages"):
+                    (step.get("llm") or {}).pop(key, None)
+                data["steps"].append(step)
+        except json.JSONDecodeError:
+            pass
+        return None
+
+    def get_run(self, run_id: str, prompts: bool = True) -> RunRecord | None:
+        """Load a completed run by ID. prompts=False leaves llm.input_messages empty: a long run
+        then takes a few MB instead of hundreds."""
         path = os.path.join(self.obs_dir, f"run_{run_id}.json")
         try:
             with open(path, "r", encoding="utf-8") as f:
-                return RunRecord.from_dict(json.load(f))
+                data = None if prompts else self._read_without_prompts(f)
+                if data is None:
+                    f.seek(0)
+                    data = json.load(f)
+                return RunRecord.from_dict(data)
         except (OSError, json.JSONDecodeError):
             return None
 
@@ -1036,7 +1170,7 @@ class ObservabilityLayer:
 
     def get_run_deltas(self, run_id: str) -> list[dict]:
         """Load all VFS deltas from a persisted run. Returns flat list."""
-        run = self.get_run(run_id)
+        run = self.get_run(run_id, prompts=False)
         if run is None:
             # Try live file
             result = self.get_resumable_run(run_id)
@@ -1143,23 +1277,54 @@ class ObservabilityLayer:
     # LIVE FILE I/O
     # =========================================================================
 
-    def _write_live_step(self, step: StepRecord):
-        """Append step to live JSONL. Includes ctx_snapshot when present."""
+    def _write_live_step(self, step: StepRecord, sync: bool = True):
+        """Append step to live JSONL; the ctx snapshot goes to its own file (only the last one counts)."""
         slot = self._slot()
         if slot is None or slot.live_fd is None:
             return
         try:
-            d = step.to_dict()
-            if step.ctx_snapshot:
-                d["ctx_snapshot"] = step.ctx_snapshot
-            line = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
-            slot.live_fd.write(line + "\n")
+            llm, step.llm = step.llm, None
+            try:
+                d = step.to_dict()
+            finally:
+                step.llm = llm
+            if llm is not None:
+                d["llm"] = {k: getattr(llm, k) for k in LLMCallRecord.__slots__ if k != "input_messages"}
+                if isinstance(llm.input_messages, list):
+                    d["llm"].update(self._reference_messages(slot, llm.input_messages))
+                else:
+                    d["llm"]["input_messages"] = llm.input_messages
+            slot.live_fd.write(json.dumps(d, ensure_ascii=False, separators=(",", ":"), default=str) + "\n")
             slot.live_fd.flush()
-            os.fsync(slot.live_fd.fileno())
+            if sync:
+                os.fsync(slot.live_fd.fileno())
+            if step.ctx_snapshot:
+                path = self._ctx_path(slot.run.run_id)
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    # dumps: the C encoder, json.dump(f) would take the slow Python one
+                    f.write(json.dumps(step.ctx_snapshot, ensure_ascii=False, separators=(",", ":"), default=str))
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(path + ".tmp", path)
         except (OSError, ValueError) as e:
             logger.warning(f"[Obs] live write failed: {e}")
         except MemoryError:
             logger.warning("[Obs] live write skipped: MemoryError on json.dumps")
+
+    @staticmethod
+    def _reference_messages(slot: _RunSlot, messages: list) -> dict:
+        """Prompt as numbers; messages the previous step already had are not written again."""
+        ids, refs, new = {}, [], []
+        for m in messages:
+            key = _message_key(m)
+            i = ids.get(key, slot.msg_ids.get(key))
+            if i is None:
+                i, slot.msg_next = slot.msg_next, slot.msg_next + 1
+                new.append((i, m))
+            ids[key] = i
+            refs.append(i)
+        slot.msg_ids = ids
+        return {"input_refs": refs, "new_messages": new}
 
     def export_mock_messages(self, run_id: str | None = None) -> list[dict]:
         """
@@ -1175,7 +1340,7 @@ class ObservabilityLayer:
         if run_id is None:
             _slot = self._slot()
             if _slot and _slot.run:
-                run = _slot.run
+                run_id = _slot.run.run_id       # RAM haelt nur die letzten Schritte
             else:
                 index = self._load_index()
                 if index:

@@ -44,7 +44,7 @@ E7–E20 gelten für **beide** Engines.
 - **Protokoll:** Jeder Schritt geht wie bisher sofort auf Disk. Danach behält der RAM nur die letzten 3 Schritte ganz, ältere als kurze Zeile. Beim Laden wird alles wieder zusammengesetzt.
 - **VFS der Subs:** eine Sicht auf das VFS des Mains statt einer Kopie je Sub. Eigene geöffnete Dateien, eigene Schreibregel.
 - **Ein Ablauf für beide Engines** im `SubAgentManager`: starten, warten, fortsetzen, aufräumen.
-- **Kontext-Dateien:** `/.sub/<id>/summary.md` und `history.jsonl` (V3), `/.page/<session>/` (page, wie bisher).
+- **Kontext-Dateien:** `/.sub/<id>/summary.md` und `history.jsonl` (beide Engines), dazu `/.sub/<id>/page/` (page: ihre Seiten).
 
 ## Nicht enthalten
 

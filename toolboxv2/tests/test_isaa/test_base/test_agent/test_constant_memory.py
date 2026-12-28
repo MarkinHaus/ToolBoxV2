@@ -91,6 +91,26 @@ class TestObsComplete(ObsBase):
         self.assertEqual(run.files_modified["/f"]["actions"], ["write"] * 30)
         self.assertFalse(glob.glob(f"{self.dir}/live_r*"))
 
+    def test_run_without_prompts_has_everything_else(self):
+        """Die Auswertung am Laufende braucht keine Prompts; geladen kosteten sie hunderte MB."""
+        self.run_steps(12)
+        self.obs.end_run(True, "fertig")
+        full, lean = self.obs.get_run("r").to_dict(), self.obs.get_run("r", prompts=False).to_dict()
+        for s in full["steps"]:
+            self.assertTrue(s["llm"].pop("input_messages"))
+        for s in lean["steps"]:
+            self.assertFalse(s["llm"].pop("input_messages", None))
+        self.assertEqual(full, lean)
+
+    def test_run_without_prompts_reads_other_layouts(self):
+        self.run_steps(3)
+        self.obs.end_run(True, "fertig")
+        with open(f"{self.dir}/run_r.json", encoding="utf-8") as f:
+            d = json.load(f)
+        with open(f"{self.dir}/run_r.json", "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=1)                       # so schrieb die alte Version
+        self.assertEqual(len(self.obs.get_run("r", prompts=False).steps), 3)
+
     def test_raw_run_file_keeps_its_format(self):
         """Dreamer, Orchestrator und fremde Leser oeffnen run_*.json direkt."""
         self.run_steps(12)

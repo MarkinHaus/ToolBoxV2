@@ -21,10 +21,26 @@ QUICK = re.compile(r"#(quick|win|10min|klein)\b|\b(5|10)[- ]?min\b|quick.?win", 
 BLOCK = re.compile(r"\b(blocker|blocked|blockiert|bug|incident|crash|kaputt|fix(en|me)?)\b|#blocker\b", re.I)
 
 
+_chosen = (None, "")        # (manifest file + its mtime and size, vault_dir in it)
+
+
 def current():
-    """Path of the chosen folder or None. VAULTS is what isaa read before there was a setting."""
+    """Path of the chosen folder or None. VAULTS is what isaa read before there was a setting.
+    Asked for every agent session, so the manifest is parsed again only after it changed."""
+    global _chosen
     from toolboxv2.tb_manifest import get_manifest, manifest_file
-    chosen = get_manifest(reload=True).paths.vault_dir if manifest_file().exists() else ""
+    file = manifest_file()
+    try:
+        st = file.stat()
+        key = (str(file), st.st_mtime_ns, st.st_size)
+    except FileNotFoundError:
+        key = None
+    if key is None:
+        chosen = ""
+    else:
+        if _chosen[0] != key:
+            _chosen = (key, get_manifest(reload=True).paths.vault_dir)
+        chosen = _chosen[1]
     path = Path(chosen or os.getenv("VAULTS") or "").expanduser()
     return path if path.is_absolute() and path.is_dir() else None
 

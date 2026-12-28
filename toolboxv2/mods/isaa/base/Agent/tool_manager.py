@@ -15,7 +15,7 @@ import inspect
 import json
 import re
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, replace
 from datetime import datetime
 from typing import Any, Callable
 from functools import wraps
@@ -327,25 +327,7 @@ class ToolManager:
         if source not in category:
             category.append(source)
 
-        # Wrap sync functions as async
-        effective_func = func
-        if func is not None and not asyncio.iscoroutinefunction(func):
-            # NEU: Check ob Tool GUI-blocking ist und Main Thread braucht
-            no_thread = (flags or {}).get("no_thread", False)
-
-            if no_thread:
-                @wraps(func)
-                async def async_wrapper_direct(*args, **kwargs):
-                    """Direkt auf Event-Loop Thread - für GUI/Win32 Calls"""
-                    return func(*args, **kwargs)
-
-                effective_func = async_wrapper_direct
-            else:
-                @wraps(func)
-                async def async_wrapper(*args, **kwargs):
-                    return await asyncio.to_thread(func, *args, **kwargs)
-
-                effective_func = async_wrapper
+        effective_func = self._as_async(func, flags)
 
         # Create entry
         entry = ToolEntry(
@@ -404,6 +386,41 @@ class ToolManager:
 
         return entry
 
+
+    @staticmethod
+    def _as_async(func: Callable | None, flags: dict | None) -> Callable | None:
+        """Wrap sync functions as async"""
+        if func is None or asyncio.iscoroutinefunction(func):
+            return func
+        # NEU: Check ob Tool GUI-blocking ist und Main Thread braucht
+        if (flags or {}).get("no_thread", False):
+            @wraps(func)
+            async def async_wrapper_direct(*args, **kwargs):
+                """Direkt auf Event-Loop Thread - für GUI/Win32 Calls"""
+                return func(*args, **kwargs)
+
+            return async_wrapper_direct
+
+        @wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            return await asyncio.to_thread(func, *args, **kwargs)
+
+        return async_wrapper
+
+    def bind_session(self, session_id: str, parent_session_id: str, functions: dict[str, Callable]) -> None:
+        """Tools of a sub-agent's session: those of the parent session, with `functions` in place of
+        the ones that work on the VFS or the history. Name, description and schema stay shared, and
+        the agent-wide entries stay untouched."""
+        entries = dict(self._session_registry.get(parent_session_id, {}))
+        for name, func in functions.items():
+            shared = entries.get(name) or self._registry.get(name)
+            if shared is not None:
+                entries[name] = replace(shared, function=self._as_async(func, shared.flags))
+        self._session_registry[session_id] = entries
+
+    def drop_session(self, session_id: str) -> None:
+        """Forget the tools of a closed session."""
+        self._session_registry.pop(session_id, None)
 
     def un_register(self, name: str) -> bool:
         """Remove a tool from the registry"""
