@@ -1,8 +1,8 @@
-# tb_web — Specs (Entwurf, wartet auf Freigabe)
+# tb_web — Specs (freigegeben 2026-12-28)
 
-Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), [`P3_entscheidungen.md`](P3_entscheidungen.md) (E1–E22, mit Karte). Nach der Freigabe ist diese Datei die **Source of Truth**. ✔ = hier ausgeführt · ◆ = im Code gelesen
+Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), [`P3_entscheidungen.md`](P3_entscheidungen.md) (E1–E22, mit Karte), Freigabe E23–E27 in §18. Diese Datei ist die **Source of Truth**; die Tests aus Phase 5 prüfen genau sie. ✔ = hier ausgeführt · ◆ = im Code gelesen
 
-**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · **▶ 4 Specs** · 5 Tests · 6 Bauen · 7 Validieren · 8 Umstellen · 9 Validieren
+**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · **▶ 5 Tests** · 6 Bauen · 7 Validieren · 8 Umstellen · 9 Validieren
 
 ## 1. Auftrag in einem Satz
 
@@ -68,12 +68,24 @@ Das Original bleibt bis Phase 8 unverändert in Betrieb.
 
 | Ziel | Öffentlich, wenn |
 |---|---|
-| Mod-Funktion (`/api`, `/sse`, `/ws`) | Name beginnt mit `open`, Mod ist als offen eingetragen (S5) oder CloudM-Login-Funktion. Sonst Level wie heute. `api=True` bleibt Pflicht |
+| Mod-Funktion (`/api`, `/sse`, `/ws`) | Name beginnt mit `open`, Mod steht in `open_modules` oder CloudM-Login-Funktion. Sonst gilt das nötige Level (unten). `api=True` bleibt Pflicht |
 | FastTB-Route mit `auth=True/False` | die Angabe an der Route gilt |
 | FastTB-App mit `app.auth=True/False` | die Angabe an der App gilt |
 | **FastTB ohne Angabe (neu)** | Aufruf von localhost, oder der Name der Funktion beginnt mit `open`. Sonst Anmeldung |
 | Login-Seite und ihre Dateien, `/health` | immer |
 | `/metrics`, `/live` | nur localhost oder Admin |
+
+**Nötiges Level einer Mod-Funktion (E25)**, der erste Treffer zählt:
+
+1. CloudM-Login-Funktion → öffentlich
+2. `level_requirements["Mod.funktion"]`, auch wenn der Name mit `open` beginnt
+3. Name beginnt mit `open` → öffentlich
+4. Mod in `admin_modules` → nur Admin
+5. `level_requirements["Mod"]`
+6. Mod in `open_modules` → öffentlich, nie bei `CloudM.*` (E27)
+7. sonst Level 1 (angemeldet)
+
+Admin (−1) darf immer. Zu wenig Rechte: 403, nicht angemeldet: 401. Gilt gleich für `/api`, `/sse` und `/ws`.
 
 - Ohne Anmeldung: Browser → Login-Seite mit Rücksprung, sonst 401. WS → Schließen mit Code 1008.
 - CSRF- und Origin-Prüfung gelten für HTTP **und** WS mit denselben Regeln.
@@ -150,6 +162,8 @@ Vorhandene Blöcke bleiben: `workers.http`, `nginx`, `auth.session`. tb_web lies
 
 | Neu | Default | Bedeutung |
 |---|---|---|
+| `mods.admin_modules` | `[ToolBox]` | nur für Admins |
+| `mods.level_requirements` | leer | `"Mod"` oder `"Mod.funktion"` → Level |
 | `workers.background.min` / `max` | `1` / `4` | Grenzen für §8 |
 | `workers.background.keep_days` | `7` | fertige Läufe behalten |
 
@@ -199,12 +213,34 @@ Aufrufer auf tb_web umhängen (33 Python-Dateien ohne Tests), Kopien in `utils/w
 | `test_nginx.py` | §10 mit echtem nginx, sonst sichtbar übersprungen |
 | `test_settings.py` | §12 |
 
-## 18. Bitte bei der Freigabe entscheiden
+## 18. Entschieden bei der Freigabe (2026-12-28)
 
-| # | Frage | Empfehlung |
-|---|---|---|
-| S1 | Die **isaa UI** setzt heute `auth = False`. Damit wäre sie im internen Netz weiter ohne Anmeldung offen | die Zeile in Phase 8 entfernen, dann gilt die neue Regel |
-| S2 | `Kurse`, `llama_lab` und der Doc-Server hören ohne Angabe auf allen Netzwerk-Schnittstellen. Kurse und `llama_lab` verlangen dann eine Anmeldung; der Doc-Server tut das schon | so lassen. Öffentliche Seiten bekommen `auth=False` oder `open`, ebenso `/v1/…` von `llama_lab`: Es prüft eigene Schlüssel |
-| S3 | `admin_modules` und `level_requirements` stehen in der Konfiguration, **werden heute aber nicht geprüft** | in v1 so lassen und getrennt entscheiden, sonst sperren wir ungewollt laufende Seiten |
-| S4 | Namen `background`, `service`, `runs` | so übernehmen |
-| S5 | `mods.open_modules` im Manifest ist **heute wirkungslos** ✔ (landet unter falschem Namen in `config.yaml`). Der Standardwert enthält `CloudM.Auth`. Liest tb_web das Feld einfach direkt, fiele dort die äußere Anmelde-Prüfung für **alle** API-Funktionen weg. Die gelesenen (Profil, Sync-Schlüssel, Geräte-Einladung) prüfen den Nutzer zusätzlich selbst ◆ | Das Feld wirkt wieder, aber `CloudM.*` wird darin nie beachtet; die Login-Funktionen sind ohnehin einzeln freigegeben. Der Standardwert wird in Phase 8 leer |
+| # | Entscheidung |
+|---|---|
+| E23 | Die isaa UI verliert in Phase 8 ihr `auth = False`; dann gilt die neue Regel (S1) |
+| E24 | `Kurse` und `llama_lab` verlangen aus dem Netz eine Anmeldung. Öffentliche Seiten bekommen `auth=False` oder `open`, ebenso `/v1/…` von `llama_lab`, das eigene Schlüssel prüft (S2) |
+| E25 | **`admin_modules` und `level_requirements` werden scharf geschaltet und getestet** (S3). Die alte Vorgabe enthielt `CloudM.Auth`; das hätte normale Nutzer ausgesperrt, denn die Seite ruft dort `get_user_data`, `update_user_data` und `logout` auf ✔. Deshalb steht dort nur noch `ToolBox` |
+| E26 | Namen `background`, `service`, `runs` wie in §6; Bedeutung dem Owner erklärt (S4) |
+| E27 | `mods.open_modules` wirkt wieder, aber nie für `CloudM.*`. Der Standardwert wird in Phase 8 leer (S5) |
+
+## 19. Präzisiert beim Entwurf (Phase 5)
+
+Beim Bauen des Entwurfs waren diese Punkte offen. Sie ändern keine Entscheidung.
+
+| Zu | Genau heißt das |
+|---|---|
+| §3 | `wire()` nimmt zusätzlich `device_owner=` (Gerätevertrauen, liegt in CloudM) und `needs_account=` (localUI). Hilfsdatei `_wire.py` |
+| §4 | `/ws` ohne Namen ist eine allgemeine Verbindung: Sie empfängt Rundrufe, `handler` in der Nachricht ruft einen Mod-Handler, nach denselben Rechten. Jeder andere unbekannte WS-Pfad → 404 |
+| §4 | Platzhalter des WS-Pfads stehen in `session["params"]`. Bei WS zählt für `open*` das letzte Stück des Pfads |
+| §4 | `run_cpu`: Rechenprozesse enden mit ihrem Worker, ein abgestürzter wird ersetzt |
+| §5 | Subprotokoll: der Client bietet `["tb", "tb.token.<Token>"]` an, der Server antwortet mit `tb` |
+| §5 | `/live` geht nur noch von localhost oder als Admin; der frühere Schlüssel `LIVE_DASHBOARD_KEY` entfällt |
+| §7 | `start` und `adopt` geben sofort einen `Run`; `await` davor ist erlaubt, nicht nötig. Wartende Läufe starten der Reihe nach |
+| §7 | `events()` liefert `{n, status, progress, text}`. `save()` wirkt sofort, auch in normalen (nicht `async`) Funktionen |
+| §7 | `wait()`: wirft die Funktion, kommt `WebError("<Typ>: <Text>")`; läuft nur das eigene Warten ab, kommt `TimeoutError` und der Lauf geht weiter |
+| §7 | Ob ein Worker lebt, zeigt sein Herzschlag in tb_data (jede Sekunde). tb_com weckt nur auf: Antwortet es nicht, läuft alles weiter, nur langsamer |
+| §7 | Aufgeräumt wird beim Start eines bg-Workers und dann stündlich. Offene Läufe bleiben immer |
+| §8 | `bg.load()` → `workers, waiting_s, idle_s, free` (PIDs ohne Lauf); `bg.desired(workers, waiting_s, idle_s, min, max)`. Geordnetes Ende zählt nicht als Fehlversuch |
+| §8 | Befehl `web`: Port belegt → Fehler statt Ausweichen, denn nginx kennt feste Ports |
+| §9 | Fehlt `auth.session.cookie_secret`, wird einmal je `TB_HOME` ein zufälliges erzeugt und in tb_data gehalten |
+| §10 | Die Datei erlaubt Uploads bis 1536 MB; ohne Angabe wies nginx alles über 1 MB ab |
