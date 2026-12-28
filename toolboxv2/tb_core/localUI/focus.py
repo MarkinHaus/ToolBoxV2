@@ -47,7 +47,7 @@ FLOW = [
                   _only("kurz", N_("Kurz und ohne Druck"), without="p1,block", max_length=60),
                   _join("liste_quick", "schnell", "kurz")],
                  [_only("blocker", N_("Blocker aus den Notizen"), marks="block"),
-                  {"id": "stoerung", "type": "function", "target": f"{OWNER}.incidents", 
+                  {"id": "stoerung", "type": "function", "target": f"{OWNER}.incidents",
                    "title": N_("Störungen der ToolBox"), "args": {}},
                   _join("liste_system", "blocker", "stoerung")])]),
 ]
