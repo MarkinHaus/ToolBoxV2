@@ -852,9 +852,9 @@ class BeastCLI:
                 return "/bin/sh", "-c"
             # Prozess starten OHNE capture_output
             a,b = detect_shell()
-            current_process = subprocess.Popen(
-                [a, b, command],
-                shell=True,
+            from toolboxv2.utils.system.terminal import TerminalPopen
+            current_process = TerminalPopen(
+                [a, b, command],            # no shell=True: with a list it starts a bare shell and drops the command
                 # Keine Umleitung - I/O geht direkt durch
                 stdin=sys.stdin,
                 stdout=sys.stdout,

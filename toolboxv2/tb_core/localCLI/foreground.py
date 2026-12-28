@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from toolboxv2.utils.system.terminal import TerminalPopen
+
 from ..cliAdapter import ToolError
 
 TIMES, WITHIN = 3, 2.0
@@ -181,7 +183,7 @@ def _windows(job):
             modes.append((handle, mode.value))
     before = signal.signal(signal.SIGINT, press)
     try:
-        p = subprocess.Popen(job.argv, env=job.env)
+        p = TerminalPopen(job.argv, env=job.env)
         while p.poll() is None and not presses.enough:
             down = (user.GetForegroundWindow() == window and bool(user.GetAsyncKeyState(0x11) & 0x8000)
                     and bool(user.GetAsyncKeyState(0x43) & 0x8000))
