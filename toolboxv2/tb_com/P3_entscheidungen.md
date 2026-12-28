@@ -1,6 +1,6 @@
-# tb_com — Phase 3: Entscheidungen (offen)
+# tb_com — Phase 3: Entscheidungen (abgeschlossen 2026-12-28)
 
-Stand: 2026-12-27 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md). Jede Antwort wird zu einer E-Nummer und geht in Phase 4 nach `specs.md`.
+Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md). Jede Antwort wird zu einer E-Nummer und steht in [`specs.md`](specs.md).
 
 ## Entschieden
 
@@ -27,8 +27,12 @@ Stand: 2026-12-27 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.m
 | E19 | Ohne gemessene Zeit gilt ein **Startwert von 10 s**, bei der Anmeldung änderbar | H2, 28.12. |
 | E20 | **Auch der lokale Bus läuft mit CURVE.** Der Schlüssel liegt in einer Datei, die nur der eigene Benutzer lesen kann | S1, 28.12. |
 | E21 | Verpasste Pub/Sub-Nachrichten **verfallen**. Nach dem Verbinden gleicht tb_data über `since` ab; tb_com speichert nichts | D1, 28.12. |
+| E22 | Reichweite `netzwerk` = **nur gekoppelte Nodes**, die gerade im selben Netz direkt erreichbar sind. Nie über das Relay | N1, 28.12. |
+| E23 | Ebenen heißen `prozess`, `lokal`, `netzwerk`, `global` statt 0–3 | N2, 28.12. |
+| E24 | `tb p2p` wird ein **kleines `tb com`** (einladen, Nodes, sperren, Relay, Status). Die Auswahl im Terminal nutzt die vorhandene Liste aus `tb_core/localCLI` | U1, 28.12. |
+| E25 | LiveSync wird **nach** Phase 8 in einem eigenen Auftrag gelöscht | U2, 28.12. |
 
-## Zielsatz (folgt aus E1–E21)
+## Zielsatz (folgt aus E1–E25)
 
 > **tb_com transportiert Daten zwischen TB-Prozessen und teilt ihnen Arbeit zu, über eine API: auf demselben Rechner über ZMQ, zwischen Rechnern Ende-zu-Ende verschlüsselt, direkt wo es geht, sonst über das eigene Relay. Kommt eine Nachricht nicht an, gibt es einen Fehler, nie Stille.**
 
@@ -71,16 +75,8 @@ Nachgebaut im Container: zwei Nodes hinter je einem eigenen Router (Linux-NAT, e
 - Den Verbinder pflegen wir selbst. Das ist der Preis gegenüber iroh.
 - Das Relay sieht, wer wann mit wem spricht. Es braucht selbst einen Zugangsschutz (Block C).
 
-## Runde 5 — offen (letzte vor den Specs)
+## Kleinere Festlegungen (Vorschlag, Freigabe mit den Specs)
 
-| # | Frage | Kontext | Optionen | Empfehlung |
-|---|---|---|---|---|
-| N1 | Wer zählt bei Reichweite `netzwerk` dazu? | In einem WLAN hängen auch Gäste und fremde Geräte | a) nur gekoppelte Nodes, die gerade im selben Netz sind (nie über das Relay) · b) jedes Gerät im Netz | **a**: Nähe ist kein Ausweis |
-| N2 | Wie heißen die Ebenen? | Rohfassung: 0 = local, 1 = global, 2 = network, 3 = process. Größer heißt dort nicht weiter | a) Namen `prozess < lokal < netzwerk < global` · b) die Zahlen behalten | **a**: E14 nutzt sie schon, Zahlen verwechselt man |
-| U1 | Was wird aus `tb p2p`? | 2 187 Zeilen: Chat, Voice, Datei, Relay. TCM darunter verbindet nicht (F8) | a) kleines `tb com`: einladen, Nodes zeigen, sperren, Relay starten, Status · b) Chat und Voice neu auf tb_com | **a**: Chat und Voice können später als Mod darauf aufsetzen |
-| U2 | Wann fällt LiveSync? | Tot (E10), aber Account-Sync, icli-Shares und Dashboard hängen noch daran | a) Phase 8 löscht D–H und J, LiveSync danach als eigener Auftrag · b) alles in Phase 8 | **a**: Anmeldung und Sync-Umbau gehören nicht in denselben Patch wie der Bus |
-
-**Ohne Einspruch gilt für die Specs:**
 - API-Namen aus deiner Rohfassung bleiben, `get_adress` wird `get_address`. Neu dazu: Funktion anmelden, Aufgabe starten, Strom senden.
 - Aufgabenstatus beantwortet tb_com selbst, nicht die laufende Funktion. Sonst wirkt ein beschäftigter Prozess tot.
 - Automatisch wiederholt wird nur, was bei der Anmeldung so markiert ist. Standard ist: nur Fehler.
@@ -89,4 +85,4 @@ Nachgebaut im Container: zwei Nodes hinter je einem eigenen Router (Linux-NAT, e
 
 ## Danach
 
-Phase 4: `specs.md` mit Zielwerten, Adressformat, API, Fehlertypen und Sicherheitsmodell. Vor der Freigabe in Phase 9 steht der Test auf zwei echten Rechnern mit echten Routern.
+Phase 4: Entwurf in [`specs.md`](specs.md). Vor der Freigabe in Phase 9 steht der Test auf zwei echten Rechnern mit echten Routern.
