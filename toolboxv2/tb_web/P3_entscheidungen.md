@@ -1,4 +1,4 @@
-# tb_web — Phase 3: Karte und Entscheidungen (offen)
+# tb_web — Phase 3: Karte und Entscheidungen (abgeschlossen 2026-12-28)
 
 Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md). Jede Antwort bekommt eine E-Nummer und kommt in Phase 4 in `specs.md`.
 ✔ = hier ausgeführt · ◆ = im Code gelesen
@@ -40,6 +40,13 @@ Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.m
 | E13 | Der tbjs-Quellcode zieht in Phase 8 nach `tb_web/` | P2 Frage 5, angenommen |
 | E14 | Gültiges Cookie zuerst; kein Token mehr in der Adresse | P2 Frage 6, angenommen |
 | E15 | nginx-Start (N1), Kopfzeilen (N4), tbjs-Build (N8) vorab als eigener kleiner Auftrag | P2 Frage 7, angenommen; noch nicht begonnen |
+| E16 | Lange Läufe warten in einer **Laufliste in tb_data**; tb_com weckt die Worker und überträgt Fortschritt und Abbruch | K1, 28.12. |
+| E17 | Stirbt ein bg-Worker: mit Zwischenstand macht ein anderer weiter, ohne gibt es einen klaren Fehler | K2, 28.12. |
+| E18 | v1 läuft auf **einem** Server | K3, 28.12. |
+| E19 | `tb workers` startet und beendet bg-Worker, mit Grenzen im Manifest; tb_web sagt nur, wie viele nötig sind | K4, 28.12. |
+| E20 | **Nur localhost geht ohne Anmeldung.** Alle anderen brauchen sie. Die heutige Erkennung bleibt, ebenso der `open`-Präfix für öffentliche Funktionen | Owner, 28.12. (K5) |
+| E21 | Server-Basis ist `aiohttp` | K6, 28.12. |
+| E22 | **So viel vorhandener Code wie möglich:** die richtigen Dateien kopieren, dann schrittweise anpassen | Owner, 28.12. |
 
 Durch E4 überholt: P2-Fragen 2 (Gegenstück in `tb_core`) und 4 (ein App-Prozess).
 
@@ -88,13 +95,6 @@ Lokal läuft das ohne Einstellung im selben Prozess, auf dem Server im bg-Worker
 
 ## 7. Offene Fragen
 
-| # | Frage | Empfehlung |
-|---|---|---|
-| K1 | **Wo warten die Läufe?** In der Laufliste (tb_data) oder in tb_com? | Laufliste. tb_com weckt die Worker und überträgt Fortschritt und Abbruch. So kann jeder Worker holen, und nichts geht beim Absturz verloren |
-| K2 | **bg-Worker stirbt mitten im Lauf:** Fehler oder weitermachen? | Mit Zwischenstand macht ein anderer weiter, ohne kommt ein klarer Fehler. Sonst könnte etwas unbemerkt doppelt passieren |
-| K3 | **Ein Server oder mehrere?** | v1: ein Server. tb_data ist eine Datei je Rechner; mehrere Server brauchen erst eine Regel, wer den Zustand führt |
-| K4 | **Wer startet mehr bg-Worker?** | die vorhandene Verwaltung (`tb workers`), mit Unter- und Obergrenze im Manifest. tb_web meldet nur, wie viele Läufe warten |
-| K5 | **Internes Netz ohne nginx:** Anmeldung nötig? | localhost ohne, sobald andere Rechner zugreifen können mit |
-| K6 | **Server-Basis:** `aiohttp` oder `uvicorn`? | `aiohttp`: schon Abhängigkeit, kann beides, hier am schnellsten |
+Keine. K1–K6 sind als E16–E21 entschieden.
 
 Nicht geprüft: TLS, Desktop, Docker, Windows, echte Mod-Aufrufe im gemeinsamen Worker.
