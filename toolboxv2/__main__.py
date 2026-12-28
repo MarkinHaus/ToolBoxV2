@@ -1717,12 +1717,16 @@ async def setup_app(ov_name=None, App=TbApp):
         with Spinner("Crating State"):
             import threading
 
+            # Noted here: this thread may outlive a_exit, and loading a mod then brings it back half unloaded.
+            versions = {name: mod["app_instance"].version for name, mod in tb_app.functions.items()
+                        if hasattr(mod.get("app_instance"), "version")}
             st = threading.Thread(
                 target=get_state_from_app,
                 args=(
                     tb_app,
                     os.getenv("TOOLBOXV2_REMOTE_BASE", "https://simplecore.app"),
                     "https://github.com/MarkinHaus/ToolBoxV2/tree/master/toolboxv2/",
+                    versions,
                 ),
                 daemon=True,
             )
