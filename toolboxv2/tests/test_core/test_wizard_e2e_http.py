@@ -227,7 +227,7 @@ def test_root_serves_account_page_without_device_account():
     ):
         status, html = _get_html(srv, "/")
     assert status == 200
-    assert "ToolBoxV2 - Link account" in html
+    assert 'data-page="account"' in html
 
 
 def test_root_serves_dashboard_with_device_account():

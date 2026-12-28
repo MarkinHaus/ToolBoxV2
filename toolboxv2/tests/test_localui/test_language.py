@@ -1,11 +1,13 @@
 """Language of web interface and CLI (manifest: app.language): every text has an English one, both sides switch."""
 import ast
+import functools
 import json
 import os
 import re
 import string
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,9 +22,19 @@ GERMAN = re.compile(r"[äöüßÄÖÜ„]|\b(und|oder|der|die|das|den|ein|eine|k
                     r"Funktion(en)?|Daten|Geräte?|Gruppen?|Dieser?|Name:? nur|\w+ungen?)\b")
 
 
+SETUP = CORE.parent / "web" / "installer" / "index.html"        # also in the desktop app, so it holds its own texts
+USES_IT = re.compile(r"(?m)^\s*from (toolboxv2\.tb_core|\.+)(\.?lang)? import .*\b(T|N_|lang)\b")
+
+
+@functools.cache
 def sources():
-    return [p for d in ("localUI", "localCLI", "cliAdapter") for p in sorted((CORE / d).rglob("*.py"))
-            if "tests" not in p.parts]
+    """All of tb_core and every other file that takes its texts from tb_core.lang: new ones join on their own."""
+    out = []
+    for p in sorted(CORE.parent.rglob("*.py")):
+        if not {"tests", "node_modules", "simple-core"} & set(p.relative_to(CORE.parent).parts) and p.parent != CORE / "lang":
+            if CORE in p.parents or "tb_core" in (code := p.read_text(encoding="utf-8", errors="replace")) and USES_IT.search(code):
+                out.append(p)
+    return out
 
 
 def python_texts():
@@ -33,8 +45,8 @@ def python_texts():
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("T", "N_") \
                     and isinstance(n.args[0], ast.Constant):
                 out[n.args[0].value] = f"{p.name}:{n.lineno}"
-    for m in re.findall(r"\{\{(.+?)\}\}", (STATIC / "index.html").read_text(encoding="utf-8")):
-        out[m] = "index.html"
+    for p in STATIC.glob("*.html"):
+        out.update(dict.fromkeys(re.findall(r"\{\{(.+?)\}\}", p.read_text(encoding="utf-8")), p.name))
     return {**out, **{d: "profile.py" for _, d in PROFILES.values()}}
 
 
@@ -56,14 +68,39 @@ def template(code, at):
     return key, at
 
 
-def web_texts():
+def web_texts(files=None):
     out = {}
-    for p in sorted(STATIC.glob("*.js")):
+    for p in files or sorted(STATIC.glob("*.js")):
         code = p.read_text(encoding="utf-8")
         for m in re.finditer(r"(?<![\w`$])T`", code):
             if p.name != "text.js":
                 out[template(code, m.end())[0]] = f"{p.name}:{code.count(chr(10), 0, m.start()) + 1}"
     return out
+
+
+class Texts(HTMLParser):
+    """Texts of a page: `marked` with data-t, `plain` without; `english` is the catalog inside the setup page."""
+
+    def __init__(self, path):
+        super().__init__()
+        self.marked, self.plain, self.english, self.inside = set(), [], "", ({}, "")
+        self.feed(path.read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        self.inside = attrs, tag
+        shown = [attrs[a] for a in ("title", "placeholder", "aria-label") if attrs.get(a)]
+        self.marked.update(shown) if "data-t" in attrs else self.plain.extend(shown)
+
+    def handle_endtag(self, tag):
+        self.inside = {}, ""
+
+    def handle_data(self, data):
+        attrs, tag = self.inside
+        if attrs.get("id") == "en":
+            self.english += data
+        elif data.strip() and tag not in ("script", "style"):
+            self.marked.add(data) if "data-t" in attrs else self.plain.append(data.strip())
 
 
 def places(text):
@@ -88,6 +125,27 @@ class English(unittest.TestCase):
     def test_the_english_text_is_english(self):
         self.assertEqual([en for part in self.en.values() for en in part.values() if GERMAN.search(en)], [])
 
+    def test_pages_outside_of_tb_core_are_checked_too(self):
+        self.assertIn("account_page.py", [p.name for p in sources()])
+        self.assertIn("help.py", [p.name for p in sources()])
+
+    def test_setup_page_holds_all_its_english_texts(self):
+        page = Texts(SETUP)
+        en = json.loads(page.english)
+        self.assertEqual(set(en), page.marked | set(web_texts([SETUP])))
+        self.assertGreater(len(en), 30)
+        self.assertEqual([v for v in en.values() if GERMAN.search(v)], [])
+        for de, text in en.items():
+            self.assertEqual(sorted(places(de)), sorted(places(text)), de)
+        same = {k: v for k, v in {**self.en["web"], **self.en["python"]}.items() if k in en}
+        for _, d in PROFILES.values():
+            self.assertEqual(en[d], same[d], "one text for the profile in the browser and in the terminal")
+
+    def test_no_german_text_in_a_page_without_translation(self):
+        for p in (SETUP, *STATIC.glob("*.html")):
+            left = [re.sub(r"\{\{.+?\}\}", "", t) for t in Texts(p).plain]
+            self.assertEqual([t for t in left if GERMAN.search(t)], [], p.name)
+
     def test_no_german_text_outside_of_the_catalog(self):
         """A new text without T() is found here."""
         left = []
@@ -100,7 +158,7 @@ class English(unittest.TestCase):
             left += [f"{p.name}:{n.lineno} {n.value[:60]!r}" for n in ast.walk(tree)
                      if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs | known
                      and GERMAN.search(n.value) and not re.search(r"\(\?|\|\w+\||\[\^|^\^", n.value)]     # patterns
-        for p in STATIC.glob("*.js"):
+        for p in (*STATIC.glob("*.js"), SETUP):
             code = re.sub(r"(?m)^\s*(//|/?\*).*$|\s// .*$", "", p.read_text(encoding="utf-8"))
             left += [f"{p.name} {m}" for m in re.findall(r"'((?:[^'\\\n]|\\.)*)'", code) if GERMAN.search(m) and len(m) < 200]
             at = 0

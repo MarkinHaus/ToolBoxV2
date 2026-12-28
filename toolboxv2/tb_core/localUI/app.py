@@ -2,7 +2,6 @@
 import argparse
 import asyncio
 import json
-import re
 import socket
 import sys
 import threading
@@ -14,7 +13,7 @@ from toolboxv2.utils.workers.fast.live_proxy import _ensure_local
 from toolboxv2.utils.workers.fast_tb import FastTB
 from toolboxv2.utils.workers.server_worker import ParsedRequest
 
-from ..lang import T, language, texts
+from ..lang import T, language, page, texts
 from . import catalog as C
 from . import commands, focus, hub, vault, webrequest
 from .problem import Problem
@@ -122,8 +121,7 @@ def create_app(prefix="main"):
             return blocked
         if onboarding_state().get("first_run", True):
             return 302, {"Location": "/setup"}, b""
-        page = (STATIC / "index.html").read_text(encoding="utf-8")
-        return 200, dict(PAGE_HEADERS), re.sub(r"\{\{(.+?)\}\}", lambda m: T(m[1]), page).encode()
+        return 200, dict(PAGE_HEADERS), page(STATIC / "index.html").encode()
 
     @app.get("/lang.js")
     async def lang_js(request: ParsedRequest):
@@ -138,12 +136,12 @@ def create_app(prefix="main"):
 
     @app.get("/setup")
     async def setup(request: ParsedRequest):
-        page = _setup_page()
+        file = _setup_page()
         if blocked := _ensure_local(request):
             return blocked
-        if page is None:
+        if file is None:
             return 404, {"error": T("Einrichtungsseite fehlt. Im Terminal geht es mit `tb`.")}
-        return 200, {"Content-Type": "text/html; charset=utf-8"}, page.read_bytes()
+        return 200, {"Content-Type": "text/html; charset=utf-8"}, file.read_bytes()
 
     @app.get("/account")
     async def account(request: ParsedRequest):

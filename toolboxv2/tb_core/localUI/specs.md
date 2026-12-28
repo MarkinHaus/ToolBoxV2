@@ -165,6 +165,15 @@ Die Tools stehen in `localUI/flow_tools.py` und werden wie `jobs/job_tools.py` b
 Manifest `app.language`: `de` (Vorgabe) oder `en`. Beschrieben in [`lang/README.md`](../lang/README.md). Umstellen: Einstellungen › Sprache,
 `tb manifest set app.language en` oder F8 im Terminal.
 
+`/account` wird vom Server übersetzt. `/setup` steckt auch in der Desktop-App und trägt beide Sprachen selbst:
+
+| `/setup` | im Browser, vom Core | in der Desktop-App, ohne Core |
+|---|---|---|
+| Schritte | Willkommen mit Sprache, Profil, Speichern, Fertig | zusätzlich Ordner; statt Speichern läuft der Installer |
+| Sprache vorab | erster Start: Browser, sonst Manifest | System |
+| Sprache speichern | `POST /api/wizard/profile {profile, language}` | `language` in `tb-install.yaml`, der Installer ruft `tb manifest set app.language` |
+| Fehler | Grund steht da, „Zurück“ versucht es noch einmal; „Fertig“ erscheint nur, wenn gespeichert wurde | ebenso |
+
 ## 5. API (alle Routen nur Loopback, Schreiben nur per POST)
 
 | Route | Zweck |

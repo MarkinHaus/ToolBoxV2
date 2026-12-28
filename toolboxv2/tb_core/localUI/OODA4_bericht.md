@@ -85,3 +85,15 @@ Nachgestellt mit dem Python-Stand vor `d575db2` und der neuen Seite. Tests: `tes
 
 Tests: `test_shapes.py`, `test_value_block_ui.py`, `test_language.py`, `test_language_ui.py`. Gefunden beim Übersetzen: Die Gruppen im CLI-Studio
 kamen aus zwei Listen; auf Englisch fehlten dadurch drei. Behoben.
+
+## `/setup` und `/account` in zwei Sprachen
+
+| Fund | Behoben |
+|---|---|
+| `/setup` im Browser war nie abzuschließen: Die Seite wartete auf `state.ok`, das der Server nicht schickt | ja |
+| Nach einem Fehler führte „Schließen“ trotzdem auf „Installation abgeschlossen“, in der Desktop-App auch nach einem gescheiterten Installer | ja |
+| Ein alter Entwurf überschrieb beim zweiten Einrichten, was seitdem im Manifest geändert wurde | ja |
+| Angaben ohne Prüfung (Architektur, freier Speicher, Version) und Modul-Häkchen ohne Wirkung | entfernt |
+| `/account` zeigte „Waiting for login“, bevor jemand geklickt hat | ja |
+
+Nicht geprüft: die gebaute Desktop-App und `installer.ps1` unter Windows (nur Seite, Rust-Funktion und `installer.sh`).

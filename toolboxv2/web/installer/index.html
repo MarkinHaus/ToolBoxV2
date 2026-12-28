@@ -160,18 +160,6 @@ body {
 .mode-text { flex: 1; }
 .mode-text strong { display: block; font-size: var(--text-base); font-weight: 600; }
 .mode-text small { display: block; font-size: var(--text-sm); color: var(--text-muted); }
-.module-list { display: flex; flex-direction: column; gap: var(--space-2); margin-block-end: var(--space-4); }
-.module-item {
-  display: flex; align-items: center; gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md);
-}
-.module-item input { appearance: none; width: 18px; height: 18px; border: 2px solid var(--input-border); border-radius: var(--radius-sm); flex-shrink: 0; cursor: pointer; }
-.module-item input:checked { background: var(--primary); border-color: var(--primary); }
-.module-item label { font-size: var(--text-sm); cursor: pointer; flex: 1; }
-.module-item .label { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-label); text-transform: uppercase; letter-spacing: 1px; }
 input[type="text"] {
   width: 100%;
   padding: var(--space-3) var(--space-4);
@@ -253,394 +241,309 @@ input[type="text"]:focus { outline: none; border-color: var(--input-focus); back
   .wizard { width: 95%; padding: var(--space-5) var(--space-3); }
   .btn { width: 100%; max-width: 280px; }
 }
+.languages { display: flex; gap: var(--space-2); margin-block-end: var(--space-4); }
+.languages button { padding: var(--space-1) var(--space-3); font: inherit; font-size: var(--text-sm); color: var(--text-main); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: var(--radius-md); cursor: pointer; }
+.languages button[aria-pressed="true"] { border-color: var(--primary); background: var(--surface-active); }
+.mode-option:focus-within { border-color: var(--primary); }
+[hidden] { display: none !important; }
 </style>
 </head>
 <body>
+<!-- One page, two uses: setup in the browser (served by the core) and installer in the desktop app, which bundles a copy
+     and shows it without a server. So the English texts are part of the page. German text = key, see tb_core/lang. -->
+<script type="application/json" id="en">
+{
+ "Einrichtung": "Setup",
+ "Installation": "Installation",
+ "Willkommen": "Welcome",
+ "Noch eine Frage, dann ist die ToolBox bereit.": "One more question, then the ToolBox is ready.",
+ "Die ToolBox wird in wenigen Schritten auf diesem Rechner installiert.": "The ToolBox will be installed on this computer in a few steps.",
+ "Die Sprache kannst du später in den Einstellungen ändern.": "You can change the language later in the settings.",
+ "Wofür nutzt du die ToolBox?": "What do you use the ToolBox for?",
+ "Ich nutze die Toolbox für mich auf diesem Rechner.": "I use the ToolBox for myself on this computer.",
+ "Ich betreibe ein System / Infrastruktur (headless).": "I run a system / infrastructure (headless).",
+ "Ich entwickle Mods, Features oder den Core.": "I develop mods, features or the core.",
+ "Ordner": "Folder",
+ "In welchen Ordner soll die ToolBox?": "Which folder should the ToolBox go into?",
+ "Ordner für die Installation": "Folder for the installation",
+ "Speicherbedarf": "Space needed",
+ "Bitte warten …": "Please wait …",
+ "Fertig": "Done",
+ "Die ToolBox ist eingerichtet.": "The ToolBox is set up.",
+ "Die ToolBox ist installiert. Öffne ein neues Terminal, damit `tb` gefunden wird.": "The ToolBox is installed. Open a new terminal so that `tb` is found.",
+ "Profil": "Profile",
+ "Ort": "Location",
+ "So geht es weiter": "What to do next",
+ "die CLI": "the CLI",
+ "alle Befehle": "all commands",
+ "die Oberfläche im Browser": "the interface in the browser",
+ "Zurück": "Back",
+ "Weiter": "Next",
+ "Starten": "Start",
+ "Schließen": "Close",
+ "Zur ToolBox": "Open the ToolBox",
+ "Der Installer läuft …": "The installer is running …",
+ "Installiert: ToolBoxV2 {0} in {1}": "Installed: ToolBoxV2 {0} in {1}",
+ "Fehler: {0}": "Error: {0}",
+ "unbekannt": "unknown",
+ "Der Installer endete mit {0}": "The installer ended with {0}",
+ "Nicht eingerichtet": "Not set up",
+ "Nicht installiert": "Not installed",
+ "Es wurde nichts installiert: Die App kann den Installer nicht starten. Installiere die App neu.": "Nothing was installed: the app cannot start the installer. Install the app again.",
+ "Die ToolBox antwortet nicht. Starte sie mit `tb local-ui` und lade die Seite neu.": "The ToolBox does not answer. Start it with `tb local-ui` and reload the page.",
+ "Das Profil wird gespeichert …": "Saving the profile …",
+ "Gespeichert: {0}": "Saved: {0}"
+}
+</script>
 <div class="wizard">
   <div class="wizard-header">
-    <div class="label">ToolBoxV2 Setup</div>
-    <h1>Installer</h1>
+    <div class="label">ToolBoxV2</div>
+    <h1 data-for="core" data-t>Einrichtung</h1>
+    <h1 data-for="app" data-t>Installation</h1>
   </div>
-  <div class="step-indicator" id="step-indicator">
-    <div class="step-dot is-active"></div>
-    <div class="step-dot"></div>
-    <div class="step-dot"></div>
-    <div class="step-dot"></div>
-    <div class="step-dot"></div>
+  <div class="step-indicator" id="step-indicator"></div>
+
+  <div class="step" data-step="welcome">
+    <h2 data-t>Willkommen</h2>
+    <p data-for="core" data-t>Noch eine Frage, dann ist die ToolBox bereit.</p>
+    <p data-for="app" data-t>Die ToolBox wird in wenigen Schritten auf diesem Rechner installiert.</p>
+    <div class="languages">
+      <button type="button" data-lang="de">Deutsch</button>
+      <button type="button" data-lang="en">English</button>
+    </div>
+    <p data-t>Die Sprache kannst du später in den Einstellungen ändern.</p>
   </div>
 
-  <!-- Step 1: Welcome + Platform Detection -->
-  <div class="step is-visible" id="step-1">
-    <h2>Willkommen</h2>
-    <p>ToolBoxV2 wird auf Ihrem System installiert. Die Installation erfolgt in wenigen Schritten.</p>
-    <div class="info-row">
-      <div class="info-item">
-        <div class="label">Betriebssystem</div>
-        <div class="value" id="os-info">Erkennung…</div>
-      </div>
-      <div class="info-item">
-        <div class="label">Architektur</div>
-        <div class="value" id="arch-info">—</div>
-      </div>
-    </div>
-    <div class="info-row">
-      <div class="info-item">
-        <div class="label">Installer Version</div>
-        <div class="value">1.0.0</div>
-      </div>
-      <div class="info-item">
-        <div class="label">Status</div>
-        <div class="value"><span class="status-dot is-pending" id="net-status"></span> Netzwerk prüfen</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Step 2: Mode + Modules -->
-  <div class="step" id="step-2">
-    <h2>Konfiguration</h2>
-    <p>Wählen Sie den Installationstyp und optionale Module.</p>
+  <div class="step" data-step="profile">
+    <h2 data-t>Wofür nutzt du die ToolBox?</h2>
     <div class="mode-grid">
-      <div class="mode-option is-selected" data-mode="native">
-        <input type="radio" name="mode" value="native" checked>
-        <div class="mode-text">
-          <strong>Standard (Empfohlen)</strong>
-          <small>Vorkompilierte Binary — kein Python erforderlich</small>
-        </div>
-      </div>
-      <div class="mode-option" data-mode="source">
-        <input type="radio" name="mode" value="source">
-        <div class="mode-text">
-          <strong>Entwicklung</strong>
-          <small>Vollständiger Quellcode via pip install</small>
-        </div>
-      </div>
-    </div>
-    <div class="label" style="margin-block-end: var(--space-2);">Optionale Module</div>
-    <div class="module-list">
-      <div class="module-item">
-        <input type="checkbox" id="mod-web" value="web" checked>
-        <label for="mod-web">Web Worker <span class="label" style="margin-left: 8px;">HTTP / WebSocket</span></label>
-      </div>
-      <div class="module-item">
-        <input type="checkbox" id="mod-isaa" value="isaa">
-        <label for="mod-isaa">ISAA <span class="label" style="margin-left: 8px;">KI-Agenten-Framework</span></label>
-      </div>
-      <div class="module-item">
-        <input type="checkbox" id="mod-cloudm" value="cloudm">
-        <label for="mod-cloudm">CloudM <span class="label" style="margin-left: 8px;">Cloud-Synchronisation</span></label>
-      </div>
+      <label class="mode-option"><input type="radio" name="profile" value="local" checked>
+        <span class="mode-text"><strong>Local</strong><small data-t>Ich nutze die Toolbox für mich auf diesem Rechner.</small></span></label>
+      <label class="mode-option"><input type="radio" name="profile" value="server">
+        <span class="mode-text"><strong>Server</strong><small data-t>Ich betreibe ein System / Infrastruktur (headless).</small></span></label>
+      <label class="mode-option"><input type="radio" name="profile" value="developer">
+        <span class="mode-text"><strong>Developer</strong><small data-t>Ich entwickle Mods, Features oder den Core.</small></span></label>
     </div>
   </div>
 
-  <!-- Step 3: Path -->
-  <div class="step" id="step-3">
-    <h2>Installationspfad</h2>
-    <p>Wählen Sie das Verzeichnis für die Installation.</p>
-    <input type="text" id="install-path" value="" placeholder="Installationsverzeichnis…">
+  <div class="step" data-step="folder" data-for="app">
+    <h2 data-t>Ordner</h2>
+    <p data-t>In welchen Ordner soll die ToolBox?</p>
+    <input type="text" id="install-path" data-t aria-label="Ordner für die Installation">
     <div class="info-row">
       <div class="info-item">
-        <div class="label">Speicherbedarf</div>
+        <div class="label" data-t>Speicherbedarf</div>
         <div class="value">~300 MB</div>
       </div>
-      <div class="info-item">
-        <div class="label">Freier Speicher</div>
-        <div class="value" id="disk-space">Prüfung…</div>
-      </div>
     </div>
   </div>
 
-  <!-- Step 4: Install Progress -->
-  <div class="step" id="step-4">
-    <h2>Installation</h2>
-    <p>ToolBoxV2 wird installiert. Bitte warten…</p>
+  <div class="step" data-step="work">
+    <h2 data-for="core" data-t>Einrichtung</h2>
+    <h2 data-for="app" data-t>Installation</h2>
     <div class="progress-track">
       <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
     </div>
-    <div class="label" id="progress-label" style="margin-block-end: var(--space-3);">Initialisiere…</div>
+    <div class="label" id="progress-label" role="status" style="margin-block-end: var(--space-3);" data-t>Bitte warten …</div>
     <div class="log-output" id="log-output"></div>
   </div>
 
-  <!-- Step 5: Summary -->
-  <div class="step" id="step-5">
-    <h2>Installation abgeschlossen</h2>
-    <p>ToolBoxV2 wurde erfolgreich installiert und ist nun systemweit verfügbar.</p>
+  <div class="step" data-step="done">
+    <h2 data-t>Fertig</h2>
+    <p data-for="core" data-t>Die ToolBox ist eingerichtet.</p>
+    <p data-for="app" data-t>Die ToolBox ist installiert. Öffne ein neues Terminal, damit `tb` gefunden wird.</p>
     <div class="info-row">
       <div class="info-item">
-        <div class="label">Version</div>
-        <div class="value" id="summary-version">—</div>
+        <div class="label" data-t>Profil</div>
+        <div class="value" id="summary-profile"></div>
       </div>
       <div class="info-item">
-        <div class="label">Pfad</div>
-        <div class="value" id="summary-path">—</div>
+        <div class="label" data-t>Ort</div>
+        <div class="value" id="summary-path" style="overflow-wrap: anywhere;"></div>
       </div>
     </div>
-    <div class="info-row">
-      <div class="info-item">
-        <div class="label">Globaler Zugriff</div>
-        <div class="value"><span class="status-dot is-online"></span> tb Befehl verfügbar</div>
-      </div>
-    </div>
-    <div style="margin-block-start: var(--space-4); padding: var(--space-4); background: var(--surface-badge); border-radius: var(--radius-md); border: 1px solid var(--border-active);">
-      <div class="label" style="margin-block-end: var(--space-2);">Nächste Schritte</div>
+    <div style="padding: var(--space-4); background: var(--surface-badge); border-radius: var(--radius-md); border: 1px solid var(--border-active);">
+      <div class="label" style="margin-block-end: var(--space-2);" data-t>So geht es weiter</div>
       <div style="font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-main);">
-        <div>$ tb -v</div>
-        <div>$ tb status</div>
-        <div>$ tb gui</div>
+        <div>$ tb &nbsp; <span data-t>die CLI</span></div>
+        <div>$ tb help &nbsp; <span data-t>alle Befehle</span></div>
+        <div>$ tb local-ui &nbsp; <span data-t>die Oberfläche im Browser</span></div>
       </div>
     </div>
   </div>
 
   <div class="wizard-footer">
-    <button class="btn btn-secondary" id="btn-back" style="visibility: hidden;">Zurück</button>
-    <button class="btn btn-primary" id="btn-next">Weiter</button>
+    <button class="btn btn-secondary" id="btn-back"></button>
+    <button class="btn btn-primary" id="btn-next"></button>
   </div>
 </div>
 
 <script>
-// Wizard logic — consumes local_ui /api/wizard endpoints (degrades to standalone preview if 8467 offline).
-// radio values (native | source) -> manifest ProfileType (local | server | developer)
-const PROFILE_FOR_MODE = { native: 'local', local: 'local', source: 'developer' };
+const $ = id => document.getElementById(id);
 
-// Same origin when served by the core (any port), else the canonical live UI.
-const API_BASE = (location.protocol.startsWith('http') &&
-                  ['127.0.0.1', 'localhost'].includes(location.hostname))
-                 ? location.origin : 'http://127.0.0.1:8467';
-async function apiCall(endpoint, method = 'GET', body = null) {
-  try {
-    const opts = { method, headers: { 'Content-Type': 'application/json' } };
-    if (body) opts.body = JSON.stringify(body);
-    const res = await fetch(API_BASE + endpoint, opts);
-    return await res.json();
-  } catch (e) {
-    return null; // local_ui not running — standalone preview / pre-install state
-  }
-}
-const STEPS = 5;
-let currentStep = 1;
-const btnBack = document.getElementById('btn-back');
-const btnNext = document.getElementById('btn-next');
-const dots = document.querySelectorAll('.step-dot');
-
-function showStep(n) {
-  document.querySelectorAll('.step').forEach(s => s.classList.remove('is-visible'));
-  document.getElementById('step-' + n).classList.add('is-visible');
-  dots.forEach((d, i) => {
-    d.classList.remove('is-active', 'is-done');
-    if (i < n - 1) d.classList.add('is-done');
-    if (i === n - 1) d.classList.add('is-active');
-  });
-  btnBack.style.visibility = n > 1 && n < STEPS ? 'visible' : 'hidden';
-  if (n === 1) { btnBack.style.visibility = 'hidden'; btnNext.textContent = 'Starten'; }
-  else if (n === STEPS) { btnNext.textContent = 'Fertig'; }
-  else if (n === 4) { btnNext.textContent = 'Warten…'; btnNext.disabled = true; runInstall(); }
-  else { btnNext.textContent = 'Weiter'; }
-  currentStep = n;
-}
-
-btnNext.addEventListener('click', async () => {
-  if (currentStep === 2) {
-    const selectedMode = document.querySelector('input[name="mode"]:checked')?.value || 'native';
-    await apiCall('/api/wizard/profile', 'POST', { profile: PROFILE_FOR_MODE[selectedMode] || 'local' });
-  }
-  if (currentStep < STEPS) showStep(currentStep + 1);
-  else postInstallExit();
-});
-
-// R14-Fix: window.close() ist in Tauri-Webviews unzuverlaessig (weisser Screen).
-// Reihenfolge: laufende local-ui (8467) -> dorthin; sonst Tauri-close; sonst window.close.
-async function postInstallExit() {
-  const boot = (typeof API_BASE !== 'undefined') ? API_BASE : 'http://127.0.0.1:8467';
-  try {
-    const r = await fetch(boot + '/health', { cache: 'no-store' });
-    if (r.ok) { window.location.replace(boot + '/install'); return; }
-  } catch (e) { /* worker down */ }
-  try {
-    const cur = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrent();
-    if (cur && cur.close) { cur.close(); return; }
-  } catch (e) { /* fall through */ }
-  window.close();
-}
-btnBack.addEventListener('click', () => { if (currentStep > 1) showStep(currentStep - 1); });
-
-// Mode selection
-document.querySelectorAll('.mode-option').forEach(opt => {
-  opt.addEventListener('click', () => {
-    document.querySelectorAll('.mode-option').forEach(o => { o.classList.remove('is-selected'); o.querySelector('input').checked = false; });
-    opt.classList.add('is-selected');
-    opt.querySelector('input').checked = true;
-  });
-});
-
-// Platform detection with live API state
-async function detectPlatform() {
-  const ua = navigator.userAgent;
-  let os = 'Linux', arch = 'x86_64';
-  if (ua.includes('Win')) os = 'Windows';
-  else if (ua.includes('Mac')) os = 'macOS';
-  document.getElementById('os-info').textContent = os;
-  document.getElementById('arch-info').textContent = arch;
-  // R15-Fix: echter Pfad statt 'User'-Platzhalter. Tauri: appDataDir (%LOCALAPPDATA%/<identifier>);
-  // Web-Fallback: statisch. launch.rs-Kanon (%LOCALAPPDATA%/toolboxv2/bin) wird unabhängig davon
-  // vom installer.ps1 Kanon-Block bedient (siehe R14).
-  let defaultPath = os === 'Windows' ? 'C:\\Users\\' + (window.username || 'User') + '\\ToolBoxV2'
-    : os === 'macOS' ? '/Applications/ToolBoxV2' : '/opt/toolboxv2';
-  try {
-    // R16-Fix: localDataDir() = %LOCALAPPDATA% (Windows) — NICHT appDataDir()
-    // (= Roaming\com.simple-core.app, WebView-Ordner!). Kanon wie installer.ps1
-    // L118 + launch.rs tb_candidates: <localDataDir>/toolboxv2.
-    if (window.__TAURI__ && window.__TAURI__.path) {
-      const p = window.__TAURI__.path;
-      const base = p.localDataDir ? await p.localDataDir() : null;
-      if (base) defaultPath = String(base).replace(/[\\/]$/, '') + '/toolboxv2';
+// ------------------------------------------------------------ language
+const EN = JSON.parse($('en').textContent);
+let lang = navigator.language.startsWith('de') ? 'de' : 'en';   // until the core or the person says otherwise
+const T = (parts, ...values) => {
+  const key = parts.map((p, i) => p + (i < values.length ? `{${i}}` : '')).join('');
+  return ((lang === 'en' && EN[key]) || key).replace(/\{(\d+)\}/g, (all, i) => i < values.length ? values[i] : all);
+};
+function speak(name) {
+  lang = name;
+  document.documentElement.lang = name;
+  document.querySelectorAll('[data-t]').forEach(el => {
+    if (el.id === 'install-path') {
+      el.dataset.t ||= el.getAttribute('aria-label');
+      el.setAttribute('aria-label', T([el.dataset.t]));
+    } else {
+      el.dataset.t ||= el.textContent;
+      el.textContent = T([el.dataset.t]);
     }
-  } catch (e) { /* Web-Kontext: Fallback */ }
-  document.getElementById('install-path').value = defaultPath;
-  document.getElementById('disk-space').textContent = 'ausreichend';
-  document.getElementById('net-status').className = 'status-dot is-online';
-
-  const state = await apiCall('/api/wizard/state');
-  if (!state || !state.ok) {
-    document.getElementById('net-status').className = 'status-dot';
-  }
-}
-
-// Install progress — Tauri Kaltstart (run_install + install-event) ODER 8467-API
-async function runInstall() {
-  const fill = document.getElementById('progress-fill');
-  const label = document.getElementById('progress-label');
-  const log = document.getElementById('log-output');
-
-  function logMsg(msg, isSuccess = false) {
-    const line = document.createElement('div');
-    line.className = 'log-line' + (isSuccess ? ' is-success' : '');
-    line.textContent = '[' + new Date().toISOString().substr(11, 8) + '] ' + msg;
-    log.appendChild(line);
-    log.scrollTop = log.scrollHeight;
-  }
-  function setProgress(pct, msg) {
-    fill.style.width = Math.round(pct * 100) + '%';
-    if (msg) label.textContent = msg;
-  }
-
-  // Served by the running core (127.0.0.1:8467 — browser or Tauri window):
-  // always the wizard API. IPC/run_install only from the Tauri bundle itself.
-  const servedByCore = location.protocol.startsWith('http') &&
-                       ['127.0.0.1', 'localhost'].includes(location.hostname);
-
-  // --- Tauri-Kaltstart: echter Installer via run_install + install-event ---
-  if (!servedByCore && window.__TAURI__ && window.__TAURI__.core) {
-    btnNext.disabled = true;
-    label.textContent = 'Starte Installer…';
-    logMsg('Installer wird gestartet (eigenständig, kein laufender Core nötig)…');
-    const config = {
-      profile: PROFILE_FOR_MODE[document.querySelector('input[name="mode"]:checked')?.value] || 'local',
-      install_path: document.getElementById('install-path').value,
-      optional: [],
-    };
-    const unlisten = await window.__TAURI__.event.listen('install-event', e => {
-      const ev = e.payload || {};
-      if (ev.type === 'phase') { logMsg('[' + (ev.phase || '') + '] ' + (ev.msg || '')); setProgress(0.35, ev.msg); }
-      else if (ev.type === 'progress') { if (typeof ev.progress === 'number') setProgress(ev.progress, ev.msg); logMsg('[' + (ev.phase || '') + '] ' + (ev.msg || '')); }
-      else if (ev.type === 'error') { logMsg('FEHLER: ' + (ev.msg || 'unbekannt')); label.textContent = 'Fehler'; }
-                                    else if (ev.type === 'log') { logMsg((ev.stream === 'stderr' ? '[stderr] ' : '') + (ev.msg || '')); }
-      else if (ev.type === 'done') {
-        setProgress(1, 'Installation abgeschlossen');
-        logMsg('ToolBoxV2 ' + (ev.version || '') + ' installiert unter ' + (ev.path || '') + '.', true);
-      }
-    });
-    try {
-      const res = await window.__TAURI__.core.invoke('run_install', { config });
-      logMsg('Installer beendet (exit=' + (res && res.exit_code) + ').', !!res?.success);
-      fill.style.width = '100%';
-      label.textContent = res?.success ? 'Installation abgeschlossen' : 'Installer meldete Fehler';
-    } catch (err) {
-      logMsg('FEHLER: ' + String(err));
-      label.textContent = 'Fehler';
-    } finally {
-      unlisten();
-      btnNext.disabled = false;
-      btnNext.textContent = 'Fertig';
-      showStep(5);
-    }
-    return;
-  }
-
-  // --- Guard: Tauri-Kontext ohne IPC = harter Fehler (kein Standalone-Durchlauf!) ---
-// Root-Cause-Fix (leerer-Ordner-Bug): window.__TAURI__.core fehlte im
-// Release-Kaltstart -> Code fiel in den First-Run-Pfad -> 8467 tot ->
-// "Standalone-Modus" -> Fake-"Installation abgeschlossen" ohne Installation.
-// Im Tauri-Fenster (app://-Protokoll) MUSS IPC existieren; Fehlen = Fehler,
-// niemals simulierter Erfolg.
-const inTauri = typeof window.__TAURI_INTERNALS__ !== 'undefined' ||
-                typeof window.__TAURI__ !== 'undefined';
-if (!servedByCore && inTauri && !(window.__TAURI__ && window.__TAURI__.core)) {
-  fill.style.width = '100%';
-  label.textContent = 'Fehler: IPC nicht verfügbar';
-  logMsg('FEHLER: Tauri-Kontext erkannt (' + location.protocol + '), aber window.__TAURI__.core fehlt. ' +
-         'Installation wurde NICHT ausgeführt — nichts wurde installiert. ' +
-         'Bitte App neu installieren (nightly-Build) und Log prüfen: %LOCALAPPDATA%\\ToolBoxV2\\app\\logs\\install.log', true);
-  btnNext.disabled = false;
-  btnNext.textContent = 'Schließen';
-  return;
-}
-
-// --- First-Run-Pfad: laufender Core (8467) via Wizard-API ---
-  fill.style.width = '15%';
-  label.textContent = 'Verbinde mit Wizard API…';
-  logMsg('Wizard API (127.0.0.1:8467) wird kontaktiert…');
-
-  const state = await apiCall('/api/wizard/state');
-  if (!state || !state.ok) {
-    // Root-Cause-Fix (Fake-Done-Bug): ohne Core (8467) und ohne Tauri-IPC
-    // ist KEINE Installation moeglich. Frueher lief die UI hier weiter und
-    // zeigte "Installation abgeschlossen" ohne dass etwas installiert wurde.
-    fill.style.width = '100%';
-    fill.classList.add('error');
-    label.textContent = 'Fehler: Kein Core erreichbar';
-    logMsg('FEHLER: Kein Core (127.0.0.1:8467) erreichbar und keine Tauri-IPC verfügbar. ' +
-           'Installation NICHT möglich — nichts wurde installiert. ' +
-           'Optionen: installer.ps1 manuell ausführen oder App neu starten.', true);
-    btnNext.disabled = false;
-    btnNext.textContent = 'Schließen';
-    return;
-  }
-  fill.style.width = '35%';
-  logMsg('Verbindung hergestellt — ToolBoxV2 core online.', true);
-
-  fill.style.width = '60%';
-  label.textContent = 'Schreibe Manifest & .env…';
-  const saveRes = await apiCall('/api/wizard/save', 'POST', {
-    app: { install_path: document.getElementById('install-path').value }
   });
-
-  if (saveRes && saveRes.ok) {
-    fill.style.width = '85%';
-    logMsg('Manifest + .env geschrieben (wizard_api.save).', true);
-  } else {
-    fill.style.width = '100%';
-    fill.classList.add('error');
-    label.textContent = 'Fehler: Manifest-Speichern fehlgeschlagen';
-    logMsg('FEHLER: wizard_api.save meldete Fehler — Manifest/.env NICHT geschrieben. ' +
-           'Installation unvollständig. Core-Logs prüfen.', true);
-    btnNext.disabled = false;
-    btnNext.textContent = 'Schließen';
-    return;
-  }
-
-  fill.style.width = '100%';
-  label.textContent = 'Installation abgeschlossen';
-  logMsg('ToolBoxV2 ist einsatzbereit.', true);
-
-  setTimeout(() => {
-    document.getElementById('summary-version').textContent = '0.1.28';
-    document.getElementById('summary-path').textContent = document.getElementById('install-path').value;
-    btnNext.disabled = false;
-    btnNext.textContent = 'Fertig';
-    showStep(5);
-  }, 500);
+  document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === name));
+  buttons();
 }
 
-detectPlatform();
+// ------------------------------------------------------------ steps
+// Served by the core on this machine (browser or window of the app): setup. Everything else is the bundled page: installer.
+const served = location.protocol.startsWith('http') && ['127.0.0.1', 'localhost'].includes(location.hostname);
+const CORE = served ? location.origin : 'http://127.0.0.1:8467';
+const STEPS = served ? ['welcome', 'profile', 'work', 'done'] : ['welcome', 'profile', 'folder', 'work', 'done'];
+let step = 'welcome', busy = false, failed = false;
+
+function buttons() {
+  $('btn-back').textContent = T`Zurück`;
+  $('btn-back').style.visibility = ['profile', 'folder'].includes(step) || failed ? 'visible' : 'hidden';
+  $('btn-next').disabled = busy;
+  $('btn-next').textContent = failed ? T`Schließen` : step === 'done' ? (served ? T`Zur ToolBox` : T`Schließen`)
+    : STEPS[STEPS.indexOf(step) + 1] === 'work' ? T`Starten` : T`Weiter`;
+}
+function show(name) {
+  step = name;
+  failed = false;
+  document.querySelectorAll('.step').forEach(s => s.classList.toggle('is-visible', s.dataset.step === name));
+  const at = STEPS.indexOf(name);
+  $('step-indicator').innerHTML = STEPS.map((_, i) =>
+    `<div class="step-dot ${i < at ? 'is-done' : i === at ? 'is-active' : ''}"></div>`).join('');
+  buttons();
+  if (name === 'work') work();
+}
+const chosen = () => document.querySelector('input[name=profile]:checked');
+function mark() {
+  document.querySelectorAll('.mode-option').forEach(o => o.classList.toggle('is-selected', o.contains(chosen())));
+}
+
+// ------------------------------------------------------------ work
+function log(text, kind = '') {
+  const line = document.createElement('div');
+  line.className = 'log-line ' + kind;
+  line.textContent = '[' + new Date().toLocaleTimeString('de') + '] ' + text;
+  $('log-output').append(line);
+  $('log-output').scrollTop = $('log-output').scrollHeight;
+}
+function progress(part, text) {
+  $('progress-fill').style.width = Math.round(part * 100) + '%';
+  if (text) $('progress-label').textContent = text;
+}
+async function core(path, body) {
+  let answer;
+  try {
+    answer = await fetch(CORE + path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error(T`Die ToolBox antwortet nicht. Starte sie mit \`tb local-ui\` und lade die Seite neu.`);
+  }
+  const data = await answer.json().catch(() => ({}));
+  if (!answer.ok) throw new Error(data.error || `HTTP ${answer.status}`);
+  return data;
+}
+
+/** Both return the folder or file that was written and throw when nothing was. */
+async function setUp() {
+  progress(0.3, T`Das Profil wird gespeichert …`);
+  await core('/api/wizard/profile', { profile: chosen().value, language: lang });
+  const saved = await core('/api/wizard/save', {});
+  log(T`Gespeichert: ${saved.manifest}`, 'is-success');
+  return saved.manifest;
+}
+async function install() {
+  const tauri = window.__TAURI__;
+  if (!tauri?.core) throw new Error(T`Es wurde nichts installiert: Die App kann den Installer nicht starten. Installiere die App neu.`);
+  progress(0.05, T`Der Installer läuft …`);
+  let path = $('install-path').value, last = '';
+  const stop = await tauri.event.listen('install-event', ({ payload: e = {} }) => {
+    if (e.type === 'error') last = e.msg || T`unbekannt`;
+    if (e.type === 'done') {
+      path = e.path || path;
+      log(T`Installiert: ToolBoxV2 ${e.version || ''} in ${path}`, 'is-success');
+    } else {
+      if (typeof e.progress === 'number') progress(e.progress, e.msg);
+      log((e.phase ? `[${e.phase}] ` : '') + (e.stream === 'stderr' ? '[stderr] ' : '') + (e.msg || ''), e.type === 'error' ? 'is-error' : '');
+    }
+  });
+  try {
+    const end = await tauri.core.invoke('run_install', { config: { profile: chosen().value, install_path: path, language: lang, optional: [] } });
+    if (!end?.success) throw new Error(last || T`Der Installer endete mit ${end?.exit_code ?? '?'}`);
+  } finally {
+    stop();
+  }
+  return path;
+}
+async function work() {
+  busy = true;
+  buttons();
+  $('log-output').replaceChildren();
+  $('progress-fill').classList.remove('error');
+  progress(0, T`Bitte warten …`);
+  try {
+    $('summary-path').textContent = await (served ? setUp : install)();
+    $('summary-profile').textContent = chosen().value;
+    busy = false;
+    show('done');
+  } catch (e) {               // never the last page: nothing is set up
+    log(T`Fehler: ${e.message || e}`, 'is-error');
+    $('progress-fill').classList.add('error');
+    progress(1, served ? T`Nicht eingerichtet` : T`Nicht installiert`);
+    busy = false;
+    failed = true;
+    buttons();
+  }
+}
+
+// window.close() leaves a white page in Tauri: first the running core, then the window of the app.
+async function leave() {
+  try {
+    if ((await fetch(CORE + '/health', { cache: 'no-store' })).ok || served) return location.replace(CORE + '/');
+  } catch { /* the core is not running */ }
+  const win = window.__TAURI__?.window?.getCurrent?.();
+  if (win?.close) win.close(); else window.close();
+}
+
+// ------------------------------------------------------------ start
+async function suggestFolder() {
+  const ua = navigator.userAgent, paths = window.__TAURI__?.path;
+  $('install-path').value = ua.includes('Win') ? 'C:\\ToolBoxV2' : ua.includes('Mac') ? '/Applications/ToolBoxV2' : '/opt/toolboxv2';
+  // localDataDir() = %LOCALAPPDATA%, the same folder as in installer.ps1 and launch.rs; not appDataDir() (WebView data)
+  const base = await paths?.localDataDir?.().catch(() => null);
+  if (base) $('install-path').value = String(base).replace(/[\\/]$/, '') + '/toolboxv2';
+}
+document.querySelectorAll('[data-for]').forEach(el => { el.hidden = el.dataset.for !== (served ? 'core' : 'app'); });
+document.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click', () => speak(b.dataset.lang)));
+document.querySelectorAll('input[name=profile]').forEach(r => r.addEventListener('change', mark));
+$('btn-back').addEventListener('click', () => show(STEPS[STEPS.indexOf(step) - 1]));
+$('btn-next').addEventListener('click', () => step === 'done' || failed ? leave() : show(STEPS[STEPS.indexOf(step) + 1]));
+speak(lang);
+show('welcome');
+mark();
+if (served) {
+  core('/api/wizard/state').then(state => {
+    if (step !== 'welcome' || state.first_run) return;      // set up before: show what is in the manifest
+    speak(state.language);
+    (document.querySelector(`input[name=profile][value="${state.profile}"]`) || chosen()).checked = true;
+    mark();
+  }).catch(() => { /* the step "work" reports it */ });
+} else {
+  suggestFolder();
+}
 </script>
 </body>
 </html>

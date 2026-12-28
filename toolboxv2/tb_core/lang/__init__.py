@@ -4,7 +4,9 @@ The German text in the code is the key; en.json holds the English one, "python" 
 JavaScript in localUI/static. A text without a translation stays German instead of failing.
 """
 import functools
+import html
 import json
+import re
 from pathlib import Path
 
 LANGUAGES = {"de": "Deutsch", "en": "English"}
@@ -41,6 +43,11 @@ def T(text, *values):
     """The text in the chosen language; {0}, {1!r} … are filled with the values."""
     text = texts("python").get(text, text)
     return text.format(*values) if values else text
+
+
+def page(path):
+    """An HTML file with {{Text}} in the chosen language, also inside attributes."""
+    return re.sub(r"\{\{(.+?)\}\}", lambda m: html.escape(T(m[1])), Path(path).read_text(encoding="utf-8"))
 
 
 def N_(text):
