@@ -215,9 +215,15 @@ const isBool = p => { const w = typeWords(p); return w.has('bool') && !w.has('st
 export function input(p, value) {
   const id = { 'data-param': p.name, 'aria-label': p.name, autocomplete: 'off', spellcheck: false };
   if (isBool(p)) return h('input', { ...id, type: 'checkbox', checked: value ?? p.default ?? false });
+  if (p.shape?.kind === 'enum') return select([['', p.required ? 'bitte wählen' : 'Vorgabe'], ...p.shape.options.map(o => [String(o), String(o)])], value == null ? '' : String(value), null, id);
   const w = typeWords(p), num = !w.has('str') && (w.has('int') || w.has('float'));
   return h('input', { ...id, type: p.secret ? 'password' : 'text', inputMode: num ? 'decimal' : 'text', value: value == null ? '' : cell(value),
-    placeholder: p.required || p.default == null ? '' : cell(p.default) });
+    placeholder: p.shape ? cell(blank(p.shape)) : p.required || p.default == null ? '' : cell(p.default) });
+}
+/** Womit ein Wert dieser Form anfängt. undefined: Da kann nur der Mensch etwas eintragen. */
+export function blank(s) {
+  if (s.kind === 'object') return Object.fromEntries(s.fields.filter(f => f.required && f.shape.kind !== 'str').map(f => [f.name, blank(f.shape)]).filter(([, v]) => v !== undefined));
+  return { str: '', bool: false, list: [], dict: {} }[s.kind];
 }
 const WORDS = { str: '', int: 'ganze Zahl', float: 'Zahl', bool: '', list: 'Liste als JSON', dict: 'JSON' };
 /** raw: Typ wie im Code (Profi), sonst in Worten. */

@@ -9,6 +9,7 @@ import threading
 import warnings
 from pathlib import Path
 
+from . import shapes
 from .blocks import read_flow, to_bool, walk
 
 _SECRET = ("password", "token", "secret", "key")
@@ -201,6 +202,19 @@ def _cached(p, tag, make):
     return hit[1]
 
 
+_shapes = shapes.Reader(_cached)
+_CLASS = re.compile(r"\bLiteral\[|\b(?!(?:Any|None|Optional|Union|List|Dict|Set|Tuple|Callable|App|RequestData|True|False)\b)[A-Z]\w+")
+
+
+def _shaped(params, path):
+    """Parameters that take a class or a choice also say what is in it. Not cached: the class may be in another file."""
+    out = []
+    for p in params:
+        shape = _shapes.of(p["type"], path) if _CLASS.search(p["type"]) else None
+        out.append({**p, "shape": shape} if shape and shapes.interesting(shape) else p)
+    return out
+
+
 def _mod_main(text):
     tree = parse(text)
     return constants(tree), _doc(tree)
@@ -339,7 +353,7 @@ def read(roots):
                 if not found:
                     continue
                 for fn in found[0]:
-                    add({**fn, "load": p.stem}, f, mods)
+                    add({**fn, "params": _shaped(fn["params"], f), "load": p.stem}, f, mods)
                 if found[1]:
                     rel = f.relative_to(mods).with_suffix("").parts
                     parts = rel[:-1] if rel[-1] in ("__init__", "app") else rel
@@ -388,6 +402,9 @@ def find(cat, kind, name):
 
 def convert(param, value):
     """Text aus einem Formular in den Typ des Parameters. ValueError mit einem Satz."""
+    shape = param.get("shape")
+    if shape and isinstance(value, str):
+        return _chosen(param["name"], shape, value)
     words = set(re.findall(r"\w+", param["type"].lower()))
     if not isinstance(value, str) or not words or "str" in words or "any" in words:
         return value
@@ -402,6 +419,25 @@ def convert(param, value):
             return json.loads(value)
         except ValueError:
             raise ValueError(f"{param['name']}: JSON erwartet, z. B. [1, 2] oder {{\"a\": 1}}") from None
+    return value
+
+
+def _chosen(name, shape, text):
+    """Text for a parameter with a shape: one of the choices, or the fields as JSON."""
+    if shape["kind"] == "enum":
+        for x in shape["options"]:
+            if str(x) == text:
+                return x
+        value = text
+    else:
+        try:
+            value = json.loads(text)
+        except ValueError:
+            if shape.get("open"):
+                return text
+            raise ValueError(f"{name}: JSON erwartet, z. B. [1, 2] oder {{\"a\": 1}}") from None
+    if wrong := shapes.problems(shape, value, name):
+        raise ValueError(wrong[0])
     return value
 
 

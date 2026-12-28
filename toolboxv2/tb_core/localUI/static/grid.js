@@ -1,5 +1,5 @@
 // Raster: Schritte rasten untereinander ein, „Wenn“ und „Für jedes“ umschließen andere (specs E8, E10, §4).
-import { S, api, button, dialog, field, find, h, isaaOn, notice, search, select, typeWords } from './core.js';
+import { S, api, blank, button, dialog, field, find, h, isaaOn, notice, search, select, typeWords } from './core.js';
 
 const OPS = [['eq', 'ist gleich'], ['ne', 'ist ungleich'], ['gt', 'ist größer als'], ['lt', 'ist kleiner als'],
   ['contains', 'enthält'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']];
@@ -124,15 +124,95 @@ export function editor(flow, { onselect = () => {}, onchange = () => {} } = {}) 
 
   // -------------------------------------------------------- Felder eines Blocks
 
+  /** Eingabe für eine Form (shapes.py): Felder einer Klasse, Auswahl, Liste davon. set(undefined) lässt sie weg. */
+  function shaped(s, value, set, name, key, need = true) {
+    const own = { 'data-param': name, 'aria-label': name, autocomplete: 'off' };
+    if (s.kind === 'enum') return select([['', need ? 'bitte wählen' : 'nicht angegeben'], ...s.options.map((o, i) => [String(i), String(o)])], String(s.options.indexOf(value)).replace('-1', ''),
+      i => set(i === '' ? undefined : s.options[i]), own);
+    if (s.kind === 'bool') return need ? h('input', { ...own, type: 'checkbox', checked: value ?? false, onchange: e => set(e.target.checked) })
+      : select([['', 'nicht angegeben'], ['true', 'Ja'], ['false', 'Nein']], String(value ?? ''), v => set(v === '' ? undefined : v === 'true'), own);
+    if (s.kind === 'object' || s.kind === 'list' || s.kind === 'dict') {
+      const el = h('div', { className: 'shape', role: 'group', 'aria-label': name });
+      const fill = v => {
+        const keep = next => { v = next; set(next) }, again = next => { keep(next); fill(next) };
+        if (!v || typeof v !== 'object' || Array.isArray(v) !== (s.kind === 'list')) v = need ? blank(s) : null;
+        if (v == null) return el.replaceChildren(button(`${name} angeben`, () => again(blank(s))));
+        const drop = !need && button('Weglassen', () => again(undefined), 'quiet');
+        if (s.kind === 'object') return el.replaceChildren(...[s.desc && h('p', { className: 'soft' }, s.desc), ...s.fields.map(f => {
+          const text = [f.name, f.type && h('span', { className: 'mono' }, ` ${f.type}`), f.required && ' · nötig'];
+          const box = shaped(f.shape, v[f.name], x => { const next = { ...v }; if (x === undefined) delete next[f.name]; else next[f.name] = x; keep(next) }, f.name, `${key}.${f.name}`, f.required);
+          if (!f.required && f.default != null && 'placeholder' in box) box.placeholder = plain(f.default);
+          return h(['object', 'list', 'dict'].includes(f.shape.kind) ? 'div' : 'label', { title: f.desc }, text, box, f.desc && h('small', {}, f.desc));
+        }), drop].filter(Boolean));
+        const rows = s.kind === 'list' ? v.map((x, i) => [i, x]) : Object.entries(v);
+        const without = k => s.kind === 'list' ? v.filter((_, i) => i !== k) : Object.fromEntries(Object.entries(v).filter(([n]) => n !== k));
+        const put = (k, x) => keep(s.kind === 'list' ? v.map((y, i) => i === k ? x ?? null : y) : { ...v, [k]: x ?? null });
+        el.replaceChildren(...rows.map(([k, x], i) => h('div', { className: 'entry' },
+          s.kind === 'dict' && h('input', { 'aria-label': `${name}: Schlüssel ${i + 1}`, value: k, onchange: e => again(Object.fromEntries(Object.entries(v).map(([n, y]) => [n === k ? e.target.value : n, y]))) }),
+          shaped(s.of, x, y => put(k, y), `${name} ${i + 1}`, `${key}.${k}`), button('✕', () => again(without(k)), 'quiet', { 'aria-label': `${name} ${i + 1} entfernen` }))),
+        h('div', { className: 'row' }, button('+ Eintrag', () => {
+          const x = blank(s.of) ?? null;
+          let n = rows.length + 1;
+          while (s.kind === 'dict' && `name${n}` in v) n++;
+          again(s.kind === 'list' ? [...v, x] : { ...v, [`name${n}`]: x });
+        }), drop || null));
+      };
+      fill(value);
+      return el;
+    }
+    const type = { int: 'int', float: 'float', json: 'any' }[s.kind] || '';
+    return h('input', { ...own, value: plain(value), inputMode: ['int', 'float'].includes(s.kind) ? 'decimal' : 'text', oninput: e => {
+      const text = e.target.value;
+      try {
+        bad.delete(key);
+        if (text === '' && (!need || s.kind !== 'str')) return set(undefined);
+        set(s.kind === 'json' && /^\s*([[{"\d-]|true|false|null)/.test(text) ? JSON.parse(text) : convert({ name, type }, text));
+      } catch (x) { bad.set(key, x instanceof SyntaxError ? `${name}: JSON erwartet, z. B. [1, 2]` : x.message); changed(); mark() }
+    } });
+  }
+  /** Eingänge späterer Funktionen, die das Ergebnis dieses Schritts bekommen oder noch frei sind. */
+  function followers(b) {
+    const out = [];
+    each((x, _, i, seen) => {
+      if (x.type !== 'function' && x.type !== 'flow' || !seen.some(([r]) => r === b.id)) return;
+      for (const p of find(x.type, x.target)?.params || []) {
+        const cur = x.args?.[p.name];
+        if (p.name !== 'request' && (cur?.ref === b.id || !cur || cur.value === '')) out.push({ step: x, p, on: cur?.ref === b.id });
+      }
+    });
+    return out;
+  }
+  const FORM = { str: 'str', int: 'int', float: 'float', bool: 'bool' };
+  /** Form eines Parameters; einfache Typen stehen nur im Namen. */
+  const formOf = p => p.shape ?? { kind: Object.keys(FORM).find(k => typeWords(p).has(k)) ?? 'json' };
+  const typeName = p => p.shape?.name || p.type || 'beliebig';
+  function connect(b, step, p) {
+    const s = formOf(p), old = b.value;
+    step.args = { ...step.args, [p.name]: { ref: b.id } };
+    const fits = s.kind === 'object' ? old && typeof old === 'object' && !Array.isArray(old) : s.kind === 'enum' ? s.options.includes(old) : s.kind === 'json' || typeof old === typeof blank(s) && Array.isArray(old) === (s.kind === 'list');
+    if (!fits) b.value = p.default ?? blank(s) ?? null;
+    if (!b.title) b.title = p.name;
+    changed();
+    pick(b.id, true);
+  }
+  /** Ein Wert-Schritt direkt vor diesem, schon verbunden. */
+  function valueFor(b, p) {
+    const { list, i } = place(b.id), cur = b.args?.[p.name], v = fresh({ id: 'neu', type: 'value', value: cur?.value || null });
+    list.splice(i, 0, v);
+    connect(v, b, p);
+  }
+
   /** Ein Eingang: fester Wert oder Ergebnis eines früheren Blocks. get/set lesen und schreiben {value} | {ref}. */
   function slot(b, p, get, set) {
     const cur = get(), options = refs(b.id), key = `${b.id}/${p.name}`;
     const w = typeWords(p), bool = w.has('bool') && !w.has('str');
-    const write = x => { set(x); changed(); mark() };
+    const write = x => { set(x); changed(); mark() }, deep = p.shape && p.shape.kind !== 'enum';
     const wrong = h('span', { className: 'bad' }, bad.get(key) || '');
     const clear = text => { text ? bad.set(key, text) : bad.delete(key); wrong.textContent = text || '' };
     let box;
-    if (bool) box = h('input', { type: 'checkbox', 'data-param': p.name, checked: cur?.value ?? p.default ?? false, onchange: () => write(fixed(box.checked)) });
+    if (deep) box = h('div', {}, button(cur?.value ? 'Felder bearbeiten' : `${typeName(p)} anlegen`, () => valueFor(b, p), '', { 'aria-label': `${p.name}: ${typeName(p)} ${cur?.value ? 'bearbeiten' : 'anlegen'}` }));
+    else if (p.shape) box = shaped(p.shape, cur?.value, x => write(x === undefined ? undefined : fixed(x)), p.name, key, p.required);
+    else if (bool) box = h('input', { type: 'checkbox', 'data-param': p.name, checked: cur?.value ?? p.default ?? false, onchange: () => write(fixed(box.checked)) });
     else box = h('input', { 'data-param': p.name, autocomplete: 'off', type: p.secret ? 'password' : 'text', value: cur && 'value' in cur ? plain(cur.value) : '',
       placeholder: p.hint ?? (!p.required && p.default != null ? plain(p.default) : ''),
       oninput: () => {
@@ -146,10 +226,10 @@ export function editor(flow, { onselect = () => {}, onchange = () => {} } = {}) 
     const from = select([['', 'Fester Wert'], ...options, ...lost], cur?.ref || '', ref => {
       box.hidden = Boolean(ref);
       clear();
-      write(ref ? { ref } : p.required ? fixed(bool ? box.checked : '') : undefined);
+      write(ref ? { ref } : p.required && !p.shape ? fixed(bool ? box.checked : '') : undefined);
       if (!ref) box.focus();
     }, { 'aria-label': `Quelle für ${p.name}` });
-    return h('div', {}, h('label', {}, p.name, p.type && h('span', { className: 'mono' }, ` ${p.type}`), p.required && ' · nötig', box),
+    return h('div', {}, h(deep ? 'div' : 'label', {}, p.name, p.type && h('span', { className: 'mono' }, ` ${p.type}`), p.required && ' · nötig', box),
       (options.length > 0 || lost.length > 0) && h('div', { style: 'margin-top:6px' }, from), wrong);
   }
   const arg = (b, p) => slot(b, p, () => b.args?.[p.name], x => {
@@ -193,8 +273,16 @@ export function editor(flow, { onselect = () => {}, onchange = () => {} } = {}) 
     }
     if (b.type === 'value') {
       const kind = typeof b.value === 'number' ? 'float' : typeof b.value === 'boolean' ? 'bool' : typeof b.value === 'string' ? 'str' : 'json';
-      const set = v => { b.value = v; changed(); mark() };
-      return [field('Art', select([['str', 'Text'], ['float', 'Zahl'], ['bool', 'Ja/Nein'], ['json', 'Liste oder JSON']], kind,
+      const set = v => { b.value = v; changed(); mark() }, next = followers(b), on = next.find(f => f.on && f.p.shape) ?? next.find(f => f.on);
+      const free = next.filter(f => !f.on);
+      const offer = free.length > 0 && h('div', {}, h('small', {}, 'Passend für die nächsten Schritte'), h('div', { className: 'chips' }, free.map(({ step, p }) =>
+        button(`${number(step.id)} · ${p.name}: ${typeName(p)}`, () => connect(b, step, p), 'chip', { title: `Wert für „${p.name}“ in ${label(step)}` }))));
+      if (on && formOf(on.p).kind !== 'json') {
+        const s = formOf(on.p), box = shaped(s, b.value, v => set(v === undefined ? null : v), on.p.name, `${b.id}/value`);
+        return [h('p', { className: 'soft' }, `Für „${on.p.name}“ in Schritt ${number(on.step.id)}: `, h('span', { className: 'mono' }, typeName(on.p))),
+          ['object', 'list', 'dict'].includes(s.kind) ? box : h('label', { className: s.kind === 'bool' ? 'check' : '' }, on.p.name, box), offer];
+      }
+      return [offer, field('Art', select([['str', 'Text'], ['float', 'Zahl'], ['bool', 'Ja/Nein'], ['json', 'Liste oder JSON']], kind,
         k => { set({ str: '', float: 0, bool: true, json: [] }[k]); pick(b.id, true) })),
       kind === 'bool' ? h('label', { className: 'check' }, h('input', { type: 'checkbox', 'data-param': 'value', checked: b.value, onchange: e => set(e.target.checked) }), 'Ja')
         : field('Wert', h('input', { 'data-param': 'value', value: plain(b.value), autocomplete: 'off', oninput: e => {

@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import blocks as B
 from . import catalog as C
+from . import shapes
 from . import webrequest as W
 
 MAX_DEPTH = 10  # Ablauf ruft Ablauf
@@ -139,6 +140,7 @@ async def _function(app, name, args, item=None):
     entry = app.functions.get(owner, {}).get(fn) or {}
     if "request" in args or not entry or "request" in (entry.get("params") or ()):  # no entry: loaded by the call
         args = _with_request(name, args, item)
+    args = shapes.build(entry.get("func"), args)
 
     def go():
         return app.a_run_any((owner, fn), get_results=True, kwargs_=args)

@@ -12,7 +12,7 @@ _FORMAT = """blocks: JSON list. Every block has "id" and "type". A value is {"va
 start: inputs [{"name","type": str|int|float|bool,"default"?}], referenced as {"ref": "<id>.<name>"}
 function / flow: target (from search_functions / list_flows), args {param: value}
 request: args method, path, query, form, body, headers (all optional); pass it as {"ref"} to the "request" parameter of a function
-value: value | text: template "Hi {x}", args {x: value}
+value: value; for a parameter with fields the object with these fields | text: template "Hi {x}", args {x: value}
 if: left, op (eq ne gt lt contains empty not_empty), right, then [blocks], else [blocks]
 each: list, do [blocks]; the item is {"ref": "<id>.item"}
 output: format (text table html), content
@@ -59,11 +59,24 @@ def get_flow(name: str) -> str:
     return json.dumps(_files().get_flow(name), ensure_ascii=False)
 
 
+def _fields(p):
+    """` {host: str, port: int = 1}` of a class, ` (a | b)` of a choice."""
+    s = p.get("shape") or {}
+    while "of" in s:
+        s = s["of"]
+    if s.get("kind") == "enum":
+        return f" ({' | '.join(map(str, s['options']))})"
+    if s.get("kind") != "object":
+        return ""
+    return " {" + ", ".join(f["name"] + ": " + (f["type"] or "any") + _fields(f)
+                            + ("" if f["required"] else f" = {f.get('default')!r}") for f in s["fields"]) + "}"
+
+
 @_tool
 def search_functions(query: str) -> str:
     from toolboxv2.tb_core.localCLI.menu import search
     items = [i for i in C.load()["items"] if i["kind"] == "function" and i["callable"]]
-    rows = [f"{i['name']}({', '.join(p['name'] + ': ' + (p['type'] or 'any') + ('' if p['required'] else ' = ' + repr(p['default'])) for p in i['params'])}) – {i['desc']}"
+    rows = [f"{i['name']}({', '.join(p['name'] + ': ' + (p['type'] or 'any') + _fields(p) + ('' if p['required'] else ' = ' + repr(p['default'])) for p in i['params'])}) – {i['desc']}"
             for i in search(items, [], query)[:30]]
     return "\n".join(rows) or "Keine Treffer. Versuche weniger oder andere Wörter."
 

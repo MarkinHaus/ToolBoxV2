@@ -5,6 +5,7 @@ import pprint
 import re
 import time
 
+from . import shapes
 from . import webrequest as W
 
 MAX_EACH = 1000
@@ -43,7 +44,7 @@ TYPES = {"str": str, "int": int, "float": float, "bool": to_bool}
 
 
 def validate(blocks, functions=None, flows=None, name=None):
-    errors, ids = [], set()
+    errors, ids, values = [], set(), {}
 
     def err(b, msg):
         errors.append({"block": b.get("id") if isinstance(b, dict) else None, "message": msg})
@@ -98,9 +99,18 @@ def validate(blocks, functions=None, flows=None, name=None):
                         err(b, f"Parameter {k!r} gibt es nicht")
                     for k in [k for k, need in params.items() if need and k not in a]:
                         err(b, f"Parameter {k!r} fehlt")
+                    for p in known[target]:
+                        x = a.get(p["name"])
+                        if p.get("shape") and isinstance(x, dict):
+                            at = values.get(x["ref"]) if x.get("ref") in seen else b if "value" in x else None
+                            for text in shapes.problems(p["shape"], at["value"] if at is not b else x["value"],
+                                                        p["name"]) if at else ():
+                                err(at, text)
             elif t == "value":
                 if "value" not in b:
                     err(b, "Wert fehlt")
+                else:
+                    values[b["id"]] = b
             elif t == "request":
                 for k in args(b, seen).keys() - W.FIELDS.keys():
                     err(b, f"{k!r} gibt es in einer Web-Anfrage nicht")
