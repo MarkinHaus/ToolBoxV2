@@ -22,6 +22,7 @@ import textwrap
 import webbrowser
 
 from toolboxv2.tb_core.cliAdapter import load, names
+from ..lang import T
 
 
 class _Got(BaseException):
@@ -85,9 +86,9 @@ def _missing(fn):
     for name in (c for c in fn.__code__.co_consts if isinstance(c, str) and c.startswith("toolboxv2.")):
         try:
             if importlib.util.find_spec(name) is None:
-                return f"Fehlt in dieser Installation: {name}"
+                return T("Fehlt in dieser Installation: {0}", name)
         except ImportError:
-            return f"Fehlt in dieser Installation: {name}"
+            return T("Fehlt in dieser Installation: {0}", name)
     return ""
 
 

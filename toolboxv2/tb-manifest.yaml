@@ -27,6 +27,7 @@ app:
   log_level: INFO
   ping_interval: 0
   profile: developer
+  language: en
 autostart:
   enabled: false
   services: []

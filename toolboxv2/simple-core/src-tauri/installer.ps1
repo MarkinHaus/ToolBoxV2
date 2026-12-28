@@ -285,6 +285,7 @@ function Phase-Config {
         if (-not $AssumeYes)  { $script:AssumeYes = Get-YamlField $Config "assume" "" }   # yes|no|""(ask)
         if (-not $TbProfile)  { $script:TbProfile = Get-YamlField $Config "profile" "" }
         if (-not $Ui)         { $script:Ui        = Get-YamlField $Config "ui" "" }
+        $script:TbLanguage = Get-YamlField $Config "language" ""   # de | en -> manifest app.language
         # T5/F1: Config-Schluessel tb_features (kommagetrennt) ueberschreibt FEATURES
         $script:tbFeaturesCfg = ""
         if ($Config) { $script:tbFeaturesCfg = Get-YamlField $Config "tb_features" "" }
@@ -961,6 +962,10 @@ if ($ACTION -eq "install" -and -not $DryRun) {
             Write-Host $initOut
             if ($initOut -match '"ok":\s*true') { JLog "onboarding" "profile" "done" "Profile $TbProfile applied" 98 }
             else { Warn "Could not apply profile $TbProfile (tb too old?) - run 'tb -init onboard'" }
+            if ($script:TbLanguage) {
+                & cmd /c "`"$tbRun`" manifest set app.language $($script:TbLanguage) 2>&1" | Out-String | Write-Host
+                if ($LASTEXITCODE -ne 0) { Warn "Could not set the language - run 'tb manifest set app.language $($script:TbLanguage)'" }
+            }
         }
         $uiMode = if ($Ui) { $Ui } elseif ($JsonOutput -or -not [Environment]::UserInteractive) { "none" } else { "cli" }
         switch ($uiMode) {

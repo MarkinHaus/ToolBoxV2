@@ -307,7 +307,7 @@ class TestA3Row1_NoAccountRoutesGated(unittest.TestCase):
         # Ausnahme '/': Kontoseite (nicht Dashboard).
         code, _, body = srv.request("GET", "/", headers=html)
         self.assertEqual(200, code, body[:200])
-        self.assertIn("Link a SimpleCore account", body,
+        self.assertIn('data-page="account"', body,
                       "'/' zeigt ohne Konto nicht die Kontoseite")
 
         # Ausnahme: Wizard-Status meldet needs_account.
@@ -357,7 +357,7 @@ class TestA3Row1_NoAccountRoutesGated(unittest.TestCase):
         # Ausnahmen bleiben erreichbar (sonst laesst sich kein Konto verknuepfen).
         code, _, body = srv.request("GET", "/account", headers=html)
         self.assertEqual(200, code)
-        self.assertIn("Link a SimpleCore account", body)
+        self.assertIn('data-page="account"', body)
         code, _, body = srv.request("GET", "/api/account/status")
         self.assertEqual(200, code, body[:200])
         self.assertIs(json.loads(body).get("linked"), False)

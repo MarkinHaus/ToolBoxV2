@@ -1,6 +1,7 @@
 """Tipps aus festen Regeln (specs E14)."""
 from collections import defaultdict
 from datetime import datetime, timedelta
+from ..lang import T
 
 
 def _all(c):
@@ -12,13 +13,13 @@ def _all(c):
     for (kind, name), rs in recent.items():
         short = name[:40]
         if len(rs) >= 2 and all(r["status"] == "error" for r in rs[:2]):
-            yield f"fail:{kind}:{name}", f"„{short}“ schlug zuletzt fehl. Der Verlauf zeigt den Grund."
+            yield f"fail:{kind}:{name}", T("„{0}“ schlug zuletzt fehl. Der Verlauf zeigt den Grund.", short)
         if kind == "flow" and name not in planned and sum(r["trigger"] == "button" for r in rs) >= 5:
-            yield f"plan:{name}", f"„{short}“ startest du oft von Hand. Ein Zeitplan kann das übernehmen."
+            yield f"plan:{name}", T("„{0}“ startest du oft von Hand. Ein Zeitplan kann das übernehmen.", short)
     if not c["collection"]:
-        yield "start", "Suche etwas und tippe auf „Sammeln“, dann steht es hier."
+        yield "start", T("Suche etwas und tippe auf „Sammeln“, dann steht es hier.")
         if c["isaa"]:
-            yield "isaa", "Beschreibe isaa im Suchfeld, was du brauchst. isaa baut dir den Ablauf."
+            yield "isaa", T("Beschreibe isaa im Suchfeld, was du brauchst. isaa baut dir den Ablauf.")
 
 
 def pick(c):

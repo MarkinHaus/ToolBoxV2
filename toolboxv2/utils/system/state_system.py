@@ -205,7 +205,8 @@ def process_files(directory: str) -> TbState:
 
 
 def get_state_from_app(app, simple_core_hub_url="https://simplecore.app/",
-                       github_url="https://github.com/MarkinHaus/ToolBoxV2/tree/master/toolboxv2/"):
+                       github_url="https://github.com/MarkinHaus/ToolBoxV2/tree/master/toolboxv2/", versions=None):
+    """versions: {mod: version} of the loaded mods. Without it every mod is loaded to ask for its version."""
     if simple_core_hub_url[-1] != '/':
         simple_core_hub_url += '/'
 
@@ -246,7 +247,9 @@ def get_state_from_app(app, simple_core_hub_url="https://simplecore.app/",
             file_data.provider = "SimpleCore"
 
             module_name = file_name.replace(".py", "")
-            if module_name in all_mods:
+            if module_name in all_mods and versions is not None:
+                file_data.version = version if file_name == "__init__.py" else versions.get(module_name, "dependency")
+            elif module_name in all_mods:
                 try:
                     file_data.version = app.get_mod(module_name).version if file_name != "__init__.py" else version
                 except Exception:

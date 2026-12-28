@@ -1,9 +1,10 @@
 """Bundles what a run prints: a page gets a few messages a second, however fast the program writes."""
 import collections
 import threading
+from ..lang import N_, T
 
 LIMIT = 60_000  # characters per run and message; a page shows the newest ones anyway
-SKIPPED = "… zu schnell für die Anzeige, Teile übersprungen …\n"
+SKIPPED = N_("… zu schnell für die Anzeige, Teile übersprungen …\n")
 
 
 class Outbox:
@@ -24,4 +25,4 @@ class Outbox:
             ids = [run_id] if run_id else list(self.waiting)
             ready = [(i, self.waiting.pop(i)) for i in ids if i in self.waiting]
             for i, box in ready:  # inside the lock: two flushes must not swap the order
-                self.send({"type": "output", "run_id": i, "text": (SKIPPED if box["lost"] else "") + "".join(box["parts"])})
+                self.send({"type": "output", "run_id": i, "text": (T(SKIPPED) if box["lost"] else "") + "".join(box["parts"])})

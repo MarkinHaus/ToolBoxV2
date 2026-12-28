@@ -30,6 +30,7 @@ Nichts davon führt eine eigene Liste. Neues erscheint, weil es richtig angemeld
 - [ ] Liest sie eine Web-Anfrage? Dann `request_as_kwarg=True`. localUI baut die Anfrage selbst; der Absender ist immer die echte Anmeldung.
 - [ ] `level=1` oder höher **nur**, wenn wirklich jemand angemeldet sein muss. Ohne Angabe läuft sie lokal auch für Gäste.
 - [ ] Sie gibt einen Wert oder ein `Result` zurück. `print` ist kein Ergebnis.
+- [ ] Eigene Seite, Meldung oder Frage? Deutsch **und** Englisch (`T(…)`, Regel 15), in beiden Sprachen angesehen.
 - [ ] Als Schritt in einem Ablauf ausprobiert.
 
 ## Prüfen
@@ -44,4 +45,6 @@ Die Tests unten starten einen echten Server und einen Browser, deshalb `--online
 |---|---|
 | `test_all_functions.py` | Alles, was ein Mod beim Laden anmeldet, steht in der Liste. **Neuer Mod: in `PackageTest.MODS` eintragen** |
 | `test_webrequest.py` | Funktionen mit Anfrage laufen ohne Web, niemand gibt sich als jemand anderes aus |
+| `test_language.py` | Jeder Text hat beide Sprachen. Prüft ganz `tb_core` und jede Datei, die `T` benutzt, ohne Liste |
+| `test_language_ui.py`, `test_setup_page.py` | Kein deutscher Rest auf den echten Seiten, in der CLI, in `/setup` und `/account` |
 | `test_workshop.py`, `test_focus_flow.py` | Bauen, Starten und Ansehen in der Werkstatt |

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from toolboxv2.tb_logger import get_logger
 
+from ..lang import T
 from .problem import Problem
 
 MAX_FILES, MAX_BYTES, MAX_DEPTH = 3000, 400_000, 6
@@ -49,9 +50,9 @@ def choose(path):
     from toolboxv2.tb_manifest import TBManifest, manifest_file, save_manifest, set_values
     p = Path(str(path or "")).expanduser()
     if path and not (p.is_absolute() and p.is_dir()):
-        raise Problem(400, "Diesen Ordner gibt es nicht")
+        raise Problem(400, T("Diesen Ordner gibt es nicht"))
     if path and not os.access(p, os.W_OK):
-        raise Problem(400, "In diesen Ordner darf die ToolBox nicht schreiben")
+        raise Problem(400, T("In diesen Ordner darf die ToolBox nicht schreiben"))
     if not manifest_file().exists():
         save_manifest(TBManifest())
     set_values({"paths.vault_dir": str(p.resolve()) if path else ""})
@@ -64,7 +65,7 @@ def folders(path=None):
         p = p.resolve(strict=True)
         names = sorted((d.name for d in os.scandir(p) if d.is_dir() and not d.name.startswith((".", "$"))), key=str.lower)
     except OSError:
-        raise Problem(404, "Dieser Ordner lässt sich nicht öffnen") from None
+        raise Problem(404, T("Dieser Ordner lässt sich nicht öffnen")) from None
     return {"path": str(p), "parent": str(p.parent) if p.parent != p else None, "folders": names[:500],
             "notes": any(p.glob("*.md")) or (p / ".obsidian").is_dir()}
 
@@ -72,14 +73,14 @@ def folders(path=None):
 def _root():
     root = current()
     if root is None:
-        raise Problem(409, "Wähle zuerst deinen Vault-Ordner in den Einstellungen")
+        raise Problem(409, T("Wähle zuerst deinen Vault-Ordner in den Einstellungen"))
     return root
 
 
 def _inside(root, relative):
     p = (root / str(relative)).resolve()
     if p != root.resolve() and root.resolve() not in p.parents:
-        raise Problem(400, "Der Ort liegt außerhalb des Vaults")
+        raise Problem(400, T("Der Ort liegt außerhalb des Vaults"))
     return p
 
 
@@ -113,15 +114,15 @@ def journal(text, at=None):
 def dump(text, place=None, at=None):
     """An impulse with its time stamp: a line in the journal, or a note of its own elsewhere."""
     if not isinstance(text, str) or not text.strip():
-        raise Problem(400, "Schreib erst einen Gedanken")
+        raise Problem(400, T("Schreib erst einen Gedanken"))
     if len(text) > 20_000:
-        raise Problem(400, "Zu lang für einen Impuls (höchstens 20.000 Zeichen)")
+        raise Problem(400, T("Zu lang für einen Impuls (höchstens 20.000 Zeichen)"))
     root, at = _root(), at or datetime.now()
     known = places(root)
     if place in (None, "", known[0]["path"]):
         return journal("💡 " + text, at)
     if place not in {p["path"] for p in known}:
-        raise Problem(400, f"{place!r} ist kein Ordner im Vault")
+        raise Problem(400, T("{0!r} ist kein Ordner im Vault", place))
     slug = re.sub(r"[^\w-]+", "-", text.strip().split("\n")[0][:40], flags=re.U).strip("-").lower() or "impuls"
     path = _inside(root, place) / f"{at:%Y-%m-%d_%H%M%S}_{slug}.md"
     n = 1
