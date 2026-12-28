@@ -45,6 +45,38 @@ class ManifestInUseTest(ComCase):
         self.assertIn("com.port", str(cm.exception))
 
 
+class CloseTest(ComCase):
+
+    def test_counted_message_arrives_although_the_channel_closes(self):
+        """send() == 1 heisst zugestellt, auch wenn der Empfaenger direkt danach schliesst."""
+        a, b = self.spawn(self.home(), "a", "b")
+        a.do("""
+            def flood():
+                n = 0
+                for i in range(300):
+                    com.openchannel('ready', lambda m: go.set()) if i == 0 else None
+                    go.wait(5); go.clear()
+                    n += com.send('x', i)
+                    com.send('sent', i)
+                return n
+            go = threading.Event()
+            job = threading.Thread(target=lambda: total.append(flood())); total = []
+            job.start()
+        """)
+        b.do("""
+            sent, seen = threading.Event(), []
+            com.openchannel('sent', lambda m: sent.set())
+            for i in range(300):
+                com.openchannel('x', lambda m: seen.append(m.data))
+                com.send('ready')
+                com.closechannel('x')
+                sent.wait(5); sent.clear()
+        """)
+        a.do("job.join(10)")
+        time.sleep(0.1)
+        self.assertEqual(b("len(seen)"), a("total[0]"))
+
+
 class NoAsyncioLoopTest(ComCase):
 
     def test_works_without_zmq_asyncio(self):

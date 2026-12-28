@@ -33,15 +33,19 @@ Der erste Gesamtlauf zeigte 26 neue rote Tests. Ursache war die Testumgebung: Si
 
 ### Anpassung an den Master `d37cb14`
 
-Die Zahlen oben gelten für den alten Stand `9dc0b50`. Danach kam der Master mit neuer CLI und `cliAdapter`. Die Seite „Nodes“ ist deshalb neu gebaut, als Werkzeug des Adapters; tb_com selbst blieb gleich.
+Die Zahlen oben gelten für den alten Stand `9dc0b50`. Danach kam der Master mit neuer CLI und `cliAdapter`. Die Seite „Nodes“ ist deshalb neu gebaut, als Werkzeug des Adapters; In tb_com selbst kam nur die Korrektur am Ende dieses Abschnitts dazu.
 
 | Prüfung | Master | Master mit Patches |
 |---|---|---|
 | Hauptlauf | 172 failed, 5669 passed, 24 errors | 173 failed, 5673 passed, 24 errors |
 | `data` | 213 passed | 213 passed |
-| `com` | 140 failed (nur Tests, kein Code) | 143 passed |
+| `com` | 140 failed (nur Tests, kein Code) | 144 passed, zweimal hintereinander |
 
 Der eine neue rote Test war `test_a_similar_name_never_starts_unasked`: Er tippt „hallo“ und erwartet `hello_home` als ähnlichsten Treffer. Seit es `com allow` gibt, liegt das näher. Der Test tippt jetzt „hallo_home“ und ist grün (3 ×, einzeln). Das Verhalten der CLI ist unverändert.
+
+**Fehler gefunden und behoben:** Der Gesamtlauf unter doppelter Last machte `test_close_channel` einmal rot. Schloss jemand einen Kanal direkt nach einer Nachricht, ging sie verloren, obwohl `send()` sie als zugestellt gezählt hatte. `closechannel` meldet sich jetzt erst beim Vermittler ab und entfernt dann den Callback. Neuer Test `CloseTest`: ohne die Korrektur 3 von 3 rot, mit ihr 3 von 3 grün.
+
+**Nach dieser Korrektur** liefen `com`, `localui` und `manifest` erneut, der übrige Hauptlauf nicht. Zwei Läufe von `com` gleichzeitig auf 4 Kernen reißen Zeitvorgaben (Umlauf, MiB/s, bestätigte Menge). `test_list_of_tools_with_their_level` war im Sammellauf einmal rot und einzeln 4 von 4 grün: Er liest manchmal ein halb gezeichnetes Bild.
 
 ## 3. Beim Bauen gefunden
 
@@ -55,7 +59,7 @@ Der eine neue rote Test war `test_a_similar_name_never_starts_unasked`: Er tippt
 
 **Folge der zweiten Zeile:** Wer einen Node im Manifest sperrt und dabei einen Tippfehler macht, hat ihn noch nicht gesperrt. `tb com block` prüft das sofort.
 
-Neue Tests: `tests/test_p6.py` (3) und `tb_core/cliAdapter/tests/test_com_tool.py` (5, davon einer mit zwei echten Terminals: einladen und beitreten). In `conftest.py` stehen die langsamen davon in `SLOW`.
+Neue Tests: `tests/test_p6.py` (4) und `tb_core/cliAdapter/tests/test_com_tool.py` (5, davon einer mit zwei echten Terminals: einladen und beitreten). In `conftest.py` stehen die langsamen davon in `SLOW`.
 
 ## 4. Offen
 

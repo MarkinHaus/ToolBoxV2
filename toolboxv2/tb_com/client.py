@@ -360,10 +360,13 @@ class Com:
             self._call({"k": "reg", "kind": kind, "n": name, "o": opts})
 
     def _unregister(self, kind: str, name: str) -> None:
-        opts = self.regs[kind].pop(name, None)
-        self.handlers.pop((kind, name), None)
-        if opts and opts["r"] >= LEVELS_ON_BUS:
-            self._call({"k": "unreg", "kind": kind, "n": name})
+        opts, handler = self.regs[kind].pop(name, None), self.handlers.get((kind, name))
+        try:
+            if opts and opts["r"] >= LEVELS_ON_BUS:
+                self._call({"k": "unreg", "kind": kind, "n": name})
+        finally:                # after the hub: what it has already counted as delivered still arrives
+            if self.handlers.get((kind, name)) is handler:
+                self.handlers.pop((kind, name), None)
 
     def _post(self, head: dict, body=b"") -> None:
         self.waker.call(lambda: self._send(head, body))
