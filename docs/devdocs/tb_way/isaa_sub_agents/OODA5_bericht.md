@@ -37,3 +37,23 @@ Ab 1.000 ist V3 nicht kleiner, weil jetzt mehr Subs gleichzeitig laufen. Je lauf
 ## 4. Patches
 
 Reihenfolge `patches/OODA1` bis `OODA5_isaa_sub_agents.patch`, oder alles in einem: `patches/OODA_gesamt_isaa_sub_agents.patch`. Basis ist `master` auf `e3a0863`.
+
+## 5. Nachtrag: getrennte Agenten
+
+Je Agent eine eigene `FlowAgent`-Instanz, kein Main-Agent darüber, alle in einem Prozess (`bench_sub_agents.py --raw`). Diagramme: `baseline_report.html`, Abschnitt „Getrennte Agenten“.
+
+| LLM-Antwort nach 2–8 s | V3 vorher | V3 jetzt | page jetzt |
+|---|---|---|---|
+| 1.000 Agenten, alle gestartet nach | nicht in 120 s (885) | 49 s | 61 s |
+| CPU am Ende | 95 % | 63 % | 87 % |
+| RAM | 1.142 MB | 1.094 MB | 1.588 MB |
+| 1.500 Agenten | nicht gemessen | alle laufen, CPU 88 %, 1.578 MB | nicht gemessen |
+| 2.000 Agenten | nicht gemessen | 1.770 in 180 s | Abbruch bei Agent 1.533, zu viele offene Dateien |
+
+Grenzen, gefunden und **nicht geändert**:
+
+| Grenze | Beleg | Stelle |
+|---|---|---|
+| Offene Dateien: 7 je V3-Agent, 13 je page-Agent | Bei `ulimit -n 1024` bricht V3 bei Agent 141 ab, page spätestens bei Agent 100. Ohne Limit laufen dieselben 200 V3-Agenten fehlerfrei | `hybrid_memory.py` hält je Agent 2–3 SQLite-Datenbanken offen |
+| Gemeinsames `/global` bremst quadratisch | 250 Agenten: 242 Aktionen/s mit eigenen Dateien, 12 mit `/global`. Geschrieben 386 gegen 5.132 MB | `vfs_memory_bridge.py`, `backfill`: jeder neue Agent liest alle `/global`-Dateien erneut in sein eigenes Gedächtnis ein |
+| page: ein Thread je Agent | 1.014 Threads bei 1.000 Agenten, V3 14 | page-Engine, nur bei getrennten Agenten, nicht bei Sub-Agents |

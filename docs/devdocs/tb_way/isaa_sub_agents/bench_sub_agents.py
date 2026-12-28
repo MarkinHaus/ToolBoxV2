@@ -11,6 +11,11 @@ danach wait_for). Eine Aktion = ein LLM-Aufruf mit einem Werkzeug-Aufruf im Sub-
     python bench_sub_agents.py --engine page --subs 100 --out messung/x.json
     python bench_sub_agents.py --engine v3 --subs 2 --actions 1000 --min-seconds 180 --cap 400 --out ...
 
+    python bench_sub_agents.py --engine v3 --raw --subs 100 --out messung/raw_100.json
+
+--raw: getrennte Agenten statt Sub-Agents. Je Agent eine eigene FlowAgent-Instanz mit eigener Session und
+eigenem Protokoll, kein Main-Agent darueber, alle in einem Prozess.
+
 Je Lauf ein eigener Prozess und ein eigenes TB_HOME (wird am Ende geloescht).
 """
 import argparse, asyncio, contextvars, hashlib, json, os, random, re, shutil, sys, tempfile, time
@@ -23,6 +28,9 @@ ap.add_argument("--min-seconds", type=float, default=0, help="Sub-Agents arbeite
 ap.add_argument("--cap", type=float, default=60, help="Messfenster in s ab Start des Main-Agenten")
 ap.add_argument("--max-rss-mb", type=float, default=10_000)
 ap.add_argument("--batch", type=int, default=100, help="spawn-Aufrufe je Main-Antwort")
+ap.add_argument("--raw", action="store_true", help="getrennte FlowAgents statt Sub-Agents")
+ap.add_argument("--shared", action="store_true", help="--raw: alle schreiben nach /global statt in eigene Dateien")
+ap.add_argument("--latency", type=float, nargs=2, default=(0.01, 0.06), help="LLM-Wartezeit von/bis in s")
 ap.add_argument("--out", required=True)
 A = ap.parse_args()
 OUT = os.path.abspath(A.out)
@@ -55,6 +63,7 @@ for _m in list(sys.modules.values()):
         _m.litellm_embed = _embed
 
 T0 = 0.0
+ROOT = "/global/sub" if not A.raw else "/global/raw" if A.shared else "/raw"
 WHO = contextvars.ContextVar("subbench_who", default=None)
 KEY = re.compile(r"KEY:(\d+);")
 
@@ -79,6 +88,8 @@ class LoadRouter(MockRouter):
         self.main_step = "spawn"
 
     def _who(self, messages):
+        if A.raw:                              # in run_raw gesetzt, Kind-Tasks erben ihn
+            return WHO.get()
         # Page: ContextVar des Laufs, denn dort faellt die Aufgabe nach 10 Schritten aus dem Prompt (Befund B2)
         # V3: LLM-Aufrufe laufen in Kind-Tasks, dafuer ist die obs-Lauf-ID je Sub-Agent eindeutig
         if A.engine == "page" and WHO.get() is not None:
@@ -122,7 +133,7 @@ class LoadRouter(MockRouter):
             self.last[k] = now
             return call("final_answer", answer=f"ERGEBNIS {k}", success=True)
         self.actions[k] = n + 1
-        path = f"/global/sub/b{k}/f{(n // 5) % 10}.txt"
+        path = f"{ROOT}/b{k}/f{(n // 5) % 10}.txt"
         if n % 5 == 0:
             return harness("vfs_shell", reason="Zwischenstand", command=f'write {path} "Stand {n} von {k}"')
         if n % 5 == 3:
@@ -131,13 +142,13 @@ class LoadRouter(MockRouter):
 
     async def stream(self, *, messages=None, **kw):
         who = self._who(messages)
-        await asyncio.sleep(random.uniform(0.01, 0.06))
+        await asyncio.sleep(random.uniform(*A.latency))
         self._next = self._main() if who == "main" else self._sub(who)
         async for chunk in super().stream(messages=None, **kw):   # _pop laeuft vor dem ersten await
             yield chunk
 
     async def complete(self, **kw):
-        await asyncio.sleep(random.uniform(0.01, 0.06))
+        await asyncio.sleep(random.uniform(*A.latency))
         self._next = {"content": "GOAL: x\nDONE: ok\nFILES: none\nTOOLS: none\nNEXT: none"}
         return await super().complete(**kw)
 
@@ -147,16 +158,26 @@ def bench_work(step: int = 0) -> str:
     return f"Schritt {step}: " + hashlib.sha256(str(step).encode()).hexdigest() * 6
 
 
-agent = FlowAgent(AgentModelData(name="subbench", fast_llm_model="openrouter/mock/mock",
-                                 complex_llm_model="openrouter/mock/mock", enable_docker=False, enable_lsp=False),
+def make_agent(name):
+    a = FlowAgent(AgentModelData(name=name, fast_llm_model="openrouter/mock/mock",
+                                 complex_llm_model="openrouter/mock/mock", enable_docker=False, enable_lsp=False,
+                                 engine=A.engine if A.raw else "v3"),
                   auto_load_checkpoint=False)
-agent.add_tool(bench_work, "bench_work", category=["bench"])
+    a.add_tool(bench_work, "bench_work", category=["bench"])
+    return a
+
+
+agent = make_agent("subbench")
 router = agent._router = LoadRouter()
 PROC = psutil.Process()
 
 
+RAW_OK = {}                                    # Agent -> Ergebnis richtig?
+RAW_AGENTS = {}
+
+
 def manager():
-    return agent._get_execution_engine()._sub_agent_manager
+    return None if A.raw else agent._get_execution_engine()._sub_agent_manager
 
 
 def rss():
@@ -182,14 +203,36 @@ async def main():
             errors.append(f"{type(e).__name__}: {e}"[:300])
         main_done.set()
 
+    async def run_one(k):
+        WHO.set(k)
+        a = RAW_AGENTS[k] = make_agent(f"raw{k}")
+        a._router = router
+        text = ""
+        try:
+            async for c in a.a_stream(f"KEY:{k}; Bearbeite Teilaufgabe {k}.", session_id="default",
+                                      max_iterations=1_000_000):
+                if c.get("type") == "final_answer":
+                    text = str(c.get("answer", ""))
+        except Exception as e:
+            errors.append(f"{type(e).__name__}: {e}"[:300])
+        RAW_OK[k] = text == f"ERGEBNIS {k}"
+
+    async def run_raw():
+        tasks = []
+        for k in range(A.subs):
+            tasks.append(asyncio.create_task(run_one(k)))
+            await asyncio.sleep(0)
+        await asyncio.gather(*tasks)
+        main_done.set()
+
     async def lag():
         while True:
             t = time.perf_counter()
             await asyncio.sleep(0.05)
             lags.append((time.perf_counter() - t - 0.05) * 1000)
 
-    asyncio.create_task(run_main())
-    asyncio.create_task(lag())
+    jobs = [asyncio.create_task(run_raw() if A.raw else run_main())]
+    jobs.append(asyncio.create_task(lag()))
     stop, last = "fertig", (0.0, cpu0, 0)
     while not main_done.is_set():
         await asyncio.sleep(0.5)
@@ -213,10 +256,12 @@ async def main():
     status = {}
     for s in states.values():
         status[s.status.value] = status.get(s.status.value, 0) + 1
+    if A.raw:
+        ok, status = sum(RAW_OK.values()), {"completed": len(RAW_OK), "running": len(RAW_AGENTS) - len(RAW_OK)}
     lags.sort()
     pct = lambda p: round(lags[min(len(lags) - 1, int(len(lags) * p))], 1) if lags else None
     res = {"engine": A.engine, "subs": A.subs, "actions_target": A.actions, "stop": stop, "wall_s": round(wall, 2),
-           "spawned": len(states), "started": len(router.first), "results_ok": ok, "status": status,
+           "raw": A.raw, "shared": A.shared, "latency": A.latency, "spawned": len(RAW_AGENTS) if A.raw else len(states), "started": len(router.first), "results_ok": ok, "status": status,
            "actions": n, "actions_per_sub_max": max(router.actions.values(), default=0),
            "actions_per_s": round(n / wall, 1), "cpu_s": round(used, 2),
            "cpu_pct": round(100 * used / wall, 1), "cpu_ms_per_action": round(1000 * used / n, 2) if n else None,
