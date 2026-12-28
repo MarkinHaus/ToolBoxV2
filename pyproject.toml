@@ -67,6 +67,9 @@ toolboxv2 = [
     # ── localUI ──
     "tb_core/localUI/static/*",
 
+    # ── tb_web: Aussehen der FastTB-Seiten ──
+    "tbjs/dist/tbjs.css",
+
     # ── Welcome (mini) ──
     "mods/welcome.py",
 

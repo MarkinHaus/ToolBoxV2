@@ -301,11 +301,6 @@ class UploadManager:
 
         return stats
 
-    def cleanup_expired_sync(self) -> Dict[str, int]:
-        """Synchrone Version von cleanup_expired."""
-        import asyncio
-        return asyncio.get_event_loop().run_until_complete(self.cleanup_expired())
-
     def get_stats(self) -> Dict[str, Any]:
         """Gibt Statistiken zurück."""
         total_size = sum(m.size for m in self._metadata.values())
@@ -346,53 +341,3 @@ def get_upload_manager(app) -> UploadManager:
     if not hasattr(app, '_upload_manager'):
         app._upload_manager = UploadManager(app.data_dir)
     return app._upload_manager
-
-
-# Cleanup Task Scheduler
-async def schedule_cleanup_task(app, interval_hours: int = 6):
-    """
-    Scheduled Cleanup Task.
-    Sollte beim App-Start gestartet werden.
-
-    Usage:
-        app.run_bg_task(schedule_cleanup_task(app, interval_hours=6))
-    """
-    import asyncio
-
-    manager = get_upload_manager(app)
-
-    while True:
-        try:
-            await manager.cleanup_expired()
-        except Exception as e:
-            logger.error(f"Cleanup task error: {e}")
-
-        # Warte bis zum nächsten Run
-        await asyncio.sleep(interval_hours * 3600)
-
-
-if __name__ == "__main__":
-    # Test
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        manager = UploadManager(tmpdir, ttl_days=7)
-
-        # Test Upload registrieren
-        metadata = manager.register_upload(
-            user_id="test_user",
-            filename="test document.pdf",
-            temp_path="/tmp/test.pdf",
-            size=1024000,
-        )
-
-        print(f"Registered: {metadata.upload_id}")
-        print(f"Expires in: {metadata.remaining_days:.1f} days")
-        print(f"Stats: {manager.get_stats()}")
-
-        # Test TTL Update
-        manager.update_ttl(metadata.upload_id, ttl_days=30)
-        updated = manager.get_upload(metadata.upload_id)
-        print(f"New expiry: {updated.remaining_days:.1f} days")
-
-        print("\n✓ All tests passed!")

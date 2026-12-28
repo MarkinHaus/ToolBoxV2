@@ -18,7 +18,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -31,20 +30,6 @@ try:
     logger = get_logger()
 except ImportError:
     logger = logging.getLogger(__name__)
-
-# ============================================================================
-# Custom Auth Integration
-# ============================================================================
-
-# Import CustomSessionVerifier if available (for CloudM.Auth support)
-try:
-    from .session_custom import CustomSessionVerifier, SessionData as CustomSessionData
-    CUSTOM_AUTH_AVAILABLE = True
-except ImportError:
-    CUSTOM_AUTH_AVAILABLE = False
-    CustomSessionVerifier = None
-    CustomSessionData = None
-
 
 # ============================================================================
 # Access Level Constants
@@ -312,6 +297,8 @@ class SignedCookieSession:
         max_age: Optional[int] = None,
     ) -> str:
         """Create Set-Cookie header value."""
+        if not session.exp:             # a cookie always ends on the server too
+            session.exp = time.time() + (self.max_age if max_age is None else max_age)
         value = self.encode(session)
 
         parts = [f"{self.cookie_name}={quote(value)}"]
@@ -592,7 +579,6 @@ class SessionManager:
 
         # Single auth verifier — CloudM.Auth is the sole source of truth
         self.auth_verifier = AuthSessionVerifier(app, auth_module=auth_module, verify_func=verify_func) if app else None
-        self.custom_verifier = None  # Deprecated: auth_verifier handles all verification
 
         self.api_key_header = api_key_header
         self.bearer_header = bearer_header
@@ -600,6 +586,7 @@ class SessionManager:
         # Shared by all workers of this TB_HOME (specs.md §9)
         self._api_keys = SharedSessions("web.api_keys")
         self._pending_updates = SharedSessions("web.sessions")
+        self._revoked = SharedSessions("web.revoked")._ns       # session id -> when its cookie ends anyway
 
         # WP1 K2: loopback device owner - unauthenticated local requests
         # run as the linked device account. Set only via enable_local_trust
@@ -718,59 +705,6 @@ class SessionManager:
         # Return anonymous session as fallback
         return SessionData.anonymous_session(session_id)
 
-    async def get_session_from_request(
-        self,
-        environ: Dict,
-        headers: Optional[Dict[str, str]] = None,
-    ) -> SessionData:
-        """
-        Extract and verify session from request.
-
-        Checks in order:
-        1. API Key header
-        2. Bearer token (via CloudM.Auth)
-        3. Signed cookie
-        4. Returns anonymous session
-        """
-        if headers is None:
-            headers = {}
-            for key, value in environ.items():
-                if key.startswith("HTTP_"):
-                    header_name = key[5:].replace("_", "-").title()
-                    headers[header_name] = value
-
-        # 1. Check API key
-        api_key = {k.lower(): v for k, v in headers.items()}.get(self.api_key_header.lower())
-        if api_key and api_key in self._api_keys:
-            session = self._api_keys[api_key]
-            if not session.is_expired:
-                return session
-
-        # 2. Check Bearer token (auth provider)
-        auth_header = headers.get(self.bearer_header) or headers.get(
-            self.bearer_header.lower()
-        )
-        if auth_header and auth_header.startswith("Bearer "):
-            token = auth_header[7:]
-            if self.auth_verifier:
-                is_valid, session = await self.auth_verifier.verify_session_async(token)
-                if is_valid and session:
-                    return session
-
-        # 3. Check signed cookie
-        cookie_session = self.cookie_session.get_from_environ(environ)
-        if cookie_session:
-            # Check if there's a pending update for this session
-            if pending := self._pending(cookie_session.session_id):
-                return pending
-            if cookie_session.is_authenticated or not cookie_session.anonymous:
-                return cookie_session
-
-        # 4. Device trust (loopback owner) or anonymous
-        if self._device_trust_allowed(environ, headers):
-            return self._device_trust_session(self._device_trust)
-        return SessionData.anonymous_session()
-
     def get_session_from_request_sync(
         self,
         environ: Dict,
@@ -806,7 +740,7 @@ class SessionManager:
                     return session
 
         # 3. Check signed cookie
-        cookie_session = self.cookie_session.get_from_environ(environ)
+        cookie_session = self._from_cookie(environ)
         if cookie_session:
             # Check if there's a pending update for this session
             if pending := self._pending(cookie_session.session_id):
@@ -823,11 +757,27 @@ class SessionManager:
     # Session Update
     # =========================================================================
 
+    def _from_cookie(self, environ: Dict) -> Optional[SessionData]:
+        session = self.cookie_session.get_from_environ(environ)
+        return None if session and self._revoked.exists(session.session_id) else session
+
+    def revoke(self, session: SessionData) -> None:
+        """Signed out: the cookie is still correctly signed, so remember that it no longer counts."""
+        now = time.time()
+        for key in self._revoked.list():
+            if (self._revoked.get_json(key) or 0) < now:
+                self._revoked.delete(key)
+        self._revoked.set_json(session.session_id, session.exp or now + self.cookie_max_age)
+
     def _pending(self, session_id: str) -> Optional[SessionData]:
         try:
-            return self._pending_updates[session_id]
+            session = self._pending_updates[session_id]
         except KeyError:            # none, or another worker has just delivered it
             return None
+        if session.is_expired:
+            self._pending_updates.pop(session_id, None)
+            return None
+        return session
 
     def update_session(self, session: SessionData):
         """
@@ -934,24 +884,6 @@ class SessionManager:
 
         return None
 
-    def create_cookie_header_for_session(
-        self,
-        session: SessionData,
-        max_age: Optional[int] = None
-    ) -> str:
-        """
-        Create Set-Cookie header for a specific session.
-
-        Always generates header regardless of dirty state.
-        """
-        if max_age is None:
-            max_age = self.cookie_max_age
-        return self.cookie_session.create_cookie_header(session, max_age)
-
-    def get_logout_cookie_header(self) -> str:
-        """Get Set-Cookie header that clears the session cookie."""
-        return self.cookie_session.create_logout_cookie_header()
-
     # =========================================================================
     # API Key Management
     # =========================================================================
@@ -967,27 +899,6 @@ class SessionManager:
     # =========================================================================
     # Utility Methods
     # =========================================================================
-
-    def verify_session_token(self, token: str) -> Tuple[bool, Optional[SessionData]]:
-        """
-        Verify a session token (sync).
-
-        Returns:
-            Tuple of (is_valid, session_data)
-        """
-        if self.auth_verifier:
-            return self.auth_verifier.verify_session_sync(token)
-        return False, None
-
-    async def verify_session_token_async(self, token: str) -> Tuple[bool, Optional[SessionData]]:
-        """Verify a session token (async). Single path via auth_verifier."""
-        if self.auth_verifier:
-            return await self.auth_verifier.verify_session_async(token)
-        return False, None
-
-    def clear_pending_updates(self):
-        """Clear all pending session updates."""
-        self._pending_updates.clear()
 
     # =========================================================================
     # Local Device Trust (WP1 K2)
@@ -1020,135 +931,3 @@ class SessionManager:
             session_id="device_" + provider.get("user_id", "a"),
             trusted_device=True,
         )
-
-
-# ============================================================================
-# WSGI Middleware
-# ============================================================================
-
-
-class SessionMiddleware:
-    """WSGI middleware that adds session to environ and handles cookie updates."""
-
-    def __init__(
-        self,
-        app,
-        session_manager: SessionManager,
-        environ_key: str = "tb.session",
-    ):
-        self.app = app
-        self.session_manager = session_manager
-        self.environ_key = environ_key
-
-    def __call__(self, environ, start_response):
-        """Process request and add session to environ."""
-        session = self.session_manager.get_session_from_request_sync(environ)
-        environ[self.environ_key] = session
-
-        def custom_start_response(status, headers, exc_info=None):
-            # Add Set-Cookie header if session was modified
-            cookie_header = self.session_manager.get_set_cookie_header(session)
-            if cookie_header:
-                headers.append(("Set-Cookie", cookie_header))
-            return start_response(status, headers, exc_info)
-
-        return self.app(environ, custom_start_response)
-
-
-# ============================================================================
-# Utility Functions
-# ============================================================================
-
-
-def generate_secret(length: int = 64) -> str:
-    """Generate a secure random secret."""
-    return base64.urlsafe_b64encode(os.urandom(length)).decode()
-
-
-def require_auth(min_level: int = AccessLevel.LOGGED_IN):
-    """Decorator to require authentication for handlers."""
-
-    def decorator(func):
-        async def wrapper(environ, session: SessionData, *args, **kwargs):
-            if not session.is_authenticated:
-                return (
-                    401,
-                    {"Content-Type": "application/json"},
-                    b'{"error": "Unauthorized"}',
-                )
-            if session.level < min_level and session.level != AccessLevel.ADMIN:
-                return (
-                    403,
-                    {"Content-Type": "application/json"},
-                    b'{"error": "Forbidden"}',
-                )
-            return await func(environ, session, *args, **kwargs)
-
-        return wrapper
-
-    return decorator
-
-
-def require_level(level: int):
-    """Decorator to require specific access level."""
-    return require_auth(level)
-
-
-# ============================================================================
-# CLI
-# ============================================================================
-
-
-def main():
-    """CLI for session management tools."""
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Session Management Tools", prog="tb session")
-    subparsers = parser.add_subparsers(dest="command")
-
-    # Generate secret
-    gen_parser = subparsers.add_parser("generate-secret", help="Generate cookie secret")
-    gen_parser.add_argument("-l", "--length", type=int, default=64)
-
-    # Test encode/decode
-    test_parser = subparsers.add_parser("test", help="Test session encoding")
-    test_parser.add_argument("-s", "--secret", required=True)
-
-    args = parser.parse_args()
-
-    if args.command == "generate-secret":
-        secret = generate_secret(args.length)
-        print(f"Generated secret ({args.length} bytes):")
-        print(secret)
-
-    elif args.command == "test":
-        session_mgr = SignedCookieSession(secret=args.secret)
-
-        # Create test session
-        session = SessionData.authenticated_session(
-            user_id="test_123",
-            user_name="testuser",
-            level=AccessLevel.LOGGED_IN,
-        )
-
-        # Encode
-        encoded = session_mgr.encode(session)
-        print(f"Encoded cookie value ({len(encoded)} chars):")
-        print(encoded)
-
-        # Decode
-        decoded = session_mgr.decode(encoded)
-        print("\nDecoded session:")
-        print(json.dumps(decoded.to_dict(), indent=2))
-
-        # Verify
-        print(f"\nAuthenticated: {decoded.is_authenticated}")
-        print(f"Expired: {decoded.is_expired}")
-        print(f"Level: {decoded.level}")
-
-    else:
-        parser.print_help()
-
-
-if __name__ == "__main__":
-    main()

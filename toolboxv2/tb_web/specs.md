@@ -40,7 +40,7 @@ Das Original bleibt bis Phase 8 unverändert in Betrieb.
 
 ## 3. Paket und Importe (E2–E5)
 
-`pyproject.toml` Name `tb-web`, Version = toolboxv2, Workspace-Member, Import `toolboxv2.tb_web`. Abhängig von stdlib, `aiohttp`, `tb_com`, `tb_data`, `tb_logger`, `tb_manifest`. Kein Import aus `utils`, `mods` oder `tb_core`, auch nicht lazy; ein Test sichert das.
+`pyproject.toml` Name `tb-web`, Version = toolboxv2, Workspace-Member, Import `toolboxv2.tb_web`. Abhängig von stdlib, `aiohttp`, `multipart`, `tb_com`, `tb_data`, `tb_logger`, `tb_manifest`. Kein Import aus `utils`, `mods` oder `tb_core`, auch nicht lazy; ein Test sichert das.
 
 **So kommt die App hinein:** `toolboxv2/__init__.py` ruft einmal `tb_web.wire(get_app=…, request_type=RequestData)` auf. Eine App lässt sich auch direkt übergeben (`FastTB(app_instance=…)`), sie geht vor. Fehlt beides → `NotWired` mit Behebung.
 
@@ -51,7 +51,7 @@ Das Original bleibt bis Phase 8 unverändert in Betrieb.
 | Port | HTTP, WS und SSE auf **einem** |
 | Reihenfolge | FastTB-Route → eingebaute Pfade (`/health`, `/auth/…`, `/api/<Mod>/<Funktion>`) → statische Datei → 404. Eine Suche für HTTP, WS und SSE |
 | Handler | laufen im vorhandenen `_LoopPool`, nie in der Schleife des Servers. Ein blockierender Handler hält keine WS-Verbindung auf |
-| Zeitlimit | 15 s wie heute; der Fehlertext verweist auf `background`. SSE und WS sind ausgenommen |
+| Zeitlimit | FastTB-Routen 15 s wie heute, `/api/<Mod>/…` nach `workers.http.timeout` (30 s); der Fehlertext verweist auf `background`. SSE und WS sind ausgenommen |
 | SSE | `@app.sse` wie heute, dazu `/sse/<Mod>/<Funktion>` (B6). Schließt der Browser, endet der Generator |
 | WS-Nachrichten | je Verbindung der Reihe nach, genau einmal bearbeitet (B2) |
 | WS senden | `app.ws_send`, `ws_broadcast`, `ws_broadcast_all`, `ws_join_channel`, `ws_leave_channel` bleiben gleich. Eigene Verbindung direkt, fremde über tb_com-Kanal `web.push`. Geht auch aus dem bg-Worker |
@@ -231,7 +231,7 @@ Beim Bauen des Entwurfs waren diese Punkte offen. Sie ändern keine Entscheidung
 |---|---|
 | §3 | `wire()` nimmt zusätzlich `device_owner=` (Gerätevertrauen, liegt in CloudM) und `needs_account=` (localUI). Hilfsdatei `_wire.py` |
 | §4 | `/ws` ohne Namen ist eine allgemeine Verbindung: Sie empfängt Rundrufe, `handler` in der Nachricht ruft einen Mod-Handler, nach denselben Rechten. Jeder andere unbekannte WS-Pfad → 404 |
-| §4 | Platzhalter des WS-Pfads stehen in `session["params"]`. Bei WS zählt für `open*` das letzte Stück des Pfads |
+| §4 | Platzhalter des WS-Pfads stehen in `session["params"]`. Bei WS zählt für `open*` das letzte Stück des Pfads **im Code**, nie ein Wert, den der Client einsetzt |
 | §4 | `run_cpu`: Rechenprozesse enden mit ihrem Worker, ein abgestürzter wird ersetzt |
 | §5 | Subprotokoll: der Client bietet `["tb", "tb.token.<Token>"]` an, der Server antwortet mit `tb` |
 | §5 | `/live` geht nur noch von localhost oder als Admin; der frühere Schlüssel `LIVE_DASHBOARD_KEY` entfällt |
@@ -244,3 +244,22 @@ Beim Bauen des Entwurfs waren diese Punkte offen. Sie ändern keine Entscheidung
 | §8 | Befehl `web`: Port belegt → Fehler statt Ausweichen, denn nginx kennt feste Ports |
 | §9 | Fehlt `auth.session.cookie_secret`, wird einmal je `TB_HOME` ein zufälliges erzeugt und in tb_data gehalten |
 | §10 | Die Datei erlaubt Uploads bis 1536 MB; ohne Angabe wies nginx alles über 1 MB ab |
+
+## 20. Präzisiert beim Validieren (Phase 7)
+
+| Zu | Genau heißt das |
+|---|---|
+| §4 | Ein WS-Handler läuft immer auf derselben Loop, auch über mehrere Verbindungen. Queue, Lock und Task darin bleiben gültig |
+| §4 | Obergrenzen: 64 MB je Anfrage, mit `multipart/form-data` 1536 MB. Liest ein WS-Client nicht, wird er ab 32 MB Rückstand getrennt. Ab 10 000 Verbindungen: Code 1013 |
+| §4 | Hochgeladene Dateien verschwinden nach der Antwort. Wer sie behalten will, verschiebt sie (`save`) |
+| §4 | Antwortet tb_com beim Start nicht, läuft der Web-Worker trotzdem und versucht es alle 5 s neu. Stirbt der Vermittler, wird ein Rundruf wiederholt; jeder bearbeitet ihn einmal |
+| §5 | Eingehängte Apps bringen ihre `auth`-Angabe mit, auch für WS und Dateien |
+| §5 | Eine Route der App behält ihr Schloss, auch wenn ihr Pfad wie eine Login-Datei aussieht. `..` im Pfad → 404 |
+| §5 | Mod-Funktionen über `/api` und `/sse` laufen nicht, wenn eine fremde Seite sie auslöst, auch nicht per GET. Öffentliche sind ausgenommen |
+| §5 | Direkt auf diesem Rechner gilt nur ein localhost-Name als eigene Herkunft (Schutz vor DNS-Rebinding) |
+| §5 | Nach dem Abmelden gilt das alte Cookie auf keinem Worker mehr, offene WS schließen mit 1008. Tokens gehen nur an bekannte Adressen (`redirect_after`) |
+| §5 | Fehlertexte sehen nur localhost und Admins, alle anderen eine Nummer für das Log. `/health` nennt den Prozess nur auf localhost |
+| §7 | `limit_s` gilt je Übernahme: Nach Pause oder Worker-Ausfall beginnt die Zeit neu |
+| §7 | Bricht eine Funktion sich selbst ab, ist das ein Fehler und kein Neustart. Ein Dienst startet immer wieder, auch wenn er normal endet |
+| §7 | `parallel` zählt je Prozess, für alle seine Apps zusammen. Von einem Lauf bleiben die letzten 1 000 Ereignisse |
+| §10 | nginx schreibt Adressen ohne den Teil nach `?` ins Log und bremst auch `/sse/` und `/ws` |

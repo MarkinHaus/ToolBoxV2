@@ -12,9 +12,11 @@ _told = set()
 
 def load() -> NS:
     from toolboxv2 import tb_manifest as tm
-    m = tm.get_manifest()
-    for name, block in (("workers.websocket", m.workers), ("nginx.max_ws_workers", m.nginx)):
-        if name.split(".")[1] in block.model_fields_set:
+    from toolboxv2.tb_manifest.loader import read_raw
+    m, raw = tm.get_manifest(), read_raw(tm.manifest_file())        # raw: what the person wrote, no defaults
+    for name in ("workers.websocket", "nginx.max_ws_workers"):
+        block, key = name.split(".")
+        if key in (raw.get(block) or {}):
             if name not in _told:
                 _told.add(name)
                 get_logger().warning(f"manifest key {name} is ignored: tb_web serves WS in the web worker")

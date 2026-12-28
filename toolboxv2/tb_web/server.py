@@ -21,12 +21,12 @@ from multidict import CIMultiDict
 
 from toolboxv2.tb_logger import get_logger
 
-from . import _wire
+from . import _wire, runs
 from .access import AccessController, csrf_rejection, is_allowed_origin, is_localhost
 from .api import ToolBoxHandler
 from .auth import AuthHandler
 from .live import LiveMixin
-from .request import ParsedRequest, error_response, format_sse_event, json_response
+from .request import ParsedRequest, drop_temp_files, error_response, format_sse_event, json_response
 from .session import SessionManager
 from .ws import WebSocketMessageHandler, WSConnection, hub
 
@@ -35,6 +35,8 @@ logger = get_logger()
 WS_PROTOCOL = "tb"                  # a client may offer ["tb", "tb.token.<token>"] (specs.md §5)
 WS_TOKEN = "tb.token."
 MAX_WS_MESSAGE = 16 * 1024 * 1024
+MAX_BODY = 64 * 1024 * 1024         # read into memory; uploads (multipart) go to disk
+MAX_UPLOAD = 1536 * 1024 * 1024      # as in nginx.py
 CLOSE_S = 5.0
 
 
@@ -82,7 +84,6 @@ class HTTPWorker(LiveMixin):
             "requests_success": 0,
             "requests_error": 0,
             "requests_auth": 0,
-            "requests_denied": 0,
             "ws_messages_handled": 0,
             "latency_sum": 0.0,
         }
@@ -99,6 +100,7 @@ class HTTPWorker(LiveMixin):
             app=self._app,
         )
 
+        self.over = threading.Event()
         self._apply_device_trust()
         if self.config.environment != "production":
             threading.Thread(target=self._watch_device_trust, daemon=True, name="tb-web-trust").start()
@@ -114,8 +116,7 @@ class HTTPWorker(LiveMixin):
 
     def _watch_device_trust(self):
         """Linking or removing the account works without a restart."""
-        while True:
-            time.sleep(2)
+        while not self.over.wait(2):
             self._apply_device_trust()
 
     def _is_auth_endpoint(self, path: str) -> bool:
@@ -150,6 +151,7 @@ class HTTPWorker(LiveMixin):
             "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, Accept, Origin, X-Session-Token",
             "Access-Control-Allow-Credentials": "true",
             "Access-Control-Max-Age": "86400",
+            "Vary": "Origin",
         }
 
     def session_of(self, environ: Dict):
@@ -168,7 +170,7 @@ class HTTPWorker(LiveMixin):
         if self._is_auth_endpoint(path):
             return await self._handle_auth_endpoint(request)
         if path == "/health":
-            return self._handle_health()
+            return self._handle_health(is_localhost(request.environ))
         if path == "/metrics" or path == "/live" or path.startswith("/live/"):
             if not self.is_admin(request):
                 return error_response("Only for admins", 401 if request.session.anonymous else 403, "Forbidden")
@@ -213,12 +215,11 @@ class HTTPWorker(LiveMixin):
             headers["Set-Cookie"] = cookie
         headers.update(self._get_cors_headers(request.environ))
 
-    def _handle_health(self) -> Tuple:
-        """Health check endpoint."""
+    def _handle_health(self, local: bool) -> Tuple:
+        """Health check endpoint. Which process answers is only for this machine."""
         return json_response({
             "status": "healthy",
-            "worker_id": self.worker_id,
-            "pid": os.getpid(),
+            **({"worker_id": self.worker_id, "pid": os.getpid()} if local else {}),
             "timestamp": time.time(),
         })
 
@@ -234,7 +235,6 @@ class HTTPWorker(LiveMixin):
             "requests_success": self._metrics["requests_success"],
             "requests_error": self._metrics["requests_error"],
             "requests_auth": self._metrics["requests_auth"],
-            "requests_denied": self._metrics["requests_denied"],
             "ws_messages_handled": self._metrics["ws_messages_handled"],
             "avg_latency_ms": avg_latency * 1000,
         }
@@ -316,15 +316,15 @@ class HTTPWorker(LiveMixin):
                 continue
 
             entry_type = entry.get("type", "log")
-            level_str = entry.get("level", "INFO").upper()
+            level_str = str(entry.get("level", "INFO")).upper()
             py_level = self._CLIENT_LEVEL_MAP.get(level_str, logging.INFO)
-            message = entry.get("message", "")
+            message = repr(str(entry.get("message", "")))[1:-1]         # one entry stays one line
             client_ts = entry.get("timestamp", "")
             page_url = entry.get("url", "")
 
             if entry_type == "audit":
                 # Route audit entries through AuditLogger if available
-                action = entry.get("action", "CLIENT_EVENT")
+                action = "client." + str(entry.get("action", "CLIENT_EVENT"))      # never looks like ours
                 resource = entry.get("resource", page_url)
                 status = entry.get("status", "SUCCESS")
                 details = entry.get("details")
@@ -446,7 +446,11 @@ class Server:
         self._over.set()
 
     async def _open(self) -> None:
+        async def no_version(_r, resp):
+            resp.headers["Server"] = "tb_web"
+
         app = web.Application()
+        app.on_response_prepare.append(no_version)
         app.router.add_route("*", "/{path:.*}", self._answer)
         self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.5)
         await self._runner.setup()
@@ -461,8 +465,11 @@ class Server:
         end = self.loop.time() + CLOSE_S
         while self._busy and self.loop.time() < end:
             await asyncio.sleep(0.02)
-        for ws in list(self._sockets):
-            await ws.close(code=WSCloseCode.GOING_AWAY, message=b"server shuts down")
+        if self._sockets:
+            await asyncio.wait([asyncio.ensure_future(
+                ws.close(code=WSCloseCode.GOING_AWAY, message=b"server shuts down"))
+                for ws in self._sockets], timeout=2)
+        self.worker.over.set()
         await self._runner.cleanup()
         self._pool.shutdown(wait=False, cancel_futures=True)
         self.loop.stop()
@@ -475,12 +482,17 @@ class Server:
         if r.headers.get("Upgrade", "").lower() == "websocket":
             return await self._websocket(r)
         self._busy += 1
-        counted = True
+        counted, environ = True, {}
+        limit = MAX_UPLOAD if r.headers.get("Content-Type", "").lower().startswith("multipart/") else MAX_BODY
         try:
             with tempfile.SpooledTemporaryFile(1024 * 1024) as body:
                 size = 0
                 async for chunk in r.content.iter_chunked(65536):
                     size += len(chunk)
+                    if size > limit:
+                        return web.Response(status=413, headers={"Connection": "close"},
+                                            text=f"More than {limit >> 20} MB in one request. "
+                                                 "Send files as multipart/form-data")
                     body.write(chunk)
                 body.seek(0)
                 environ = make_environ(r, body, size, self.worker.config.behind_proxy)
@@ -494,16 +506,18 @@ class Server:
                 return web.Response(status=status, headers=h, body=out)
             self._busy -= 1                             # a stream does not hold up close()
             counted = False
-            return await self._stream(r, status, headers, out, loop)
+            return await self._stream(r, status, headers, out, loop, environ["tb.session"])
         finally:
             self._busy -= counted
+            drop_temp_files(environ)
 
-    async def _stream(self, r, status, headers, out, loop) -> web.StreamResponse:
+    async def _stream(self, r, status, headers, out, loop, session) -> web.StreamResponse:
         resp = web.StreamResponse(status=status, headers=CIMultiDict(headers))
         await resp.prepare(r)
         sse = headers.get("Content-Type", "").startswith("text/event-stream")
+        user = session.user_id if session.is_authenticated else ""
         if inspect.isasyncgen(out):
-            pull = lambda: asyncio.wrap_future(asyncio.run_coroutine_threadsafe(_next(out), loop))   # noqa: E731
+            pull = lambda: asyncio.wrap_future(asyncio.run_coroutine_threadsafe(_next(out, user), loop))   # noqa: E731
             end = lambda: asyncio.run_coroutine_threadsafe(out.aclose(), loop)                       # noqa: E731
         else:
             if isinstance(out, tuple):                  # ("__file_stream__", file, _)
@@ -512,7 +526,7 @@ class Server:
                 end = file.close
             else:
                 end = getattr(out, "close", lambda: None)
-            pull = lambda: self.loop.run_in_executor(self._pool, next, out, _END)                    # noqa: E731
+            pull = lambda: self.loop.run_in_executor(self._pool, _next_sync, out, user)              # noqa: E731
         waiting, quiet = None, 0
         try:
             while not self._closing:
@@ -553,6 +567,9 @@ class Server:
         if csrf_rejection({**environ, "REQUEST_METHOD": "POST"}):
             return web.Response(status=403, text="Cross-site request blocked")
         session = await self.loop.run_in_executor(self._pool, self.worker.session_of, environ)
+        if (getattr(self.handler._app, "require_device_account", False)
+                and await self.loop.run_in_executor(self._pool, _wire.needs_account)):
+            return web.Response(status=403, text="account required")
         hit = self._ws.resolve(r.path, session, is_localhost(environ))
         if hit is None:
             return web.Response(status=404, text="no WebSocket handler here")
@@ -564,22 +581,27 @@ class Server:
             return ws
         conn = WSConnection(conn_id=uuid.uuid4().hex, websocket=ws, user_id=session.user_id,
                             session_id=session.session_id, level=session.level,
-                            authenticated=session.is_authenticated, loop=self.loop, outbox=asyncio.Queue())
+                            authenticated=session.is_authenticated, loop=self.loop, outbox=asyncio.Queue(),
+                            transport=r.transport)
         info = {"connection_id": conn.conn_id, "path": r.path, "params": params, "user_id": session.user_id,
                 "session_id": session.session_id, "level": session.level,
-                "authenticated": session.is_authenticated}
+                "authenticated": session.is_authenticated, "local": is_localhost(environ)}
+        if not hub().conns.add(conn):
+            await ws.close(code=WSCloseCode.TRY_AGAIN_LATER, message=b"too many connections")
+            return ws
         self._sockets.add(ws)
-        hub().conns.add(conn)
         writer = asyncio.ensure_future(self._write(conn))
+        route = self.handler._app.resolve_ws_route(r.path)
+        name = route[0].path if route else handler_id
         accepted = False
         try:
-            accepted = await self._in_pool(self._ws.connect(conn, entry, info))
+            accepted = await self._in_pool(self._ws.connect(conn, entry, info), info, name)
             if not accepted:
                 await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"rejected by the handler")
             async for m in ws:
                 if m.type in (web.WSMsgType.TEXT, web.WSMsgType.BINARY):
                     self.worker._metrics["ws_messages_handled"] += 1
-                    await self._in_pool(self._ws.message(conn, entry, info, m.data, session))
+                    await self._in_pool(self._ws.message(conn, entry, info, m.data, session), info, name)
         except Exception as e:
             logger.error(f"WS {r.path}: {type(e).__name__}: {e}", exc_info=True)
             await ws.close(code=WSCloseCode.INTERNAL_ERROR)
@@ -587,12 +609,18 @@ class Server:
             hub().conns.remove(conn.conn_id)
             self._sockets.discard(ws)
             writer.cancel()
+            if conn.closing:
+                await asyncio.wait([conn.closing])      # returning earlier would cut its close frame off
             if accepted:
-                await self._in_pool(self._ws.disconnect(conn, entry, info))
+                await self._in_pool(self._ws.disconnect(conn, entry, info), info, name)
         return ws
 
-    def _in_pool(self, coro):
-        fut, _ = self.handler.ws_pool.submit(coro)
+    def _in_pool(self, coro, info, name):
+        """One loop per handler: a queue or lock it creates works in all its calls and connections."""
+        async def as_user():
+            runs.current_user.set(info["user_id"] if info["authenticated"] else "")
+            return await coro
+        fut, _ = self.handler.ws_pool.submit(as_user(), key=name)
         return asyncio.wrap_future(fut)
 
     @staticmethod
@@ -601,6 +629,7 @@ class Server:
             data = await conn.outbox.get()
             try:
                 await conn.websocket.send_str(data)
+                conn.queued -= len(data)
             except ConnectionError:
                 return
 
@@ -608,5 +637,11 @@ class Server:
 _END = object()
 
 
-async def _next(gen):
+async def _next(gen, user):
+    runs.current_user.set(user)
     return await anext(gen, _END)
+
+
+def _next_sync(gen, user):
+    runs.current_user.set(user)
+    return next(gen, _END)

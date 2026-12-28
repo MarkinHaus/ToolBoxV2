@@ -19,6 +19,7 @@ logger = get_logger()
 IS_WINDOWS, IS_MACOS = platform.system() == "Windows", platform.system() == "Darwin"
 DEFAULT_NGINX_PATHS = ["/usr/sbin/nginx", "/usr/local/bin/nginx", "/opt/homebrew/bin/nginx", "C:\\nginx\\nginx.exe"]
 DEFAULT_CONF_PATH = "C:\\nginx\\conf\\nginx.conf" if IS_WINDOWS else "/etc/nginx/nginx.conf"
+_LOG = "logs/access.log" if IS_WINDOWS or IS_MACOS else "/var/log/nginx/access.log"
 DEFAULT_BOX_AVAILABLE, DEFAULT_BOX_ENABLED = "/etc/nginx/box-available", "/etc/nginx/box-enabled"
 
 
@@ -100,10 +101,14 @@ class NginxManager:
             + [f"    server {host}:{port} backup;" for host, port in remote_nodes or []])
         api = f"limit_req zone={c.rate_limit_zone} burst={c.rate_limit_burst} nodelay;" if c.rate_limit_enabled else ""
         auth = "limit_req zone=tb_auth_limit burst=10 nodelay;" if c.rate_limit_enabled else ""
+        stream = "limit_req zone=tb_open_limit burst=60 nodelay;" if c.rate_limit_enabled else ""
         v6 = f"\n    listen [::]:{c.listen_port};" if _has_ipv6() else ""
         return f"""# ToolBoxV2 site, written by tb_web. Workers: {base_port}-{base_port + workers - 1}
 limit_req_zone $binary_remote_addr zone={c.rate_limit_zone}:10m rate={c.rate_limit_rate};
 limit_req_zone $binary_remote_addr zone=tb_auth_limit:10m rate=1r/s;
+limit_req_zone $binary_remote_addr zone=tb_open_limit:10m rate=10r/s;
+
+log_format tb_web '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent';     # no query: tokens
 
 map $http_upgrade $tb_connection {{ default upgrade; "" ""; }}
 # Static files only: names with a hash never change, everything else is checked for a newer version.
@@ -123,6 +128,7 @@ server {{
     listen {c.listen_port};{v6}
     server_name {c.server_name};
     server_tokens off;
+    access_log {_LOG} tb_web;
     client_max_body_size 1536m;
     limit_req_status 429;
 
@@ -132,7 +138,7 @@ server {{
     add_header Cache-Control $tb_cache always;      # no add_header below: it would drop all of these
 
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;               # with the port, the origin check compares it
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $tb_connection;
     proxy_set_header X-Real-IP $remote_addr;
@@ -151,6 +157,7 @@ server {{
     location /api/ {{ {api} proxy_pass http://tb_web; }}
     location ~ ^/(validateSession|web/logoutS|auth/.*)$ {{ {auth} proxy_pass http://tb_web; }}
     location ~ ^/(sse/|ws(/|$)) {{
+        {stream}
         proxy_buffering off;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;

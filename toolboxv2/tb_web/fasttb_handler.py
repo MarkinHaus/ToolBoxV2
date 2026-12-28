@@ -11,13 +11,14 @@ Integration points:
 """
 
 import asyncio
+import contextvars
 import inspect
 import os
 import threading
 import time
-import traceback
+from concurrent.futures import TimeoutError as FutureTimeout       # not the built-in one before 3.11
 from http import HTTPStatus
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from toolboxv2.tb_logger import get_logger
 from . import _wire, runs
@@ -25,6 +26,8 @@ from .access import csrf_rejection, is_localhost, is_open_name
 from .errors import WebError
 from .request import (
     ParsedRequest,
+    drop_temp_files,
+    fault,
     json_response,
     html_response,
     error_response,
@@ -34,7 +37,7 @@ from .request import (
 from .session import SessionData
 
 logger = get_logger()
-_inject_style_enabled = True  # Overridden by as_wsgi_app() from app.inject_style
+_inject_style = contextvars.ContextVar("tb_web_inject_style", default=True)     # of the app that answers
 
 def _file_iter(file_obj, chunk_size: int = 65536):
     """Generator for streaming a file object as WSGI response body."""
@@ -84,7 +87,7 @@ def _async_gen_to_sync(async_gen, loop):
 
             except StopAsyncIteration:
                 return
-            except TimeoutError:
+            except (TimeoutError, FutureTimeout):
                 yield b": keepalive\n\n"
             except GeneratorExit:
                 # Client disconnected — cancel the async generator
@@ -118,7 +121,7 @@ def _maybe_inject_style(html_str: str) -> str:
     if not html_str or not isinstance(html_str, str):
         return html_str
 
-    if not globals().get('_inject_style_enabled', True):
+    if not _inject_style.get():
         return html_str
 
     lower = html_str[:3000].lower()
@@ -186,6 +189,7 @@ class _LoopPool:
     def __init__(self, size: int):
         self._loops: List[asyncio.AbstractEventLoop] = []
         self._pending: List[int] = []
+        self._keys: Dict[Any, int] = {}
         self._lock = threading.Lock()
         for i in range(max(1, size)):
             loop = asyncio.new_event_loop()
@@ -194,10 +198,11 @@ class _LoopPool:
             self._loops.append(loop)
             self._pending.append(0)
 
-    def submit(self, coro):
-        """Schedule coro on the least-busy loop. Returns (Future, loop)."""
+    def submit(self, coro, key=None):
+        """Schedule coro on the least-busy loop, or with a key always on the same one. Returns (Future, loop)."""
         with self._lock:
-            i = min(range(len(self._loops)), key=self._pending.__getitem__)
+            i = self._keys.setdefault(key, len(self._keys) % len(self._loops)) if key is not None else (
+                min(range(len(self._loops)), key=self._pending.__getitem__))
             self._pending[i] += 1
         loop = self._loops[i]
         fut = asyncio.run_coroutine_threadsafe(coro, loop)
@@ -228,15 +233,13 @@ class FastTBHandler:
       - Convert return values to WSGI-compatible (status, headers, body) tuples
     """
 
-    def __init__(self, fast_tb_app, session_manager=None):
+    def __init__(self, fast_tb_app):
         """
         Args:
             fast_tb_app: FastTB instance with registered routes
-            session_manager: Optional SessionManager for cookie handling in standalone mode
         """
         from .fasttb import FastTB
         self._app: FastTB = fast_tb_app
-        self._session_manager = session_manager
 
     # Device-account duty exemptions: assets of the account/login page, the pages
     # that show the right page themselves and the link flow. While first_run (no
@@ -256,17 +259,31 @@ class FastTBHandler:
 
     @staticmethod
     def _is_login_asset(path: str) -> bool:
+        """Files the login page needs. Never says yes to a route of the app."""
         return (path.startswith(("/web/", "/vendors-", "/main-"))
-                or path in ("/helper.html", "/index.html", "/favicon.ico", "/health"))
+                or path in ("/helper.html", "/index.html", "/favicon.ico"))
 
     def _needs_login(self, request: ParsedRequest, match) -> bool:
         """specs.md §5: route, then app, then localhost or a function named open*."""
         if request.session is not None and request.session.is_authenticated:
             return False
-        for auth in (match[0].auth if match else None, self._app.auth):
+        if match is None and self._is_login_asset(request.path):
+            return False
+        for auth in (match[0].auth if match else self._app.static_auth(request.path), self._app.auth):
             if auth is not None:
                 return auth
         return not (is_localhost(request.environ) or (match and is_open_name(match[0].handler.__name__)))
+
+    def _account_missing(self, request: ParsedRequest) -> Optional[Tuple]:
+        """Device-account duty (apps with require_device_account, i.e. local_ui):
+        profile local/developer without a linked device account -> everything
+        except the link flow is closed. State: first_run.onboarding_state()."""
+        if (not getattr(self._app, "require_device_account", False) or self._is_account_exempt(request)
+                or not _wire.needs_account()):
+            return None
+        if request.method.upper() == "GET" and "text/html" in request.headers.get("accept", "").lower():
+            return redirect_response("/account", 302)
+        return json_response({"error": "account required"}, status=403)
 
     def has_route(self, path: str, method: str) -> bool:
         """Check if FastTB can handle this path+method."""
@@ -281,25 +298,18 @@ class FastTBHandler:
         Also serves static files from mounted directories.
         """
         match = self._app.resolve_route(request.path, request.method)
-        if not self._is_login_asset(request.path) and self._needs_login(request, match):
+        if self._needs_login(request, match):
             # Browser -> login page with the way back; everything else -> JSON 401
             if "text/html" in request.headers.get("accept", "").lower():
                 self._app._ensure_web_mounted()
                 from urllib.parse import quote
-                return redirect_response(
-                    f"/web/assets/login.html?next={quote(request.path, safe='/')}", 302)
+                query = (request.environ or {}).get("QUERY_STRING", "")
+                back = quote(request.path + (f"?{query}" if query else ""), safe="/")
+                return redirect_response(f"/web/assets/login.html?next={back}", 302)
             return error_response("Authentication required", 401, "Unauthorized")
 
-        # Device-account duty (apps with require_device_account, i.e. local_ui):
-        # profile local/developer without a linked device account -> every route
-        # except the link flow is closed. State: first_run.onboarding_state().
-        if (getattr(self._app, "require_device_account", False)
-                and not self._is_account_exempt(request)):
-            if _wire.needs_account():
-                if (request.method.upper() == "GET"
-                        and "text/html" in request.headers.get("accept", "").lower()):
-                    return redirect_response("/account", 302)
-                return json_response({"error": "account required"}, status=403)
+        if blocked := self._account_missing(request):
+            return blocked
 
         result = match
 
@@ -319,9 +329,7 @@ class FastTBHandler:
             return await self._execute_and_format(route.handler, kwargs)
 
         except Exception as e:
-            logger.error(f"FastTB handler error [{route.name}]: {e}")
-            traceback.print_exc()
-            return error_response(str(e), 500)
+            return fault(e, request, f"FastTB handler {route.name}")
 
     # =========================================================================
     # Parameter Injection
@@ -461,6 +469,10 @@ class FastTBHandler:
         # Explicit tuple: (status, headers, body)
         if isinstance(result, tuple):
             if len(result) == 3:
+                status, headers, body = result
+                if body is None or isinstance(body, (dict, list)):
+                    data = json_response(body)
+                    return status, {**data[1], **(headers or {})}, data[2] if body is not None else b""
                 return result
             if len(result) == 2:
                 status, data = result
@@ -641,14 +653,17 @@ class FastTBHandler:
         self.pool, self.ws_pool = _LoopPool(size), _LoopPool(size)
         self._app._req_loop_pool, self._app._ws_loop_pool = self.pool, self.ws_pool
         register_defaults(self._app)
-        global _inject_style_enabled
-        _inject_style_enabled = self._app.inject_style
         return self
 
     async def _handle(self, request: ParsedRequest) -> Tuple:
         runs.current_user.set(request.session.user_id if request.session.is_authenticated else "")
+        _inject_style.set(self._app.inject_style)
         get_static = request.method in ("GET", "HEAD")
+        if ".." in request.path.replace("\\", "/").split("/"):
+            return error_response("Not Found", 404, "NotFound")
         if self._app.resolve_route(request.path, request.method) is None:
+            if blocked := self._account_missing(request):
+                return blocked
             answer = await self.worker.handle(request)
             if answer is not None:
                 return answer
@@ -671,12 +686,16 @@ class FastTBHandler:
             request = parse_request(environ)
             if method == "HEAD" and not self._app.resolve_route(path, method):
                 request.method = "GET"
+            # functions of modules keep the limit of the manifest (workers.http.timeout)
+            limit = REQUEST_TIMEOUT
+            if not self._app.resolve_route(path, method):
+                limit = None if path.startswith("/sse/") else max(limit, worker.config.http_worker.timeout)
             future, loop = self.pool.submit(self._handle(request))
             try:
-                status, headers, body = future.result(timeout=REQUEST_TIMEOUT)
-            except TimeoutError as e:
+                status, headers, body = future.result(timeout=limit)
+            except (TimeoutError, FutureTimeout) as e:
                 msg = f"{method} {path}: " + (f"TimeoutError: {e}" if future.done() else (
-                    f"no answer within {REQUEST_TIMEOUT} s, handler still running. "
+                    f"no answer within {limit} s, handler still running. "
                     "Move long work into @app.background and start it with app.runs.start."))
                 logger.error(msg)
                 status, headers, body = error_response(msg, 500, "HandlerTimeout")
@@ -687,7 +706,7 @@ class FastTBHandler:
         except Exception as e:
             logger.error(f"{method} {path}: {type(e).__name__}: {e}", exc_info=True)
             metrics["requests_error"] += 1
-            status, headers, body = error_response(f"{type(e).__name__}: {e}", 500, "InternalError")
+            status, headers, body = error_response(f"{type(e).__name__}, see the log of the server", 500)
             headers.update(worker._get_cors_headers(environ))
             return status, headers, body, loop
 
@@ -695,10 +714,17 @@ class FastTBHandler:
         """WSGI callable without WS, for callers that bring their own server."""
         if enable_ws:
             raise WebError("WSGI cannot carry WebSockets. Use app.serve(...): HTTP, WS and SSE on one port")
+        if self._app._ws_routes:
+            logger.warning(f"{self._app.title}: as_wsgi_app() leaves its WebSocket routes out. Use app.serve(...)")
         self.setup(config, app)
 
         def wsgi(environ, start_response):
-            status, headers, body, loop = self.dispatch(environ)
+            if self.worker.config.behind_proxy and environ.get("REMOTE_ADDR") in ("127.0.0.1", "::1"):
+                environ["tb.behind_proxy"] = True
+            try:
+                status, headers, body, loop = self.dispatch(environ)
+            finally:
+                drop_temp_files(environ)
             start_response(f"{status} {HTTPStatus(status).phrase}", list(headers.items()))
             if isinstance(body, bytes):
                 return [body]
@@ -998,5 +1024,4 @@ class FastTBHandler:
 
         observer.daemon = True
         observer.start()
-        self._app._hot_reload_running = True
         logger.info(f"[FastTB] Hot-reload active ({len(watch_dirs)} directories)")

@@ -5,6 +5,7 @@ Copied from utils/workers/server_worker.py (specs.md §2).
 from __future__ import annotations
 
 import json
+import time
 from typing import Optional, Tuple
 
 from toolboxv2.tb_logger import get_logger
@@ -28,8 +29,9 @@ class LiveMixin:
         com = _wire.com()
         own = com.get_address()
         return json_response({
-            "leader": own if com.is_hub else None, "chain": [], "background": bg.load(),
-            "workers": {c["address"]: {"type": c.get("app", ""), "pid": c.get("pid"), "routes": []}
+            "updated_at": time.time(), "leader": own if com.is_hub else None, "chain": [], "background": bg.load(),
+            "workers": {c["address"]: {"type": c.get("app", ""), "pid": c.get("pid"), "routes": [],
+                                        "last_status_at": time.time()}
                         for c in com.list_connections()},
             "runs": [{"id": r.id, "name": r.name, "status": r.status} for r in runs.list()][-50:]})
 

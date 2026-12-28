@@ -252,7 +252,8 @@ class Ws:
         m = in_loop(self.ws.receive(timeout), timeout + 5)
         if isinstance(m.data, str):
             raise AssertionError(f"Nachricht statt Schliessen: {m.data}")
-        return self.ws.close_code
+        # what the server sent; close_code turns to 1006 if the reply no longer gets through
+        return m.data if isinstance(m.data, int) else self.ws.close_code
 
     def close(self):
         in_loop(self.ws.close())

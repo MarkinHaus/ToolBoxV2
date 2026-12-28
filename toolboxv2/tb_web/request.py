@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs
 
 try:
     from multipart import is_form_request, parse_form_data
@@ -148,7 +148,7 @@ def parse_request(environ: Dict, upload_temp_dir: str = None) -> ParsedRequest:
         upload_temp_dir: Temp directory for file uploads (default: system temp)
     """
     method = environ.get("REQUEST_METHOD", "GET")
-    path = unquote(environ.get("PATH_INFO", "/"))
+    path = environ.get("PATH_INFO", "/")         # already decoded, once
     query_string = environ.get("QUERY_STRING", "")
     query_params = parse_qs(query_string, keep_blank_values=True)
 
@@ -204,6 +204,8 @@ def parse_request(environ: Dict, upload_temp_dir: str = None) -> ParsedRequest:
                         Path(temp_dir).mkdir(parents=True, exist_ok=True)
                         temp_path = os.path.join(temp_dir, f"{uuid.uuid4()}_{Path(part.filename).name}")
                         part.save_as(temp_path)
+                    # gone after the answer, unless the handler moved it (server.py)
+                    environ.setdefault("tb.temp_files", []).append(temp_path)
 
                     files[key] = UploadedFile(
                         filename=part.filename,
@@ -280,6 +282,28 @@ def html_response(content: str, status: int = 200, headers: Dict = None) -> Tupl
 
 def error_response(message: str, status: int = 500, error_type: str = "InternalError") -> Tuple:
     return json_response({"error": error_type, "message": message}, status=status)
+
+
+def drop_temp_files(environ: Dict) -> None:
+    """Uploads nobody moved away."""
+    for path in environ.pop("tb.temp_files", ()):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:            # Windows: still open somewhere
+            logger.warning(f"upload stays in the temp folder: {e}")
+
+
+def fault(e: Exception, request, where: str) -> Tuple:
+    """500 for an exception. The text may name paths and hosts: only this machine and admins see it."""
+    from .access import is_localhost
+    ref = uuid.uuid4().hex[:8]
+    logger.error(f"{where} [{ref}]: {type(e).__name__}: {e}", exc_info=e)
+    environ, session = request.environ or {}, request.session
+    if not environ or is_localhost(environ) or getattr(session, "level", 0) == -1:
+        return error_response(str(e), 500)
+    return error_response(f"Something went wrong. Reference {ref} is in the log of the server", 500)
 
 
 def redirect_response(url: str, status: int = 302) -> Tuple:

@@ -19,7 +19,8 @@ def main(argv=None) -> int:
         from . import _wire, bg, ws
         ws.hub().install(_wire.app(app.app_instance))
         bg.serve()
-        return 0
+        sys.stdout.flush()
+        os._exit(0)             # a thread that still blocks (asyncio.to_thread) must not hold up the end
     from .settings import load
     http = load().http_worker
     app.serve(host=a.host or http.host, port=a.port or http.port, background=False, allow_specialist=False)

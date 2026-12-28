@@ -42,7 +42,7 @@ import random
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import runs
@@ -124,21 +124,6 @@ class WebSocketContext:
             "authenticated": self.is_authenticated,
         }
 
-    @classmethod
-    def from_event_payload(cls, payload: dict, send_fn=None, broadcast_fn=None) -> "WebSocketContext":
-        """Build context from a WS message payload."""
-        return cls(
-            conn_id=payload.get("conn_id", ""),
-            user={
-                "user_id": payload.get("user_id", ""),
-                "level": payload.get("level", 0),
-                "cloudm_user_id": payload.get("cloudm_user_id", ""),
-            } if payload.get("authenticated") else {},
-            session_id=payload.get("session_id", ""),
-            _send_fn=send_fn,
-            _broadcast_fn=broadcast_fn,
-        )
-
 
 def _path_to_regex(path: str) -> Tuple["re.Pattern", List[str]]:
     """Convert FastAPI-style path to regex.
@@ -169,6 +154,7 @@ class FastTB:
         self._routes: List[Route] = []
         self._ws_routes: List[WSRoute] = []
         self._static_mounts: List[Tuple[str, str]] = []  # (url_prefix, fs_directory)
+        self._static_auth: Dict[Tuple[str, str], Optional[bool]] = {}   # mounts of sub apps: their auth
         # One-Port-Collective: merged sub-apps tracked per source for clean unmount
         self._mounted_sources: Dict[str, dict] = {}  # source -> {routes, static, prefix}
         self._server = None  # server handle (set by serve())
@@ -194,7 +180,6 @@ class FastTB:
         # itself). Guards against touching an app-provided /web mount.
         self._web_mount_owned: bool = False
         self._watch_dirs: List[str] = []
-        self._hot_reload_running = False
         # CPU offload: one long-lived ProcessPoolExecutor, lazily built on first
         # use. Devs opt in per handler via `await app.run_cpu(fn, *args)`.
         self._cpu_pool = None
@@ -355,7 +340,7 @@ class FastTB:
         """
         import os
         url_prefix = url_prefix.rstrip("/")
-        directory = os.path.abspath(directory)
+        directory = os.path.realpath(directory)
         self._static_mounts.append((url_prefix, directory))
 
     def _ensure_web_mounted(self) -> bool:
@@ -387,7 +372,7 @@ class FastTB:
             resolved = None
         if resolved is None:
             return False
-        directory = str(resolved)
+        directory = os.path.realpath(resolved)
         existing = {p for p, _ in self._static_mounts}
         if "" not in existing:
             self._static_mounts.append(("", directory))
@@ -430,14 +415,14 @@ class FastTB:
                     {app.hot_reload_script()}
                 </body></html>'''
         """
-        if not self.hot_reload or not self._ws_routes:
+        if not self.hot_reload:
             return ""
 
         return """<script>(function(){
 var proto=location.protocol==='https:'?'wss:':'ws:';
 var ws;
 function connect(){
-    try{ws=new WebSocket(proto+'//'+location.host+'/ws/open_hot_reload');}catch(e){return;}
+    try{ws=new WebSocket(proto+'//'+location.host+'/ws');}catch(e){return;}
     ws.onmessage=function(e){
         var d;try{d=JSON.parse(e.data);}catch(x){return;}
         if(d.type==='hot_reload'){
@@ -454,10 +439,19 @@ function connect(){
 connect();
 })();</script>"""
 
-    def resolve_static(self, path: str) -> "str | None":
-        """Resolve a request path to a local file, or None.
+    def static_auth(self, path: str) -> Optional[bool]:
+        """What the sub app says about its static files; None: this app decides."""
+        hit = self._find_static(path)
+        return self._static_auth.get(hit[1]) if hit else None
 
-        Returns absolute file path if:
+    def resolve_static(self, path: str) -> "str | None":
+        hit = self._find_static(path)
+        return hit[0] if hit else None
+
+    def _find_static(self, path: str):
+        """-> (file, mount) or None. Resolve a request path to a local file, or None.
+
+        Finds a file if:
           1. Path starts with a registered prefix
           2. Resolved path stays inside the mount directory (no traversal)
           3. File exists and is a regular file
@@ -471,12 +465,12 @@ connect();
                     continue
 
                 # Resolve and verify no traversal
-                candidate = os.path.normpath(os.path.join(directory, rel))
+                candidate = os.path.realpath(os.path.join(directory, rel))
                 if not candidate.startswith(directory + os.sep) and candidate != directory:
                     continue  # path traversal attempt
 
                 if os.path.isfile(candidate):
-                    return candidate
+                    return candidate, (url_prefix, directory)
 
         return None
 
@@ -629,6 +623,7 @@ connect();
           trailing slash)
         - all other routes -> merged top-level, unchanged
         - static mounts -> merged (dedup by url_prefix + directory)
+        - what `other` says about login (`other.auth`) goes along with all of it
 
         Returns [] on success, or a list of conflicting routes (caller then
         serves `other` on its own port as a specialist). Idempotent per source:
@@ -657,10 +652,10 @@ connect();
                 nr = Route(
                     path=fp, method=r.method, handler=r.handler,
                     pattern=self._root_pattern(fp), param_names=[],
-                    name=r.name, auth=r.auth,
+                    name=r.name, auth=r.auth if r.auth is not None else other.auth,
                 )
             else:
-                nr = r  # reuse object as-is; top-level merge
+                nr = replace(r, auth=r.auth if r.auth is not None else other.auth)
             self._routes.append(nr)
             added_routes.append(nr)
 
@@ -669,6 +664,7 @@ connect();
         for static in other._static_mounts:
             if static not in self._static_mounts:
                 self._static_mounts.append(static)
+                self._static_auth[static] = other._static_auth.get(static, other.auth)
                 added_static.append(static)
 
         # WS routes merge top-level, path unchanged (clients connect to the
@@ -678,6 +674,7 @@ connect();
         own_ws_paths = {w.path for w in self._ws_routes}
         for w in other._ws_routes:
             if w.path not in own_ws_paths:
+                w = replace(w, auth=w.auth if w.auth is not None else other.auth)
                 self._ws_routes.append(w)
                 added_ws.append(w)
                 own_ws_paths.add(w.path)
@@ -736,6 +733,7 @@ connect();
         if wids:
             self._ws_routes = [w for w in self._ws_routes if id(w) not in wids]
         for sm in meta["static"]:
+            self._static_auth.pop(sm, None)
             try:
                 self._static_mounts.remove(sm)
             except ValueError:
@@ -814,29 +812,6 @@ connect();
         return handlers
 
     # =========================================================================
-    # ASGI Entrypoint (for standalone uvicorn usage)
-    # =========================================================================
-
-    async def __call__(self, scope, receive, send):
-        """ASGI entrypoint — allows `uvicorn myapp:app`.
-
-        Wraps the internal WSGI dispatch via a2wsgi.WSGIMiddleware.
-        """
-        try:
-            from a2wsgi import WSGIMiddleware
-        except ImportError:
-            raise RuntimeError(
-                "a2wsgi required for ASGI mode. Install with: pip install a2wsgi"
-            )
-
-        from .fasttb_handler import FastTBHandler
-
-        handler = FastTBHandler(self)
-        wsgi_app = handler.as_wsgi_app()
-        asgi_app = WSGIMiddleware(wsgi_app)
-        await asgi_app(scope, receive, send)
-
-    # =========================================================================
     # Utility
     # =========================================================================
 
@@ -866,7 +841,7 @@ connect();
     def _ensure_cpu_pool(self):
         """Lazily build the shared ProcessPoolExecutor (spawn, thread-safe).
 
-        spawn is mandatory: this process runs server threads, ZMQ contexts and
+        spawn is mandatory: this process runs server threads and
         the asyncio loop pool — forking it inherits locked mutexes and
         deadlocks/segfaults. spawn starts a clean interpreter per worker. One
         pool, built once, reused for the process lifetime (amortizes spawn cost).
@@ -883,11 +858,8 @@ connect();
                 kw = {"max_workers": workers,
                       "mp_context": _mp.get_context("spawn"),
                       "initializer": _end_with_parent}
-                try:
-                    # 3.11+: recycle workers to bound RSS on long-running owners
-                    self._cpu_pool = ProcessPoolExecutor(max_tasks_per_child=100, **kw)
-                except TypeError:
-                    self._cpu_pool = ProcessPoolExecutor(**kw)
+                # no max_tasks_per_child: with many waiting jobs the pool then hangs for good
+                self._cpu_pool = ProcessPoolExecutor(**kw)
         return self._cpu_pool
 
     async def run_cpu(self, fn, *args, **kwargs):
@@ -928,8 +900,9 @@ connect();
                             pass
                 if attempt == 1:
                     raise
+
     # =========================================================================
-    # Server Runner (WSGI Only) — One-Port-Collective aware
+    # Server Runner — One-Port-Collective aware
     # =========================================================================
 
     def _join_existing(self, host: str, port: int, source=None,
@@ -1109,11 +1082,12 @@ connect();
             sock.close()
             raise
         bound_port = server.effective_port
-        hub().connect()
+        hub().listen()
         if self.hot_reload:
             handler._start_hot_reload(self.app_instance, handler.worker.config, lambda: server.loop)
         if background:
-            self._runner = runs.Runner().start()
+            runs.acquire_runner()
+            self._runner = True
         role = "owner" if port in (0, bound_port) else f"specialist:{bound_port}"
         print(f"[FastTB] Serving on http://{host}:{bound_port} "
               f"({role}, {'blocking' if blocking else 'non-blocking'})", flush=True)
@@ -1175,8 +1149,8 @@ connect();
         if srv is not None:
             srv.close()
         runner, self._runner = self._runner, None
-        if runner is not None:
-            runner.stop()
+        if runner:
+            runs.release_runner()
 
         # CPU process pool: forced shutdown (consistent with forced server close).
         cpu_pool = self._cpu_pool

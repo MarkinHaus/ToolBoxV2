@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from typing import Dict, Optional, Tuple
+from urllib.parse import urlsplit
 
 from toolboxv2.tb_logger import get_logger
 
@@ -30,13 +31,19 @@ _LOOPBACK = ("127.0.0.1", "::1")
 _PROXY_KEYS = ("HTTP_X_FORWARDED_FOR", "HTTP_X_REAL_IP", "HTTP_FORWARDED")
 
 
-def is_localhost(environ: Dict) -> bool:
-    """Peer and Host are loopback and no proxy is in between (specs.md §5)."""
-    if environ.get("REMOTE_ADDR", "") not in _LOOPBACK or any(environ.get(k) for k in _PROXY_KEYS):
-        return False
-    host = environ.get("HTTP_HOST", "")
+def _direct(environ: Dict) -> bool:
+    """The caller sits on this machine and no proxy is in between."""
+    return environ.get("REMOTE_ADDR", "") in _LOOPBACK and not any(environ.get(k) for k in _PROXY_KEYS)
+
+
+def _is_local_name(host: str) -> bool:
     host = host.split("]")[0].strip("[") if host.startswith("[") else host.split(":")[0]
     return host.lower() in (*_LOOPBACK, "localhost")
+
+
+def is_localhost(environ: Dict) -> bool:
+    """Peer and Host are loopback and no proxy is in between (specs.md §5)."""
+    return _direct(environ) and _is_local_name(environ.get("HTTP_HOST", ""))
 
 
 class AccessController:
@@ -109,12 +116,8 @@ class AccessController:
             return AccessLevel.NOT_LOGGED_IN
 
 
-_LOCAL_ORIGIN_PREFIXES = ("http://localhost:", "http://127.0.0.1:",
-                          "https://localhost:", "https://127.0.0.1:")
 _STATIC_ALLOWED_ORIGINS = (
-    "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost",
-    "http://localhost", "https://localhost", "http://127.0.0.1", "https://127.0.0.1",
-    "https://simplecore.app",
+    "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost", "https://simplecore.app",
 )
 _UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 
@@ -128,13 +131,30 @@ def is_allowed_origin(origin: str, environ: Optional[Dict] = None) -> bool:
     remote = os.getenv("TOOLBOXV2_REMOTE_BASE", "").strip().rstrip("/")
     if origin in _STATIC_ALLOWED_ORIGINS or origin in extra or (remote and origin == remote):
         return True
-    if origin.startswith(_LOCAL_ORIGIN_PREFIXES):
+    try:
+        parts = urlsplit(origin)
+        parts.port                      # a broken port ("1.evil.test") raises here
+    except ValueError:
+        return False
+    if parts.scheme in ("http", "https") and origin == f"{parts.scheme}://{parts.netloc}" \
+            and "@" not in parts.netloc and parts.hostname in ("localhost", "127.0.0.1"):
         return True
-    if environ:  # same-origin (own domain behind nginx)
+    # Same origin (own domain behind nginx). Called directly on this machine, only a loopback name
+    # is ours: a foreign name that resolves to 127.0.0.1 is DNS rebinding.
+    if environ and not (_direct(environ) and environ.get("HTTP_HOST")
+                        and not _is_local_name(environ["HTTP_HOST"])):
         host = environ.get("HTTP_X_FORWARDED_HOST") or environ.get("HTTP_HOST") or ""
         if host and origin.split("://", 1)[-1] == host.split(",")[0].strip():
             return True
     return False
+
+
+def is_cross_site(environ: Dict) -> bool:
+    """The browser says a foreign page caused this request."""
+    origin = environ.get("HTTP_ORIGIN", "")
+    if origin:
+        return not is_allowed_origin(origin, environ)
+    return environ.get("HTTP_SEC_FETCH_SITE", "").lower() == "cross-site"
 
 
 def csrf_rejection(environ: Dict) -> Optional[Tuple]:
@@ -142,10 +162,6 @@ def csrf_rejection(environ: Dict) -> Optional[Tuple]:
     the CORS preflight). Non-browser clients (no Origin, no Sec-Fetch-Site) pass."""
     if environ.get("REQUEST_METHOD", "GET").upper() not in _UNSAFE_METHODS:
         return None
-    origin = environ.get("HTTP_ORIGIN", "")
-    if origin:
-        if is_allowed_origin(origin, environ):
-            return None
-    elif environ.get("HTTP_SEC_FETCH_SITE", "").lower() != "cross-site":
+    if not is_cross_site(environ):
         return None
     return error_response("Cross-site request blocked", 403, "CSRFBlocked")

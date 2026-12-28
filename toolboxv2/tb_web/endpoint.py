@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-toolboxv2/utils/workers/fast/endpoint.py - Local-UI endpoint resolution
+Local-UI endpoint resolution
 
 ONE canonical answer to "on which host:port does the local UI live?".
 
@@ -20,8 +20,7 @@ manifest wins.
 Resolution order (first hit wins):
     1. TB_LOCAL_UI_HOST / TB_LOCAL_UI_PORT   — explicit override
     2. tb-manifest.yaml services.manager.live_ui_host / live_ui_port
-    3. workers config.yaml manager.live_ui_host / live_ui_port
-    4. DEFAULT_LOCAL_UI_HOST / DEFAULT_LOCAL_UI_PORT
+    3. DEFAULT_LOCAL_UI_HOST / DEFAULT_LOCAL_UI_PORT
 
 Because the Tauri shell (Rust) starts *before* any Python runs, the resolved
 endpoint is also published as a small JSON file in the platform data dir:
@@ -95,12 +94,9 @@ def resolve_local_ui_endpoint(refresh: bool = False) -> Tuple[str, int]:
         return _cache
 
     host, port = _from_env()
-    for source in (_from_manifest,):
-        if host and port:
-            break
-        s_host, s_port = source()
-        host = host or s_host
-        port = port or s_port
+    if not (host and port):
+        m_host, m_port = _from_manifest()
+        host, port = host or m_host, port or m_port
 
     _cache = (host or DEFAULT_LOCAL_UI_HOST, port or DEFAULT_LOCAL_UI_PORT)
     return _cache
@@ -175,11 +171,7 @@ def publish_endpoint(host: Optional[str] = None, port: Optional[int] = None,
     r_host, r_port = resolve_local_ui_endpoint()
     host = host or r_host
     port = int(port or r_port)
-    # FIX (bug-tauri-conn): ws_port mtpublicieren, damit Rust nicht raten muss.
-    env_ws = os.getenv("TB_WS_PORT", "").strip()
-    if ws_port is None:
-        ws_port = int(env_ws) if env_ws.isdigit() and int(env_ws) != 0 else (
-            8468 if port == 8467 else port + 1)
+    ws_port = ws_port or port           # one port for both; the Rust side still reads ws_port
     payload = {
         "host": host,
         "port": port,

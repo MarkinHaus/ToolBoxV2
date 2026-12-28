@@ -7,9 +7,10 @@ from __future__ import annotations
 import logging
 from typing import Dict, Optional, Tuple
 
-from .access import AccessLevel
+from .access import AccessLevel, is_allowed_origin
 from .request import (
     ParsedRequest, api_result_response, error_response, html_response, json_response, redirect_response)
+from .ws import hub
 
 from toolboxv2.tb_logger import get_logger
 
@@ -154,6 +155,8 @@ class AuthHandler:
             self._logger.debug(f"Auth logout call failed: {e}")
 
         self.session_manager.delete_session(session_id)
+        self.session_manager.revoke(session)
+        await hub().push({"op": "logout", "session": session_id})      # open WS end too, on every worker
         # The session lives in the cookie: without this header the browser stays signed in.
         status, headers, body = redirect_response("/web/assets/logout.html", status=302)
         headers["Set-Cookie"] = self.session_manager.invalidate_session(session)
@@ -328,7 +331,10 @@ class AuthHandler:
         access_token = data.get("access_token", "")
         refresh_token = data.get("refresh_token", "")
         email = data.get("email", "")
-        redirect_after = data.get("redirect_after", "")
+        redirect_after = data.get("redirect_after") or ""
+        if redirect_after and not is_allowed_origin(redirect_after.rstrip("/"), request.environ or {}):
+            self._logger.warning(f"redirect_after to a foreign site ignored: {redirect_after!r}")
+            redirect_after = ""         # the tokens go along: never to a site we do not know
 
         bridge_html = self._build_token_bridge_html(
             token=access_token,
@@ -371,7 +377,7 @@ class AuthHandler:
             "email": email,
             "error": error,
             "redirect_after": redirect_after,
-        })
+        }).replace("<", "\\u003c")
         return f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><title>Authenticating...</title>
 <style>

@@ -5,11 +5,13 @@ Copied from utils/workers/server_worker.py, ws_worker.py, ws_bridge.py (specs.md
 from __future__ import annotations
 
 import asyncio
+import collections
 import functools
 import inspect
 import json
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set
 
@@ -30,31 +32,45 @@ class WSConnection:
     user_id: str = ""
     session_id: str = ""
     level: int = 0  # User access level (0=not logged in, 1=logged in, -1=admin)
-    cloudm_user_id: str = ""  # Clerk user ID for authentication
     channels: Set[str] = field(default_factory=set)
     connected_at: float = field(default_factory=time.time)
-    last_ping: float = field(default_factory=time.time)
     authenticated: bool = False
-    metadata: Dict[str, Any] = field(default_factory=dict)
 
     loop: Any = None                    # the loop of the server
     outbox: Any = None                  # asyncio.Queue; one writer keeps the order
 
-    def send(self, data: str) -> None:
-        """From any thread."""
-        self.loop.call_soon_threadsafe(self.outbox.put_nowait, data)
+    transport: Any = None
+    closing: Any = None                 # the task that closes, while it runs
+    queued: int = 0                     # characters waiting in outbox
+
+    def send(self, data: Optional[str]) -> None:
+        """From any thread. None closes the connection."""
+        self.loop.call_soon_threadsafe(self._put, data)
+
+    def _put(self, data: Optional[str]) -> None:
+        if data is None:
+            self.closing = asyncio.ensure_future(self.websocket.close(code=1008, message=b"signed out"))
+        elif self.queued > MAX_WAITING:             # the client does not read: do not pile up for it
+            if self.transport is not None and not self.transport.is_closing():
+                logger.warning(f"WS {self.conn_id} reads too slowly, disconnected")
+                self.transport.abort()              # a polite close would wait behind the pile
+        else:
+            self.queued += len(data)
+            self.outbox.put_nowait(data)
+
+
+RETRY_S = 5
+MAX_WAITING = 32 * 1024 * 1024                      # characters per connection
 
 
 class ConnectionManager:
     """
     Manages WebSocket connections efficiently.
-
     """
 
     def __init__(self, max_connections: int = 10000):
         self.max_connections = max_connections
         self._connections: Dict[str, WSConnection] = {}
-        self._user_connections: Dict[str, Set[str]] = {}  # user_id -> conn_ids
         self._channel_connections: Dict[str, Set[str]] = {}  # channel -> conn_ids
         self._lock = threading.Lock()
 
@@ -77,12 +93,6 @@ class ConnectionManager:
         with self._lock:
             conn = self._connections.pop(conn_id, None)
             if conn:
-                # Clean up user mapping
-                if conn.user_id and conn.user_id in self._user_connections:
-                    self._user_connections[conn.user_id].discard(conn_id)
-                    if not self._user_connections[conn.user_id]:
-                        del self._user_connections[conn.user_id]
-
                 # Clean up channel mappings
                 for channel in conn.channels:
                     if channel in self._channel_connections:
@@ -95,20 +105,6 @@ class ConnectionManager:
     def get(self, conn_id: str) -> Optional[WSConnection]:
         """Get a connection by ID."""
         return self._connections.get(conn_id)
-
-    def authenticate(self, conn_id: str, user_id: str, session_id: str):
-        """Mark connection as authenticated."""
-        with self._lock:
-            conn = self._connections.get(conn_id)
-            if conn:
-                conn.authenticated = True
-                conn.user_id = user_id
-                conn.session_id = session_id
-
-                # Add to user mapping
-                if user_id not in self._user_connections:
-                    self._user_connections[user_id] = set()
-                self._user_connections[user_id].add(conn_id)
 
     def join_channel(self, conn_id: str, channel: str):
         """Add connection to channel."""
@@ -135,30 +131,13 @@ class ConnectionManager:
 
     def get_channel_connections(self, channel: str) -> List[WSConnection]:
         """Get all connections in a channel."""
-        conn_ids = self._channel_connections.get(channel, set())
-        return [self._connections[cid] for cid in conn_ids if cid in self._connections]
-
-    def get_user_connections(self, user_id: str) -> List[WSConnection]:
-        """Get all connections for a user."""
-        conn_ids = self._user_connections.get(user_id, set())
+        with self._lock:                # others join and leave meanwhile
+            conn_ids = [*self._channel_connections.get(channel, ())]
         return [self._connections[cid] for cid in conn_ids if cid in self._connections]
 
     def get_all_connections(self) -> List[WSConnection]:
         """Get all connections."""
         return list(self._connections.values())
-
-    def get_stats(self) -> Dict[str, Any]:
-        """Get connection statistics."""
-        return {
-            "total_connections": len(self._connections),
-            "authenticated_connections": sum(
-                1 for c in self._connections.values() if c.authenticated
-            ),
-            "unique_users": len(self._user_connections),
-            "active_channels": len(self._channel_connections),
-            "max_connections": self.max_connections,
-        }
-
 
 class Hub:
     """All WS connections of this process, and the way to those of the others (specs.md §4).
@@ -170,7 +149,8 @@ class Hub:
 
     def __init__(self):
         self.conns = ConnectionManager()
-        self._opened = False
+        self._opened, self._others = False, 0
+        self._seen = collections.deque(maxlen=200)      # ids of the last messages
         self._lock = threading.Lock()
 
     def connect(self) -> None:
@@ -182,12 +162,31 @@ class Hub:
                 com.openchannel(self.CHANNEL, self._from_others)
                 self._opened = True
 
+    def listen(self) -> None:
+        """connect(), but a tb_com that does not answer yet does not stop the web server."""
+        try:
+            self.connect()
+        except Exception as e:
+            logger.error(f"web.push: no messages from other workers yet, next try in {RETRY_S} s. "
+                         f"{type(e).__name__}: {e}")
+            t = threading.Timer(RETRY_S, self.listen)
+            t.daemon = True
+            t.start()
+
     def _from_others(self, m) -> None:
-        if m.sender != self._own:
+        with self._lock:
+            known = m.data["id"] in self._seen
+            self._seen.append(m.data["id"])
+        if m.sender != self._own and not known:
             self._local(m.data)
 
     def _local(self, m: dict) -> int:
         op, conn_id, channel = m["op"], m.get("conn"), m.get("channel")
+        if op == "logout":
+            gone = [c for c in self.conns.get_all_connections() if c.session_id == m["session"]]
+            for c in gone:
+                c.send(None)
+            return len(gone)
         conn = self.conns.get(conn_id) if conn_id else None
         if op in ("join", "leave"):
             if conn:
@@ -213,8 +212,21 @@ class Hub:
         return n + others > 0
 
     def _to_others(self, m: dict) -> int:
+        """-> how many other processes got it. When a process dies that was the hub of tb_com, the rest
+        need a moment to report to the next one: fewer listeners than before -> send again. `id` keeps
+        everybody from handling it twice."""
         self.connect()
-        return _wire.com().send(self.CHANNEL, m) - 1            # the own channel counts too
+        m = {**m, "id": uuid.uuid4().hex}
+        for left in (3, 2, 1, 0):
+            try:
+                n = _wire.com().send(self.CHANNEL, m) - 1       # the own channel counts too
+                if n >= self._others or not left:
+                    self._others = n
+                    return n
+            except Exception:
+                if not left:
+                    raise
+            time.sleep(0.4)
 
     def install(self, app) -> None:
         """Give the ToolBox app its ws_* methods (same names as ever)."""
@@ -274,7 +286,8 @@ class WebSocketMessageHandler:
                                         else getattr(route.handler_obj, n, None)))}
             need = route.auth if route.auth is not None else self.ftb.auth
             if need is None:
-                need = not (local or is_open_name(path.rstrip("/").rpartition("/")[2]))
+                # the name in the code decides, never a value the client put into a placeholder
+                need = not (local or is_open_name(route.path.rstrip("/").rpartition("/")[2]))
             return path.strip("/"), entry, params, need and not session.is_authenticated
         handler_id = self._get_handler_from_path(path)
         if handler_id:
@@ -307,7 +320,7 @@ class WebSocketMessageHandler:
             handler_id = self._get_handler_from_message(payload)
             if not handler_id:
                 return
-            ok, why = (True, "") if handler_id == "__hud_internal__" else self._allowed(handler_id, session)
+            ok, why = self._allowed(handler_id, session)
             if not ok:
                 conn.send(json.dumps({"type": "error", "message": why, "code": "ACCESS_DENIED"}))
                 return
@@ -321,8 +334,9 @@ class WebSocketMessageHandler:
             if result and isinstance(result, dict):
                 conn.send(json.dumps(result))
         except Exception as e:
-            logger.error(f"on_message handler error: {e}", exc_info=True)
-            conn.send(json.dumps({"type": "error", "message": str(e)}))
+            logger.error(f"on_message handler error: {type(e).__name__}: {e}", exc_info=True)
+            shown = str(e) if info["local"] or session.level == -1 else "Something went wrong, see the log of the server"
+            conn.send(json.dumps({"type": "error", "message": shown}))
 
     async def disconnect(self, conn, entry, info) -> None:
         if handler := entry.get("on_disconnect"):
@@ -372,16 +386,10 @@ class WebSocketMessageHandler:
         """Try to find handler based on message content.
 
         Looks for 'handler' field in the payload that specifies which handler to use.
-        Also handles special HUD action messages.
         """
         handler = payload.get("handler")
         if handler and handler in self.handlers:
             return handler
-
-        # Check for HUD action messages - route to internal handler
-        msg_type = payload.get("type")
-        if msg_type in ("widget_action", "get_widget", "get_widgets", "get_status"):
-            return "__hud_internal__"
 
         return None
 

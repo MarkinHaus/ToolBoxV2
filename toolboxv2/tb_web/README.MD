@@ -15,7 +15,7 @@ def stadt(name: str, tage: int = 3):        # Pfad, Query, JSON oder Formular
 
 @app.sse("/live")
 async def live():
-    yield {"data": {"grad": 21}}
+    yield {"grad": 21}
 
 @app.websocket("/ws/chat/{raum}")
 class Chat:

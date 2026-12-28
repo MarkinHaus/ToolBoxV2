@@ -7,6 +7,7 @@ up: while its hub does not answer, everything goes on, only slower.
 import asyncio
 import contextvars
 import inspect
+import json
 import os
 import queue
 import threading
@@ -24,6 +25,7 @@ WAITS, RUNS, DONE, FAILED, CANCELLED, PAUSED = (
     "wartet", "läuft", "fertig", "fehler", "abgebrochen", "pausiert")
 OVER = (DONE, FAILED, CANCELLED)
 MAX_TRIES = 3
+KEEP_EVENTS = 1000
 BEAT_S = 1.0
 GONE_S = 5.0                # a worker counts as gone after this long without a heartbeat
 SERVICE_WAIT_MAX_S = 60
@@ -110,6 +112,7 @@ def _create(name: str, args: dict, *, state=None, has_state=False, id_: Optional
            "progress": 0.0, "text": "", "state": state, "has_state": has_state, "result": None,
            "error": "", "by": "", "tries": 0, "want": "", "seq": 0, "created": time.time(),
            "since": time.time(), "not_before": 0, "falls": 0, "service": job.service}
+    json.dumps(rec)                     # arguments that are not JSON fail here, before anything is written
     ns = _ns()
     ns.set_json(f"a::{id_}", 1)
     if id_.startswith("service:"):
@@ -137,8 +140,9 @@ def get(run_id: str) -> "Run":
 
 
 def list(user: Optional[str] = None, name: Optional[str] = None) -> list:       # noqa: A001
+    """user="" (somebody who is not signed in) owns nothing; None = the runs of everybody."""
     ns, out = _ns(), []
-    for key in ns.list("r::"):
+    for key in ns.list("r::") if user != "" else ():
         rec = ns.get_json(key)
         if rec and user in (None, rec["user"]) and name in (None, rec["name"]):
             out.append((rec["created"], rec["id"]))
@@ -229,7 +233,10 @@ class Run:
         async def last():
             async for _ in self.events():
                 pass
-        await asyncio.wait_for(last(), timeout)
+        try:
+            await asyncio.wait_for(last(), timeout)
+        except asyncio.TimeoutError:            # not the built-in one before Python 3.11
+            raise TimeoutError(f"run {self.id} is not over after {timeout} s") from None
         rec = self._rec()
         if rec["st"] == DONE:
             return rec["result"]
@@ -289,6 +296,8 @@ def _write(run_id: str, change: Callable) -> dict:
     rec = ns.update_json(f"r::{run_id}", fn)
     if rec["seq"] != before[0]:
         ns.set_json(_ekey(run_id, rec["seq"]), _event(rec))
+        if rec["seq"] > KEEP_EVENTS:            # events() closes the gap from the run itself
+            ns.delete(_ekey(run_id, rec["seq"] - KEEP_EVENTS))
         if rec["st"] in OVER:
             ns.delete(f"a::{run_id}")
         _tell(run_id)
@@ -333,6 +342,27 @@ class _Done:
     def __await__(self):
         return
         yield
+
+
+_shared, _users, _shared_lock = None, 0, threading.Lock()
+
+
+def acquire_runner() -> None:
+    """One runner per process, however many apps it serves: `parallel` counts for all of them."""
+    global _shared, _users
+    with _shared_lock:
+        if _shared is None:
+            _shared = Runner().start()
+        _users += 1
+
+
+def release_runner() -> None:
+    global _shared, _users
+    with _shared_lock:
+        _users -= 1
+        if _users == 0:
+            _shared.stop()
+            _shared = None
 
 
 class Runner:
@@ -427,9 +457,12 @@ class Runner:
                 self._claim(rec, job)
 
     def _interrupt(self, id_: str) -> None:
-        _, loop, task = self._active[id_]
+        _, loop, task = self._active.get(id_, (None, None, None))
         if loop is not None:
-            loop.call_soon_threadsafe(task.cancel)
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:                                        # just ended by itself
+                pass
 
     def _claim(self, seen: dict, job: Job) -> None:
         got = []
@@ -507,14 +540,15 @@ class Runner:
             rec["since"] = time.time()
             if rec["want"] == "cancel":
                 rec["st"] = CANCELLED
-            elif cancelled:                                             # this worker shuts down
+            elif self._stop.is_set() and (cancelled or rec["service"]):  # this worker shuts down
                 self._release(rec)
-            elif error and rec["service"]:
+            elif rec["service"]:                                        # runs 24/7, however it ended
                 rec["falls"] = 1 if ran_s > SERVICE_WAIT_MAX_S else rec["falls"] + 1
                 wait = min(2 ** (rec["falls"] - 1), SERVICE_WAIT_MAX_S)
                 rec.update(st=WAITS, by="", error=error, not_before=time.time() + wait)
-            elif error:
-                rec.update(st=FAILED, error=error)
+            elif error or cancelled:
+                rec.update(st=FAILED, error=error or (
+                    f"RunCancelled: {rec['name']!r} was cancelled from inside, not by run.cancel()"))
             else:
                 rec.update(st=DONE, result=result, error="", progress=1.0)
             return _step(rec)
@@ -536,6 +570,7 @@ class Runner:
         self._stop.set()
         self._bell.set()
         _wakers.discard(self._wake)
+        self._thread.join(timeout)                                      # else it still claims one more
         end = time.monotonic() + timeout
         while self._active and time.monotonic() < end and not self._only_services():
             time.sleep(0.02)

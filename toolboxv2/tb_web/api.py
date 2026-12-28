@@ -8,12 +8,11 @@ import functools
 import inspect
 import mimetypes
 import os
-import traceback
 from typing import Dict, Tuple
 
 from . import _wire
-from .access import AccessController
-from .request import ParsedRequest, error_response, html_response, json_response, redirect_response
+from .access import AccessController, AccessLevel, is_cross_site
+from .request import ParsedRequest, error_response, fault, html_response, json_response, redirect_response
 
 from toolboxv2.tb_logger import get_logger
 
@@ -89,6 +88,11 @@ class ToolBoxHandler:
             )
             return error_response(error_msg, 401 if user_level == 0 else 403, "Forbidden")
 
+        # Any method runs the function, so a link on a foreign page must not run it either.
+        if (self.access_controller.required_level(module_name, function_name) != AccessLevel.NOT_LOGGED_IN
+                and is_cross_site(request.environ or {})):
+            return error_response("Cross-site request blocked", 403, "CSRFBlocked")
+
         # Build kwargs from request
         kwargs = {}
 
@@ -128,9 +132,7 @@ class ToolBoxHandler:
             data = self._process_result(result, request)
             return data
         except Exception as e:
-            logger.error(f"API call error: {e}")
-            traceback.print_exc()
-            return error_response(str(e), 500)
+            return fault(e, request, f"API call {module_name}.{function_name}")
 
     def _process_result(self, result, request: ParsedRequest) -> Tuple:
         """Process ToolBoxV2 Result into HTTP response."""

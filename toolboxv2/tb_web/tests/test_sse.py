@@ -19,6 +19,12 @@ class SseTest(WebCase):
         s.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
         return s
 
+    def quiet(self):
+        """Warten, bis kein Strom mehr endet."""
+        n = -1
+        while n != (n := len(self.notes("ticks_ende"))):
+            time.sleep(0.7)
+
     @staticmethod
     def read_until(s, mark: bytes, timeout=10):
         s.settimeout(timeout)
@@ -46,12 +52,13 @@ class SseTest(WebCase):
         """Auch ein Strom, der gerade nichts zu senden hat."""
         for pause in (0.05, 30):
             with self.subTest(pause=pause):
+                self.quiet()                        # Stroeme eines anderen Tests enden vielleicht noch
                 before = len(self.notes("ticks_ende"))
                 s = self.open(f"/ticks?n=100000&pause={pause}")
                 self.read_until(s, b'"i": 0')
                 self.assertEqual(len(self.notes("ticks_ende")), before)
                 s.close()
-                self.until(lambda: len(self.notes("ticks_ende")) == before + 1, 5, "Generator beendet")
+                self.until(lambda: len(self.notes("ticks_ende")) > before, 5, "Generator beendet")
 
     def test_100_open_streams_do_not_stop_requests(self):
         streams = [self.open("/ticks?n=100000&pause=5") for _ in range(100)]
@@ -75,3 +82,15 @@ class SseTest(WebCase):
         """Laenger als die 15 s, die fuer normale Antworten gelten."""
         s = self.open("/ticks?n=1&pause=16")
         self.assertIn(b"stream_end", self.read_until(s, b"stream_end", 25))
+
+    def test_module_stream_may_start_late(self):
+        """Nicht nur @app.sse: auch /sse/<Mod>/<Funktion> hat kein Zeitlimit bis zum ersten Ereignis."""
+        self.p.do("""
+            from toolboxv2.tb_web import fasttb_handler as fh
+            fh.REQUEST_TIMEOUT = 1; app._server.worker.config.http_worker.timeout = 1
+            async def spaet(): await asyncio.sleep(2); return Result.ok("da")
+            tb.tb(mod_name="Probe", name="open_spaet", api=True)(spaet)
+        """)
+        self.assertEqual(http(self.port, "/api/Probe/open_spaet").status, 500)
+        a = http(self.port, "/sse/Probe/open_spaet")
+        self.assertEqual((a.status, "stream_end" in a.text), (200, True))
