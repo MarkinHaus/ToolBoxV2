@@ -2,7 +2,7 @@
 
 Stand 2026-12-28 · geprüft gegen [`specs.md`](specs.md), neu dort: §22 · vorher: [`P8_bericht.md`](P8_bericht.md)
 
-**Ergebnis:** @@ERGEBNIS@@
+**Ergebnis:** tb_web ist fertig, alle neun Phasen sind durch. In der ganzen Suite ist kein Test neu rot. Ein paar Punkte brauchen deine Entscheidung (Abschnitt 5).
 
 Drei Prüfer mit frischem Kontext haben den Stand nach Phase 8 unabhängig geprüft: Sicherheit, Umstellung, Specs mit Abnahme. Jeder behobene Fehler hat einen Test, der ohne die Behebung rot ist, außer wo es dabeisteht.
 
@@ -53,9 +53,10 @@ Drei Prüfer mit frischem Kontext haben den Stand nach Phase 8 unabhängig gepr�
 
 | Prüfung | Ergebnis |
 |---|---|
-| Ganze Suite gegen den Stand vor tb_web | @@ZAHL@@ |
+| Ganze Suite gegen den Stand vor tb_web | neu rot: 0. Rund 6 200 grün; rot bleibt, was vorher schon rot war (257 in isaa, etwa 30 sonst). `tb_com/test_link` war unter Last einmal rot, allein dreimal grün; tb_com ist unverändert |
 | Agentenläufe mit echten Prozessen | 7 grün |
 | `tb workers` mit echten Prozessen | 14 grün |
+| Wheel in einer eigenen Umgebung, Python 3.11 | App antwortet, Hintergrundaufgabe läuft |
 | Gegenprobe zu Abschnitt 1 und 2: neue Tests auf dem alten Stand | alle rot, wie es sein soll |
 | Gegenprobe zu Abschnitt 3: 28 Fehler einzeln eingebaut | alle 28 bemerkt |
 
