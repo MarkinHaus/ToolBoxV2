@@ -90,8 +90,9 @@ class NginxManager:
     # NEW: Generate site config (for sites-available/toolbox)
     # =========================================================================
     def generate_site_config(self, workers: int, base_port: int, *, static_root: str = "",
-                             remote_nodes: Optional[List[Tuple[str, int]]] = None) -> str:
-        """One worker group for HTTP, SSE and WS (specs.md §10). Goes into the http block."""
+                             remote_nodes: Optional[List[Tuple[str, int]]] = None, own_app: bool = False) -> str:
+        """One worker group for HTTP, SSE and WS (specs.md §10). Goes into the http block.
+        own_app: not the main site. Its routes come before files (§4), so nginx serves no files itself."""
         c = self.config
         if not static_root:
             from .endpoint import dist_dir
@@ -103,6 +104,11 @@ class NginxManager:
         auth = "limit_req zone=tb_auth_limit burst=10 nodelay;" if c.rate_limit_enabled else ""
         stream = "limit_req zone=tb_open_limit burst=60 nodelay;" if c.rate_limit_enabled else ""
         v6 = f"\n    listen [::]:{c.listen_port};" if _has_ipv6() else ""
+        files = "    location / { proxy_pass http://tb_web; }" if own_app else f"""    root {static_root};
+
+    location = / {{ try_files /index.html @tb_web; }}
+    location / {{ try_files $uri @tb_web; }}
+    location @tb_web {{ proxy_pass http://tb_web; }}"""
         return f"""# ToolBoxV2 site, written by tb_web. Workers: {base_port}-{base_port + workers - 1}
 limit_req_zone $binary_remote_addr zone={c.rate_limit_zone}:10m rate={c.rate_limit_rate};
 limit_req_zone $binary_remote_addr zone=tb_auth_limit:10m rate=1r/s;
@@ -148,11 +154,7 @@ server {{
     proxy_connect_timeout 5s;
     proxy_read_timeout 60s;
 
-    root {static_root};
-
-    location = / {{ try_files /index.html @tb_web; }}
-    location / {{ try_files $uri @tb_web; }}
-    location @tb_web {{ proxy_pass http://tb_web; }}
+{files}
 
     location /api/ {{ {api} proxy_pass http://tb_web; }}
     location ~ ^/(validateSession|web/logoutS|auth/.*)$ {{ {auth} proxy_pass http://tb_web; }}
@@ -294,7 +296,7 @@ server {{
 
 
     def write_site_config(self, workers: int, base_port: int, *, remote_nodes=None,
-                          site_name: str = "toolbox", force: bool = False) -> bool:
+                          site_name: str = "toolbox", force: bool = False, own_app: bool = False) -> bool:
         available_dir = Path(DEFAULT_BOX_AVAILABLE)
         enabled_dir = Path(DEFAULT_BOX_ENABLED)
         config_path = available_dir / site_name
@@ -305,12 +307,15 @@ server {{
                 logger.error(f"{config_path} is from before tb_web and sends /ws to ports nobody listens on: "
                              "WebSockets do not work. Write it anew: tb workers nginx-config --force (then run "
                              "certbot again, if it had changed the file)")
+            elif own_app == ("location = /" in config_path.read_text(encoding="utf-8", errors="replace")):
+                logger.error(f"{config_path} was written for {'the main site' if own_app else 'another app'}. "
+                             "Write it anew: tb workers nginx-config --force (then run certbot again)")
             else:
                 logger.info(f"Site config exists at {config_path} — skipping (use force=True)")
             self._ensure_symlink(config_path, symlink_path)
             return True
 
-        content = self.generate_site_config(workers, base_port, remote_nodes=remote_nodes)
+        content = self.generate_site_config(workers, base_port, remote_nodes=remote_nodes, own_app=own_app)
         try:
             available_dir.mkdir(parents=True, exist_ok=True)
             config_path.write_text(content)

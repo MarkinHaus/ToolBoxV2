@@ -60,6 +60,11 @@ class Route:
     auth: Optional[bool] = None  # Per-route auth override; None = inherit app.auth
 
 
+def _environment() -> str:
+    from toolboxv2 import tb_manifest
+    return (os.getenv("TB_ENV") or tb_manifest.get_manifest().app.environment.value).lower()
+
+
 @dataclass
 class WSRoute:
     """WebSocket route registration."""
@@ -164,8 +169,7 @@ class FastTB:
         self._index_dirty = True
 
         # Hot-reload: auto-enabled in development, disabled in production
-        env = os.getenv("TB_ENV", "development").lower()
-        self.hot_reload: bool = env != "production"
+        self.hot_reload: bool = _environment() != "production"
         self.inject_style: bool = True  # Inject Paper CSS into default pages (/docs, welcome)
         # Auth: when True, all routes require an authenticated session except /health.
         # Per-route override via @app.get("/x", auth=False/True). None (default):
@@ -747,23 +751,6 @@ connect();
         return [{"source": src, "prefix": meta["prefix"]}
                 for src, meta in self._mounted_sources.items()]
 
-    def relocate_root(self, fallback_prefix: str) -> bool:
-        """Manual trigger: move THIS app's own '/' to '/<fallback_prefix>'.
-
-        Used by the first app to step aside voluntarily. Returns False if no
-        own root route exists."""
-        fp = "/" + fallback_prefix.strip("/")
-        moved = False
-        for r in self._routes:
-            if r.path == "/":
-                r.path = fp
-                r.pattern = self._root_pattern(fp)
-                r.param_names = []
-                moved = True
-        if moved:
-            self._index_dirty = True
-        return moved
-
     def has_route(self, path: str, method: str) -> bool:
         """Check if a route exists for this path+method (including static mounts)."""
         if self.resolve_route(path, method) is not None:
@@ -931,26 +918,6 @@ connect();
         except Exception:
             return False
         return bool(data.get("ok") and (data.get("result") or {}).get("merged"))
-
-    @staticmethod
-    def request_unmount(source: str, host: str = "127.0.0.1",
-                        port: int = 8080) -> bool:
-        """Joiner-side: tell the owner to unload this source (clean deregister).
-        Call when the UI section is closed / no longer needed."""
-        import urllib.request
-        base = os.environ.get("TB_TRAY_URL") or f"http://{host}:{port}"
-        body = {"command": "unmount_app", "args": {"source": source}}
-        try:
-            req = urllib.request.Request(
-                f"{base.rstrip('/')}/tray/command",
-                data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json"}, method="POST",
-            )
-            resp = urllib.request.urlopen(req, timeout=2.0)
-            data = json.loads(resp.read().decode("utf-8"))
-        except Exception:
-            return False
-        return bool(data.get("ok") and (data.get("result") or {}).get("unmounted"))
 
     def serve(self, host: str = "127.0.0.1", port: int = 8080,
               blocking: bool = True, enable_ws: Optional[bool] = None,

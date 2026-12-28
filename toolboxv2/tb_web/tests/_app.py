@@ -238,7 +238,7 @@ async def eigensinn(run, s):
             await asyncio.sleep(s)
             await run.save(i)
             note("eigensinn", i)
-    except Exception as e:
+    except (Exception, asyncio.CancelledError) as e:    # RunLost von save() oder vorher schon abgebrochen
         note("eigensinn_ende", type(e).__name__)
         raise
 

@@ -763,8 +763,9 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
   function fetchSnapshot() {
     fetch('/live/snapshot' + (KEY ? '?key=' + encodeURIComponent(KEY) : ''))
       .then(r => { if (r.status === 401) { banner('Unauthorized — append ?key=…', 'err'); throw 0; } return r.json(); })
-      .then(snap => { connFailCount = 0; applySnapshot(snap); })
+      .then(snap => { connFailCount = 0; $cstate.textContent = 'live'; applySnapshot(snap); })
       .catch(() => {
+        $cstate.textContent = 'offline';
         connFailCount++;
         if (connFailCount >= CONN_FAIL_THRESHOLD) maybeReconnectToOtherWorker();
       });
@@ -838,7 +839,6 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
 
     let html = `<details data-key="mgr-overview" open><summary>overview</summary><dl class="kv">
       <dt>healthy</dt><dd>${healthy}</dd>
-      <dt>broker</dt><dd>${(h.broker && h.broker.alive) ? 'process' : (h.broker && h.broker.leader_id) ? 'p2p:' + esc(h.broker.leader_id.slice(0,12)) : 'none'}</dd>
       <dt>web workers</dt><dd>${webCount}</dd>
       <dt>bg workers</dt><dd>${bgCount}</dd>
       <dt>requests</dt><dd>${m.total_requests ?? 0}</dd>
@@ -900,28 +900,6 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
     });
   }
 
-  // WS subscribe — channel "sys.topology"
-  let ws = null;
-  function connectWS() {
-    $cstate.textContent = 'connecting…';
-    try {
-      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${location.host}/ws?channel=sys.topology`);
-      ws.onopen = () => { $cstate.textContent = 'live'; banner('Connected', null); };
-      ws.onmessage = (ev) => {
-        try {
-          const m = JSON.parse(ev.data);
-          if (m && m.type === 'sys.topology' && m.data) applySnapshot(m.data);
-        } catch(e){}
-      };
-      ws.onclose = () => { $cstate.textContent = 'reconnecting…'; setTimeout(connectWS, RECONNECT_MS); };
-      ws.onerror = () => { try { ws.close(); } catch(e){} };
-    } catch(e) {
-      $cstate.textContent = 'offline';
-      setTimeout(connectWS, RECONNECT_MS);
-    }
-  }
-
   // render loop
   function loop() {
     tick();
@@ -932,7 +910,6 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
 
   // keep KPI updated_at fresh
   setInterval(renderKPIs, 1000);
-  // refresh snapshot via REST every 5s as fallback
   setInterval(fetchSnapshot, 5000);
   // refresh manager state every 3s
   setInterval(fetchMgr, 3000);
@@ -954,7 +931,6 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); background: var
     draw();
   });
   fetchSnapshot();
-  connectWS();
   requestAnimationFrame(loop);
 })();
 </script>

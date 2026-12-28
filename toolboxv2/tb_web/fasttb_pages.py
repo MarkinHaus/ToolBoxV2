@@ -554,7 +554,7 @@ def minu_welcome_page(app, bridge) -> str:
     """Generate Minu starter page with quickstart guide."""
     title = app.title or "FastTB + Minu"
     ws_public = getattr(bridge, 'ws_public', True)
-    public = getattr(bridge, 'public', True)
+    public = getattr(bridge, 'public', None)
 
     return f"""{_head(title)}
 <body>
@@ -628,7 +628,7 @@ class CounterView(MinuView):
 
 <h2>Access Control</h2>
 
-<pre>minu.public = {public}       <span class="cm"># Views public by default</span>
+<pre>minu.public = {public}       <span class="cm"># None: localhost or login, True: everybody</span>
 minu.ws_public = {ws_public}    <span class="cm"># WS open without auth</span>
 
 <span class="hl">@minu.view</span>("/admin", require_auth=True)         <span class="cm"># HTTP + WS auth</span>
@@ -658,7 +658,7 @@ class Monitor(MinuView): ...</pre>
   </div>
 </div>
 
-{_footer(app, f' &middot; Access: {"public" if public else "private"} &middot; WS {"open" if ws_public else "auth"}')}"""
+{_footer(app, f' &middot; Access: {"public" if public else "localhost or login" if public is None else "login"} &middot; WS {"open" if ws_public else "auth"}')}"""
 
 
 # ============================================================================

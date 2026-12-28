@@ -50,6 +50,14 @@ from .core import MinuSession
 logger = get_logger()
 
 
+STRANGER = "Something went wrong, see the log of the server"
+
+
+def _may_see_errors(local, level) -> bool:
+    """The text names files and code: only for this machine and admins (tb_web specs.md §20)."""
+    return bool(local) or level == -1
+
+
 class MinuBridge:
     """Bridge between FastTB and Minu UI framework.
 
@@ -60,7 +68,7 @@ class MinuBridge:
     with_3d = False
     style_toggle = True   # Show Glass ↔ Paper toggle button in nav
     default_style = "paper"  # "glass" or "paper" — initial style when no user preference saved
-    public = True  # Default: views are public (no auth). False = all views require auth
+    public: Optional[bool] = None   # True: everybody. False: login. None: localhost or login, as in FastTB
     ws_public = True  # Default: WS connections allowed without auth. False = WS requires auth
     MAX_SESSIONS = 5000
 
@@ -112,19 +120,6 @@ class MinuBridge:
         self.registration_description = registration_description
         self.index_view_path = index_view_path
 
-    def get_wsgi(self, link=True, enable_ws=None):
-        if link:
-            self._app.run_any(
-                ("CloudM", "add_ui"),
-                name=self.registration_name,
-                title=self.registration_title,
-                path=self.index_view_path,
-                description=self.registration_description,
-                auth=not self.public  # Kein Auth für Demo
-            )
-        from toolboxv2.tb_web.fasttb_handler import FastTBHandler
-        return FastTBHandler(self._ftb).as_wsgi_app(enable_ws=enable_ws)
-
     def view(
         self,
         path: str,
@@ -140,7 +135,7 @@ class MinuBridge:
         Args:
             path: URL path (e.g. "/dashboard")
             require_auth: If True, returns 401 for anonymous users.
-                           None = use bridge default (inverse of self.public)
+                           None = use bridge default (self.public)
             ws_public: If True, WS connection allowed without auth.
                         None = use bridge default (self.ws_public)
             icon: Material Symbols icon name for NavMenu (e.g. "home", "group")
@@ -151,7 +146,7 @@ class MinuBridge:
             Decorator that accepts a MinuView subclass
         """
         # Resolve defaults from bridge-level settings
-        _require_auth = require_auth if require_auth is not None else (not self.public)
+        _require_auth = require_auth if require_auth is not None else None if self.public is None else not self.public
         _ws_public = ws_public if ws_public is not None else self.ws_public
         if _ws_public and not 'open' in path.lower():
             path = "/open" + path[1].upper() + path[2:]
@@ -197,15 +192,16 @@ class MinuBridge:
     # HTTP Route Generation
     # =========================================================================
 
-    def _register_http_routes(self, path: str, view_class: Type, require_auth: bool):
+    def _register_http_routes(self, path: str, view_class: Type, require_auth: Optional[bool]):
         """Register GET (render) and POST (event) routes."""
+        from toolboxv2.tb_web.access import is_localhost
         from toolboxv2.tb_web.request import ParsedRequest
         from toolboxv2.tb_web.session import SessionData
 
         bridge = self
 
         # --- GET: Render view ---
-        @self._ftb.get(path, name=f"minu_{view_class.__name__}_render")
+        @self._ftb.get(path, name=f"minu_{view_class.__name__}_render", auth=require_auth)
         async def render_view(request: ParsedRequest, session: SessionData,
                               format: str = "auto", **kwargs):
             # Auth gate
@@ -249,7 +245,7 @@ class MinuBridge:
             return bridge._render_html(view_class.__name__, view_dict, minu_session)
 
         # --- POST: Event dispatch ---
-        @self._ftb.post(f"{path}/event", name=f"minu_{view_class.__name__}_event")
+        @self._ftb.post(f"{path}/event", name=f"minu_{view_class.__name__}_event", auth=require_auth)
         async def handle_event(request: ParsedRequest, session: SessionData, **kwargs):
             if require_auth and (not session or not session.is_authenticated):
                 return (401, {"error": "Authentication required"})
@@ -349,6 +345,8 @@ class MinuBridge:
                     f"  Hint: {hint}\n{tb_str}"
                 )
 
+                if not _may_see_errors(is_localhost(request.environ or {}), session.level if session else 0):
+                    return {"ok": False, "error": STRANGER, "handler": handler_name}
                 return {
                     "ok": False,
                     "error": f"{err_type}: {err_msg}",
@@ -370,13 +368,10 @@ class MinuBridge:
         # Track conn_id -> session_id mapping for cleanup
         _conn_sessions: Dict[str, str] = {}
 
-        # AccessController checks function name: 'open*' prefix = public, else auth required.
-        # ws_public=True  → openMinuWSHandler → anonymous WS allowed
-        # ws_public=False → MinuWSHandler      → auth required for WS
         ws_is_public = self._view_registry.get(path, {}).get("ws_public", self.ws_public)
         handler_cls_name = "openMinuWSHandler" if ws_is_public else "MinuWSHandler"
 
-        @self._ftb.websocket(ws_path)
+        @self._ftb.websocket(ws_path, auth=not ws_is_public)
         class openMinuWSHandler:
             async def on_connect(self_, conn_id, session):
                 logger.info(f"[MinuBridge WS] {conn_id} connected to {ws_path}")
@@ -509,6 +504,9 @@ class MinuBridge:
                 f"  Traceback:\n{tb_str}"
             )
 
+            info = session or {}
+            if not _may_see_errors(info.get("local"), info.get("level")):
+                return {"type": "error", "message": STRANGER}
             return {
                 "type": "error",
                 "message": f"{err_type}: {err_msg}",

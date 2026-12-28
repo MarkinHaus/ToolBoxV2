@@ -12,7 +12,8 @@ NGINX = shutil.which("nginx")
 
 
 @unittest.skipUnless(NGINX, "nginx fehlt: specs §10 hier nicht pruefbar")
-class NginxTest(WebCase):
+class NginxCase(WebCase):
+    SETUP, OWN_APP = "", False
 
     @classmethod
     def setUpClass(cls):
@@ -27,10 +28,12 @@ class NginxTest(WebCase):
             (root / name).write_text(text)
         base = cls._two_free_ports()
         cls.a, cls.b = cls.spawn(2, home=cls.home)
+        for p in (cls.a, cls.b):
+            p.do(cls.SETUP)
         cls.a.serve(host="127.0.0.1", port=base)
         cls.b.serve(host="127.0.0.1", port=base + 1)
         site = cls.a("tb_web.nginx.NginxManager(tb_web.settings.load())"
-                     f".generate_site_config(2, {base}, static_root={str(root)!r})")
+                     f".generate_site_config(2, {base}, static_root={str(root)!r}, own_app={cls.OWN_APP})")
         cls.start_nginx(site)
 
     @staticmethod
@@ -72,6 +75,9 @@ class NginxTest(WebCase):
             return http(cls.port, "/").status == 200
         except OSError:
             return False
+
+
+class NginxTest(NginxCase):
 
     def test_n1_starts_without_warnings(self):
         self.assertEqual(self.warnings, [])
@@ -150,7 +156,42 @@ class NginxTest(WebCase):
         type(self).b = self.spawn(home=self.home).serve(host="127.0.0.1", port=port)
 
 
+@unittest.skipUnless(NGINX, "nginx fehlt: specs §10 hier nicht pruefbar")
+class OwnAppTest(NginxCase):
+    """Eigene App: ihre Adressen kommen vor Dateien der Hauptseite."""
+    SETUP, OWN_APP = """
+        @app.get("/", auth=False)
+        def start(): return "<p>Eigene</p>"
+        @app.get("/app.js", auth=False)
+        def eigenes(): return "eigenes"
+    """, True
+
+    def test_app_answers_before_files_of_the_main_site(self):
+        self.assertIn("Eigene", http(self.port, "/").text)
+        self.assertIn("eigenes", http(self.port, "/app.js").text)
+        self.assertEqual(http(self.port, "/api/Probe/open_hallo").status, 200)
+
+
 class OldFileTest(unittest.TestCase):
+
+    def test_file_of_another_app_is_named_loudly(self):
+        import tempfile
+        from unittest import mock
+        from toolboxv2.tb_web import nginx
+        from toolboxv2.tb_web.settings import load
+        from toolboxv2.utils.clis.cli_worker_manager import WorkerManager
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.multiple(nginx, DEFAULT_BOX_AVAILABLE=f"{d}/a", DEFAULT_BOX_ENABLED=f"{d}/e"):
+            site = Path(d, "a", "toolbox")
+            main, own = WorkerManager(load()), WorkerManager(load(), "meine:app")
+            for first, second in ((own, main), (main, own)):
+                self.assertTrue(first.write_nginx_config(force=True))
+                self.assertEqual("try_files" in site.read_text(), first is main)
+                with self.assertNoLogs(nginx.logger, "WARNING"):
+                    first.write_nginx_config()
+                with self.assertLogs(nginx.logger, "ERROR") as log:
+                    second.write_nginx_config()
+                self.assertIn("nginx-config --force", log.output[0])
 
     def test_file_from_before_tb_web_is_named_loudly(self):
         import tempfile

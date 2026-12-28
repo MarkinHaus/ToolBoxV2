@@ -84,5 +84,5 @@ Mehrere davon gleichzeitig sind normal: Sitzungen, Schlüssel und Läufe liegen 
 ## Testen
 
 ```bash
-tb --test web2
+tb --test web
 ```

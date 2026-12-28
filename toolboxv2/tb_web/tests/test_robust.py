@@ -60,8 +60,9 @@ class RunsTest(RobustCase):
 
     def test_arguments_that_are_not_json_leave_nothing(self):
         self.fails("TypeError", self.p, "app.runs.start('einzeln', x={1, 2})")
-        self.assertEqual(self.p("""[k for k in __import__("toolboxv2.tb_web.runs", fromlist=["x"])._ns().list("a::")
-            if not __import__("toolboxv2.tb_web.runs", fromlist=["x"])._ns().exists("r::" + k[3:])]"""), [])
+        # the service of this class may be between its two writes: only what stays counts
+        self.until(lambda: self.p("""[k for k in tb_web.runs._ns().list("a::")
+            if not tb_web.runs._ns().exists("r::" + k[3:])]""") == [], 5, "nothing is left")
 
     def test_old_events_go(self):
         self.p.do("from toolboxv2.tb_web import runs as r; r.KEEP_EVENTS = 20")

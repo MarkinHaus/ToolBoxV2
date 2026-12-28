@@ -34,6 +34,7 @@ logger = get_logger()
 
 WS_PROTOCOL = "tb"                  # a client may offer ["tb", "tb.token.<token>"] (specs.md §5)
 WS_TOKEN = "tb.token."
+KEEPALIVE_S = 30            # quiet event streams, or a proxy in between closes them
 MAX_WS_MESSAGE = 16 * 1024 * 1024
 MAX_BODY = 64 * 1024 * 1024         # read into memory; uploads (multipart) go to disk
 MAX_UPLOAD = 1536 * 1024 * 1024      # as in nginx.py
@@ -536,7 +537,7 @@ class Server:
                     break                               # the browser is gone
                 if not done:
                     quiet += 1
-                    if sse and quiet % 30 == 0:
+                    if sse and quiet % KEEPALIVE_S == 0:
                         await resp.write(b": keepalive\n\n")
                     continue
                 chunk, waiting, quiet = waiting.result(), None, 0

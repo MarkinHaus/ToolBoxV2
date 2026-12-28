@@ -2,7 +2,7 @@
 
 Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), [`P3_entscheidungen.md`](P3_entscheidungen.md) (E1–E22, mit Karte), Freigabe E23–E27 in §18. Diese Datei ist die **Source of Truth**; die Tests aus Phase 5 prüfen genau sie. ✔ = hier ausgeführt · ◆ = im Code gelesen
 
-**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · 7 Validieren · **▶ 8 Umstellen** · 9 Validieren
+**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · 7 Validieren · 8 Umstellen · **▶ 9 Validieren**
 
 ## 1. Auftrag in einem Satz
 
@@ -282,3 +282,23 @@ Beim Bauen des Entwurfs waren diese Punkte offen. Sie ändern keine Entscheidung
 | §9 | `tb workers` legt vor dem ersten Worker ein Geheimnis in `<TB_HOME>/.env` an, falls keines da ist. Login und Cookie benutzen dasselbe |
 | §11 | Neue tbjs brauchen einen Server mit tb_web: Er muss das Subprotokoll bestätigen |
 | §1 | Der Konto-Abgleich mit dem Gerät läuft in localUI (`tb_core/localUI/account_sync.py`), nicht mehr im Web-Worker |
+
+## 22. Präzisiert beim Validieren (Phase 9)
+
+| Zu | Genau heißt das |
+|---|---|
+| §5 | Eine App benutzt `open…` im WS-Pfad nicht aus Versehen: Wer jeden hereinlassen will, schreibt `auth=False`. Agentenläufe liegen auf `/ws/live_obs`, Chats auf `/ws/chat` |
+| §5 | `/tray/command` nimmt nur dieser Rechner an, auch keinen Admin aus dem Netz: Es importiert und startet Programme |
+| §7 | Agentenläufe einer Sitzung laufen im Worker nacheinander. Ein Lauf sichert und beendet nur seine eigene Ausführung |
+| §7 | Meldet der Agent `success: false`, ist der Lauf `fehler`, nicht `fertig` |
+| §7 | `hand_over` gelingt nur, wenn die Antwort wirklich angehalten hat. War sie schon fertig: 409 |
+| §8 | Update: Nach jedem Web-Worker 5,5 s Pause, weil nginx einen toten Port 5 s meidet. Ein einzelner Worker bekommt zuerst einen Nachfolger auf einem freien Port. localUI wird auch erneuert |
+| §10 | Eine nginx-Datei von früher (mit `toolbox_ws`) bleibt stehen, `tb workers` meldet sie als Fehler |
+| §9 | Minu hält höchstens 5000 Sitzungen im Speicher, die übrigen kommen aus tb_data |
+| §10 | Eigene App: nginx liefert keine Dateien selbst aus, denn ihre Adressen kommen zuerst (§4). Passt eine vorhandene Datei nicht zur App, meldet `tb workers` es als Fehler |
+| §7 | Ein mit `cancel()` beendeter Dienst bleibt aus, auch nach `keep_days` und nach einem Neustart |
+| §5 | Minu: `public=None` ist die Vorgabe und heißt „wie FastTB“ (localhost oder Anmeldung). `True`: jeder. `False`: immer Anmeldung. `ws_public` gilt genauso für den WS |
+| §20 | Fehlertexte aus Minu sehen wie die von FastTB nur dieser Rechner und Admins |
+| §6 | Hot-Reload ist aus, wenn `app.environment` im Manifest `production` ist. `TB_ENV` geht vor |
+| §6 | Formularwerte werden wie Pfad und Query in `int`, `float` oder `bool` umgewandelt |
+| §16 | „Nicht langsamer als waitress“ gilt für offen gehaltene Verbindungen, so arbeitet nginx. Mit einer neuen Verbindung je Anfrage schafft ein Worker 758–1143 Anfragen/s, waitress 1393–1648 |

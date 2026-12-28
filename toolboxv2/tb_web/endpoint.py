@@ -106,10 +106,6 @@ def local_ui_port() -> int:
     return resolve_local_ui_endpoint()[1]
 
 
-def local_ui_host() -> str:
-    return resolve_local_ui_endpoint()[0]
-
-
 def local_ui_url(path: str = "") -> str:
     """http://host:port[/path] — the one URL tray + Tauri + browser all open."""
     host, port = resolve_local_ui_endpoint()
@@ -195,13 +191,5 @@ def publish_endpoint(host: Optional[str] = None, port: Optional[int] = None,
         os.environ.setdefault("TB_LOCAL_UI_HOST", host)
         os.environ.setdefault("TB_LOCAL_UI_PORT", str(port))
         return target
-    except Exception:
-        return None
-
-
-def read_published_endpoint() -> Optional[dict]:
-    """Read back what a running worker published, or None."""
-    try:
-        return json.loads(endpoint_file().read_text(encoding="utf-8"))
     except Exception:
         return None

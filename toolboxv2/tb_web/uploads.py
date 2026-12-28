@@ -15,7 +15,7 @@ import time
 import threading
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import Dict, Optional, Any
 import logging
 
 try:
@@ -45,11 +45,6 @@ class UploadMetadata:
     @property
     def is_expired(self) -> bool:
         return time.time() > self.expires_at
-
-    @property
-    def remaining_days(self) -> float:
-        remaining_seconds = self.expires_at - time.time()
-        return max(0, remaining_seconds / 86400)
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -181,63 +176,6 @@ class UploadManager:
 
         logger.info(f"Registered upload: {upload_id} ({filename}, {size} bytes, TTL: {ttl} days)")
         return metadata
-
-    def get_upload(self, upload_id: str) -> Optional[UploadMetadata]:
-        """Holt Upload-Metadata."""
-        return self._metadata.get(upload_id)
-
-    def get_user_uploads(self, user_id: str) -> List[UploadMetadata]:
-        """Holt alle Uploads eines Users."""
-        return [
-            m for m in self._metadata.values()
-            if m.user_id == user_id and not m.is_expired
-        ]
-
-    def update_ttl(self, upload_id: str, ttl_days: int) -> bool:
-        """
-        Aktualisiert TTL eines Uploads.
-
-        Args:
-            upload_id: Upload ID
-            ttl_days: Neue TTL in Tagen
-
-        Returns:
-            True bei Erfolg
-        """
-        with self._lock:
-            if upload_id not in self._metadata:
-                return False
-
-            metadata = self._metadata[upload_id]
-            metadata.ttl_days = ttl_days
-            metadata.expires_at = metadata.uploaded_at + (ttl_days * 86400)
-            self._save_metadata()
-
-        logger.info(f"Updated TTL for {upload_id}: {ttl_days} days")
-        return True
-
-    def mark_backed_up(self, upload_id: str, backup_path: str) -> bool:
-        """
-        Markiert Upload als gebackupt.
-
-        Args:
-            upload_id: Upload ID
-            backup_path: Pfad zum Backup (z.B. MinIO path)
-
-        Returns:
-            True bei Erfolg
-        """
-        with self._lock:
-            if upload_id not in self._metadata:
-                return False
-
-            metadata = self._metadata[upload_id]
-            metadata.backed_up = True
-            metadata.backup_path = backup_path
-            self._save_metadata()
-
-        logger.info(f"Marked {upload_id} as backed up: {backup_path}")
-        return True
 
     def delete_upload(self, upload_id: str, delete_file: bool = True) -> bool:
         """

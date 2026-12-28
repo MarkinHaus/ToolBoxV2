@@ -52,7 +52,7 @@ class Counter(MinuView):
 app.serve(host="127.0.0.1", port=8000)      # page and WebSocket on one port
 ```
 
-Browse `http://localhost:8000/counter` — state changes are pushed live over WebSocket.
+Browse `http://localhost:8000/openCounter` (a view whose WebSocket is public gets `open` in front of its name) — state changes are pushed live over WebSocket.
 
 ---
 
@@ -65,7 +65,7 @@ and per-view overrides.
 
 ```python
 minu = MinuBridge(app)
-minu.public = True       # Views are public by default (no auth required)
+minu.public = True       # Views are public. Without it: localhost or login
 minu.ws_public = True    # WebSocket connections allowed without auth
 ```
 
@@ -98,8 +98,8 @@ The ToolBoxV2 `AccessController` grants anonymous access to handlers whose
 function name starts with `open`. MinuBridge uses this convention for the
 WebSocket route:
 
-- `ws_public=True` → WS path becomes `/ws/openDashboard` → `AccessController` sees function `openDashboard` → allowed
-- `ws_public=False` → WS path stays `/ws/dashboard` → `AccessController` requires auth
+- `ws_public=True` → WS path becomes `/ws/openDashboard` → everybody may connect
+- `ws_public=False` → WS path stays `/ws/dashboard` → login needed
 
 This is handled automatically by MinuBridge. When `ws_public=True` and
 the path doesn't already contain `open`, the WS path is rewritten:
@@ -343,7 +343,7 @@ minu = MinuBridge(app)
 
 | Attribute | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `public` | `bool` | `True` | Default: views are public. `False` = all views require auth |
+| `public` | `bool` | `None` | `None`: localhost or login. `True`: everybody. `False`: always login |
 | `ws_public` | `bool` | `True` | Default: WS open for anonymous. `False` = WS requires auth |
 | `with_3d` | `bool` | `False` | Enable 3D background |
 | `style_toggle` | `bool` | `True` | Show Glass↔Paper toggle |
@@ -360,7 +360,7 @@ minu = MinuBridge(app)
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
 | `path` | `str` | required | URL path (e.g. `"/dashboard"`) |
-| `require_auth` | `bool\|None` | `None` | HTTP auth gate. `None` = use `not minu.public` |
+| `require_auth` | `bool\|None` | `None` | HTTP auth gate. `None` = use `minu.public` |
 | `ws_public` | `bool\|None` | `None` | WS access. `None` = use `minu.ws_public` |
 | `icon` | `str\|None` | `None` | Material Symbols icon for NavMenu |
 | `label` | `str\|None` | `None` | NavMenu label (default: class name) |

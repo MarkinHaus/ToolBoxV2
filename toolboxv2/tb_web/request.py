@@ -44,13 +44,6 @@ class UploadedFile:
         shutil.move(self.temp_path, destination)
         return destination
 
-    def copy_to(self, destination: str) -> str:
-        """Kopiert Datei zum Ziel. Gibt finalen Pfad zurück."""
-        import shutil
-        Path(destination).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(self.temp_path, destination)
-        return destination
-
     def stream(self, chunk_size: int = 65536):
         """Generator zum Streaming der Datei."""
         with open(self.temp_path, 'rb') as f:
@@ -75,10 +68,6 @@ class ParsedRequest:
     client_ip: str = "unknown"
     client_port: str = "unknown"
     environ: Dict = field(default_factory=dict)  # NEU: Original WSGI environ für file_wrapper
-
-    @property
-    def is_htmx(self) -> bool:
-        return self.headers.get("hx-request", "").lower() == "true"
 
     @property
     def has_files(self) -> bool:

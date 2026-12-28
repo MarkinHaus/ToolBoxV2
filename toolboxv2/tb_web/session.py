@@ -426,44 +426,6 @@ class AuthSessionVerifier:
             },
         )
 
-    async def verify_session_async(
-        self,
-        session_token: str,
-    ) -> Tuple[bool, Optional[SessionData]]:
-        """
-        Verify session token via auth module (async).
-
-        Returns:
-            Tuple of (is_valid, session_data)
-        """
-        if not self._check_auth_available():
-            return False, None
-
-        try:
-            result = await self.app.a_run_any(
-                (self.auth_module, self.verify_func),
-                token=session_token,
-                get_results=True,
-            )
-
-            if result.is_error():
-                return False, None
-
-            data = result.get()
-            if not data:
-                return False, None
-
-            is_authenticated = data.get('authenticated', data.get('valid', False))
-            if not is_authenticated:
-                logger.debug(f"Auth verification: not authenticated, data keys={list(data.keys())}")
-                return False, None
-
-            return True, self._data_to_session(data, session_token)
-
-        except Exception as e:
-            logger.error(f"Auth verification error: {e}")
-            return False, None
-
     def verify_session_sync(
         self,
         session_token: str,

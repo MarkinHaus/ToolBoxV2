@@ -395,7 +395,7 @@ class FastTBHandler:
 
             # 6. Form data fields
             if request.form_data and param_name in request.form_data:
-                kwargs[param_name] = request.form_data[param_name]
+                kwargs[param_name] = self._coerce(request.form_data[param_name], annotation)
                 continue
 
             # 7. Default or skip
@@ -420,6 +420,8 @@ class FastTBHandler:
             if annotation is bool:
                 return value.lower() in ("true", "1", "yes")
         except (ValueError, TypeError):
+            pass
+        except AttributeError:          # a list or a file
             pass
         return value
 

@@ -12,18 +12,18 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from toolboxv2.utils.extras.blobs import BlobFile
 from .local_only import _ensure_local
 
-_SESSION_FILE = "system/wizard_session.json"
+
+def _ns():
+    from toolboxv2 import get_app, tb_data
+    return tb_data.open_store(get_app("wizard_api").id).namespace("wizard")
 
 
 def _load_session() -> Dict[str, Any]:
     try:
-        with BlobFile(_SESSION_FILE, "r") as f:
-            data = f.read_json()
-            if isinstance(data, dict):
-                return data
+        if data := _ns().get_json("session"):
+            return data
     except Exception as e:
         print(f"[wizard_api] session load failed: {e}")
     return {"draft": {}, "env": {}, "profile": None}
@@ -31,8 +31,7 @@ def _load_session() -> Dict[str, Any]:
 
 def _save_session(sess: Dict[str, Any]) -> None:
     try:
-        with BlobFile(_SESSION_FILE, "w") as f:
-            f.write_json(sess)
+        _ns().set_json("session", sess)
     except Exception as e:
         print(f"[wizard_api] session save failed: {e}")
 

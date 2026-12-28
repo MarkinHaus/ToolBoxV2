@@ -1,7 +1,7 @@
 """Eine Minu-Seite hinter zwei Web-Workern: der naechste Klick darf beim anderen landen (tb_web specs.md §9)."""
 import re
 
-from toolboxv2.tb_web.tests._helpers import WebCase, Ws, http
+from toolboxv2.tb_web.tests._helpers import WebCase, Ws, http, lan_ip
 
 SETUP = '''
 from toolboxv2.mods.Minu.minu_bridge import MinuBridge
@@ -21,7 +21,14 @@ class Zaehler(MinuView):
         return Column(Text(f"{self.gruss} n={self.n.value} name={self.name.value}"), Button("+", on_click="plus"))
     async def plus(self, event):
         self.n.value += 1
+    async def kaputt(self, event):
+        raise ValueError("mit Absicht")
 
+for wert in (None, True, False):
+    minu.public = wert
+    minu.view(f"/open_{wert}")(type(f"Tuer{wert}", (Zaehler,), {}))
+minu.public = None
+minu.view("/privat", ws_public=False)(type("WsZu", (Zaehler,), {}))
 Minu.register_view("zaehler", Zaehler)
 '''
 
@@ -95,6 +102,59 @@ class TwoWorkers(WebCase):
                 "session_id": data["sessionId"], "view_id": data["viewId"], "handler": "plus"})
             self.assertEqual(got.status, 200, got.text)
             self.assertEqual(p(f"Minu._sessions[{data['sessionId']!r}].get_view({data['viewId']!r}).n.value"), i)
+
+    def test_who_gets_in_from_the_network(self):
+        lan, token = lan_ip(), self.a("login('gast')")
+        app_auth = self.a("app.auth")
+        self.a.do("app.auth = None")
+        try:
+            for wert, fremd in ((None, 401), (True, 200), (False, 401)):
+                for path, data in ((f"/open_{wert}?format=json", None), (f"/open_{wert}/event", {"handler": "plus"})):
+                    with self.subTest(path):
+                        far = http(self.a.port, path, host=lan, data=data).status
+                        self.assertEqual(far == 401, fremd == 401, far)
+                        self.assertNotEqual(http(self.a.port, path, host=lan, data=data, token=token).status, 401)
+            self.assertEqual(http(self.a.port, "/open_None?format=json").status, 200)       # localhost
+            self.assertEqual(http(self.a.port, "/open_False?format=json").status, 401)
+        finally:
+            self.a.do(f"app.auth = {app_auth}")
+        ws = Ws(self.a.port, "/ws/privat", host=lan)
+        self.addCleanup(ws.close)
+        self.assertEqual(ws.code(), 1008)
+
+    def test_error_details_only_for_this_machine(self):
+        lan = lan_ip()
+        for host, sees in (("127.0.0.1", True), (lan, False)):
+            first = http(self.a.port, "/open_True?format=json", host=host)
+            head = {"Cookie": first.headers["Set-Cookie"].split(";")[0]}
+            got = http(self.a.port, "/open_True/event", host=host, headers=head,
+                       data={"viewId": first.json["viewId"], "handler": "kaputt", "data": {}})
+            ws = Ws(self.a.port, "/ws/open_True", host=host, headers=head)
+            self.addCleanup(ws.close)
+            ws.send({"type": "init", "sessionId": first.json["sessionId"]})
+            self.assertEqual(ws.recv()["type"], "init_ok")
+            ws.send({"type": "event", "viewId": first.json["viewId"], "handler": "kaputt"})
+            for text in (got.text, str(ws.recv())):
+                with self.subTest(host=host, text=text[:80]):
+                    self.assertIn("mit Absicht" if sees else "Something went wrong", text)
+                    self.assertEqual(any(w in text for w in ("mit Absicht", "Traceback", ".py")), sees)
+
+    def test_only_changes_are_written_and_old_views_go(self):
+        self.a.do("""
+            import time as zeit
+            from toolboxv2.mods.Minu import saved
+            asyncio.set_event_loop(asyncio.new_event_loop())
+            eins = Zaehler(); saved.save("s", "z", eins)
+            zwei = Zaehler(); zwei._view_id = eins._view_id
+            key = f"s/{eins._view_id}"
+            saved._take(zwei, saved._ns().get_json(key))
+            eins.n.value, zwei.name.value = 5, "Anna"
+            saved.save("s", "z", eins); saved.save("s", "z", zwei)
+            saved._ns().set_json("alt/x", {"name": "z", "at": zeit.time() - 2 * saved.KEEP_S, "rev": 1, "state": {}})
+        """)
+        self.assertEqual(self.a("[saved._ns().get_json(key)['state'][k] for k in ('n', 'name')]"), [5, "Anna"])
+        self.a.do("saved._purged = 0; eins.n.value = 6; saved.save('s', 'z', eins)")
+        self.assertEqual(self.a("[saved._ns().get_json(k) is None for k in ('alt/x', key)]"), [True, False])
 
     def test_page_calls_its_own_address_for_ws(self):
         html = http(self.a.port, "/open_zaehler", headers={"Accept": "text/html"}).text

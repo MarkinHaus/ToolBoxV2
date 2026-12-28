@@ -150,11 +150,11 @@ def list(user: Optional[str] = None, name: Optional[str] = None) -> list:       
 
 
 def cleanup(keep_days: float) -> int:
-    """Delete runs that ended more than keep_days ago."""
+    """Delete runs that ended more than keep_days ago. A service that was cancelled stays off."""
     ns, n = _ns(), 0
     for key in ns.list("r::"):
         rec = ns.get_json(key)
-        if rec and rec["st"] in OVER and rec["since"] < time.time() - keep_days * 86400:
+        if rec and rec["st"] in OVER and not rec["service"] and rec["since"] < time.time() - keep_days * 86400:
             for k in [key, *ns.list(f"e::{rec['id']}::")]:
                 ns.delete(k)
             n += 1

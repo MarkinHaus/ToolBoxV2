@@ -38,7 +38,20 @@ class InterfaceRegistryTest(WebCase):
         b.do("wait(reg.stop()); got.clear()")
         a('wait(reg.publish("icli.x", {"n": 99}))')
         self.assertTrue(b("wait(reg.start())"))
-        self.assertEqual(b("got"), [])
+        b('reg.register_sub("icli.z", lambda d: got.append(["z", d["n"]]))')
+        self.until(lambda: a('wait(reg.publish("icli.x", {"n": 99})) and wait(reg.publish("icli.z", {"n": 1}))')
+                   and b("bool(got)"), what="message after the new start")
+        self.assertEqual(b("[g for g in got if g[0] != 'z']"), [], "stop() keeps old subscriptions")
+
+    def test_one_failing_callback_does_not_stop_the_others(self):
+        a, b = self.spawn(2)
+        a.do(START)
+        b.do(START + '''
+def bad(d): raise ValueError("on purpose")
+reg.register_sub("e.x", bad); reg.register_sub("e.x", lambda d: got.append(d["n"]))
+''')
+        self.assertTrue(a("wait(reg.start())"))
+        self.until(lambda: a('wait(reg.publish("e.x", {"n": 1}))') and b("bool(got)"), what="the second callback")
 
     def test_many_threads_connect_at_once(self):
         p = self.spawn(1)

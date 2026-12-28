@@ -163,6 +163,14 @@ class LifeTest(WorkersCase):
         self.assertEqual(got.json["app"], "meine_app:app")
         self.assertNotIn("secret", got.text)
 
+    def test_8_api_wants_the_secret(self):
+        self.ready("web", 2)
+        for path, data in (("/api/status", None), ("/api/workers", None), ("/api/scale", {"type": "web", "count": 0}),
+                           ("/api/shutdown", {})):
+            for head in ({}, {"X-Cluster-Secret": "geraten"}):
+                self.assertEqual(http(self.api, path, data=data, headers=head).status, 403, path)
+        self.assertEqual(len(self.ready("web", 2)), 2)
+
     def test_9_stop_ends_everything(self):
         pids = [w["pid"] for w in self.status()["workers"].values()]
         self.assertIn("Gestoppt", self.tb("stop"))
@@ -177,6 +185,68 @@ class LifeTest(WorkersCase):
         import socket
         with socket.socket() as s:
             return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+class GiveUpTest(WorkersCase):
+    WEB, BACKGROUND, APP_CODE = 1, {"min": 0, "max": 1}, "raise SystemExit(5)"
+
+    def test_worker_that_always_ends_is_given_up(self):
+        most = self.until(lambda: "giving up" in (self.tmp / "manager.log").read_text(), 100, "aufgegeben")
+        self.assertTrue(most)
+        got = self.workers("web", healthy=False)
+        self.assertEqual([w["state"] for w in got], ["failed"])
+        time.sleep(3)
+        self.assertEqual([w["pid"] for w in self.workers("web", healthy=False)], [got[0]["pid"]])
+
+
+class WatchTest(WebCase):
+    """Einzelne Entscheidungen des Managers, mit echten Kindprozessen."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.p = cls.spawn()
+        cls.p.do("""
+            import os, subprocess, sys, time
+            out = os.fdopen(os.dup(1), "w"); os.dup2(2, 1)      # die Kinder schreiben nicht in die Steuerung
+            from toolboxv2.utils.clis import cli_worker_manager as cw
+            from toolboxv2.tb_web import runs
+            from toolboxv2.tb_web.settings import load
+            m = cw.WorkerManager(load(), "toolboxv2.tb_web.tests._app:app")
+            def child(kind, port=0):
+                p = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+                w = cw.WorkerInfo(f"{kind.value}{p.pid}", kind, p, port, started_at=0)
+                m._workers[w.worker_id] = w
+                return w
+        """)
+
+    def test_worker_that_does_not_answer_is_killed(self):
+        self.p.do(f"stumm = child(cw.WorkerType.WEB, {free_port()}); m._check(stumm); m._check(stumm)")
+        self.assertIsNone(self.p("stumm.process.poll()"))
+        self.p.do("m._check(stumm)")
+        self.assertEqual(self.p("stumm.process.wait(5)"), -signal.SIGKILL)
+        self.p.do("m._workers.clear()")
+
+    def test_fewer_background_workers_when_they_are_idle(self):
+        self.p.do("""
+            eins, zwei = child(cw.WorkerType.BG), child(cw.WorkerType.BG)
+            now = time.time()
+            for w, frei in ((eins, 70), (zwei, 90)):
+                runs._ns().set_json(f"w::{w.pid}", {"pid": w.pid, "busy": 0, "free_since": now - frei, "beat": now})
+            m._scale_background()
+        """)
+        self.assertEqual(self.p("[w.pid == eins.pid for w in m._of(cw.WorkerType.BG)]"), [True])   # der laenger freie
+        self.p.do("m._scale_background()")
+        self.assertEqual(self.p("len(m._of(cw.WorkerType.BG))"), 1, "min bleibt")
+        self.p.do("m._stop_processes()")
+
+    def test_update_renews_background_workers(self):
+        self.p.do("alt = m.start(cw.WorkerType.BG)")
+        self.p.do("m.rolling_update()", timeout=60)
+        self.assertIsNotNone(self.p("alt.process.poll()"))
+        self.assertEqual(self.p("[w.process.poll() is None and w.pid != alt.pid for w in m._of(cw.WorkerType.BG)]"),
+                         [True])
+        self.p.do("m._stop_processes()", timeout=60)
 
 
 class ManagerDiesTest(WorkersCase):

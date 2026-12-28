@@ -34,7 +34,11 @@ tb workers live                     # dashboard /live (localhost or admin)
 tb workers debug --app my_mod:app   # one app in the foreground, reloads on change
 ```
 
-`restart` keeps the code that is loaded. Use `update` for new code.
+`restart` loads new code too, but the site is gone for a moment.
+
+Start it in the folder of your app, or put that folder on `PYTHONPATH`.
+
+For a public server: `app.environment: production` and `auth.session.cookie_secure: true` in the manifest, then `sudo certbot --nginx -d your.domain` for HTTPS. After `nginx-config --force` run certbot again.
 
 | Process | Command | How many |
 |---|---|---|

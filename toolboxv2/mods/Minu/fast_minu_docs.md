@@ -196,7 +196,7 @@ This registers:
 |--------|------|---------|
 | GET | `/counter` | Render view (HTML fragment or JSON) |
 | POST | `/counter/event` | Event dispatch |
-| WS | `/ws/counter` | Live updates (production only) |
+| WS | `/ws/counter` | Live updates |
 
 ### Auth-gated views
 

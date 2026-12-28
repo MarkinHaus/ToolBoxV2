@@ -252,7 +252,7 @@ class LostWorkerTest(RunsCase):
         self.assertEqual({pid for pid, _ in self.notes("still")}, {self.one.pid})
 
     def test_old_worker_that_comes_back_is_turned_away(self):
-        """Eingefroren, bis ein anderer uebernommen hat: sein save() -> RunLost, der neue schreibt allein."""
+        """Eingefroren, bis ein anderer uebernommen hat: save() -> RunLost, oder der Runner bricht ihn vorher ab."""
         id_ = self.start("'eigensinn', s=0.05")
         self.until(lambda: self.look(id_, "state"))
         two = self.two()
@@ -260,7 +260,12 @@ class LostWorkerTest(RunsCase):
         self.one.p.send_signal(signal.SIGSTOP)
         self.until(lambda: any(pid == two.pid for pid, _ in self.notes("eigensinn")), 25, "Uebernahme")
         self.one.p.send_signal(signal.SIGCONT)
-        self.until(lambda: (self.one.pid, "RunLost") in self.notes("eigensinn_ende"), 10, "RunLost beim alten")
+        ended = self.until(lambda: self.notes("eigensinn_ende"), 10, "Ende beim alten")
+        self.assertEqual([pid for pid, _ in ended], [self.one.pid])
+        self.assertIn(ended[0][1], ("RunLost", "CancelledError"))
+        written = len([1 for pid, _ in self.notes("eigensinn") if pid == self.one.pid])
+        time.sleep(0.5)
+        self.assertEqual(len([1 for pid, _ in self.notes("eigensinn") if pid == self.one.pid]), written)
         self.assertEqual(self.look(id_), "läuft")
         self.web(f"app.runs.get({id_!r}).cancel()")
         self.reaches(id_, "abgebrochen", 3)

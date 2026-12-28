@@ -502,7 +502,8 @@ class WorkerManager:
         """Only once: certbot owns the file afterwards."""
         ports = self._web_ports()
         return self._nginx.write_site_config(len(ports), ports.start, force=force,
-                                             remote_nodes=self._cluster.get_remote_addresses())
+                                             remote_nodes=self._cluster.get_remote_addresses(),
+                                             own_app=self.app != DEFAULT_APP)
 
     def reload_nginx(self) -> bool:
         if self._nginx.test_config():
