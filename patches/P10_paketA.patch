@@ -1,0 +1,1108 @@
+diff --git a/docs/devdocs/tb_way/README.md b/docs/devdocs/tb_way/README.md
+index af47dd5..a12283f 100644
+--- a/docs/devdocs/tb_way/README.md
++++ b/docs/devdocs/tb_way/README.md
+@@ -58,6 +58,8 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
+ 
+ **Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md) · [tb_data Phase 5 (Tests)](prompts/tb_data_phase5_tests.md) · [tb_data Phase 6 (Implementierung)](prompts/tb_data_phase6_impl.md) · [tb_data Phase 9 (Umstellung)](prompts/tb_data_phase9_umstellung.md). Sie werden in eine neue Session kopiert.
+ 
++**CloudM-Umbau:** vorgemerkte Aufgaben aus tb_data (C1–C6, dazu Messwerte) in [`tb_data/specs.md` §19.3](../../../toolboxv2/tb_data/specs.md)
++
+ ## 6. Siehe auch
+ 
+ - [`testen/konvention.md`](testen/konvention.md): wie Tests ausgeführt werden (`tb --test`)
+diff --git a/toolboxv2/mods/FileWidget.py b/toolboxv2/mods/FileWidget.py
+index 22cb5a7..1e1d62a 100644
+--- a/toolboxv2/mods/FileWidget.py
++++ b/toolboxv2/mods/FileWidget.py
+@@ -8,6 +8,7 @@ import time
+ from dataclasses import dataclass
+ from pathlib import Path
+ from typing import Any
++from urllib.parse import quote
+ 
+ # Assuming toolboxv2 and its components are in the Python path
+ from toolboxv2 import App, MainTool, RequestData, Result, get_app
+@@ -28,6 +29,10 @@ class UserFiles:
+     def read(self, path: str) -> bytes:
+         return self.ns.get(self.prefix + path)
+ 
++    def open_reader(self, path: str):
++        """File-like with .size; KeyError if there is no such file."""
++        return self.ns.open_reader(self.prefix + path)
++
+     def open_writer(self, path: str):
+         return self.ns.open_writer(self.prefix + path)
+ 
+@@ -738,6 +743,12 @@ async def handle_upload(self, request: RequestData, form_data: dict[str, Any] |
+         return Result.default_internal_error(info="An unexpected error occurred during upload.")
+ 
+ 
++def _pieces(reader, size: int = 1 << 20):
++    with reader:
++        while piece := reader.read(size):
++            yield piece
++
++
+ async def _prepare_file_response(self, storage: UserFiles, blob_path: str, row=False) -> Result:
+     try:
+         # Basic sanitization for blob_path. BlobFile should handle sandboxing.
+@@ -757,10 +768,16 @@ async def _prepare_file_response(self, storage: UserFiles, blob_path: str, row=F
+         content_type, _ = mimetypes.guess_type(filename)
+         if content_type is None:
+             content_type = 'application/octet-stream'
++        if row:                                        # in pieces, never the whole file in RAM
++            try:
++                reader = storage.open_reader(blob_path)
++            except KeyError:                           # deleted since exists()
++                raise FileNotFoundError(blob_path) from None
++            return Result.stream(_pieces(reader), content_type=content_type, headers={
++                "Content-Length": str(reader.size),
++                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+         data = storage.read(blob_path)
+         file_size = len(data)
+-        if row:
+-            return Result.file(data, filename)
+ 
+         self.app.logger.info(f"Preparing file download '{blob_path}' ({content_type}, {file_size} bytes).")
+ 
+diff --git a/toolboxv2/tb_data/P10_bericht.md b/toolboxv2/tb_data/P10_bericht.md
+index ffd836e..6d5233b 100644
+--- a/toolboxv2/tb_data/P10_bericht.md
++++ b/toolboxv2/tb_data/P10_bericht.md
+@@ -59,7 +59,29 @@ Im Container nicht prüfbar: OAuth/Passkey mit echten Anbietern, Docker, LiveSyn
+ | Q3 | Specs-Nachtrag §19: `router.py`, `legacy_value`, neue Namensräume (P9 Q3), `running_app_id` | umgesetzt |
+ | Q4 | Alte lokale UserDataAPI-Dateien (P9 Q2) | so lassen bis CloudM-Umbau (§19 C2) |
+ 
+-## 7. Funde außerhalb (nicht behoben)
++## 7. Paket A: Grenzen und Leistung (2026-12-27/28, `test_p10_limits.py`, Specs §19.4)
++
++Gemessen im Container (4 Kerne, ext4). Stand `master` `aae13ca` ist eingearbeitet.
++
++| Fund | vorher | jetzt |
++|---|---|---|
++| Offene Dateien nach beendeten Threads | +2 je Thread, bei Limit 1024 Abbruch nach 510 | keine, 2 000 Threads ok |
++| Lesen, während ein großer Wert ersetzt wird (10 s Dauerlast) | 8 Fehler auf 8 700 | 0 auf 8 700 |
++| `get` 100 MB / 500 MB | 0,8 s / 20 s | 0,15 s / 0,75 s |
++| `list("X::")`, 1 Treffer unter 100 000 Keys | 20 ms | 0,02 ms |
++| `DB.get(<Key>)` im Adapter bei 100 000 Nutzern | 18 ms | 0,5 ms |
++| Andere Schreiber warten bei `set` mit 1 GB | 2,2 s | 0,2 s |
++| FileWidget-Download, 200 MB über HTTP | ganze Datei plus base64 im RAM | in Stücken, +24 MB RAM |
++
++`DB.get` brauchte keine eigene Suche nach dem exakten Key: die Index-Suche reicht, die Präfix-Bedeutung bleibt unverändert.
++
++Paket B (`scan`, Import, Token-Sperrliste) kommt mit dem CloudM-Umbau: Specs §19.3 C4–C6.
++
++Tests: `data` 213 und `manifest` 147 grün. `core`, `mini`, `web`, `clis`, `container`, `localui`: nichts neu rot gegenüber `master` `aae13ca`. Patch für `master`: `patches/P10_paketA.patch` (mit `git apply` einspielen, er enthält Binärdateien).
++
++**`master`:** Zwei Fixtures sind dort 0 Byte groß (`evil/blobs.db`, `srv1/offline.db`). Dieser Branch hat die richtigen Dateien.
++
++## 8. Funde außerhalb (nicht behoben)
+ 
+ | # | Fund |
+ |---|---|
+diff --git a/toolboxv2/tb_data/blobs.py b/toolboxv2/tb_data/blobs.py
+index e05d2d1..421635e 100644
+--- a/toolboxv2/tb_data/blobs.py
++++ b/toolboxv2/tb_data/blobs.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ import io
+ import os
+ import struct
++import time
+ import uuid
+ from pathlib import Path
+ from typing import Callable
+@@ -11,6 +12,14 @@ from typing import Callable
+ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+ 
+ from . import crypto
++from .errors import IntegrityError
++
++
++TMP_AGE_S = 3600
++
++
++class BlobMissing(IntegrityError):
++    """Blob file is gone: replaced since the row was read (read the row again), or lost."""
+ 
+ 
+ class BlobWriter:
+@@ -60,13 +69,22 @@ class BlobReader(io.RawIOBase):
+     """File-like reader; every chunk is checked (order, completeness, last bit)."""
+ 
+     def __init__(self, path: Path, dek_for: Callable[[bytes], bytes], ns: str, key: str):
+-        self.ns, self.key, self.f = ns, key, open(path, "rb")
+-        flags, key_id, _ = crypto.parse_blob_head(self.f.read(crypto.BLOB_HEAD), ns, key)
+-        self.aes, self.aad = AESGCM(dek_for(key_id)), crypto.aad(ns, key, key_id, flags)
+-        self.index, self.buf = 0, b""
+-        self.cur = self._raw()
+-        if self.cur is None:
+-            raise crypto._broken(ns, key, "blob has no chunks")
++        self.f = None
++        try:
++            self.f = open(path, "rb")
++        except FileNotFoundError:
++            raise BlobMissing(f"value {ns}/{key}: blob file {path} is missing") from None
++        self.ns, self.key, self.size = ns, key, None       # size: set by Namespace.open_reader
++        try:
++            flags, key_id, _ = crypto.parse_blob_head(self.f.read(crypto.BLOB_HEAD), ns, key)
++            self.aes, self.aad = AESGCM(dek_for(key_id)), crypto.aad(ns, key, key_id, flags)
++            self.index, self.buf, self.pos = 0, b"", 0
++            self.cur = self._raw()
++            if self.cur is None:
++                raise crypto._broken(ns, key, "blob has no chunks")
++        except BaseException:
++            self.close()
++            raise
+ 
+     def _raw(self):
+         head = self.f.read(16)
+@@ -91,24 +109,40 @@ class BlobReader(io.RawIOBase):
+         return True
+ 
+     def read(self, n: int = -1) -> bytes:
+-        while (n is None or n < 0 or len(self.buf) < n) and self.cur is not None:
+-            self.buf += self._next()
+-        if n is None or n < 0:
+-            out, self.buf = self.buf, b""
+-        else:
+-            out, self.buf = self.buf[:n], self.buf[n:]
+-        return out
++        """n bytes (less only at the end); linear in the size, whatever n is."""
++        left = float("inf") if n is None or n < 0 else n
++        parts = []
++        while left > 0:
++            if self.pos == len(self.buf):
++                if self.cur is None:
++                    break
++                self.buf, self.pos = self._next(), 0
++            end = min(len(self.buf), self.pos + left)
++            parts.append(self.buf[self.pos:end])
++            left -= end - self.pos
++            self.pos = end
++        return parts[0] if len(parts) == 1 else b"".join(parts)
+ 
+     def close(self):
+-        self.f.close()
++        if self.f is not None:
++            self.f.close()
+         super().close()
+ 
+ 
+-def remove(folder: Path, name: str) -> None:
+-    (Path(folder) / name).unlink(missing_ok=True)
++def remove(folder: Path, name: str) -> bool:
++    """False: still open in a reader (Windows refuses to delete it); try again later."""
++    try:
++        (Path(folder) / name).unlink(missing_ok=True)
++        return True
++    except PermissionError:
++        return False
+ 
+ 
+ def orphans(folder: Path, referenced: set) -> list:
+-    """Files in blobs/ that no row references (incl. left-over .tmp), for `status --fix`."""
+-    return sorted(p for p in Path(folder).iterdir() if p.is_file() and p.name not in referenced)
++    """Files in blobs/ that no row references, for `status --fix`. A .tmp counts once nobody
++    wrote to it for TMP_AGE_S: before that a writer may still be at work."""
++    def stale(p):
++        return p.suffix != ".tmp" or time.time() - p.stat().st_mtime > TMP_AGE_S
++    return sorted(p for p in Path(folder).iterdir()
++                  if p.name not in referenced and p.is_file() and stale(p))
+ 
+diff --git a/toolboxv2/tb_data/package.py b/toolboxv2/tb_data/package.py
+index c2dadb8..79b3472 100644
+--- a/toolboxv2/tb_data/package.py
++++ b/toolboxv2/tb_data/package.py
+@@ -6,6 +6,7 @@ package key `tbd1-<base64url>` that is never part of the package (E28).
+ from __future__ import annotations
+ 
+ import base64
++import contextlib
+ import hashlib
+ import hmac
+ import io
+@@ -16,9 +17,9 @@ import tarfile
+ import uuid
+ from dataclasses import dataclass
+ 
+-from . import crypto, keys
+-from .errors import IntegrityError, PackageError, SinceTooOld
+-from .store import Store, _check_key, now_ms
++from . import blobs, crypto, keys
++from .errors import DataError, IntegrityError, PackageError, SinceTooOld
++from .store import Store, _check_key, key_range, now_ms
+ 
+ COLS = ("ns", "key", "val", "blob", "size", "ts", "dev", "prev_ts", "prev_dev", "deleted", "seq")
+ KEY_RE = re.compile(r"tbd1-([A-Za-z0-9_-]{43})=?\Z")
+@@ -111,8 +112,8 @@ def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=No
+             where += f" AND ns IN ({','.join('?' * len(namespaces))})"
+             args += list(namespaces)
+         if key_prefix:
+-            where += " AND substr(key, 1, ?) = ?"
+-            args += [len(key_prefix), key_prefix]
++            cond, more = key_range(key_prefix)
++            where, args = f"{where} AND {cond}", args + more
+         raw = os.urandom(32)
+         seal = _Seal(raw)
+         count = con.execute(f"SELECT count(*) FROM kv WHERE {where}", args).fetchone()[0]
+@@ -121,23 +122,23 @@ def export(store: Store, out, *, namespaces=None, key_prefix: str = "", since=No
+                 for ns, kid in con.execute(
+                     f"SELECT ns, key_id FROM deks WHERE ns IN (SELECT DISTINCT ns FROM kv "
+                     f"WHERE {where})", args).fetchall()]
++        known = {(d["ns"], keys.unb64(d["key_id"])) for d in deks}
+         man = {"v": 1, "device_id": store.device_id, "created": now_ms(), "since": since,
+                "until_seq": until, "selection": {"namespaces": namespaces, "key_prefix": key_prefix},
+                "check": keys.b64(keys.wrap(raw, CHECK, CHECK)), "deks": deks, "count": count}
+         with tarfile.open(fileobj=out, mode="w|") as tar:
+             _add(tar, "manifest.json", seal.seal_manifest(man))
+             for r in con.execute(f"SELECT {', '.join(COLS)} FROM kv WHERE {where} ORDER BY seq", args):
+-                row = dict(zip(COLS, r))
+-                blob = row.pop("blob")
+-                row["val"] = keys.b64(row["val"]) if row["val"] is not None else None
+-                if blob:
+-                    row["blob_sha256"] = _sha256_file(store.blob_dir / blob)
+-                _add(tar, f"r/{row['seq']}.json", seal.seal_row(f"r/{row['seq']}.json", row))
+-                if blob:
+-                    path = store.blob_dir / blob
+-                    info = tarfile.TarInfo(f"b/{row['seq']}")
+-                    info.size = path.stat().st_size
+-                    with open(path, "rb") as f:
++                row, f = _open_row(store, dict(zip(COLS, r)), known)
++                with f or contextlib.nullcontext():
++                    row["val"] = keys.b64(row["val"]) if row["val"] is not None else None
++                    if f:
++                        row["blob_sha256"] = _sha256(f)
++                    _add(tar, f"r/{row['seq']}.json", seal.seal_row(f"r/{row['seq']}.json", row))
++                    if f:
++                        info = tarfile.TarInfo(f"b/{row['seq']}")
++                        info.size = f.tell()
++                        f.seek(0)
+                         tar.addfile(info, f)
+     finally:
+         if con.in_transaction:
+@@ -222,14 +223,49 @@ def import_(store: Store, inp, package_key: str) -> ImportReport:
+     return rep
+ 
+ 
+-def _sha256_file(path) -> str:
++def _sha256(f) -> str:
+     h = hashlib.sha256()
+-    with open(path, "rb") as f:
+-        for chunk in iter(lambda: f.read(1 << 20), b""):
+-            h.update(chunk)
++    for chunk in iter(lambda: f.read(1 << 20), b""):
++        h.update(chunk)
+     return h.hexdigest()
+ 
+ 
++def _open_row(store: Store, row: dict, known: set):
++    """-> (row without "blob", open blob file or None). If a writer replaced the blob since the
++    snapshot, its file is gone: the current version of the key is exported instead. Its seq is
++    larger than until_seq, so the next delta brings it again (unchanged there)."""
++    snap, gone = row, None
++    while True:
++        blob = row.pop("blob")
++        f = None
++        if blob:
++            try:
++                f = open(store.blob_dir / blob, "rb")
++            except FileNotFoundError:
++                if blob == gone:
++                    raise blobs.BlobMissing(f"value {row['ns']}/{row['key']}: blob file "
++                                            f"{store.blob_dir / blob} is missing") from None
++                gone = blob
++                con = store.connect()                 # our own one still reads the snapshot
++                try:
++                    row = dict(zip(COLS, con.execute(
++                        f"SELECT {', '.join(COLS)} FROM kv WHERE ns=? AND key=?",
++                        (row["ns"], row["key"])).fetchone()))
++                finally:
++                    con.close()
++                continue
++        if row is not snap and not row["deleted"]:
++            kid = f.read(crypto.BLOB_HEAD)[2:10] if f else crypto.key_id_of(row["val"])
++            if f:
++                f.seek(0)
++            if (row["ns"], kid) not in known:         # an import ran meanwhile
++                if f:
++                    f.close()
++                raise DataError(f"{row['ns']}/{row['key']} got a new data key during the export: "
++                                f"run the export again")
++        return row, f
++
++
+ def _receive_blob(store: Store, src, sha256) -> str:
+     name = str(uuid.uuid4())
+     tmp = store.blob_dir / f"{name}.tmp"
+@@ -256,9 +292,7 @@ def _apply(store: Store, row: dict, blob, rep: ImportReport) -> None:
+     ns, key = row["ns"], row["key"]
+     val = keys.unb64(row["val"]) if row["val"] is not None else None
+     inc, inc_prev = (row["ts"], row["dev"]), (row["prev_ts"], row["prev_dev"])
+-    with store._tx() as tx:
+-        if blob:
+-            tx.new_files.append(blob)                   # removed on rollback
++    with store._tx(*([blob] if blob else [])) as tx:
+         local = tx.con.execute("SELECT val, blob, deleted, ts, dev FROM kv WHERE ns=? AND key=?",
+                                (ns, key)).fetchone()
+ 
+diff --git a/toolboxv2/tb_data/specs.md b/toolboxv2/tb_data/specs.md
+index 10bed42..6fef0e0 100644
+--- a/toolboxv2/tb_data/specs.md
++++ b/toolboxv2/tb_data/specs.md
+@@ -320,3 +320,19 @@ Die Werte und Key-Namen in `r/<seq>.json` bleiben lesbar wie bisher (Werte sind
+ | C1 | E-Mail-Index `AUTH_USER_EMAIL::<E-Mail>` auf einen Hash der E-Mail umstellen, vorhandene Einträge umschreiben. Bis dahin steht die E-Mail als Key-Name lesbar in der Datenbank |
+ | C2 | Alte lokale UserDataAPI-Dateien (`~/.tb_user_files/<uid>.db`, `<data_dir>/user_data/<uid>.db`) importieren. Bis dahin bleiben sie liegen und werden nicht gelesen |
+ | C3 | UserDataAPI und Nutzerdaten-Mods auf tb_data, danach Mod `DB` löschen (E45) |
++| C4 | `db_helpers.scan` in **einer** Abfrage statt einem `get_json` je Key (100 000 Nutzer: 2,4 s). Braucht in tb_data einen Aufruf, der Key und Wert zusammen liefert (z. B. `ns.items(prefix)`); Admin-Listen dazu seitenweise laden |
++| C5 | `import_` in größeren Transaktionen statt einer je Zeile (100 000 Zeilen: 46 s). Die Regel „Zeilen vor dem Fehler sind importiert“ (§9) bleibt |
++| C6 | Abgelaufene `AUTH_BLACKLIST::<jti>` löschen (Feld `expires`). Heute räumt sie niemand auf, der Namensraum wächst dauerhaft |
++
++### 19.4 Grenzen und große Werte (Paket A, freigegeben 2026-12-27)
++
++| # | Festlegung |
++|---|---|
++| L1 | Die Verbindung gehört dem Thread und schließt, wenn er endet (vorher 2 offene Dateien je beendetem Thread) |
++| L2 | Wird ein großer Wert ersetzt, während ihn jemand liest, liest `get`/`open_reader` die Zeile neu. Zeigt sie zweimal auf dieselbe fehlende Datei, ist es ein `IntegrityError`. Der Export nimmt dann die aktuelle Version des Keys; ihre `seq` liegt über `until_seq`, das nächste Delta bringt sie noch einmal (`unchanged`) |
++| L3 | `BlobReader.read` ist linear, gleich wie groß die Stücke sind |
++| L4 | Präfix-Suche = Bereich `key >= p AND key < ende(p)` über den Index `(ns, key)` (`store.key_range`), Ergebnis wie `str.startswith` |
++| L5 | `set` über `inline_max` geht intern durch `open_writer`: erst die Datei, die Schreibsperre nur für die Zeile. `update` und Konfliktkopien beim Import schreiben weiter in der Sperre (E9) |
++| L6 | Lässt sich eine alte Blob-Datei nicht löschen, weil sie noch offen ist (Windows), gilt der Schreibvorgang trotzdem. Der nächste Schreibvorgang versucht es erneut, der Rest geht mit `status --fix` |
++| L7 | `status --fix` läuft in der Schreibsperre und lässt `.tmp`-Dateien stehen, an denen in der letzten Stunde geschrieben wurde. Scheitert eine Transaktion, wird auch ihre fertige Blob-Datei gelöscht |
++| L8 | `open_reader(key).size` = Länge des Werts (für `Content-Length`). Mods geben große Werte mit `open_reader`/`open_writer` weiter, nicht mit `get`/`set` (Beispiel `mods/FileWidget.py`, Download) |
+diff --git a/toolboxv2/tb_data/store.py b/toolboxv2/tb_data/store.py
+index 72d2c95..9f96088 100644
+--- a/toolboxv2/tb_data/store.py
++++ b/toolboxv2/tb_data/store.py
+@@ -14,9 +14,10 @@ import sqlite3
+ import threading
+ import time
+ import uuid
++import weakref
+ from contextlib import contextmanager
+ from pathlib import Path
+-from typing import Callable, List, Optional
++from typing import Callable, List, Optional, Tuple
+ 
+ from toolboxv2 import tb_manifest as tm
+ 
+@@ -76,6 +77,26 @@ def _check_value(value) -> bytes:
+     return bytes(value)
+ 
+ 
++def key_range(prefix: str) -> Tuple[str, list]:
++    """SQL condition for "key starts with prefix" that the (ns, key) index can answer."""
++    head = prefix.rstrip("\U0010ffff")
++    if not head:                                       # no upper bound: "" or only U+10FFFF
++        return "key >= ?", [prefix]
++    nxt = ord(head[-1]) + 1
++    end = head[:-1] + chr(0xE000 if 0xD800 <= nxt <= 0xDFFF else nxt)
++    return "key >= ? AND key < ?", [prefix, end]
++
++
++class _Con:
++    """Connection of one thread. Only the thread holds it, so it closes when the thread ends."""
++
++    def __init__(self, con: sqlite3.Connection):
++        self.con = con
++
++    def __del__(self):
++        self.con.close()
++
++
+ class _Tx:
+     def __init__(self, con):
+         self.con, self.changes, self.seqs, self.drop, self.new_files = con, [], [], [], []
+@@ -89,7 +110,8 @@ class Store:
+         self.s = _settings.load()
+         self.blob_dir.mkdir(parents=True, exist_ok=True)
+         self._dev_key, self.key_wrapped = keys.load_device_key(os.path.exists(self.path))
+-        self._local, self._cons, self._mu = threading.local(), [], threading.Lock()
++        self._local, self._cons, self._mu = threading.local(), weakref.WeakSet(), threading.Lock()
++        self._stale: set = set()                 # replaced blob files that were still open
+         self._deks: dict = {}
+         self.closed, self._cleaned = False, time.monotonic()
+         self.notify = Notifier(self.path, self.s.notify_poll_ms / 1000)
+@@ -107,32 +129,51 @@ class Store:
+ 
+     # -- connections / transactions ------------------------------------------------
+     def _con(self) -> sqlite3.Connection:
+-        con = getattr(self._local, "con", None)
+-        if con is None:
+-            con = sqlite3.connect(self.path, timeout=self.s.busy_timeout_s, isolation_level=None,
+-                                  check_same_thread=False)
+-            self._local.con = con
++        own = getattr(self._local, "own", None)
++        if own is None:
++            own = self._local.own = _Con(self.connect())
+             with self._mu:
+-                self._cons.append(con)
+-        return con
++                self._cons.add(own)
++        return own.con
++
++    def connect(self) -> sqlite3.Connection:
++        return sqlite3.connect(self.path, timeout=self.s.busy_timeout_s, isolation_level=None,
++                               check_same_thread=False)
+ 
+     def meta(self, k: str, con=None):
+         row = (con or self._con()).execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+         return row[0] if row else None
+ 
++    def _remove_blobs(self, names) -> None:
++        """Delete replaced files. One that is still open elsewhere is tried again with the
++        next write; what is left when the process ends goes with `tb data status --fix`."""
++        with self._mu:
++            names, self._stale = self._stale.union(names), set()
++        left = {n for n in names if not blobs.remove(self.blob_dir, n)}
++        if left:
++            with self._mu:
++                self._stale |= left
++
+     @contextmanager
+-    def _tx(self):
++    def _tx(self, *new_files: str):
++        """new_files: finished blob files this transaction refers to; removed if it fails."""
+         con = self._con()
+         try:
+             con.execute("BEGIN IMMEDIATE")
+         except sqlite3.OperationalError as e:
++            self._remove_blobs(new_files)
+             if "locked" not in str(e) and "busy" not in str(e):
+                 raise
+             raise StoreBusy(f"{self.path} is busy: another writer held the lock longer than "
+                             f"database.busy_timeout_s={self.s.busy_timeout_s}. Retry, or raise "
+                             f"busy_timeout_s in tb-manifest.yaml") from None
+         tx = _Tx(con)
++        tx.new_files += new_files
+         try:
++            for name in new_files:                 # `status --fix` ran before this commit
++                if not (self.blob_dir / name).is_file():
++                    raise blobs.BlobMissing(f"blob file {name} was removed before its value was "
++                                            f"saved: write the value again")
+             yield tx
+             self.notify.mark_own(tx.seqs)
+             con.execute("COMMIT")
+@@ -140,11 +181,10 @@ class Store:
+             if con.in_transaction:
+                 con.execute("ROLLBACK")
+             self.notify.mark_own(tx.seqs, own=False)
+-            for name in tx.new_files:
+-                blobs.remove(self.blob_dir, name)
++            self._remove_blobs(tx.new_files)
+             raise
+-        for name in tx.drop:
+-            blobs.remove(self.blob_dir, name)
++        if tx.drop or self._stale:
++            self._remove_blobs(tx.drop)
+         self.notify.emit(tx.changes)
+         if time.monotonic() - self._cleaned > 86400:          # daily (T3)
+             self.cleanup_tombstones()
+@@ -225,10 +265,7 @@ class Store:
+         return crypto.open_value(self.dek(con, ns, crypto.key_id_of(val)), ns, key, val)
+ 
+     def reader(self, con, ns: str, key: str, blob: str):
+-        path = self.blob_dir / blob
+-        if not path.is_file():
+-            raise IntegrityError(f"value {ns}/{key}: blob file {path} is missing")
+-        return blobs.BlobReader(path, lambda kid: self.dek(con, ns, kid), ns, key)
++        return blobs.BlobReader(self.blob_dir / blob, lambda kid: self.dek(con, ns, kid), ns, key)
+ 
+     # -- public --------------------------------------------------------------------
+     def namespace(self, name: str) -> "Namespace":
+@@ -249,10 +286,10 @@ class Store:
+                "tombstones": one("SELECT count(*) FROM kv WHERE deleted=1"),
+                "conflicts": one("SELECT count(*) FROM conflicts")}
+         if fix:                                   # §5.2: orphaned blob files
+-            used = {r[0] for r in con.execute("SELECT blob FROM kv WHERE blob IS NOT NULL")}
+-            out["removed"] = [p.name for p in blobs.orphans(self.blob_dir, used)]
+-            for name in out["removed"]:
+-                blobs.remove(self.blob_dir, name)
++            with self._tx() as tx:                # locked: no commit between query and delete
++                used = {r[0] for r in tx.con.execute("SELECT blob FROM kv WHERE blob IS NOT NULL")}
++                out["removed"] = [p.name for p in blobs.orphans(self.blob_dir, used)
++                                  if blobs.remove(self.blob_dir, p.name)]
+         return out
+ 
+     def cleanup_tombstones(self) -> None:
+@@ -305,9 +342,9 @@ class Store:
+         self.closed = True
+         self.notify.close()
+         with self._mu:
+-            cons, self._cons = self._cons, []
+-        for con in cons:
+-            con.close()
++            cons, self._cons = list(self._cons), weakref.WeakSet()
++        for own in cons:
++            own.con.close()
+ 
+ 
+ class Namespace:
+@@ -317,17 +354,35 @@ class Namespace:
+     def _row(self, key: str, con=None):
+         _check_key(key)
+         row = (con or self.store._con()).execute(
+-            "SELECT val, blob, deleted FROM kv WHERE ns=? AND key=?", (self.name, key)).fetchone()
++            "SELECT val, blob, deleted, size FROM kv WHERE ns=? AND key=?",
++            (self.name, key)).fetchone()
+         return None if row is None or row[2] else row
+ 
++    def _load(self, key: str, fn):
++        """fn(con, row), or None without a value. A writer may replace a blob between our row
++        and opening its file: then the row names another file, so read it again (§5.2)."""
++        con, gone = self.store._con(), None
++        while True:
++            row = self._row(key, con)
++            if row is None:
++                return None
++            try:
++                return fn(con, row)
++            except blobs.BlobMissing:
++                if row[1] == gone:                     # same row twice: the file is really lost
++                    raise
++                gone = row[1]
++
+     def get(self, key: str) -> Optional[bytes]:
+-        con = self.store._con()
+-        row = self._row(key, con)
+-        return None if row is None else self.store.read(con, self.name, key, row[0], row[1])
++        return self._load(key, lambda con, row: self.store.read(con, self.name, key, row[0], row[1]))
+ 
+     def set(self, key: str, value: bytes) -> None:
+         _check_key(key)
+         value = _check_value(value)
++        if len(value) > self.store.s.inline_max:       # file first, lock only for the row
++            with self.open_writer(key) as w:
++                w.write(value)
++            return
+         with self.store._tx() as tx:
+             self.store.set_value(tx, self.name, key, value)
+ 
+@@ -356,9 +411,10 @@ class Namespace:
+         return self._row(key) is not None
+ 
+     def list(self, prefix: str = "") -> List[str]:
++        where, args = key_range(prefix)
+         return [r[0] for r in self.store._con().execute(
+-            "SELECT key FROM kv WHERE ns=? AND deleted=0 AND substr(key, 1, ?)=? ORDER BY key",
+-            (self.name, len(prefix), prefix))]
++            f"SELECT key FROM kv WHERE ns=? AND deleted=0 AND {where} ORDER BY key",
++            [self.name, *args])]
+ 
+     def get_json(self, key: str):
+         raw = self.get(key)
+@@ -375,13 +431,16 @@ class Namespace:
+         return None if new is None else json.loads(new.decode("utf-8"))
+ 
+     def open_reader(self, key: str):
+-        con = self.store._con()
+-        row = self._row(key, con)
+-        if row is None:
++        """File-like; .size = length of the value."""
++        def open_(con, row):
++            r = (self.store.reader(con, self.name, key, row[1]) if row[1] else
++                 _Inline(self.store.read(con, self.name, key, row[0], None)))
++            r.size = row[3]
++            return r
++        r = self._load(key, open_)
++        if r is None:
+             raise KeyError(key)
+-        if row[1]:
+-            return self.store.reader(con, self.name, key, row[1])
+-        return io.BytesIO(self.store.read(con, self.name, key, row[0], None))
++        return r
+ 
+     def open_writer(self, key: str, size: Optional[int] = None) -> "_Writer":
+         _check_key(key)
+@@ -412,6 +471,10 @@ class Namespace:
+         return b"tbd1-extra\0" + self.name.encode() + b"\0" + name.encode() + b"\0" + key_id
+ 
+ 
++class _Inline(io.BytesIO):
++    size: int
++
++
+ class _Writer:
+     """open_writer: inline until inline_max, then a streamed blob; visible after close (P11)."""
+ 
+@@ -422,14 +485,16 @@ class _Writer:
+         st = self.ns.store
+         if self.w is not None:
+             return self.w.write(data)
+-        self.buf += data
+-        if len(self.buf) > st.s.inline_max:
++        if len(self.buf) + len(data) <= st.s.inline_max:
++            self.buf += data
++        else:
+             with st._tx() as tx:
+                 key_id, dek = st.write_dek(tx, self.ns.name)
+             self.w = blobs.BlobWriter(st.blob_dir, dek, key_id, self.ns.name, self.key,
+                                       st.s.chunk_size)
+             self.w.write(self.buf)
+             self.buf = bytearray()
++            self.w.write(data)
+         return len(data)
+ 
+     def close(self) -> None:
+@@ -445,8 +510,7 @@ class _Writer:
+         except BaseException:
+             self.w.abort()
+             raise
+-        with st._tx() as tx:
+-            tx.new_files.append(name)
++        with st._tx(name) as tx:
+             st.put(tx, self.ns.name, self.key, blob=name, size=self.w.size)
+ 
+     def abort(self) -> None:
+@@ -471,7 +535,7 @@ def _after_fork() -> None:
+     global _lock
+     _lock = threading.Lock()
+     for store in _stores.values():
+-        store._local, store._cons, store._mu = threading.local(), [], threading.Lock()
++        store._local, store._cons, store._mu = threading.local(), weakref.WeakSet(), threading.Lock()
+         store.notify = Notifier(store.path, store.notify.poll_s)
+ 
+ 
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json b/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json
+index faf3841..50fee53 100644
+--- a/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/evil/MiniDictDB.json
+@@ -1,3 +1,3 @@
+ {
+     "data": "gAAAAABrKVP4tb8G8R5F99KLf5hqeW8h1YNyMy9hCm_ZoSRXPPy9YP0HC1JYXna0lFMgUtMfdkEM1wk95lfKZ2kQPsnLPyA_8poYAzINpyOjpFT_24s0vlG00dmSy51ygHQmCo1BPcYlGmN_Y_-1MKu4wKEZmHZlKg3C1XmzdtSpUdMlzw9ZUPw="
+-}
++}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/evil/blobs.db b/toolboxv2/tb_data/tests/fixtures/legacy/evil/blobs.db
+index e69de29bb2d1d6434b8b29ae775ad8c2e48c5391..67fefe64da1a7721da562baa9973421de032381e 100644
+GIT binary patch
+literal 45056
+zcmeI*TW{J{00(dzS_nx~x=oRvDp}Q}1hrX>xtUFs2B~x9k`f?I_kfP=198ILCWNfh
+zly1_r@33#Nm+cemB5faFZ+qEZ)>Wz|ZJN|+wt)a?B2|-Gb?yHMd_5PR-#IoIu-Uqk
+z(oM>j8|@k~`4Dr3VOi#Vo@W@wZ9QkK=P-Dzi3`ISYs`*KpEv1d-Z}Vu*8dkX?R&z^
+ze(V2X)|}-oH81@#b2PKydoum=c?q!`0uX=z1Rwwb2teRD2pkiimkWj12f9g=D(w<e
+z-7Og%#ZcRN)6^Sv<BUbqOF21_m-&1mnUeW4BJc~-{2(-mxm&UZCT-XGynHv$Z|2t0
+ziQEpqA@AHciKdcjRUztrN!R+ZGTA(zDWp<kQQDN4R4Z9;Qmx`s{4fT8TV75SQh9!1
+zuT#}YT_e4P`Ff)}9|$<v2jpoFw-aI+y{^$iqgA!u?UqQ#Y&i3!Gd8~zJY(U^=9GuK
+zex2QMpa$6(wAG<?m7bdQO#q!*xlkuHdc#T?I5xaq?&?+clXySRUR^C!8x><Po|?>M
+zuyoAUvRcdJ<rO(Mj>;zr`RrQ8N}QH6`H`R966e_x)o$za)|z^a8YZbVpBa8sszyzs
+zR}ClYesh=?ok}0S=Ty38t=EW^`C#mssPu5@Sf%%AufLsV_M-z*?a;}3^h>?z@o-C5
+z&+7!ka!SGBl=p)R9_}W`e(dxTT|2Z|#_FV{PSe_2swvfmVq6?->sscve3ySJ4xi2N
+zPP~PQq*ezG<lI(Y;@H+n=1!Yi#%9NGl3aKy>#-Q4jK>xRK6SBPj^o(RR0r0{#u>OK
+zNS#Gvo}+GYCaB#ud@_|yp6qX<wl(x4deQ@jyW?oJx=Yo4qf?t~j?wzlDwDly6i=--
+zI@%C^xciS*j~PssbaG&r*Yvj8n;#`Ppl!qM@58-kxa}t?f}^-<qi)i=Su%UgQyuFh
+z_B?4etGY_;eduOGHL1C1nAXv%Hddr{lxX*wR?m61LjUWrF5vQTx484VxzqNgpfj@1
+z?WgQllv(TPn*EOPU$h1Y5P$##AOHafKmY;|fB*y_@bU{hh`TP&J-F{Wp7k=E@0QO?
+z5A<p!VTWXUqqrIFg|p#GxS%9D*_~vF9&N5RE6b@=P837QySdF)T9J1vTK?cDljs`F
+z2uZ1xQmd}yTiwm&bfR5cGU6oNtsG|C!S&?6c`vt-){94n$-Q)^o6fE+tydR!o9pW|
+z+*mAZ%G<HV_I7YNR4`Z8g{ZMwxVIPD5OT(Pt8<{<Js=0gu2inkwe9ZeR;*~O<we;j
+zv|9Iy`RsD|7V{NRMM;cmLR6xvDntY&6ch<j#Bx+6gbGq9A_+nytVGpNm`defITR7X
+zsuUB5N+nfN6F+^Q|7YfFmvi!e-Whr#`OO~pH<LR)WG~Mh-)9GQQ{GCWp^e)u?vxWt
+zMqP~+<;8;D&daj6A1beRl;l=X@AP)JTU&SNMll&aim%Js7Fp5KtE+<0Dw(Z#%gDDA
+zwPL2DEU(_F$$N4yvr=7Z=2nyjRaTZVYOpNjc8lGWZcf<|@7y{RBU+>!j!97xiBl4d
+z#if|0sc}UNheU~l#E2S<s^O?mrm-*~f*21<iWn8cQ7IHFQ%UGo{mZwXrRwo%t7p6X
+zj~M?W>q~kB2tWV=5P$##AOHafKmY;|fB*zu1%WB|9BY3t<np@beD<dt{qz5ajQ>yn
+z!&jk#r~?Eb009U<00Izz00bZa0SG|gwHNTYIoA1AfNRRl`JAc#`Twts{}2DKue}cd
+zAOHafKmY;|fB*y_009U<00RGSflF>LJG>;qHRJaBh8GFg*Z;Hr-x%wG009U<00Izz
+z00bZa0SG_<0uX?}D<JSD>kjx0>&A>VQX1R@F=&7P&-#C7tOo)FAOHafKmY;|fB*y_
+z009U<00OUsz#Hy>Z}I~G=l=ixFBt!i)&Kzl5P$##AOHafKmY;|fB*y_0D%`SAh<lt
+z+*{ry`-XkZjye3df)B6Rf4z9^T|Ov<Z}8U!-{jl#9|>$fg?(qgQHuB|g(#d#(f|Gb
+zW5)mZg;x&+LI45~fB*y_009U<00Izz00bcL+ypMM?yIcPtE;7IqvEp9|CuY#tuSN^
+z0SG_<0uX=z1Rwwb2tWV=5P-l-AYfnrkMsYRpdqjc5P$##AOHafKmY;|fB*y_0D<Qy
+F@GmmW<`Vz_
+
+literal 0
+HcmV?d00001
+
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json
+index 4a0e60c..5d81907 100644
+--- a/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.config/CloudM/_main.json
+@@ -1 +1 @@
+-gAAAAABrKVP4CAehXnMiEy65WSRsvCnpMtbBrst0shNjZzYR8-bAhAddvOWTc0xHNeE6-mQigvIk_R_54yMi_QulJ1fMbSqWM_nRoUpn4GoZSHPXaUNsjXoS2C3vUMc9g8EmOaZ0qSoBb1tS3srmUsxW3ZW52Yz71g==
++gAAAAABrKVP4CAehXnMiEy65WSRsvCnpMtbBrst0shNjZzYR8-bAhAddvOWTc0xHNeE6-mQigvIk_R_54yMi_QulJ1fMbSqWM_nRoUpn4GoZSHPXaUNsjXoS2C3vUMc9g8EmOaZ0qSoBb1tS3srmUsxW3ZW52Yz71g==
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json
+index be77910..5d482cf 100644
+--- a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/MyMod-Sub/_main.json
+@@ -1 +1 @@
+-{"count": 3, "items": ["x", "y"]}
++{"count": 3, "items": ["x", "y"]}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json
+index c4f52b4..32d9ea0 100644
+--- a/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json
++++ b/toolboxv2/tb_data/tests/fixtures/legacy/home/.data/main-fixture/MiniDictDB.json
+@@ -1,3 +1,3 @@
+ {
+     "data": "gAAAAABrKVP4x9Vo9RyZof30aa67dtuiXk96kgWyu3skG-fea9xNiL11QJ5SsuhtSPGUmZ-tYyvBNU7R6_KMAtpS05lVi3ijYiwNcqMmPSV9pwhmkXBkZ906M8v9EI49lt74E22NpN0Fy0BQWBZtRUF2lIl21dGHebPA244Rf7-0zIc1pFOYjbKhZgmpgHyl5JMzpj2zDujNnEEWAWUP_NbmnAacKbswJPVao0ofX1XovnhHHXCeIbiaQpLGA8MQHw3jfe5CGVaYzu1aptNdHKSvJpuGGVNzIp9RvwrnELNDGJwNX69coyQIjTRTyF8yeT30fwFaMMUJTUaRWhCpweiB1VR_fW938KYM8zzCgL7TBC9cLaA1Chkdf1KU-oTVTrItTvKoChFv4QHQFiOXU0Kzjc82r7958cYh1YMHMrNbY3i7ea93dXkBxE_Y2VF7hvuy4i7oCB3gwKKkY99P8NtbgXrw1fB5ySWgF0FE175oYFk0XHpN2r1LNSLHo_RDi73wFXBQhtDL06-aTdAZ8Oc6M2TlNUAUrzx9kVjxRZmB9TPiqRgM3G8PowU2DYmnt01dcUeCcrFx5qESUBRHQU0Y0f0TFDklkmXhbnYd809K_XSCJfuYjptpI8vU_rx5WQSGQdt1h0LGgr7_cReCbnlGc2VR3Bz2jOy1EbAD5kigIheBo3Do4xfa_pDbF962rYXWbcOC-H1G5nW2YIhU6im2VSbu73ulMvDPMbnTfrtsYuDbHmTYz1KMsVpOh8cBL8zYnYPZYtQ7vOq69zld_fFJMLnQxP_qVai75BqfwvIW1iGjhXWXqca24tlZSvCukRoWRiwOYHfRsvaYJOXhYmci5nchEIkbwo6DirCnPb4JN7IQ6KqMfP8gbqffydLSQpbJUTzmaW0e"
+-}
++}
+\ No newline at end of file
+diff --git a/toolboxv2/tb_data/tests/fixtures/legacy/userhome/.tb_server_cache/srv1/offline.db b/toolboxv2/tb_data/tests/fixtures/legacy/userhome/.tb_server_cache/srv1/offline.db
+index e69de29bb2d1d6434b8b29ae775ad8c2e48c5391..bcab5e83e5356f9f0137bdeae26d253aaa6dca3e 100644
+GIT binary patch
+literal 20480
+zcmeI&PiP!f7y$5@%x)(MZl)#0sfE~KFKKLO-k+IyGbw_bxMJy=Xu1K5l;ypdH+D_3
+z8+T_*VyO^Y5Jm9hMQ?icBJ`#=PfC06C|<>z^iuRBzMaWV4N1U*VukO)X5PMenfJZl
+zdzbg^Tz#$4PNkD{ds{qpsCH7*b?pVm(KKyJeah-HDr2fr8hue${V(<7s#Ds<n;%rH
+z-?dWZkv8>>b-(gx>Z9X2Lpun700@8p2!H?xfB*=900@A<KP<3!+A!^z8GY|o%EhMK
+z;+=LP`|0RfT3)NynsujHTWZvuQLA%)(mA4R$X%ydf4%9vx_0@M+S)beO8wgWkv*fH
+z<f)8X>YS;b-#FA~ZlQF-UY^mlb|;oQ{kJ#O!L-E(X*c`c8pYAVqgwgBif-Drt>4+r
+z<{>t_qM!X4J1~Q+>6q}hd3xh-#vk*PJ4=n#C1+)|>8z|b8pq7@hKx4)gRShbM|T-)
+ztA{<NIJ#4Rw-dGcDNhIeJi-_2FV)r?O=mW4_tM?j!+>*RC+z3#;{Y>;7S1k)+EL@f
+zT~$%%^72!^Xx81SkFDv-hpGw%1V8`;KmY_l00ck)1V8`;{?7t?&bUe6-K&^(zjqTa
+z6o<)+Z}q#KH>%64E6v*FmHOJ^VnnL*PPMk)e7UuLb=V-fV%W01$=jV_<;tMfmy3%V
+zxO$!XF7gHO2`7HyhXG5Z3<8M|69I~bjYxVi<CwTIz>-tR1aUE^oT9{~e(lHantx1w
+z@-REkwN3NFnIgh$xGcJADtFQ<mN-TU@o-Ez^Ak=47D*IftU_Rc$5as1MKlOlED#BU
+zKzPU%$PI}M6U6q1x^p)h%9_wVeKJ>b$1ub51wyeb3lYgIZdJFty|lXM5JKqfFo{A=
+zyeJNQH|DNzJ%Jd(q04<ixsOD`qJ$8ReG>Rd#BdxFE?Fc)>Iv%Zn>b%*Cdy+nH|ds5
+z{A>|Jw%iLFINvFF-XZf2z0RpGa6%%Q1g=L&9Akt$?0UZI`<TTHd2WOP56h56jBrH5
+z2#Gl1QJ8SV5}L34O1>QL=;o#8iUEtQx1e_3{;WHEOR8B{hkNmM==p+^z*RF~YN$9+
+zyTW5}f&(Oz027LQ7R6pbm>Qd^AW`B;*T?FAC=wpY#-4ciAe;7Z&SmR;&HCB;%KFT@
+zuc}Z$00ck)1V8`;KmY_l00ck)1V8`;{vCm7<AR=LrXJ^g%%=^Uw;f19l+PMr-h3!K
+zV%P@FZyn5Ujh{6xO=M3$oLi`<`IM|LhUfq9t$V5h1q46<1V8`;KmY_l00ck)1V8`;
+zK;XX+I9W1mGs_F)Zw=i0;k03#GmH07^42%MJTqp@nnhAz_$Et!XZg2hbYspe&i>ge
+zE%~kK&xgPNm#l9!>sRY1>w&630Ra#I0T2KI5C8!X009sH0T2KI5O^X5CJbB8@&l!c
+ZaZWGt0>&w0RzHvr7&~RmO&rVv{0XE&ujl{(
+
+literal 0
+HcmV?d00001
+
+diff --git a/toolboxv2/tb_data/tests/test_p10_limits.py b/toolboxv2/tb_data/tests/test_p10_limits.py
+new file mode 100644
+index 0000000..9d45e7a
+--- /dev/null
++++ b/toolboxv2/tb_data/tests/test_p10_limits.py
+@@ -0,0 +1,296 @@
++"""Phase 10, Paket A (specs.md §19.4): Grenzen, die erst die Messung im Betrieb gezeigt hat.
++
++L1 Verbindungen beendeter Threads bleiben nicht offen.
++L2 Lesen und Export, während ein großer Wert ersetzt wird.
++L3 Lesen großer Werte ist linear.
++L4 Präfix-Suche läuft über den Index und findet dasselbe wie str.startswith.
++L5 Ein großer set hält die Schreibsperre nicht, während er die Datei schreibt.
++L6 Eine noch offene alte Datei (Windows) macht einen gelungenen Schreibvorgang nicht zum Fehler.
++
++Doubles: nur Reihenfolge (ein Schreiber genau zwischen zwei Schritten) und das
++Windows-Verhalten von unlink (Prozessgrenze, Regel 2).
++"""
++import io
++import os
++import sqlite3
++import threading
++import time
++import unittest
++from pathlib import Path
++from unittest import mock
++
++from ._helpers import DataCase
++
++KB = 1024
++
++
++class LimitCase(DataCase):
++    manifest_db = {"inline_max_kb": 4, "chunk_kb": 4, "busy_timeout_s": 1}
++
++    def files(self):
++        return sorted(p.name for p in self.blobs_dir().iterdir())
++
++    def used(self):
++        return sorted(r[0] for r in self.sql("SELECT blob FROM kv WHERE blob IS NOT NULL"))
++
++    def before_open(self, action):
++        """Run `action` once, after the row was read and before its blob file is opened."""
++        from toolboxv2.tb_data import blobs
++        real, todo = blobs.BlobReader, [action]
++
++        def reader(*a):
++            if todo:
++                todo.pop()()
++            return real(*a)
++        p = mock.patch.object(blobs, "BlobReader", reader)
++        p.start()
++        self.addCleanup(p.stop)
++
++
++class ThreadConnectionTest(LimitCase):
++
++    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "counts open files via /proc")
++    def test_ended_threads_leave_no_open_files(self):
++        ns = self.ns()
++        ns.set("k", b"v")
++        before = len(os.listdir("/proc/self/fd"))
++        got = []
++        for _ in range(50):
++            t = threading.Thread(target=lambda: got.append(ns.get("k")))
++            t.start()
++            t.join(10)
++        self.assertEqual(got, [b"v"] * 50)
++        self.assertLess(len(os.listdir("/proc/self/fd")) - before, 10)
++
++    def test_close_closes_connections_of_running_threads(self):
++        store, ns = self.open(), self.ns()
++        ns.set("k", b"v")
++        ready, go, err = threading.Event(), threading.Event(), []
++
++        def work():
++            ns.get("k")
++            ready.set()
++            go.wait(10)
++            try:
++                ns.get("k")
++            except sqlite3.ProgrammingError as e:
++                err.append(str(e))
++        t = threading.Thread(target=work)
++        t.start()
++        self.assertTrue(ready.wait(10))
++        store.close()
++        go.set()
++        t.join(10)
++        self.assertEqual(len(err), 1)
++
++
++class ReplacedWhileReadingTest(LimitCase):
++
++    def setUp(self):
++        super().setUp()
++        self.old, self.new = os.urandom(20 * KB), os.urandom(30 * KB)
++        self.ns().set("k", self.old)
++
++    def test_get_returns_the_new_value(self):
++        self.before_open(lambda: self.ns().set("k", self.new))
++        self.assertEqual(self.ns().get("k"), self.new)
++
++    def test_open_reader_returns_the_new_value_and_size(self):
++        self.before_open(lambda: self.ns().set("k", self.new))
++        with self.ns().open_reader("k") as r:
++            self.assertEqual((r.size, r.read()), (len(self.new), self.new))
++
++    def test_replaced_by_small_value(self):
++        self.before_open(lambda: self.ns().set("k", b"small"))
++        self.assertEqual(self.ns().get("k"), b"small")
++
++    def test_deleted_meanwhile_is_none(self):
++        self.before_open(lambda: self.ns().delete("k"))
++        self.assertIsNone(self.ns().get("k"))
++
++    def test_lost_file_is_still_an_error(self):
++        (self.blobs_dir() / self.used()[0]).unlink()
++        with self.assertRaisesRegex(self.tbd.IntegrityError, "missing"):
++            self.ns().get("k")
++        with self.assertRaisesRegex(self.tbd.IntegrityError, "missing"):
++            self.open().export(io.BytesIO())
++
++
++class ExportWhileWritingTest(LimitCase):
++
++    def export_during(self, change):
++        """Export; `change` runs after the snapshot was taken, before the first row."""
++        from toolboxv2.tb_data import package
++        real, todo = package._open_row, [change]
++
++        def open_row(*a):
++            if todo:
++                t = threading.Thread(target=todo.pop())    # own connection, like a request
++                t.start()
++                t.join(10)
++            return real(*a)
++        out = io.BytesIO()
++        with mock.patch.object(package, "_open_row", open_row):
++            info = self.open().export(out)
++        out.seek(0)
++        return out, info
++
++    def imported(self, out, info):
++        self.use_home(self.tmp / "b")
++        self.write_manifest(self.manifest_db)
++        store = self.open()
++        store.import_(out, info.package_key)
++        return store.namespace("t")
++
++    def test_replaced_blob_is_exported_in_its_current_version(self):
++        a, b, new = os.urandom(20 * KB), os.urandom(9 * KB), os.urandom(30 * KB)
++        ns = self.ns()
++        ns.set("a", a)
++        ns.set("b", b)
++        out, info = self.export_during(lambda: ns.set("a", new))
++        self.assertEqual(info.count, 2)
++        delta = io.BytesIO()
++        info2 = self.open().export(delta, since=info.until_seq)
++        delta.seek(0)
++        other = self.imported(out, info)
++        self.assertEqual((other.get("a"), other.get("b")), (new, b))
++        rep = other.store.import_(delta, info2.package_key)     # the next delta: no conflict
++        self.assertEqual((rep.taken, rep.unchanged, rep.conflicts), (0, 1, 0))
++
++    def test_blob_deleted_meanwhile_is_exported_as_deleted(self):
++        ns = self.ns()
++        ns.set("a", os.urandom(20 * KB))
++        ns.set("b", b"x")
++        other = self.imported(*self.export_during(lambda: ns.delete("a")))
++        self.assertEqual(other.list(), ["b"])
++
++
++class LinearReadTest(LimitCase):
++
++    def test_any_piece_size_gives_the_value(self):
++        data = os.urandom(20 * KB + 1)
++        self.ns().set("k", data)
++        for n in (1, 100, 4 * KB - 1, 4 * KB, 4 * KB + 1, 9 * KB, 50 * KB):
++            with self.ns().open_reader("k") as r:
++                parts = list(iter(lambda: r.read(n), b""))      # noqa: B023
++            self.assertEqual(b"".join(parts), data, n)
++            self.assertTrue(all(len(p) == n for p in parts[:-1]), n)
++        with self.ns().open_reader("k") as r:
++            self.assertEqual((r.read(0), r.read(5), r.read(), r.read()),
++                             (b"", data[:5], data[5:], b""))
++
++    def test_get_does_not_copy_the_rest_for_every_chunk(self):
++        """32 MiB in 8192 chunks: linear < 1 s, before (quadratic) 128 GiB of copies."""
++        data = os.urandom(32 * KB * KB)
++        self.ns().set("k", data)
++        t = time.perf_counter()
++        self.assertEqual(self.ns().get("k"), data)
++        self.assertLess(time.perf_counter() - t, 8)
++
++
++class PrefixTest(LimitCase):
++    KEYS = ["", "a", "A::1", "A::2", "A:", "A;", "AB", "a%b", "a_b", "é1", "ê", "x\ud7ff1", "x\ue000",
++            "x\U0010ffff", "x\U0010ffffy", "y", "\U0010ffff", "\U0010ffff2", "😀a", "😁"]
++
++    def test_same_result_as_startswith(self):
++        ns = self.ns()
++        for k in self.KEYS:
++            ns.set(k, b"v")
++        self.ns("t2").set("A::9", b"other namespace")
++        for prefix in self.KEYS + ["x", "A::", "é", "😀", "nothing"]:
++            want = sorted((k for k in self.KEYS if k.startswith(prefix)), key=str.encode)
++            self.assertEqual(ns.list(prefix), want, ascii(prefix))
++
++    def test_uses_the_key_index(self):
++        from toolboxv2.tb_data.store import key_range
++        self.ns().set("k", b"v")
++        where, args = key_range("USER::")
++        plan = self.sql(f"EXPLAIN QUERY PLAN SELECT key FROM kv WHERE ns=? AND deleted=0 AND "
++                        f"{where} ORDER BY key", ["t", *args])
++        self.assertEqual(len(plan), 1, plan)                     # no extra sort step
++        self.assertIn("(ns=? AND key>? AND key<?)", plan[0][3])
++
++
++class LargeWriteTest(LimitCase):
++
++    def test_set_does_not_hold_the_lock_while_writing_the_file(self):
++        from toolboxv2.tb_data import blobs
++        ns, real, free = self.ns(), blobs.BlobWriter.finish, []
++        ns.set("k", b"v")
++
++        def finish(w):
++            con = sqlite3.connect(str(self.db_path()), timeout=0, isolation_level=None)
++            try:
++                con.execute("BEGIN IMMEDIATE")                   # "database is locked" before
++                con.execute("ROLLBACK")
++                free.append(True)
++            finally:
++                con.close()
++            return real(w)
++        data = os.urandom(20 * KB)
++        with mock.patch.object(blobs.BlobWriter, "finish", finish):
++            ns.set("big", data)
++        self.assertEqual(free, [True])
++        self.assertEqual(ns.get("big"), data)
++
++    def test_store_busy_leaves_no_file(self):
++        ns = self.ns()
++        ns.set("k", b"v")
++        w = ns.open_writer("big")
++        w.write(os.urandom(20 * KB))
++        con = sqlite3.connect(str(self.db_path()), isolation_level=None)
++        self.addCleanup(con.close)
++        con.execute("BEGIN IMMEDIATE")
++        with self.assertRaises(self.tbd.StoreBusy):
++            w.close()
++        con.execute("ROLLBACK")
++        self.assertEqual(self.files(), [])
++        self.assertIsNone(ns.get("big"))
++
++    def test_error_after_commit_keeps_the_saved_file(self):
++        ns, data, store = self.ns(), os.urandom(20 * KB), self.open()
++        ns.set("k", b"v")
++        w = ns.open_writer("big")
++        w.write(data)
++        store._cleaned -= 90_000                                  # the daily clean-up is due
++        with mock.patch.object(store, "cleanup_tombstones", side_effect=self.tbd.StoreBusy("x")):
++            with self.assertRaises(self.tbd.StoreBusy):
++                w.close()
++        self.assertEqual(ns.get("big"), data)
++
++    def test_status_fix_keeps_a_running_writer(self):
++        ns, data = self.ns(), os.urandom(20 * KB)
++        with ns.open_writer("big") as w:
++            w.write(data)
++            self.assertEqual(self.open().status(fix=True)["removed"], [])
++        self.assertEqual(ns.get("big"), data)
++
++    def test_status_fix_removes_an_old_tmp(self):
++        self.ns().set("k", b"v")
++        p = self.blobs_dir() / "left-over.tmp"
++        p.write_bytes(b"x")
++        os.utime(p, (time.time() - 7200,) * 2)
++        self.assertEqual(self.open().status(fix=True)["removed"], [p.name])
++
++
++class FileStillOpenTest(LimitCase):
++    """Windows: a file that is open somewhere cannot be deleted (PermissionError)."""
++
++    def test_replace_succeeds_and_file_goes_with_a_later_write(self):
++        ns, new = self.ns(), os.urandom(30 * KB)
++        ns.set("k", os.urandom(20 * KB))
++        old = self.used()[0]
++        real, locked = Path.unlink, [True]
++
++        def unlink(p, *a, **kw):
++            if locked and p.name == old:
++                raise PermissionError(13, "used by another process", str(p))
++            return real(p, *a, **kw)
++        with mock.patch.object(Path, "unlink", unlink):
++            ns.set("k", new)                                      # raised after COMMIT before
++            self.assertEqual(ns.get("k"), new)
++            self.assertEqual(self.open().status(fix=True)["removed"], [])
++            self.assertIn(old, self.files())
++            locked.clear()
++            ns.set("other", b"v")
++        self.assertEqual(self.files(), self.used())
+diff --git a/toolboxv2/tests/test_data_umstellung/test_adapters.py b/toolboxv2/tests/test_data_umstellung/test_adapters.py
+index 9c6dc18..03fe687 100644
+--- a/toolboxv2/tests/test_data_umstellung/test_adapters.py
++++ b/toolboxv2/tests/test_data_umstellung/test_adapters.py
+@@ -193,6 +193,28 @@ class BlobStorageUsersTest(UmstellungCase):
+         self.assertEqual(out, [["doc.txt"], "chunk-geheim-zwei", []])
+         self.assert_not_plain("chunk-geheim-zwei")
+ 
++    def test_filewidget_download_streams_in_pieces(self):
++        """§19.4 L8: Download in Stücken mit Länge und Dateiname; gelöschte Datei = 404."""
++        out = self.app_py("""
++            import asyncio, hashlib, importlib, os
++            from types import SimpleNamespace
++            fw = importlib.import_module("toolboxv2.mods.FileWidget")
++            files, mod = fw.UserFiles(app.id, "u"), SimpleNamespace(app=app)
++            data = os.urandom(3 * 2**20 + 5)
++            with files.open_writer("ä 1.bin") as w:
++                w.write(data)
++            async def load():
++                res = (await fw._prepare_file_response(mod, files, "ä 1.bin", row=True)).get()
++                return res["headers"], [p async for p in res["generator"]]
++            head, parts = asyncio.run(load())
++            files.ns.delete("u/ä 1.bin")
++            gone = asyncio.run(fw._prepare_file_response(mod, files, "ä 1.bin", row=True))
++            out = [head, b"".join(parts) == data, max(map(len, parts)), gone.info.exec_code]
++        """)
++        self.assertEqual(out, [{"Content-Length": str(3 * 2**20 + 5),
++                                "Content-Disposition": "attachment; filename*=UTF-8''%C3%A4%201.bin"},
++                               True, 2**20, 404])
++
+     def test_o2_intel_reports_survive_restart(self):
+         self.app_py("""
+             import time
