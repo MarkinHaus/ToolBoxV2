@@ -195,11 +195,11 @@ async def api_reconcile(container_id: str, admin_key: str = ""):
 
 @container_ui_app.get("/cm/api/topology")
 async def api_topology(admin_key: str = ""):
-    """Return network topology: containers + Docker networks + ZMQ broker groups."""
+    """Return network topology: containers + Docker networks."""
     from toolboxv2.mods.ContainerManager.docker_ops import get_docker_ops
     ops = get_docker_ops()
     if not ops.is_available():
-        return {"networks": [], "containers": [], "zmq_groups": {}, "docker_available": False}
+        return {"networks": [], "containers": [], "docker_available": False}
 
     from toolboxv2.mods.ContainerManager import check_admin_key
     if not check_admin_key(admin_key or ""):
@@ -208,12 +208,8 @@ async def api_topology(admin_key: str = ""):
     all_containers = ops.list_all_containers()
     all_networks = ops.list_networks()
 
-    # Build ZMQ broker groups from container labels
-    zmq_groups = {}  # group_name -> [container_id, ...]
-
     containers = []
     for c in all_containers:
-        zmq_broker = c.labels.get("zmq-broker", "")
         entry = {
             "container_id": c.container_id[:12],
             "container_id_full": c.container_id,
@@ -221,16 +217,8 @@ async def api_topology(admin_key: str = ""):
             "status": c.status,
             "is_tb_managed": c.is_tb_managed,
             "networks": c.networks,
-            "zmq_broker": zmq_broker,
         }
         containers.append(entry)
-
-        # Group by ZMQ broker source
-        if zmq_broker and zmq_broker != "none":
-            group_key = zmq_broker  # "host", "docker:broker-name", "external"
-            if group_key not in zmq_groups:
-                zmq_groups[group_key] = []
-            zmq_groups[group_key].append(c.container_id[:12])
 
     networks = []
     for n in all_networks:
@@ -244,7 +232,6 @@ async def api_topology(admin_key: str = ""):
     return {
         "containers": containers,
         "networks": networks,
-        "zmq_groups": zmq_groups,
         "docker_available": True,
     }
 
@@ -601,9 +588,7 @@ html,body { height:100%; background:var(--term-bg); color:var(--term-fg); font-f
               Where should this container connect to each service?<br>
               <b>docker</b> = container name on Docker network &nbsp;
               <b>host</b> = host.docker.internal &nbsp;
-              <b>none</b> = disable<br>
-              <b>ZMQ_BROKER</b>: set to <b>host</b> for cross-container events (Minu Shared, pub/sub).
-              Containers sharing the same broker can exchange real-time data.
+              <b>none</b> = disable
             </div>
             <div id="svcList" style="color:var(--term-fg-muted);font-size:var(--term-text-xs)">scanning...</div>
           </div>
@@ -1206,7 +1191,7 @@ async function loadTopology() {
     drawTopologyEmpty();
     return;
   }
-  drawTopology(d.containers, d.networks, d.zmq_groups || {});
+  drawTopology(d.containers, d.networks);
 }
 
 function drawTopologyEmpty() {
@@ -1226,7 +1211,7 @@ function drawTopologyEmpty() {
   ctx.fillText('Docker offline — no topology data', rect.width/2, rect.height/2);
 }
 
-function drawTopology(containers, networks, zmqGroups) {
+function drawTopology(containers, networks) {
   const canvas = document.getElementById('topo');
   const rect = canvas.parentElement.getBoundingClientRect();
   canvas.width = rect.width * devicePixelRatio;
@@ -1269,46 +1254,6 @@ function drawTopology(containers, networks, zmqGroups) {
   const netMap = {};
   networks.forEach(n => { netMap[n.name] = n.containers || []; });
 
-  // Draw ZMQ broker groups as dashed outlines
-  const zmqColors = {'host': '#7F77DD', 'docker': '#1D9E75', 'external': '#D85A30'};
-  Object.entries(zmqGroups).forEach(([groupName, memberIds]) => {
-    const groupNodes = nodes.filter(n => memberIds.includes(n.container_id));
-    if (groupNodes.length < 1) return;
-
-    // Compute bounding box
-    const pad = 32;
-    const minX = Math.min(...groupNodes.map(n => n.x)) - pad;
-    const maxX = Math.max(...groupNodes.map(n => n.x)) + pad;
-    const minY = Math.min(...groupNodes.map(n => n.y)) - pad;
-    const maxY = Math.max(...groupNodes.map(n => n.y)) + pad;
-
-    const color = zmqColors[groupName] || '#888780';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([6, 4]);
-    ctx.globalAlpha = 0.5;
-
-    // Rounded rect
-    const rr = 12, gw = maxX-minX, gh = maxY-minY;
-    ctx.beginPath();
-    ctx.moveTo(minX+rr, minY);
-    ctx.lineTo(minX+gw-rr, minY); ctx.arcTo(minX+gw, minY, minX+gw, minY+rr, rr);
-    ctx.lineTo(minX+gw, minY+gh-rr); ctx.arcTo(minX+gw, minY+gh, minX+gw-rr, minY+gh, rr);
-    ctx.lineTo(minX+rr, minY+gh); ctx.arcTo(minX, minY+gh, minX, minY+gh-rr, rr);
-    ctx.lineTo(minX, minY+rr); ctx.arcTo(minX, minY, minX+rr, minY, rr);
-    ctx.closePath();
-    ctx.stroke();
-
-    // Group label
-    ctx.globalAlpha = 0.7;
-    ctx.fillStyle = color;
-    ctx.font = "9px 'IBM Plex Mono', monospace";
-    ctx.textAlign = 'left';
-    ctx.fillText('ZMQ: '+groupName, minX+6, minY-4);
-    ctx.globalAlpha = 1.0;
-    ctx.setLineDash([]);
-  });
-
   // Draw edges: containers in same network get a line
   ctx.lineWidth = 1;
   for (let i = 0; i < nodes.length; i++) {
@@ -1331,13 +1276,6 @@ function drawTopology(containers, networks, zmqGroups) {
     ctx.lineWidth = n.is_tb_managed ? 2 : 1;
     ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI*2); ctx.fill(); ctx.stroke();
 
-    // ZMQ indicator dot
-    if (n.zmq_broker && n.zmq_broker !== 'none') {
-      const dotColor = zmqColors[n.zmq_broker] || '#888';
-      ctx.fillStyle = dotColor;
-      ctx.beginPath(); ctx.arc(n.x + n.r - 2, n.y - n.r + 2, 3, 0, Math.PI*2); ctx.fill();
-    }
-
     ctx.fillStyle = n.is_tb_managed ? fg : dim;
     ctx.font = "10px 'IBM Plex Mono', monospace";
     ctx.textAlign = 'center';
@@ -1348,8 +1286,7 @@ function drawTopology(containers, networks, zmqGroups) {
   ctx.fillStyle = dim;
   ctx.font = "10px 'IBM Plex Mono', monospace";
   ctx.textAlign = 'left';
-  const zmqCount = Object.keys(zmqGroups).length;
-  ctx.fillText('# topology — '+containers.length+' container(s), '+networks.length+' network(s)'+(zmqCount ? ', '+zmqCount+' ZMQ group(s)' : ''), 12, 16);
+  ctx.fillText('# topology — '+containers.length+' container(s), '+networks.length+' network(s)', 12, 16);
 }
 
 // ======================================================================

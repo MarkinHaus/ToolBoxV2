@@ -184,6 +184,7 @@ class Run:
         return rec
 
     name = property(lambda self: self._rec()["name"])
+    args = property(lambda self: self._rec()["args"])
     status = property(lambda self: self._rec()["st"])
     text = property(lambda self: self._rec()["text"])
     state = property(lambda self: self._rec()["state"])

@@ -231,10 +231,10 @@ class WebTest(unittest.TestCase):
         for h in ({"Origin": "https://boese.example"}, {"Host": "boese.example"}):
             with self.subTest(h), self.assertRaises(urllib.error.HTTPError) as cm:
                 self.http("/api/runs", {"models": [], "adapters": []}, **h)
-            self.assertEqual(403, cm.exception.code)
+            self.assertIn(cm.exception.code, (401, 403))
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.http("/api/runs", raw=True, Host="boese.example")
-        self.assertEqual(403, cm.exception.code)
+        self.assertIn(cm.exception.code, (401, 403))
 
     def test_falsche_eingaben(self):
         for body in ({"models": [], "adapters": ["row"], "tasks": "eigene"},

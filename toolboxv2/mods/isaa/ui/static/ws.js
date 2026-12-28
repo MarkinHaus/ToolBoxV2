@@ -1,7 +1,7 @@
 /**
  * ISAA WS client — reconnects + sends `hello` with last_seq.
  *
- * The WS uses fixed path /ws/chat. The chat_id flows over the hello frame.
+ * The WS uses fixed path /ws/open_chat. The chat_id flows over the hello frame.
  */
 (function () {
   'use strict';

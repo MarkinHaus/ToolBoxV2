@@ -292,10 +292,10 @@ def serve(port: int = PORT) -> None:
     threading.Thread(target=_scheduler, args=(app.bench, stop), daemon=True).start()
     print(f"  isaa bench: http://127.0.0.1:{port}  (Strg+C beendet die UI; laufende Aufträge laufen weiter)", flush=True)
     try:
-        # tb_web lets localhost in without login and checks host and origin itself
-        server = app.serve(host="127.0.0.1", port=port, blocking=False, allow_specialist=False)
-        with ctrl_c():
-            server.run()
+        with ctrl_c():                  # before the port opens: Ctrl+C has to work from the first moment
+            # tb_web lets localhost in without login and checks host and origin itself
+            app.serve(host="127.0.0.1", port=port, blocking=False, allow_specialist=False).run()
+    except KeyboardInterrupt:
         print("  Beendet.", flush=True)
     finally:
         stop.set()

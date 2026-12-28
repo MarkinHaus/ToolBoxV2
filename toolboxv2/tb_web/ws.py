@@ -43,7 +43,7 @@ class WSConnection:
     closing: Any = None                 # the task that closes, while it runs
     queued: int = 0                     # characters waiting in outbox
     watched: bool = False
-    moved: tuple = (0, 0.0)             # (bytes in the socket buffer, when that last changed)
+    moved: tuple = (-1, 0.0)            # (bytes in the socket buffer, when that last changed)
 
     def send(self, data: Optional[str]) -> None:
         """From any thread. None closes the connection."""

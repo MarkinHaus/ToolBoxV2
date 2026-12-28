@@ -231,5 +231,5 @@ async def set_config(key: str, value: str):
 - [Core Types](types.md) — `AppType`, `Result`, `@tb` Decorator
 - [FileHandlerV2](file_handler.md) — Config/Data Storage
 - [All Functions Enums](all_functions_enums.md) — Dispatch-Tabelle
-- [Toolbox Integration](toolbox_integration.md) — AccessController, API Routing
+- [Web Runtime](../runtime/index.md)
 - [Onboarding](../foundations/onboarding.md) — Installation

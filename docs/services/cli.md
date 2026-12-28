@@ -100,4 +100,4 @@ tb manifest set <key> <v>  # Wert setzen (synct .env automatisch)
 tb manifest validate       # Schema-Validierung
 ```
 
-Siehe auch: [Runtime Config](../runtime/config.md), [Worker System](../runtime/index.md)
+Siehe auch: [Runtime Config](../runtime/index.md), [Worker System](../runtime/index.md)

@@ -2,7 +2,7 @@
 
 Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), [`P3_entscheidungen.md`](P3_entscheidungen.md) (E1–E22, mit Karte), Freigabe E23–E27 in §18. Diese Datei ist die **Source of Truth**; die Tests aus Phase 5 prüfen genau sie. ✔ = hier ausgeführt · ◆ = im Code gelesen
 
-**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · **▶ 7 Validieren** · 8 Umstellen · 9 Validieren
+**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · 7 Validieren · **▶ 8 Umstellen** · 9 Validieren
 
 ## 1. Auftrag in einem Satz
 
@@ -34,7 +34,7 @@ tb_web bringt die ToolBox in den Browser: **ein** Worker für HTTP, WS und SSE, 
 
 Nicht kopiert: `event_manager.py`, `ws_bridge`-Transport, `config.py`, `toolbox_integration.py`, `interface_registry.py`, `fast/local_ui.py`.
 
-Das Original bleibt bis Phase 8 unverändert in Betrieb.
+Das Original ist seit Phase 8 gelöscht.
 
 **Vorab geprüft ✔** (echte FastTB-App, unveränderter alter Code, 50 Zeilen Adapter auf aiohttp): Routen, Fehler, CSRF, Mod-Aufrufe und SSE Stück für Stück laufen. WS läuft auf demselben Port, auch mit Platzhalter und mit `?session_token=`. 1 056 Anfragen/s, dieselbe App mit waitress 970/s.
 
@@ -154,7 +154,7 @@ Erzeugte Datei mit **einer** Worker-Gruppe. Sie startet auf einem frischen nginx
 
 ## 11. tbjs
 
-Zieht in Phase 8 um (E13). `TB.ui`, `TB.utils`, `TB.api`, `TB.user`, `TB.ws`, `TB.sse` behalten ihre Namen. Neu nur: Token als Subprotokoll (§5). `npm run build` liefert die kleine Fassung (N8).
+Liegt seit Phase 8 in `tb_web/tbjs` (E13). `TB.ui`, `TB.utils`, `TB.api`, `TB.user`, `TB.ws`, `TB.sse` behalten ihre Namen. Neu nur: Token als Subprotokoll (§5). `npm run build` liefert die kleine Fassung (N8).
 
 ## 12. Manifest
 
@@ -164,10 +164,11 @@ Vorhandene Blöcke bleiben: `workers.http`, `nginx`, `auth.session`. tb_web lies
 |---|---|---|
 | `mods.admin_modules` | `[ToolBox]` | nur für Admins |
 | `mods.level_requirements` | leer | `"Mod"` oder `"Mod.funktion"` → Level |
+| `workers.app` | `toolboxv2.tb_web.default_app:app` | App, die die Worker ausliefern |
 | `workers.background.min` / `max` | `1` / `4` | Grenzen für §8 |
 | `workers.background.keep_days` | `7` | fertige Läufe behalten |
 
-`workers.websocket` und `nginx.max_ws_workers` werden gelesen, aber mit Hinweis ignoriert, bis Phase 8 sie entfernt.
+`workers.websocket`, `nginx.max_ws_workers` und `services.zmq` gibt es im Schema nicht mehr. Stehen sie noch in einer Datei, werden sie mit Hinweis ignoriert.
 
 ## 13. Fehlertypen
 
@@ -200,7 +201,7 @@ Aufrufer auf tb_web umhängen (33 Python-Dateien ohne Tests), Kopien in `utils/w
 | bg-Worker hart beendet, 8 Läufe mit Stand | 8 fertig, Übernahme ≤ 10 s |
 | bestehende Tests `web`, `localui` | neu rot: 0 |
 
-## 17. Tests (Phase 5, `tb_web/tests/`, Bereich `web2`, ab Phase 8 `web`)
+## 17. Tests (Phase 5, `tb_web/tests/`, Bereich `web`)
 
 | Datei | prüft |
 |---|---|
@@ -250,8 +251,8 @@ Beim Bauen des Entwurfs waren diese Punkte offen. Sie ändern keine Entscheidung
 | Zu | Genau heißt das |
 |---|---|
 | §4 | Ein WS-Handler läuft immer auf derselben Loop, auch über mehrere Verbindungen. Queue, Lock und Task darin bleiben gültig |
-| §4 | Obergrenzen: 64 MB je Anfrage, mit `multipart/form-data` 1536 MB. Liest ein WS-Client nicht, wird er ab 32 MB Rückstand getrennt. Ab 10 000 Verbindungen: Code 1013 |
-| §4 | Hochgeladene Dateien verschwinden nach der Antwort. Wer sie behalten will, verschiebt sie (`save`) |
+| §4 | Obergrenzen: 64 MB je Anfrage, mit `multipart/form-data` 1536 MB. Ab 32 MB Rückstand wird ein WS-Client getrennt, der 10 s lang gar nichts abnimmt; langsames Lesen ist erlaubt. Ein Handler, der schneller sendet, wartet. Ab 10 000 Verbindungen: Code 1013 |
+| §4 | Hochgeladene Dateien verschwinden nach der Antwort. Wer sie behalten will, verschiebt sie (`save_to`) |
 | §4 | Antwortet tb_com beim Start nicht, läuft der Web-Worker trotzdem und versucht es alle 5 s neu. Stirbt der Vermittler, wird ein Rundruf wiederholt; jeder bearbeitet ihn einmal |
 | §5 | Eingehängte Apps bringen ihre `auth`-Angabe mit, auch für WS und Dateien |
 | §5 | Eine Route der App behält ihr Schloss, auch wenn ihr Pfad wie eine Login-Datei aussieht. `..` im Pfad → 404 |
@@ -263,3 +264,21 @@ Beim Bauen des Entwurfs waren diese Punkte offen. Sie ändern keine Entscheidung
 | §7 | Bricht eine Funktion sich selbst ab, ist das ein Fehler und kein Neustart. Ein Dienst startet immer wieder, auch wenn er normal endet |
 | §7 | `parallel` zählt je Prozess, für alle seine Apps zusammen. Von einem Lauf bleiben die letzten 1 000 Ereignisse |
 | §10 | nginx schreibt Adressen ohne den Teil nach `?` ins Log und bremst auch `/sse/` und `/ws` |
+
+## 21. Präzisiert beim Umstellen (Phase 8)
+
+| Zu | Genau heißt das |
+|---|---|
+| §1 | Die Hauptseite ist selbst eine FastTB-App: `tb_web/default_app.py`. Sie liefert `dist/`, `/api`, Login und die WS der Mods |
+| §4 | `standby=True` wartet auf den Port und übernimmt, wenn der Besitzer endet. So laufen zwei localUI-Prozesse, von denen einer antwortet |
+| §4 | Die Stillstandsuhr einer WS-Verbindung beginnt mit der ersten Prüfung. Ein kurz beschäftigter Server trennt niemanden |
+| §5 | Aus einem gültigen Token folgt immer dieselbe Sitzungs-ID; jeder Worker erkennt den Nutzer wieder |
+| §5 | Fehlt `Origin`, zählt der `Referer`. Seiten mit `no-referrer` schützt über HTTP im LAN nur `Sec-Fetch-Site`, das Browser dort nicht senden |
+| §7 | Ein isaa-Agentenlauf ist ein Lauf `isaa_agent` (`mods/isaa/agent_run.py`). Sein Stand ist der Checkpoint der Engine vor jedem Schritt. `hand_over` gibt einen laufenden ab, `take_back` holt einen pausierten zurück |
+| §7 | `run.args` nennt die Argumente des Laufs |
+| §8 | `--with-parent`: Der Worker endet, wenn stdin schließt. So überlebt keiner die Verwaltung |
+| §8 | Ohne nginx startet `tb workers` für die Hauptseite keine Web-Worker, localUI antwortet und arbeitet selbst |
+| §9 | Zustand von Minu-Ansichten liegt in tb_data. Eine Ansicht bekommt nur, wem die Sitzung gehört |
+| §9 | `tb workers` legt vor dem ersten Worker ein Geheimnis in `<TB_HOME>/.env` an, falls keines da ist. Login und Cookie benutzen dasselbe |
+| §11 | Neue tbjs brauchen einen Server mit tb_web: Er muss das Subprotokoll bestätigen |
+| §1 | Der Konto-Abgleich mit dem Gerät läuft in localUI (`tb_core/localUI/account_sync.py`), nicht mehr im Web-Worker |

@@ -167,5 +167,5 @@ Scope wird aus dem Dateinamen abgeleitet, falls nicht explizit angegeben:
 - [Core Types](types.md) — `AppType`, `Result`
 - [Crypto Utilities](cryp.md) — `Code` class (Verschlüsselung)
 - [CloudM UserDataAPI](../mods/CloudM/user_data.md) — Cloud-Backend
-- [Session Management](../runtime/session.md) — nutzt `file_handler.py`
+- [Web Runtime](../runtime/index.md)
 - [Storage Overview](../storage/index.md) — DB-Modi

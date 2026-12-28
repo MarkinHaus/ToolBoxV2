@@ -261,7 +261,6 @@ def translate_manifest_for_container(
     - Service URLs (redis, minio, openobserve) → docker network names or host.docker.internal
     - nginx disabled (host nginx proxies for the container)
     - Worker hosts → 0.0.0.0 (container port mapping)
-    - ZMQ endpoints → host broker via host.docker.internal (for cross-container events)
     - Instance ID unique per container
 
     service_overrides format:

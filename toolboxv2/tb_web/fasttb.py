@@ -1013,7 +1013,7 @@ connect();
                 module_path when omitted.
             module_path: Importable module path the OWNER re-imports from src to
                 obtain this app's FastTB instance (e.g.
-                "toolboxv2.utils.workers.fast.local_ui"). REQUIRED for the joiner
+                "toolboxv2.tb_core.localUI.app"). REQUIRED for the joiner
                 path (3); without it a busy port can only go standby or
                 specialist, never merge.
             app_attr: Attribute name of the FastTB instance inside module_path

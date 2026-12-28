@@ -815,7 +815,6 @@ def show_interactive_guide():
     │                                                                            │
     │    access        Global CLI access management                              │
     │    analyze       Anylse python & JS type code static and runtime           │
-    │    broker        ZMQ event broker                                          │
     │    browser       Browser extension build / install                         │
     │    build         Build ToolBoxV2 + features + upload                       │
     │    depsy         ToolBoxV2 all in on dependency manager cros platform      │
@@ -2439,7 +2438,7 @@ from toolboxv2.utils.extras.code_analyzer.profiler import profile_code
 def main_runner():
     # The fuck is uv not PyO3 compatible
     sys.excepthook = sys.__excepthook__
-    # Windows: Use SelectorEventLoop for ZMQ compatibility
+    # Windows: Use SelectorEventLoop for pyzmq compatibility
     if sys.platform == "win32":
         # asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
         asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())

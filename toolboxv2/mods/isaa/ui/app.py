@@ -26,6 +26,7 @@ from .routes import vfs as vfs_routes
 from .routes import agents as agents_routes
 from .routes import skills as skills_routes
 from .routes import running as running_routes
+from .routes import runs as runs_routes
 from .routes import tools as tools_routes
 
 logger = logging.getLogger("isaa.ui")
@@ -62,7 +63,7 @@ def _greeting(lang: str = "de") -> dict:
 
 
 # ============================================================================
-# WS handler — fixed path /ws/chat
+# WS handler — fixed path /ws/open_chat
 # ============================================================================
 
 class ChatWSHandler:
@@ -324,6 +325,7 @@ def build_app(tb_app=None) -> FastTB:
     agents_routes.register(app, ctx)
     skills_routes.register(app, ctx)
     running_routes.register(app, ctx)
+    runs_routes.register(app, ctx)
     tools_routes.register(app, ctx)
 
     @app.get("/api/omni")

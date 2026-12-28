@@ -290,7 +290,7 @@ def _guarded_import(
     Importiere `attr` aus `module_path` nur wenn `feature` aktiv ist.
 
     Args:
-        module_path:    Vollständiger Modul-Pfad, z.B. "toolboxv2.utils.workers"
+        module_path:    Vollständiger Modul-Pfad, z.B. "toolboxv2.tb_web"
         attr:           Attribut-Name, z.B. "cli_http_worker". Leer → ganzes Modul.
         feature:        Feature-Name, z.B. "web"
         abort_on_error: True → sys.exit(1) wenn kein auto_install und Import schlägt fehl.

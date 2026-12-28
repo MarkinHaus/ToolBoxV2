@@ -295,6 +295,24 @@ class LoadTest(SecurityCase):
         self.assertEqual([ws.recv()["i"] for _ in range(80)], list(range(80)))
         ws.close()
 
+    def test_new_connection_is_not_stuck_when_the_server_was_busy(self):
+        """Everything arrives at once on the server loop: nothing was written yet, that is no standstill."""
+        self.p.do("""
+            @app.websocket("/ws/stau", auth=False)
+            class Stau:
+                async def on_message(self, payload, conn_id, session, request):
+                    import time
+                    from toolboxv2.tb_web.ws import hub
+                    conn = hub().conns.get(conn_id)
+                    conn.loop.call_soon_threadsafe(time.sleep, 1)
+                    for i in range(payload):
+                        conn.send('{"i": %d, "x": "%s"}' % (i, "y" * 900_000))
+        """)
+        ws = Ws(self.port, "/ws/stau")
+        ws.send(60)
+        self.assertEqual([ws.recv()["i"] for _ in range(60)], list(range(60)))
+        ws.close()
+
     def test_wsgi_keeps_an_upload_until_the_stream_has_ended(self):
         self.p.do("""
             @app.post("/zurueck", auth=False)

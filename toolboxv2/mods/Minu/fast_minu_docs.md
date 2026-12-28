@@ -14,15 +14,12 @@ ToolBoxV2 is a modular Python platform. Its web layer consists of three tiers th
 │  @app.get/post/put/delete/websocket decorators             │
 │  Parameter injection · mount_static · Result.sse/stream    │
 ├────────────────────────────────────────────────────────────┤
-│  HTTPWorker (server_worker.py)                              │
-│  WSGI · Session · Auth · CORS · /api/* · /health · ZMQ    │
-├────────────────────────────────────────────────────────────┤
-│  Infrastructure                                             │
-│  ws_worker (WS on port 5001) · ZMQ broker · nginx          │
+│  tb_web worker                                              │
+│  HTTP · WS · SSE on one port · sessions · auth · /api/*    │
 └────────────────────────────────────────────────────────────┘
 ```
 
-FastTB does not replace HTTPWorker — it extends it. In standalone mode (`as_wsgi_app()`), FastTB creates an HTTPWorker internally and checks its routes first, then falls through to the HTTPWorker's built-in endpoints. In production mode (3-line integration), FastTB routes are checked after HTTPWorker's built-ins, before the 404 fallback.
+The routes of the app come first, then the built-in paths (`/auth/*`, `/health`, `/api/*`), then static files, then 404.
 
 MinuBridge does not replace FastTB — it uses FastTB's decorator system to generate routes from MinuView classes, and uses the existing MinuRenderer.js from the TBJS bundle for client-side rendering.
 
@@ -30,39 +27,9 @@ MinuBridge does not replace FastTB — it uses FastTB's decorator system to gene
 
 ## 2. Request lifecycle
 
-### Standalone mode (uvicorn / waitress)
-
 ```
-Browser request
-  │
-  ▼
-patched_wsgi (FastTBHandler.as_wsgi_app)
-  │
-  ├── FastTB route match? ──yes──▶ parse_request → DI → handler → response
-  │                                (body read once, session, CORS, cookies)
-  │
-  └── no match ──▶ HTTPWorker.wsgi_app
-                    ├── OPTIONS → CORS preflight
-                    ├── /auth/* → AuthHandler
-                    ├── /health → health check
-                    ├── /api/client-logs → client log sink
-                    ├── /api/* → ToolBoxHandler (module calls)
-                    └── else → 404
-```
-
-### Production mode (cli_worker_manager)
-
-```
-nginx → Waitress → HTTPWorker.wsgi_app
-  │
-  ├── (built-in endpoints as above)
-  │
-  ├── /api/* → ToolBoxHandler
-  │
-  ├── FastTB route match? ──yes──▶ FastTBHandler.handle_request
-  │   (3-line integration)
-  │
-  └── else → 404
+browser ──▶ (nginx) ──▶ tb_web worker ──▶ route of the app ──▶ handler ──▶ answer
+                                     └──▶ /auth, /health, /api, static file, 404
 ```
 
 ### Minu view lifecycle (HTML mode)
@@ -99,7 +66,7 @@ nginx → Waitress → HTTPWorker.wsgi_app
 ### Route decorators
 
 ```python
-from toolboxv2.utils.workers.fast_tb import FastTB
+from toolboxv2.tb_web import FastTB
 
 app = FastTB(title="MyApp")
 
@@ -172,7 +139,7 @@ class EchoHandler:
         pass
 ```
 
-Handlers are exported via `app.get_websocket_handlers()` into `app.websocket_handlers`. The existing `ws_worker` + ZMQ routing picks them up in production. In standalone mode (no ws_worker), WebSocket is not available — use HTTP POST event dispatch instead.
+The same worker serves them, on the port of the page. `app.ws_send` and `app.ws_broadcast` also reach connections of other workers.
 
 ### SSE (Server-Sent Events)
 
@@ -257,7 +224,7 @@ No `<!DOCTYPE>`, no `<html>`, no `web_context()` — TBJS is already running in 
 
 ### Event dispatch
 
-In standalone mode (no ws_worker), events are dispatched via HTTP POST:
+Without a WebSocket, events are dispatched via HTTP POST:
 
 ```
 MinuRenderer._bindEvent        (unchanged — from MinuRenderer.js)
@@ -272,15 +239,7 @@ MinuRenderer._bindEvent        (unchanged — from MinuRenderer.js)
 
 Only `_send` is replaced (one method, transport layer). All rendering, event binding, patching, and component logic comes from the existing `MinuRenderer.js` — single source of truth.
 
-In production mode (ws_worker running), `MinuRenderer.mount()` opens a WebSocket to `/ws/Minu/ui` and events flow over WS with live push. The HTTP POST path is the fallback.
-
-### Docs-Ergänzung für `minu_bridge_docs.md`
-
-Füge diese Section nach dem **"Standalone mode with WebSocket"** Block ein, vor **"User system"**:
-
----
-
----
+With a WebSocket, `MinuRenderer.mount()` opens a WebSocket to `/ws/Minu/ui` and events flow over WS with live push. The HTTP POST path is the fallback.
 
 ## Styling: Automatic Paper CSS Injection
 
@@ -406,83 +365,29 @@ class GameView(MinuView):
 
 ## 5. Running
 
-### Standalone (development)
-
 ```python
 # myapp.py
 app = FastTB(title="MyApp")
 minu = MinuBridge(app)
 # ... register views ...
 
-handler = FastTBHandler(app)
-wsgi_app = handler.as_wsgi_app()
+if __name__ == "__main__":
+    app.serve(host="127.0.0.1", port=8000)
 ```
 
-```bash
-pip install uvicorn a2wsgi
-uvicorn myapp:wsgi_app --port 8000
-```
-
-`as_wsgi_app()` creates an HTTPWorker internally. All built-in endpoints (auth, session, CORS, health, client-logs, ToolBox API) are available. FastTB routes are checked first.
-
-### Production (HTTPWorker integration)
-
-Three lines in `server_worker.py`:
-
-```python
-# 1. In HTTPWorker.__init__:
-self._fast_tb_handler = None
-
-# 2. In HTTPWorker.run():
-if fast_tb_app:
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-    self._fast_tb_handler = FastTBHandler(fast_tb_app, self._session_manager)
-    ws_handlers = fast_tb_app.get_websocket_handlers()
-    if ws_handlers:
-        self._app.websocket_handlers.update(ws_handlers)
-
-# 3. In HTTPWorker.wsgi_app(), after ToolBox API check, before 404:
-elif self._fast_tb_handler and self._fast_tb_handler.has_route(request.path, request.method):
-    status, headers, body = self._run_async(
-        self._fast_tb_handler.handle_request(request)
-    )
-```
-
-### WebSocket (production with ws_worker)
-
-The `ws_worker` runs on a separate port (default 5001). It forwards all messages via ZMQ to the HTTP worker. FastTB WebSocket handlers register in `app.websocket_handlers` and are dispatched by `WebSocketMessageHandler`. The `ws_bridge` provides the return channel (`app.ws_send`, `app.ws_broadcast`).
+On a server: `tb workers start --app myapp:app`. More in `docs/runtime/`.
 
 ---
 
 ## 6. File layout
 
-```
-toolboxv2/
-├── utils/workers/
-│   ├── fast_tb.py              FastTB class, decorators, mount_static, resolve_static
-│   ├── fast_tb_handler.py      DI, dispatch, static serving, as_wsgi_app
-│   ├── server_worker.py        HTTPWorker (3 lines added for FastTB)
-│   ├── ws_worker.py            WebSocket server (ZMQ forwarding)
-│   ├── ws_bridge.py            WS return channel (app.ws_send/broadcast)
-│   ├── session.py              SessionData, SessionManager
-│   └── config.py               WorkerConfig, load_config
-│
-├── mods/Minu/
-│   ├── minu_bridge.py          @minu.view() decorator, HTTP event dispatch
-│   ├── __init__.py             Module entry, register_view, WS handlers, SSE
-│   ├── core.py                 MinuView, ReactiveState, Components, MinuSession
-│   ├── user.py                 AnonymousUser, AuthenticatedUserWrapper, MinuUser
-│   └── shared.py               SharedSection, SharedManager, SharedMixin
-│
-├── tbjs/src/
-│   ├── index.js                TB framework core, TB.init()
-│   └── ui/
-│       ├── index.js            UI exports (includes MinuRenderer)
-│       └── components/Minu/
-│           └── MinuRenderer.js The one renderer (WS + DOM + patching)
-│
-└── index.js                    App entry (boots TB, sets window.TB)
-```
+| Path | What |
+|---|---|
+| `tb_web/` | FastTB, worker, sessions (`specs.md`) |
+| `mods/Minu/minu_bridge.py` | `@minu.view()`, event dispatch |
+| `mods/Minu/saved.py` | view state in tb_data |
+| `mods/Minu/core.py`, `user.py`, `shared.py` | views and components, user, shared sections |
+| `tb_web/tbjs/src/ui/components/Minu/MinuRenderer.js` | the one renderer |
 
 ---
 
@@ -492,32 +397,10 @@ toolboxv2/
 
 **Fragment, not full page.** The GET handler returns an HTML fragment that TBJS Router injects into `#MainContent`. No `<!DOCTYPE>`, no `web_context()`. This prevents double-rendering when the Router re-fetches the URL.
 
-**Body read once.** In standalone mode, `patched_wsgi` checks FastTB routes by path+method only (no body read). If there's a match, `parse_request` reads the body exactly once. If no match, the body is untouched and HTTPWorker reads it.
-
-**View lookup by viewId.** POST event dispatch finds views by `viewId` across all sessions (not just the cookie-session). This handles standalone mode where cookie persistence between GET and POST is not guaranteed.
-
-**HTTPWorker reuse.** `as_wsgi_app()` creates an HTTPWorker internally. All built-in endpoints (auth, session, CORS, health, client-logs) come for free. FastTB adds routes on top, never beside or below.
+**State outside the process.** Views are found by session in tb_data. A view of somebody else is never handed out.
 
 ---
 
 ## 8. Tests
 
-87 unit tests covering:
-
-| Area | Tests | Coverage |
-|------|-------|----------|
-| Path regex | 8 | Static, params, multi-params, unicode, traversal |
-| Route registration | 9 | All HTTP methods, multi-method, names |
-| Route resolution | 8 | Match, no-match, case-insensitive, index rebuild |
-| WebSocket | 6 | Class registration, export format, partial handlers |
-| Parameter injection | 12 | All 6 sources, combined, missing, defaults |
-| Type coercion | 8 | int, float, bool, str, invalid fallback |
-| Response formatting | 10 | dict, list, None, HTML, bytes, tuples |
-| Execution | 4 | Async, sync, 404, exception→500 |
-| Static mount | 11 | Mount, resolve, traversal, content-type, cache |
-| `*args`/`**kwargs` | 2 | Skipped by DI |
-| Edge cases | 5 | Duplicates, special chars, multi-value query |
-
-```bash
-python -m unittest test_fast_tb -v
-```
+`tb --test web` covers `tb_web/tests` and `mods/Minu/tests`.

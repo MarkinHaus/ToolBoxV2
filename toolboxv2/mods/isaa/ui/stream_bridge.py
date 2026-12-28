@@ -138,6 +138,15 @@ class StreamBridge:
         self._running[chat_id] = rs
         return True
 
+    async def to_background(self, chat_id: str):
+        """Hand the running answer of this chat to a background worker. -> its run"""
+        from toolboxv2.mods.isaa.agent_run import hand_over
+        rs = self._running.get(chat_id)
+        if rs is None or rs.agent is None or not rs.run_id:
+            raise KeyError("nothing is running in this chat")
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(  # REST handlers run on other loops
+            hand_over(rs.agent, rs.run_id, chat_id, rs.task), rs.loop))
+
     async def run_and_wait(self, chat_id: str, agent_name: str, text: str, source: str = "") -> RunningStream:
         """Start a run as soon as the chat is free and return it when it has ended."""
         while not await self.start(chat_id, agent_name, text, source=source):

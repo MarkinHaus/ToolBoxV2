@@ -245,6 +245,8 @@ class WorkerManager:
                 logger.error(f"No free web port in {self._web_ports()}. Raise nginx.max_http_workers in the "
                              "manifest, then: tb workers nginx-config --force")
                 return None
+        from toolboxv2.init_onboarding import ensure_secret
+        ensure_secret()                 # into our environment, so that login and cookies of all workers share one
         worker_id = worker_id or f"{kind.value}_{secrets.token_hex(4)}"
         # A group of its own: Ctrl+C reaches only the manager, which then stops the workers in order.
         group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WINDOWS else {"start_new_session": True}

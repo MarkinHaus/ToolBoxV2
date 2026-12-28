@@ -63,8 +63,6 @@ services:
       retries: 3
     expose:
       - "8000"
-      - "8468"
-      - "5555-5558"
     deploy:
       update_config:
         parallelism: 1

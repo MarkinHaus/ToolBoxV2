@@ -1,12 +1,14 @@
 """R1: TB_COOKIE_SECRET auto-generation on first start (production).
 
-Regelwerk 2026-11-11 Version 3, Task R1: load_config must never crash in
+Regelwerk 2026-11-11 Version 3, Task R1: the workers must never crash in
 production without a secret; the secret lives in the ONE .env at
 tb_manifest.env_file() (= <TB_HOME>/.env, the install dir); empty
 `TB_JWT_SECRET=` lines (installer .env) must be filled in place by the
 single writer save_env_file.
 """
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,28 +43,36 @@ class SecretAutogenTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_production_config_autogenerates_stable_secret(self):
-        from toolboxv2.tb_web.settings import load as load_config
-        os.environ["TB_ENV"] = "production"
-        os.environ["TB_JWT_SECRET"] = ""
-        os.environ["TB_COOKIE_SECRET"] = ""
-        with _packaged(self.install):
-            cfg1 = load_config()
-            secret1 = cfg1.session.cookie_secret
-            self.assertTrue(secret1 and len(secret1) >= 64,
-                            f"cookie_secret must be generated, got {secret1!r}")
+        """Two processes without a configured secret: both sign with the same one, kept in tb_data."""
+        code = ("from toolboxv2.tb_web.settings import load; s = load().session; "
+                "print(s.cookie_secret)")
+        env = {**os.environ, "TB_ENV": "production", "TB_JWT_SECRET": "", "TB_COOKIE_SECRET": "",
+               "TB_HOME": str(self.install)}
+        first, second = (subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
+                                        timeout=60) for _ in range(2))
+        secret = first.stdout.split()[-1] if first.stdout.split() else first.stderr
+        self.assertGreaterEqual(len(secret), 64, first.stderr)
+        self.assertEqual(secret, second.stdout.split()[-1])
+        self.assertEqual([], sorted(self.tmp.rglob(".env")))
 
-            # simulate restart: fresh process, load_dotenv would set "" again
-            os.environ["TB_JWT_SECRET"] = ""
-            os.environ["TB_COOKIE_SECRET"] = ""
-            cfg2 = load_config()
-            self.assertEqual(secret1, cfg2.session.cookie_secret)
-
-            env_file = self.install / ".env"
-            self.assertTrue(env_file.exists(), "secret must be persisted to the one .env")
-            content = env_file.read_text(encoding="utf-8", errors="surrogateescape")
-            self.assertIn(f"TB_JWT_SECRET={secret1}", content)
-            self.assertEqual([env_file], sorted(self.tmp.rglob(".env")),
-                             "there must never be a second .env")
+    def test_tb_workers_gives_login_and_cookie_one_secret(self):
+        """In production the login refuses to work without a secret: `tb workers` makes it, once, in the .env."""
+        from toolboxv2.tb_web.settings import load
+        from toolboxv2.utils.clis import cli_worker_manager as wm
+        seen = []
+        with _packaged(self.install), mock.patch.dict(os.environ, TB_ENV="production", TB_JWT_SECRET="",
+                                                      TB_COOKIE_SECRET=""):
+            for _ in range(2):
+                os.environ.update(TB_JWT_SECRET="", TB_COOKIE_SECRET="")
+                m = wm.WorkerManager(load())
+                m._command = lambda kind, port: [
+                    sys.executable, "-c", "import os,sys; open(sys.argv[1],'w').write(os.environ['TB_JWT_SECRET'])",
+                    str(self.tmp / "seen")]
+                m.start(wm.WorkerType.BG).process.wait(30)
+                seen.append((self.tmp / "seen").read_text())
+            self.assertIn(f"TB_JWT_SECRET={seen[0]}", (self.install / ".env").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(seen[0]), 64)
+        self.assertEqual(seen[0], seen[1])
 
     def test_empty_env_lines_do_not_block_persistence(self):
         from toolboxv2.init_onboarding import ensure_secret
