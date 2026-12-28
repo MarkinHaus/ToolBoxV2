@@ -66,3 +66,13 @@ wackelt unter Last, vor dem Nachtrag gleich oft wie danach. Unter Windows wird n
 ## Nicht geprüft
 
 Windows, macOS und ein echtes Tray: Dafür gibt es hier keinen Rechner.
+
+## F5 schlägt Server aus der SSH-Konfiguration vor
+
+`c0` aus `~/.ssh/config` steht in F5 unter den Geräten, Enter übernimmt; `tb @c0` geht sofort. Gespeichert wird nur der Name.
+
+| Fund | Behoben |
+|---|---|
+| Die CLI übergab immer `-p 22` und überschrieb damit einen anderen Port aus der SSH-Konfiguration | ja |
+
+Geprüft gegen einen echten `sshd` mit eigenem Port. Nicht geprüft: Windows.

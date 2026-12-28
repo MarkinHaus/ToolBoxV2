@@ -10,10 +10,11 @@ import shlex
 import sys
 import threading
 import time
+from pathlib import Path
 
 from ..lang import N_, T
 from ..cliAdapter import Action, Page, Row, Tool, ToolError, guard, load, names
-from . import devices, foreground, jobs, status
+from . import devices, foreground, jobs, ssh_names, status
 from .output import Output
 from .pages import LOG, Clear, Confirm, Foreground, Form, Home, Local, Open, Place, Screen
 
@@ -652,20 +653,22 @@ class Devices(Local):
         return self.states[key]
 
     def page(self, path, query, limit):
-        found = [d for d in devices.all() if all(w in f"{d['name']} {d['target']}".lower() for w in query.lower().split())]
-        rows = []
-        for d in found[:limit]:
-            state, text = self._ask(d)
-            rows.append(Row(d["name"], (d["name"], f"{d['target']}:{d['port']}", text), state))
+        saved, rows = devices.all(), []
+        found = [d for d in [*saved, *ssh_names.found(saved)]
+                 if all(w in f"{d['name']} {d['target']} {d.get('shown', '')}".lower() for w in query.lower().split())]
+        for d in found[:limit]:         # a server that is only offered is not contacted
+            state, text = ("off", T("aus {0} · Enter übernimmt", d["file"].replace(str(Path.home()), "~"))) if "file" in d \
+                else self._ask(d)
+            rows.append(Row(d["name"], (d["name"], devices.address(d), text), state))
         return Page(T("Geräte"), ("Name", T("Adresse"), T("Zustand")), tuple(rows), total=len(found),
                     note="" if rows else T("Kein Gerät. n trägt eines ein; angemeldet wird mit deinem SSH-Schlüssel"))
 
     def keys(self):
-        return [T("Enter verbinden"), *(f"{a.key} {a.label}" for a in self.actions(())), T("/ suchen"), T("Esc zurück")]
+        return [T("Enter verbinden oder übernehmen"), *(f"{a.key} {a.label}" for a in self.actions(())), T("/ suchen"), T("Esc zurück")]
 
     @staticmethod
     def _get(name):
-        d = next((d for d in devices.all() if d["name"] == name), None)
+        d = devices.find(name)
         if d is None:
             raise ToolError(T("Das Gerät {0!r} gibt es nicht (mehr)", name))
         return d
@@ -674,6 +677,8 @@ class Devices(Local):
         if name is None:
             return None
         d = self._get(name)
+        if "file" in d:
+            return self._save(path, None, d["name"], d["target"], str(d["port"]), d["tb"])
         self.states.clear()
         return Foreground(lambda: devices.connect(d, []), hold=False)
 
@@ -686,21 +691,23 @@ class Devices(Local):
 
     def _delete(self, path, name):
         d = self._get(name)
+        if "file" in d:
+            raise ToolError(T("Das ist nur ein Vorschlag aus {0}, dort wird nichts geändert", d["file"]))
         devices.remove(name)
-        return T("Gelöscht, die Adresse war {0}:{1}", d['target'], d['port'])
+        return T("Gelöscht, die Adresse war {0}", devices.address(d))
 
     def _again(self, path, row):
         self.states.clear()
 
     def actions(self, path):
         fields = ({"dest": "name", "label": "Name", "required": True, "help": T("kleine Buchstaben, Ziffern, - und _")},
-                  {"dest": "target", "label": T("Adresse"), "required": True, "help": T("nutzer@adresse")},
-                  {"dest": "port", "label": "Port", "default": "22"},
+                  {"dest": "target", "label": T("Adresse"), "required": True, "help": T("nutzer@adresse oder ein Name, den ssh kennt")},
+                  {"dest": "port", "label": "Port", "default": "22", "help": T("22: ssh entscheidet")},
                   {"dest": "tb", "label": T("Pfad zu tb"), "default": "tb", "help": T("auf dem Gerät")})
         return (Action("n", T("neu"), lambda p, r, **v: self._save(p, None, **{"port": "22", "tb": "tb", **v}), fields,
                        needs_row=False),
                 Action("e", T("ändern"), lambda p, r, **v: self._save(p, r, **v), fields,
-                       values=lambda p, r: {k: str(v) for k, v in self._get(r).items()}),
+                       values=lambda p, r: {k: str(v) for k, v in self._get(r).items() if k in devices.FIELDS}),
                 Action("d", T("löschen"), self._delete), Action("r", T("neu abfragen"), self._again, needs_row=False))
 
 

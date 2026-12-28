@@ -17,6 +17,19 @@ def all():
     return _ns().get_json("devices") or []
 
 
+def find(name):
+    """The saved device or one that ssh knows by this name; None without one."""
+    from . import ssh_names
+    rows = all()
+    return next((d for d in rows if d["name"] == name), None) or next(
+        (d for d in ssh_names.found(rows) if name in (d["name"], d["target"])), None)
+
+
+def address(d):
+    """To read: port 22 is not named, `ssh` decides then."""
+    return d.get("shown") or d["target"] + ("" if d["port"] == 22 else f":{d['port']}")
+
+
 def check(name, target, port=22, tb="tb"):
     if not re.fullmatch(r"[a-z0-9_][a-z0-9_-]*", str(name)):
         raise ValueError(T("Name: nur Kleinbuchstaben, Ziffern, - und _, nicht mit - am Anfang"))
@@ -46,9 +59,13 @@ def remove(name):
 
 
 def command(device, argv, tty, ask=True):
-    """Argument list for `ssh`. ask=False: never a question, for the state in the background."""
+    """Argument list for `ssh`. ask=False: never a question, for the state in the background.
+
+    Port 22 is left out: `-p` would win over the Port that the ssh config has for this name.
+    """
+    port = [] if device["port"] == 22 else ["-p", str(device["port"])]
     quiet = [] if ask else ["-o", "BatchMode=yes"]
-    return ["ssh", "-p", str(device["port"]), "-o", "ConnectTimeout=8", *quiet, *(["-t"] if tty else []), "--",
+    return ["ssh", *port, "-o", "ConnectTimeout=8", *quiet, *(["-t"] if tty else []), "--",
             device["target"], shlex.join([device["tb"], *argv])]
 
 
@@ -116,10 +133,14 @@ def main(argv):
     import sys
     name, rest = argv[0][1:], argv[1:]
     if not name:
+        from . import ssh_names
         rows = all()
-        print("\n".join(f"{d['name']:<16}{d['target']}:{d['port']}" for d in rows) or T("Kein Gerät eingetragen"))
+        print("\n".join(f"{d['name']:<16}{address(d)}" for d in rows) or T("Kein Gerät eingetragen"))
+        if found := ssh_names.found(rows):
+            print("\n" + T("ssh kennt außerdem:"))
+            print("\n".join(f"{d['name']:<16}{address(d)}" for d in found))
         return 0
-    device = next((d for d in all() if d["name"] == name), None)
+    device = find(name)
     if device is None:
         print(T("Das Gerät {0!r} gibt es nicht. `tb @` listet alle", name), file=sys.stderr)
         return 1
