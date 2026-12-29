@@ -24,12 +24,14 @@ import logging
 import signal
 import socket
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 from toolboxv2 import get_logger
+from toolboxv2.tb_manifest._fileio import ManifestError, atomic_write_text, file_lock
 _log = get_logger()
 
 
@@ -684,8 +686,21 @@ class JobEventBus:
 # JOB SCHEDULER
 # =============================================================================
 
+# Triggers every process sees alike: only one of the processes sharing a jobs file may act on them.
+# All others (CLI start, job chains, dreams, webhooks, custom ones) happen inside one process.
+SHARED_TRIGGERS = frozenset({
+    "on_time", "on_interval", "on_cron", "on_system_boot", "on_system_idle",
+    "on_network_available", "on_file_changed",
+})
+
+
 class JobScheduler:
-    """Async scheduler that manages jobs, evaluates triggers, fires callbacks."""
+    """Async scheduler that manages jobs, evaluates triggers, fires callbacks.
+
+    icli and the web UI may run side by side on the same jobs file. The process holding
+    `<jobs_file>.tick.lock` fires the SHARED_TRIGGERS; when it ends, another one takes over.
+    Changes another process makes to the file are taken over before every own change and every tick.
+    """
 
     def __init__(self, jobs_file: Path, fire_callback: Callable):
         self.jobs_file = jobs_file
@@ -694,6 +709,9 @@ class JobScheduler:
         self._running = False
         self._tick_task: asyncio.Task | None = None
         self._firing: set[str] = set()  # job_ids currently executing
+        self._ready: set[str] = set()  # job_ids whose trigger is set up
+        self._file_seen: tuple | None = None  # state of the file this process knows
+        self._tick_lock = None  # held while this process fires the shared triggers
 
         # Public: extensible trigger registry
         self.trigger_registry = TriggerRegistry()
@@ -759,40 +777,79 @@ class JobScheduler:
 
     # --- Persistence ---
 
+    def _file_state(self) -> tuple | None:
+        try:
+            st = self.jobs_file.stat()
+        except FileNotFoundError:
+            return None
+        return st.st_mtime_ns, st.st_size, st.st_ino
+
     def _load_jobs(self):
-        """Load jobs from JSON file."""
-        if not self.jobs_file.exists():
+        """Take over the jobs file if it changed since this process last read or wrote it."""
+        state = self._file_state()
+        if state is None or state == self._file_seen:
             return
         try:
             data = json.loads(self.jobs_file.read_text(encoding="utf-8"))
-            if isinstance(data, list):
-                for jd in data:
-                    try:
-                        job = JobDefinition.from_dict(jd)
-                        if job.last_run_at:
-                            try:
-                                dt = datetime.fromisoformat(job.last_run_at)
-                                if dt.tzinfo is None:
-                                    dt = dt.replace(tzinfo=timezone.utc)
-                                import calendar
-                                job._last_fired_ts = calendar.timegm(dt.timetuple())
-                            except (ValueError, TypeError):
-                                pass
-                        self._jobs[job.job_id] = job
-                    except Exception as e:
-                        _log.warning("Failed to load job: %s", e)
-            _log.debug("Loaded %d jobs from %s", len(self._jobs), self.jobs_file)
         except Exception as e:
             _log.warning("Failed to load jobs file: %s", e)
+            return
+        self._file_seen = state
+        if not isinstance(data, list):
+            return
+        jobs = {}
+        for jd in data:
+            try:
+                job = JobDefinition.from_dict(jd)
+                if job.last_run_at:
+                    try:
+                        dt = datetime.fromisoformat(job.last_run_at)
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=timezone.utc)
+                        job._last_fired_ts = dt.timestamp()
+                    except (ValueError, TypeError):
+                        pass
+            except Exception as e:
+                _log.warning("Failed to load job: %s", e)
+                continue
+            known = self._jobs.get(job.job_id)
+            if known is None:
+                jobs[job.job_id] = job
+                continue
+            # Same object: a run in progress and callers hold it. The run's own numbers are newer than the file.
+            if job.job_id in self._firing:
+                known.status = job.status
+            else:
+                known.__dict__.update(job.__dict__)
+            jobs[job.job_id] = known
+        self._jobs = jobs
+        _log.debug("Loaded %d jobs from %s", len(self._jobs), self.jobs_file)
 
     def _save_jobs(self):
         """Persist all jobs to JSON."""
         try:
-            self.jobs_file.parent.mkdir(parents=True, exist_ok=True)
             data = [job.to_dict() for job in self._jobs.values()]
-            self.jobs_file.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+            atomic_write_text(self.jobs_file, json.dumps(data, indent=2, default=str))
+            self._file_seen = self._file_state()
         except Exception as e:
             _log.warning("Failed to save jobs: %s", e)
+
+    @contextmanager
+    def _change(self):
+        """One change of the jobs: no other process writes in between, and its changes are kept."""
+        self.jobs_file.parent.mkdir(parents=True, exist_ok=True)
+        with file_lock(self.jobs_file, timeout=5):
+            self._load_jobs()
+            yield
+            self._save_jobs()
+
+    def _save_run(self):
+        """Store the numbers of the runs. A busy file must not stop a run."""
+        try:
+            with self._change():
+                pass
+        except ManifestError as e:
+            _log.warning("Jobs not saved: %s", e)
 
     # --- CRUD ---
 
@@ -802,8 +859,8 @@ class JobScheduler:
             job.job_id = JobDefinition.generate_id()
         if not job.created_at:
             job.created_at = datetime.now(timezone.utc).isoformat()
-        self._jobs[job.job_id] = job
-        self._save_jobs()
+        with self._change():
+            self._jobs[job.job_id] = job
         # Setup trigger evaluator if scheduler is running
         if self._running:
             asyncio.ensure_future(self._setup_trigger(job))
@@ -811,43 +868,62 @@ class JobScheduler:
 
     def remove_job(self, job_id: str) -> bool:
         """Remove a job by ID. Returns True if found."""
-        job = self._jobs.pop(job_id, None)
-        if job:
-            if self._running:
-                asyncio.ensure_future(self._teardown_trigger(job))
-            self._save_jobs()
-            return True
-        return False
+        with self._change():
+            job = self._jobs.pop(job_id, None)
+        if job and self._running:
+            asyncio.ensure_future(self._teardown_trigger(job))
+        return job is not None
+
+    def _set_status(self, job_id: str, old: str, new: str) -> bool:
+        with self._change():
+            job = self._jobs.get(job_id)
+            if job is None or job.status != old:
+                return False
+            job.status = new
+        return True
 
     def pause_job(self, job_id: str) -> bool:
-        job = self._jobs.get(job_id)
-        if job and job.status == "active":
-            job.status = "paused"
-            self._save_jobs()
-            return True
-        return False
+        return self._set_status(job_id, "active", "paused")
 
     def resume_job(self, job_id: str) -> bool:
-        job = self._jobs.get(job_id)
-        if job and job.status == "paused":
-            job.status = "active"
-            self._save_jobs()
-            return True
-        return False
+        return self._set_status(job_id, "paused", "active")
 
     def get_job(self, job_id: str) -> JobDefinition | None:
+        self._look()
         return self._jobs.get(job_id)
 
     def list_jobs(self) -> list[JobDefinition]:
+        self._look()
         return list(self._jobs.values())
 
+    def _look(self):
+        if not self._running:  # otherwise every tick does it
+            self._load_jobs()
+
     # --- Lifecycle ---
+
+    def _may_fire_shared(self) -> bool:
+        """True if this process fires the shared triggers; takes the role when it is free."""
+        if self._tick_lock is not None:
+            return True
+        lock = file_lock(self.jobs_file.with_suffix(".json.tick"), timeout=0)
+        try:
+            lock.__enter__()
+        except ManifestError:
+            return False
+        self._tick_lock = lock
+        return True
 
     async def start(self):
         """Start the scheduler tick loop."""
         if self._running:
             return
+        self._load_jobs()
         self._running = True
+        if not self._may_fire_shared():
+            _log.info("Jobs with a time or system trigger run in another process: %s", self.jobs_file)
+            # they already had their "boot": do not repeat it when this process takes over
+            self._boot_eval._fired.update(self._jobs)
 
         # Setup all trigger evaluators
         for job in self._jobs.values():
@@ -872,10 +948,14 @@ class JobScheduler:
         for job in self._jobs.values():
             await self._teardown_trigger(job)
 
-        self._save_jobs()
+        self._save_run()
+        if self._tick_lock is not None:
+            self._tick_lock.__exit__(None, None, None)
+            self._tick_lock = None
         _log.debug("JobScheduler stopped")
 
     async def _setup_trigger(self, job: JobDefinition):
+        self._ready.add(job.job_id)
         evaluator = self.trigger_registry.get(job.trigger.trigger_type)
         if evaluator:
             try:
@@ -884,6 +964,7 @@ class JobScheduler:
                 _log.warning("Trigger setup error for %s: %s", job.job_id, e)
 
     async def _teardown_trigger(self, job: JobDefinition):
+        self._ready.discard(job.job_id)
         evaluator = self.trigger_registry.get(job.trigger.trigger_type)
         if evaluator:
             try:
@@ -906,7 +987,17 @@ class JobScheduler:
 
     async def _tick(self):
         """Evaluate all active jobs."""
+        before = dict(self._jobs)
+        self._load_jobs()
+        for job_id, job in before.items():
+            if job_id not in self._jobs:
+                await self._teardown_trigger(job)
+        shared = self._may_fire_shared()
         for job in list(self._jobs.values()):
+            if job.job_id not in self._ready:
+                await self._setup_trigger(job)
+            if job.trigger.trigger_type in SHARED_TRIGGERS and not shared:
+                continue
             if job.status != "active":
                 continue
             if job.job_id in self._firing:
@@ -937,6 +1028,7 @@ class JobScheduler:
         job._last_fired_ts = time.time()
         job.last_run_at = datetime.now(timezone.utc).isoformat()
         job.run_count += 1
+        self._save_run()  # others see at once that this run has begun
 
         _log.debug("Firing job %s (%s)", job.job_id, job.name)
 
@@ -968,8 +1060,8 @@ class JobScheduler:
             if self._live:
                 self._live.finish(job.job_id, "failed")
         finally:
+            self._save_run()
             self._firing.discard(job.job_id)
-            self._save_jobs()
 
     # --- Lifecycle Hooks ---
 
@@ -1123,6 +1215,8 @@ class JobScheduler:
 
     async def fire_missed_jobs(self) -> int:
         """Fire all missed jobs immediately. Returns number of jobs fired."""
+        if self._running and not self._may_fire_shared():
+            return 0  # the process that fires them does not miss them
         missed = self.get_missed_jobs()
         for job in missed:
             asyncio.ensure_future(self._fire_job(job))

@@ -154,6 +154,9 @@ class SubAgentState:
     session_id: str = ""  # Session ID
     engine: Optional[Any] = None  # Sub-agent engine instance
     runtime: str = "v3"  # "v3" = ExecutionEngine, "page" = PageEngine (native)
+    iteration_limit: int = 0  # iterations_used at which the current run stops
+    cancel_reason: str = ""
+    started: bool = False  # the current task has entered _run
     log: Optional["SubAgentLog"] = field(default=None, repr=False)  # steps + summary for the parent
 
 
@@ -177,6 +180,10 @@ class SubAgentResult:
     max_iterations_reached: bool = False  # Hit max iterations?
     resumable: bool = False  # Can be resumed?
     iterations_used: int = 0  # Total iterations used
+    runtime: str = "v3"
+    max_iterations: int = 0
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
 
 
 # =============================================================================
@@ -271,6 +278,10 @@ class SubAgentLog:
                     f.write("\n".join(lines) + "\n")
             if summary:
                 (self.dir / "summary.md").write_text(self._summary(), encoding="utf-8")
+                meta = {**sub_agent_meta(self.state), "result": self.state.result or self.text}
+                tmp = self.dir / "meta.json.tmp"
+                tmp.write_text(json.dumps(meta, ensure_ascii=False, default=str), encoding="utf-8")
+                os.replace(tmp, self.dir / "meta.json")
         except OSError as e:
             logger.warning("Sub-agent %s: context not written: %s", self.state.id, e)
 
@@ -290,6 +301,60 @@ class SubAgentLog:
         if self.steps:
             parts.append("## Last steps (all: history.jsonl)\n" + "\n".join(self.steps))
         return "\n\n".join(parts) + "\n"
+
+
+# =============================================================================
+# WHAT UIS READ ABOUT A SUB-AGENT (also after the process ended)
+# =============================================================================
+
+def sub_agent_meta(s: "SubAgentState | SubAgentResult") -> dict:
+    """One sub-agent as plain data, from a live state or a finished result."""
+    state = s if isinstance(s, SubAgentState) else None
+    return {
+        "id": s.id,
+        "task": s.task,
+        "status": s.status.value,
+        "runtime": s.runtime,
+        "iterations_used": s.iterations_used,
+        "max_iterations": (state.iteration_limit or state.config.max_iterations) if state else s.max_iterations,
+        "tokens_used": s.tokens_used,
+        "token_budget": state.config.max_tokens if state else s.token_budget,
+        "started_at": s.started_at.timestamp() if s.started_at else None,
+        "completed_at": s.completed_at.timestamp() if s.completed_at else None,
+        "narrator_msg": getattr(getattr(state.engine, "live", None), "narrator_msg", "") if state else "",
+        "reason": s.error or "",
+        "resumable": s.resumable,
+        "files_written": list(s.files_written),
+        "output_dir": s.output_dir,
+    }
+
+
+def sub_agent_log_root(agent: Any, agent_name: str, session_id: str) -> Path:
+    """Folder with one sub-folder per sub-agent of this session. agent may be None (not built yet)."""
+    obs = getattr(agent, "obs", None)
+    if obs is None:
+        from toolboxv2 import get_app
+        base = Path(get_app().data_dir) / "Agents" / (agent.amd.name if agent is not None else agent_name)
+    else:
+        base = Path(obs.obs_dir).parent
+    name = "".join(c if c.isalnum() or c in "-_." else "_" for c in session_id)
+    return base / "sub_agents" / name
+
+
+def stored_sub_agents(folder: Path) -> list[dict]:
+    """meta.json of every sub-agent below `folder`. Meant for those the process does not know:
+    one that was still running is "lost"."""
+    found = []
+    for path in Path(folder).glob("*/meta.json"):
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            logger.warning("Sub-agent meta %s not readable: %s", path, e)
+            continue
+        if meta.get("status") in (SubAgentStatus.RUNNING.value, SubAgentStatus.PENDING.value):
+            meta["status"], meta["resumable"] = "lost", False
+        found.append(meta)
+    return found
 
 
 class ChunkQueue(asyncio.Queue):
@@ -472,8 +537,8 @@ class SubAgentManager:
             try:
                 await asyncio.wait(tasks, timeout=timeout)
             except asyncio.CancelledError:          # the parent was stopped: its subs stop too, resumable
-                for t in tasks:
-                    t.cancel()
+                for sub_id in ids:
+                    self.cancel(sub_id, "stopped by the main agent")
                 raise
 
         results = {}
@@ -489,11 +554,22 @@ class SubAgentManager:
                     tokens_used=0, duration_seconds=0)
         return results
 
+    def cancel(self, sub_id: str, reason: str = "stopped by the user") -> bool:
+        """Stop one running sub-agent; it ends as "paused" and can be resumed. False: it is not running."""
+        state = self._sub_agents.get(sub_id)
+        if state is None or state._task is None or state._task.done() or state.status != SubAgentStatus.RUNNING:
+            return False
+        state.cancel_reason = reason
+        # A task cancelled before it started never runs its handler, and one cancelled during the
+        # setup has no engine to resume: both see the reason in _run and stop there.
+        if state.started and state.engine is not None:
+            state._task.cancel()
+        return True
+
     def cancel_all(self) -> None:
         """Stop all running subs; they end as "paused"."""
-        for state in list(self._sub_agents.values()):
-            if state._task and not state._task.done():
-                state._task.cancel()
+        for sub_id in list(self._sub_agents):
+            self.cancel(sub_id, "stopped by the main agent")
 
     def _result(self, state: SubAgentState) -> SubAgentResult:
         end = state.completed_at or datetime.now()
@@ -513,6 +589,10 @@ class SubAgentManager:
             max_iterations_reached=state.status == SubAgentStatus.MAX_ITERATIONS,
             resumable=state.resumable,
             iterations_used=state.iterations_used,
+            runtime=state.runtime,
+            max_iterations=state.iteration_limit or state.config.max_iterations,
+            started_at=state.started_at,
+            completed_at=state.completed_at,
         )
 
     @staticmethod
@@ -555,16 +635,23 @@ class SubAgentManager:
         state.status, state.resumable = SubAgentStatus.RUNNING, False
         state.error = state.result = state.completed_at = None
         state.started_at = state.started_at or datetime.now()
+        state.iteration_limit = state.iterations_used + state.config.max_iterations
+        state.cancel_reason, state.started = "", False
+        if state.log:
+            state.log.flush()                       # resumed: the stored state says "running" again
         state._task = asyncio.create_task(self._run(state, query))
 
     async def _run(self, state: SubAgentState, query: str) -> None:
         current_sub.set(state)
+        state.started = True
         try:
             if state.engine is None:
                 await self._setup(state)
+            if state.cancel_reason:
+                raise asyncio.CancelledError
             await self._consume(state, query)
         except asyncio.CancelledError:
-            state.status, state.error = SubAgentStatus.PAUSED, "stopped by the main agent"
+            state.status, state.error = SubAgentStatus.PAUSED, state.cancel_reason or "stopped by the main agent"
         except Exception as e:
             logger.warning("Sub-agent %s stopped: %s: %s", state.id, type(e).__name__, e)
             state.error = f"{type(e).__name__}: {e}"
@@ -603,14 +690,7 @@ class SubAgentManager:
         state.engine = engine
 
     def _log_root(self) -> Path:
-        obs = getattr(self.parent_engine.agent, "obs", None)
-        if obs is None:
-            from toolboxv2 import get_app
-            base = Path(get_app().data_dir) / "Agents" / self.parent_engine.agent.amd.name
-        else:
-            base = Path(obs.obs_dir).parent
-        name = "".join(c if c.isalnum() or c in "-_." else "_" for c in self.parent_session.session_id)
-        return base / "sub_agents" / name
+        return sub_agent_log_root(self.parent_engine.agent, "", self.parent_session.session_id)
 
     async def _stream(self, state: SubAgentState, query: str) -> AsyncIterator[dict]:
         """Chunks of the engine for one run of config.max_iterations more steps."""
@@ -775,6 +855,10 @@ class SubAgentManager:
             "duration_seconds": round(result.duration_seconds, 1),
             "context_path": result.context_path,
             "narrator_msg": "",
+            "runtime": result.runtime,
+            "resumable": result.resumable,
+            "max_iterations": result.max_iterations,
+            "completed_at": result.completed_at.isoformat() if result.completed_at else None,
         }
         if state is not None:
             info["started_at"] = state.started_at.isoformat() if state.started_at else None

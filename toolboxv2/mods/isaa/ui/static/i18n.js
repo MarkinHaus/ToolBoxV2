@@ -22,6 +22,7 @@
     if (!english) return;
     const one = (s) => window.T([s]);
     document.querySelectorAll('[data-t]').forEach(el => { el.textContent = one(el.textContent.trim()); });
+    document.querySelectorAll('[data-t-placeholder]').forEach(el => { el.placeholder = one(el.placeholder); });
     document.querySelectorAll('[data-t-title]').forEach(el => {
       el.title = one(el.title);
       if (el.hasAttribute('aria-label')) el.setAttribute('aria-label', el.title);
@@ -38,6 +39,8 @@
     'Einstellungen': 'Settings',
     'Aktivität ein- oder ausblenden': 'Show or hide activity',
     'Pausieren': 'Pause',
+    'Abbrechen': 'Cancel',
+    'Frag oder mach…': 'Ask or do…',
     'Hinweis an den laufenden Agenten senden': 'Send a hint to the running agent',
   });
   document.addEventListener('DOMContentLoaded', translatePage);

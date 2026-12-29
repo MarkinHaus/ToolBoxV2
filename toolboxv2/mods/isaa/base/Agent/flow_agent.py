@@ -506,7 +506,7 @@ class FlowAgent:
 
         self.session_manager = SessionManager(
             agent_name=self.amd.name,
-            default_max_history=os.getenv("DEFAULT_MAX_HISTORY_LENGTH", 100),
+            default_max_history=int(os.getenv("DEFAULT_MAX_HISTORY_LENGTH", 100)),
             vfs_max_window_lines=self.amd.vfs_max_window_lines,
             rule_config_path=self._rule_config_path,
             summarizer=self._create_summarizer(),
@@ -1828,9 +1828,23 @@ class FlowAgent:
         ctx.status = "learning" if pending else "paused"
         return None
 
+    def steer(self, session_id: str, text: str) -> bool:
+        """Hand a hint to the running run of this session; its next iteration reads it.
+        False: no run that can take it is live."""
+        engine = self._get_execution_engine()
+        rid = getattr(engine, "_session_last_run", {}).get(session_id)
+        # Asked before _live_run_ctx: the page engine has no queue, and its contexts look like ghosts there.
+        if not hasattr(getattr(engine, "_active_executions", {}).get(rid), "steering"):
+            return False
+        ctx = self._live_run_ctx(engine, session_id)
+        if ctx is None:
+            return False
+        ctx.steering.append(text)
+        return True
+
     async def _sidecar_ping(self, _run_ctx, query: str, session_id: str, session=None):
         """Ping running session: answer from live ctx. Model has exactly ONE tool: steering.
-        steering injects an instruction as a user message into the running working_history.
+        steering queues an instruction; the run reads it as a user message in its next iteration.
         The raw query is also persisted to the linear session history (source of truth),
         so the interaction is never lost even if the live run commits without it."""
         if session is not None:
@@ -1872,7 +1886,7 @@ class FlowAgent:
             except Exception:
                 instr = str(raw_args).strip()
             if instr:
-                _run_ctx.working_history.append({"role": "user", "content": f"[STEERING] {instr}"})
+                _run_ctx.steering.append(instr)
                 steered = True
                 reply_text = f"Steering-Anweisung an den laufenden Run gesendet: {instr}"
         if not reply_text:

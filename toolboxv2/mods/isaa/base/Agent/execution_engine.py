@@ -1108,6 +1108,10 @@ class ExecutionContext:
     taskmap_injected_type: Optional[str] = None
     task_guid_agent_locked: bool = False  # Agent hat aktiv task_type/subtype via task_guid gesetzt
     notes_gate_fired: bool = False  # Notiz-Gate hat final_answer bereits einmal abgelehnt
+    notes_gate_open: List[str] = field(default_factory=list)  # open items of that refusal (for UIs)
+
+    # Hints of the user for the running run; _loop_preamble puts them into the history
+    steering: List[str] = field(default_factory=list)
 
     # Kontextlast (inkrementell, nicht im Checkpoint): siehe ContextLoadTracker
     context_load: ContextLoadTracker = field(
@@ -1209,6 +1213,7 @@ class ExecutionContext:
             "max_iterations": self.max_iterations,
             "last_response": self.last_response,
             "resume_count": self.resume_count,
+            "steering": list(self.steering),
 
         "matched_skill_ids": [s.id for s in self.matched_skills] if self.matched_skills else [],
         "active_persona_name": self.active_persona.name if self.active_persona else "default",
@@ -1242,6 +1247,7 @@ class ExecutionContext:
         ctx.max_iterations = int(data.get("max_iterations", os.getenv("DEFAULT_MAX_ITERATIONS", 30)))
         ctx.last_response = data.get("last_response", "")
         ctx.resume_count = data.get("resume_count", 0)
+        ctx.steering = list(data.get("steering", []))
 
         ctx._cold_skill_ids = data.get("matched_skill_ids", [])
         ctx._cold_persona_name = data.get("active_persona_name", "default")
@@ -2894,6 +2900,8 @@ BEISPIELE:
                             _gate = self._notes_gate_message(ctx)
                             if _gate:
                                 ctx.working_history.append({"role": "system", "content": _gate})
+                                yield enrich({"type": "warning", "reason": "notes_gate", "message": _gate,
+                                              "open_items": ctx.notes_gate_open})
                                 if _obs:
                                     _obs.record_tool_end("final_answer", result_summary="notes gate", status="error")
                                 final_response = None
@@ -3393,6 +3401,8 @@ BEISPIELE:
                             _gate = self._notes_gate_message(ctx)
                             if _gate:
                                 ctx.working_history.append({"role": "system", "content": _gate})
+                                yield enrich({"type": "warning", "reason": "notes_gate", "message": _gate,
+                                              "open_items": ctx.notes_gate_open})
                                 if _obs:
                                     _obs.record_tool_end("final_answer", result_summary="notes gate", status="error")
                                 final_response = None
@@ -3910,6 +3920,13 @@ BEISPIELE:
 
     def _loop_preamble(self, ctx: ExecutionContext) -> tuple[str | None, list[dict], str]:
         """Iteration bookkeeping + loop warning. Returns warning msg or None."""
+        if ctx.steering:
+            # Every iteration passes here, after the tool results of the last one. Calls that got
+            # none (refused final_answer) are answered first: providers reject text in between.
+            _sub._answer_open_tool_calls(ctx.working_history)
+            ctx.working_history.extend(
+                {"role": "user", "content": f"[STEERING] {text}"} for text in ctx.steering)
+            ctx.steering.clear()
         # Poll non-blocking task-map classification (injects if ready)
         task_type = self._poll_taskmap_bg(ctx)
         _obs = getattr(self.agent, 'obs', None)
@@ -6251,6 +6268,7 @@ BEISPIELE:
             return None
 
         ctx.notes_gate_fired = True
+        ctx.notes_gate_open = [it[len("- [ ]"):].strip() for _folder, items in problems for it in items]
         lines = [
             "final_answer blocked once: your own checklist still has open items.",
             "Resolve each one, or move it to open.md with a reason, then call "

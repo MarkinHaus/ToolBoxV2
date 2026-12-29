@@ -28,6 +28,9 @@ from .routes import skills as skills_routes
 from .routes import running as running_routes
 from .routes import runs as runs_routes
 from .routes import tools as tools_routes
+from .routes import jobs as jobs_routes
+from .routes import live as live_routes
+from .routes import settings as settings_routes
 
 logger = logging.getLogger("isaa.ui")
 
@@ -185,21 +188,15 @@ class ChatWSHandler:
             await ctx.send({"type": "error", "error": "send hello first"})
             return
 
-        if op == "send":
+        if op in ("send", "steer"):
             text = (payload.get("text") or "").strip()
             atts = payload.get("attachments") or []
-            if not text and not atts:
-                return
-            meta = self.store.get_meta(chat_id) if self.store else None
-            agent = (meta.agent if meta else "") or "self"
-            if not self.bridge:
-                return
-            started = await self.bridge.start(chat_id, agent, text, atts)
-            if not started:
-                await ctx.send({"type": "warning", "message": "already running"})
-            # Auto-title from first user message if empty
-            if meta and (not meta.title or meta.title == "New Chat"):
-                self.store.update_meta(chat_id, title=text[:40])
+            if (text or atts) and self.bridge:
+                await self._say(ctx, chat_id, text, atts)
+
+        elif op == "resume":
+            if self.bridge:
+                await self.bridge.resume(chat_id)
 
         elif op == "pause":
             if self.bridge:
@@ -219,7 +216,8 @@ class ChatWSHandler:
             step_id = payload.get("step_id")
             if not step_id or not self.store:
                 return
-            self._later(self._rollback(chat_id, step_id))
+            if self.bridge:
+                self._later(self.bridge.rollback(chat_id, step_id))
 
         elif op == "widget_action":
             # Widget emitted an action back to us. Three sub-actions:
@@ -255,15 +253,20 @@ class ChatWSHandler:
                     self.store.append(chat_id, frame)
                 await self.broadcast(chat_id, frame)
 
-    async def _rollback(self, chat_id: str, step_id: str) -> None:
-        if self.bridge:
-            await self.bridge.cancel(chat_id, wait=True)  # else the run writes on behind the cut
-        new_last = self.store.truncate_after(chat_id, step_id)
-        self.store.update_meta(chat_id, run_id=None)
-        await self.broadcast(chat_id, {
-            "type": "rollback_done",
-            "new_last_seq": new_last,
-        })
+    async def _say(self, ctx, chat_id: str, text: str, atts: list[dict]) -> None:
+        """A message of the user: a hint while the agent runs, else the start of a run."""
+        if self.bridge.is_running(chat_id):
+            hint = text + "".join(f"\n\n[Attached: {a['vfs_path']}]" for a in atts if a.get("vfs_path"))
+            if await self.bridge.steer(chat_id, hint):
+                return
+        meta = self.store.get_meta(chat_id) if self.store else None
+        agent = (meta.agent if meta else "") or "self"
+        if not await self.bridge.start(chat_id, agent, text, atts):
+            await ctx.send({"type": "warning", "message": "already running"})
+            return
+        # Auto-title from first user message if empty
+        if meta and (not meta.title or meta.title == "New Chat"):
+            self.store.update_meta(chat_id, title=text[:40])
 
     async def broadcast(self, chat_id: str, frame: dict) -> None:
         """Send a frame to every WS connection subscribed to this chat."""
@@ -327,6 +330,9 @@ def build_app(tb_app=None) -> FastTB:
     running_routes.register(app, ctx)
     runs_routes.register(app, ctx)
     tools_routes.register(app, ctx)
+    jobs_routes.register(app, ctx)
+    settings_routes.register(app, ctx)
+    live_routes.register(app, ctx)
 
     @app.get("/api/omni")
     async def omni_modes():
@@ -352,8 +358,9 @@ def build_app(tb_app=None) -> FastTB:
     # Index
     @app.get("/")
     async def index():
+        from toolboxv2.tb_core.lang import language
         idx = static_dir / "index.html"
-        return idx.read_text(encoding="utf-8")
+        return idx.read_text(encoding="utf-8").replace('lang="de"', f'lang="{language()}"', 1)
 
     # WebSocket
     @app.websocket("/ws/chat")

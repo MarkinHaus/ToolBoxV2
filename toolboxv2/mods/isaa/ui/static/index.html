@@ -61,10 +61,10 @@
   <main id="main" class="isaa-main">
     <!-- View slot: filled by app.js (welcome or chat) -->
     <div id="view" class="isaa-view"></div>
-    <!-- Live state of the run of this chat + "continue" after pause / step limit: filled by app.js -->
-    <div id="run-bar" class="run-bar" hidden></div>
     <!-- Input bubble (always at bottom for chat, centered for welcome) -->
     <div id="input-bar" class="isaa-input-bar">
+      <!-- Live state of the run of this chat + "continue" after pause / step limit: filled by app.js -->
+      <div id="run-bar" class="run-bar" hidden></div>
       <div id="omni-bar" class="omni-bar" hidden>
         <span class="omni-dot"></span>
         <span id="omni-phase" role="status"></span>
@@ -74,7 +74,7 @@
         <button id="omni-go" class="omni-btn">Starten</button>
       </div>
       <div class="bubble" id="bubble">
-        <textarea id="prompt" placeholder="Frag oder mach…" rows="1"></textarea>
+        <textarea id="prompt" placeholder="Frag oder mach…" data-t-placeholder rows="1"></textarea>
         <div class="bubble-actions">
           <span class="attachments" id="attachments"></span>
           <button class="btn-icon" id="btn-omni" title="Mit dem Agenten sprechen (Omni)" aria-label="Mit dem Agenten sprechen" aria-pressed="false">
@@ -83,7 +83,7 @@
           <button class="btn-icon" id="btn-pause" title="Pausieren" aria-label="Pausieren" data-t-title hidden>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M8 5v14M16 5v14"/></svg>
           </button>
-          <button class="btn-icon" id="btn-cancel" title="Abbrechen" hidden>
+          <button class="btn-icon" id="btn-cancel" title="Abbrechen" data-t-title hidden>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="6" width="12" height="12"/></svg>
           </button>
           <button class="btn-icon btn-send" id="btn-send" title="Senden">
