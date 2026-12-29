@@ -47,7 +47,8 @@
   .isaa-body[data-activity="open"][data-panel-open="true"] { grid-template-columns: var(--sb-width, 280px) minmax(0, 1fr) var(--act-width); }
   .isaa-body[data-activity="open"] .isaa-main { min-width: 0; }
   /* the input bar stays inside the narrower column and clear of the widget button (scale 0.92) */
-  .isaa-body[data-activity="open"][data-view="chat"] .isaa-input-bar {
+  .isaa-body[data-activity="open"][data-view="chat"] .isaa-input-bar,
+  .isaa-body[data-activity="open"][data-view="widgets"] .isaa-input-bar {
     width: min(760px, calc((100% - 128px) * 1.087));
     max-width: min(760px, calc((100% - 128px) * 1.087));
   }
