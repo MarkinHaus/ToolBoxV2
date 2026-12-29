@@ -285,15 +285,17 @@
   // ============================================================================
 
   function renderUserMsg(f) {
-    const attHtml = (f.attachments || []).map(a =>
-      `<div class="msg-att">📎 ${escape(a.vfs_path || a.name || '')}</div>`
-    ).join('');
+    const attHtml = (f.attachments || []).map(a => renderAttachment(a.vfs_path || a.name || '')).join('');
     return `<div class="msg msg-user">${escape(f.text || '')}${attHtml}</div>`;
   }
 
+  const renderAttachment = (path) => `<div class="msg-att">📎 ${escape(path)}</div>`;
+
   function renderMarker(f) {
     if (f.type === 'steering') {
-      return `<div class="msg msg-user msg-steer"><span class="msg-label">${escape(T`Hinweis`)}</span>${escape(f.text || '')}</div>`;
+      const files = [];  // a hint is one text for the agent; its files stand at the end
+      const text = (f.text || '').replace(/\n\n\[Attached: (.+?)\]/g, (_, path) => { files.push(path); return ''; });
+      return `<div class="msg msg-user msg-steer"><span class="msg-label">${escape(T`Hinweis`)}</span>${escape(text)}${files.map(renderAttachment).join('')}</div>`;
     }
     const text = f.type === 'resumed' ? T`Fortgesetzt`
       : f.type === 'paused' ? T`Pausiert` : T`Schrittlimit erreicht`;

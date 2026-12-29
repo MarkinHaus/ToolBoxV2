@@ -83,7 +83,7 @@ class Runs(Base):
         self.assertGreater(sub["iterations_used"], 2, sub)
         self.assertLessEqual(sub["iterations_used"], sub["max_iterations"])
 
-    async def test_an_upload_lands_in_the_vfs_and_replaces_the_old_one(self):
+    async def test_an_upload_lands_in_the_vfs_and_never_replaces_another(self):
         await self.say("hallo")
         app, tmp = App(), tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -91,11 +91,12 @@ class Runs(Base):
             filename=kw["filename"], upload_id="u1"))
         vfs_routes.register(app, {"isaa": self.isaa, "store": self.store, "bridge": self.bridge, "uploads": uploads})
         upload = app.routes["POST", "/api/vfs/upload"]
-        for text in ("eins", "zwei"):
+        for text, name in (("eins", "notiz.txt"), ("zwei", "notiz_2.txt"), ("zwei", "notiz_2.txt")):
             sent = SimpleNamespace(filename="../../notiz.txt", content_type="text/plain", read=text.encode)
             answer = await upload(SimpleNamespace(form_data={"session_id": self.chat}, files={"file": sent}))
-            self.assertEqual("/uploads/notiz.txt", answer["vfs_path"])
-            self.assertIn(text, self.session().vfs.read("/uploads/notiz.txt")["content"])
+            self.assertEqual("/uploads/" + name, answer["vfs_path"])
+            self.assertEqual(text, self.session().vfs.read("/uploads/" + name)["content"])
+        self.assertEqual("eins", self.session().vfs.read("/uploads/notiz.txt")["content"])
         self.assertEqual(["notiz.txt"], [p.name for p in Path(tmp.name).rglob("*") if p.is_file()])
         self.assertEqual((400, {"error": "file required"}),
                          await upload(SimpleNamespace(form_data={"session_id": self.chat}, files={})))

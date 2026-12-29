@@ -11,6 +11,8 @@ Auftrag des Owners: drei Fehler beheben, Priorität 1 vollständig, dazu Pause/F
 | E3 | Rollback: Lauf beenden, Dateien über das VFS-Änderungsprotokoll zurücknehmen, Verlauf der Sitzung aus den verbleibenden Chat-Frames neu aufbauen, Einträge des Langzeitgedächtnisses ab diesem Durchgang entfernen | der Agent weiß danach genau das, was man sieht; der Verlauf klappt auch nach einem Neustart |
 | E4 | Steering geht ohne Umweg über ein Modell in eine Warteschlange des Laufs und wird am Anfang des nächsten Schritts eingefügt | direkt in den Verlauf geschrieben, könnte es zwischen Tool-Aufruf und Antwort landen, das lehnen Anbieter ab |
 | E5 | War der Lauf schneller fertig als der Hinweis, wird der Hinweis zur nächsten Nachricht | nichts geht verloren |
+| E9 | Sub-Agents lassen sich nur fortsetzen, solange der Prozess lebt, und nicht nach einem Rollback vor ihren Start | ihr Kontext liegt im Arbeitsspeicher |
+| E10 | Ein Hinweis vor einem Abbruch geht mit der nächsten Nachricht mit | er steht sichtbar im Chat |
 | E6 | Pause gilt ab dem nächsten Schritt | so arbeitet die Engine; die UI zeigt „pausiert nach diesem Schritt“ |
 | E7 | Python liefert Daten und kurze Codes, Texte entstehen im Browser mit `T` (`i18n.js`), deutsch und englisch | Regel 15 |
 | E8 | Notizen: anzeigen, Klick öffnet den vorhandenen Datei-Editor. Quelle bleibt das VFS | |
@@ -41,7 +43,7 @@ Baut den Agenten nur bei `load=1`; sonst nur, was schon geladen ist (dann `loade
 ```
 
 `live` ist `null`, wenn nichts läuft. `phase`: `start` · `thinking` · `writing` · `tool` · `saving`.
-`resumable`: `null` oder `{"run_id": "…", "reason": "paused"|"max_iterations", "iteration": 12}`.
+`resumable`: `null` oder `{"run_id": "…", "reason": "paused"|"max_iterations"|"error", "iteration": 12}`. `error`: der Lauf brach mit einem Fehler ab; der Fehler steht als Frame `error` im Chat. Kam die Pause erst während der letzten Antwort, ist der Lauf fertig.
 Status eines Sub-Agents: `pending` · `running` · `completed` · `failed` · `max_iterations` · `paused` · `lost` (lief, als der Prozess endete).
 `sub_agents`: laufende zuerst, dann die neuesten, höchstens 300; `sub_agents_total` zählt alle.
 `notes`: neueste zuerst. `active`/`next` stammen aus den Zeilen `ACTIVE:`/`NEXT:` am Ende von `findings.md`.
@@ -68,7 +70,7 @@ Status eines Sub-Agents: `pending` · `running` · `completed` · `failed` · `m
 
 Fehlercodes: 400 `name_required` · `agent_required` · `query_required` · `unknown_agent` · `invalid_timeout` · `unknown_trigger_type` · `invalid_interval` · `invalid_cron` · `cron_unavailable` · `invalid_datetime` · `datetime_in_past` · `invalid_watch_job_id` · `invalid_watch_path`; 404 `no_such_job`; 409 `not_active` · `not_paused` · `already_running` · `scheduler_stopped`; 503 `no_scheduler`. `at_datetime` ohne Zeitzone gilt als UTC.
 
-icli und UI teilen sich `jobs.json`: Zeit- und Systemauslöser feuert nur der Prozess, der `jobs.json.tick.lock` hält; endet er, übernimmt der andere. In der UI startet der Planer mit der ersten geöffneten Seite.
+icli und UI teilen sich `jobs.json`: Zeit- und Systemauslöser feuert nur der Prozess, der `jobs.json.tick.lock` hält; endet er, übernimmt der andere. In der UI startet der Planer mit der ersten geöffneten Seite. `jobs.live.json` gehört allen Prozessen: Jeder Eintrag trägt die `pid`, Einträge beendeter Prozesse zählen nicht. Ein Job, der woanders läuft, startet nicht noch einmal (`already_running`). Scheitert der Modellaufruf, ist `last_result` = `failed`.
 
 `GET /api/running`: `kind` ist `chat` oder `job`; `started_at` ist immer eine Zahl.
 

@@ -90,6 +90,12 @@ def register(app, ctx):
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             text = f"[binary upload: {meta.filename} ({len(data)} bytes)]"
+        # An earlier message still points to its own file: another content gets another name.
+        stem, _, ext = meta.filename.rpartition(".")
+        n = 1
+        while vfs.read(vfs_path).get("content", text) != text:
+            n += 1
+            vfs_path = _join(target_dir, f"{stem}_{n}.{ext}" if stem else f"{meta.filename}_{n}")
         result = vfs.write(vfs_path, text)
         if not result.get("success"):
             return (400, {"error": result.get("error", "not written")})
