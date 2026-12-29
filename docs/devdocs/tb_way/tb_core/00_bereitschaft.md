@@ -2,7 +2,7 @@
 
 Lesezeit: 4 Minuten. Stand `master` `6a5f940`, gemessen im Container (Linux, 4 Kerne), jeder Node mit eigenen echten Prozessen und eigenem `TB_HOME`.
 
-**Ergebnis: Ja, OODA 1 (Analyse) für tb_core kann beginnen.** Beide Bausteine erreichen ihr Ziel. Drei Punkte in §3 sollten entschieden sein, bevor tb_core geteilte Daten im Betrieb nutzt.
+**Ergebnis: Ja, OODA 1 (Analyse) für tb_core kann beginnen.** Beide Bausteine erreichen ihr Ziel. O2 und O3 in §3 sollten entschieden sein, bevor tb_core geteilte Daten im Betrieb nutzt.
 
 ## 1. Ziel erreicht?
 
@@ -12,7 +12,7 @@ Lesezeit: 4 Minuten. Stand `master` `6a5f940`, gemessen im Container (Linux, 4 K
 | verschlüsselt, ohne Klartext auf Platte bzw. Leitung | ja | ja |
 | teilen und abgleichen | Export/Import | `share`, funktioniert mit tb_data zusammen |
 | nur `tb_manifest` und `tb_logger` darunter | ja | ja, dazu tb_data in `share.py` |
-| eigene Tests | 218 grün | 145 grün, 2 übersprungen |
+| eigene Tests | 218 grün | 147 grün, 2 übersprungen |
 
 ## 2. Zusammen unter Last
 
@@ -22,7 +22,7 @@ Lesezeit: 4 Minuten. Stand `master` `6a5f940`, gemessen im Container (Linux, 4 K
 | Dauerlast, 367 Änderungen/s, 10 s | Verzögerung 0,04 s, höchstens 0,07 s |
 | Schub von 5 000 Keys | vollständig nach 2,4 s, davon 2,2 s Schreiben |
 | Erstabgleich mit 20 000 Keys | 7,8 s |
-| Datei mit 300 MB | 1,9 s, aber **667 MB RAM** beim Sender (vorher 50) |
+| Datei mit 300 MB | 1,4 s, RAM-Spitze 68 MB beim Sender (vor dem Fix 667 MB) |
 | 3 Nodes, je 300 Keys gleichzeitig | überall gleich nach 0,4 s, 0 Konflikte |
 | 3 Nodes, 60-mal **derselbe** Key | überall gleich, 40 Konfliktkopien, danach Ruhe |
 | 2 Nodes mit je 2 Prozessen, 160 Keys | gleich, 0 Konflikte, kein endloses Hin und Her |
@@ -34,12 +34,13 @@ Lesezeit: 4 Minuten. Stand `master` `6a5f940`, gemessen im Container (Linux, 4 K
 
 | # | Fund | Folge | Empfehlung |
 |---|---|---|---|
-| O1 | `share` hält das ganze Paket im RAM (`share.py`, `BytesIO`) | rund doppelte Dateigröße RAM | Paket über eine temporäre Datei senden. Der Inhalt ist verschlüsselt, der Paket-Schlüssel bleibt im RAM |
 | O2 | War ein Gerät länger als `tombstone_days` (30) weg, kennt niemand mehr die Löschung | Gelöschtes bleibt dort stehen und **kommt zurück**, sobald es dort geändert wird | Regel festlegen: nach dieser Zeit lädt das Gerät neu, statt abzugleichen |
 | O3 | Ein Key, den mehrere Nodes ständig ändern, erzeugt Konfliktkopien ohne Grenze | Zähler und Status wachsen | Kein Fehler, sondern Regel für tb_core: So etwas läuft als Aufgabe oder Kanal, nicht über `share` |
 | O4 | Windows: tb_com braucht laut P7-Bericht 1,7–2,15 ms je Umlauf statt 1 ms | hier nicht prüfbar | reicht für tb_core, Zielwert dort entscheiden |
 | O5 | zwei echte Rechner mit echten Routern | nur nachgebaut | vor dem ersten Teilen über das Internet |
 | O6 | `tb --test manifest`: `test_tb_start_creates_no_backslash_entries` ist auf `master` rot, `tb manifest validate` legt `.info/pids` nicht mehr an | Test oder Start passt nicht mehr | in OODA 1 klären, der Start gehört zu tb_core |
+
+**Behoben in `tb_com/share.py`:** Der Sender hielt das ganze Paket im RAM (O1). Und wer seine vorhandenen Daten als Zweiter teilte, meldete sie nicht: Der andere Node bekam sie erst mit der nächsten Änderung. Tests: `test_share_large.py`.
 
 ## 4. Grundregel: tb_* importiert nichts aus dem Altbestand
 
