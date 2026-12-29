@@ -1,6 +1,6 @@
 # OODA 1: isaa bench v2 (Agent-Aufgaben + Grader)
 
-Stand: `3d023a1` · nur beobachtet und geprobt, kein Produktcode geändert · **wartet auf Antworten (§6)**
+Stand: `3d023a1` · nur beobachtet und geprobt, kein Produktcode geändert · Fragen beantwortet (§7), weiter in [`specs.md`](specs.md)
 
 **Kernbefund:** Die vier Aufgaben sind machbar und regelbasiert bewertbar (geprobt, §3). Der heutige Bench kann sie aber nicht messen: Der Agent hat kein Shell-Werkzeug, der Endzustand wird nicht erfasst, und nach 120 s ist Schluss.
 
@@ -88,3 +88,13 @@ Vorschlag: Der Agent läuft wie bisher auf dem Rechner. Nur seine Werkzeuge (She
 | Q7 | „alles außer Test und Expterit“ bei T3: richtig verstanden? | Der Mod nutzt die TB-Bausteine wie die anderen Mods. Test- und `exotic`-Mods sind kein Vorbild |
 
 Ohne Einwand gelten Q5–Q7 wie empfohlen.
+
+## 7. Entscheidungen (Owner, 2026-12-29)
+
+| # | Entscheidung |
+|---|---|
+| E1 | Docker, **dazu ein lokaler Modus** ohne Container. Der Bericht markiert ihn als „nicht isoliert“ |
+| E2 | Alte Fragen, Judge, Kalibrierung und Bewertung von Hand werden gelöscht |
+| E3 | **Beide** besonders schweren Aufgaben: Laden aus `TB_HOME` und der Deadlock. Zusammen fünf Aufgaben |
+| E4 | Specs einzeln freigeben, danach Tests, Bauen und Betrieb gesammelt, ein Commit je Schritt |
+| E5 | Q5–Q7 wie empfohlen, kein Einwand |
