@@ -76,6 +76,7 @@ class Case(unittest.TestCase):
 
     def ui(self):
         app = FastTB("UI")
+        app.inject_style = False                # like the isaa UI; the style file exists only after a build
         app.get("/")(lambda: "<p>UI</p>")
         app.get("/api/hello")(lambda: {"text": "UI"})
         own_apps.attach(app)

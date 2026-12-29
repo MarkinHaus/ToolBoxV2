@@ -70,7 +70,7 @@ async def check(name: str) -> dict:
     import inspect
 
     from toolboxv2.tb_web import FastTB
-    from toolboxv2.tb_web.fasttb_handler import FastTBHandler
+    from toolboxv2.tb_web.fasttb_handler import FastTBHandler, _inject_style
 
     from . import own_apps
     folder = str(own_apps.folder() / name)
@@ -100,6 +100,7 @@ async def check(name: str) -> dict:
     owner, prefix = FastTB("check"), own_apps.PREFIX + name
     owner.mount_app(app, prefix, name, contained=True, local_only=True)
     handler = FastTBHandler(owner)
+    _inject_style.set(False)    # the look comes from the UI around it, its files need not be built here
     for r in app._routes:
         needs = [p for k, p in inspect.signature(getattr(r.handler, "__wrapped__", r.handler)).parameters.items()
                  if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
