@@ -336,3 +336,10 @@ Die Werte und Key-Namen in `r/<seq>.json` bleiben lesbar wie bisher (Werte sind 
 | L6 | Lässt sich eine alte Blob-Datei nicht löschen, weil sie noch offen ist (Windows), gilt der Schreibvorgang trotzdem. Der nächste Schreibvorgang versucht es erneut, der Rest geht mit `status --fix` |
 | L7 | `status --fix` läuft in der Schreibsperre und lässt `.tmp`-Dateien stehen, an denen in der letzten Stunde geschrieben wurde. Scheitert eine Transaktion, wird auch ihre fertige Blob-Datei gelöscht |
 | L8 | `open_reader(key).size` = Länge des Werts (für `Content-Length`). Mods geben große Werte mit `open_reader`/`open_writer` weiter, nicht mit `get`/`set` (Beispiel `mods/FileWidget.py`, Download) |
+
+### 19.5 Migration wiederholen (Fund auf der Instanz des Owners, 2026-12-29)
+
+| # | Festlegung |
+|---|---|
+| M1 | Lief `tb data migrate` schon einmal, schreibt ein weiterer Lauf nur Keys, die es in tb_data noch nicht gibt. Geänderte und gelöschte Werte bleiben. Eine nur zum Teil gelesene Quelle trägt `partial_<quelle>`; ein Marker irgendeiner lokalen Quelle gilt für alle, `minio` zählt für sich. Der erste Lauf überschreibt wie bisher |
+| M2 | Nicht lesbare Altdateien, die niemand mehr braucht: aus dem Ordner verschieben. Danach endet der Hinweis beim Start |

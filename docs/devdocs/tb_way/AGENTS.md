@@ -27,6 +27,7 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 - Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
 - Umbau nach `tb_core` oder Erweiterung dort: localUI und localCLI (später auch das MCP-Tool) im selben Auftrag nachziehen und über die Oberfläche testen. Checkliste: [`oberflaechen.md`](oberflaechen.md).
 - **Zwei Sprachen, immer (Regel 15):** Kein sichtbarer Text ohne `T(…)` und ohne englische Fassung in `tb_core/lang/en.json`, im selben Commit. Gilt für jede neue oder geänderte Oberfläche, auch in Mods. Eine Seite, die ohne Server läuft, trägt ihre Texte selbst (Vorbild `web/installer/index.html`). Anleitung: [`lang/README.md`](../../../toolboxv2/tb_core/lang/README.md).
+- **Kein `tb_*` importiert aus `utils`, `toolbox`, `mods`, `flows` (Regel 16)**, auch nicht lazy. Wächter: `tests/test_core/test_tb_import_rule.py`.
 - Tests eines Bausteins, den die App mitstartet, im eigenen pytest-Prozess ausführen.
 
 ## Bausteine
