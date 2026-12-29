@@ -1,9 +1,9 @@
 diff --git a/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md b/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md
 new file mode 100644
-index 0000000..fa85900
+index 0000000..4058b33
 --- /dev/null
 +++ b/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,44 @@
 +# OODA 14: Eigene Web-Apps in der laufenden Oberfläche (Systemwissen, Teil 2)
 +
 +Patch: `patches/OODA14_isaa_apps.patch`. Er baut auf OODA 9 bis 13 auf. Vorgaben: `specs.md` §6.
@@ -42,6 +42,10 @@ index 0000000..fa85900
 +| Echter Server, echter Prüfprozess: einhängen, ersetzen, Anfragen während des Wechsels, Neustart, anderer Prozess, Zugriff aus dem Netz | 12 Tests grün |
 +| Der Weg vom ersten Wort bis zum Link mit den Werkzeugen und dem Code aus dem Leitfaden | grün |
 +| Browser gegen die echte Isaa-UI: veröffentlichen, öffnen, Fehler, entfernen, Handy | 11 von 11 |
++| Gegenproben: 8 eingebaute Fehler | alle 8 rot. Einer blieb zuerst grün, der Test dafür ist ergänzt |
++| Übrige localUI-Tests mit und ohne Patch | dieselben Ergebnisse, neu rot: 0 |
++
++Schon vorher rot: `test_docker_build::test_all_feature_build_args_declared` und 2 Tests in `test_language_ui`. 11 Browser-Tests (`test_isaa_ui`, `test_language_ui`) starten hier nicht, weil Playwright für Python fehlt.
 +
 +Gemeldet, nicht geändert: Ohne die gebaute Datei `tb_web/tbjs/dist/tbjs.css` startet kein FastTB-Server. Sie fehlt in einem frischen Checkout, bis das Frontend gebaut ist.
 diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py b/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
@@ -1212,10 +1216,10 @@ index 83b9783..b0f5f15 100644
              self.assertTrue(await funcs["tb_search"]("manifest", "docs"))
 diff --git a/toolboxv2/tests/test_localui/test_own_apps.py b/toolboxv2/tests/test_localui/test_own_apps.py
 new file mode 100644
-index 0000000..def0431
+index 0000000..0b390e0
 --- /dev/null
 +++ b/toolboxv2/tests/test_localui/test_own_apps.py
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,307 @@
 +"""Own FastTB apps in the running UI: real server, real check process, own TB_HOME (localUI/own_apps.py)."""
 +import asyncio
 +import json
@@ -1393,6 +1397,11 @@ index 0000000..def0431
 +        self.assertIn("zwei!", self.get("/apps/v/")[1])
 +        self.assertEqual(("running", True), tuple((i["state"], "ZeroDivision" in i["error"]) for i in own_apps.listing())[0])
 +        self.assertIn("own:v", {m["source"] for m in app.list_mounted()})
++
++        # loads, but its page fails: only the check sees that
++        self.write("v", "from toolboxv2.tb_web import FastTB\napp = FastTB('V')\napp.get('/')(lambda: 1 / 0)\n")
++        self.assertFalse(own_apps.publish("v")["ok"])
++        self.assertIn("zwei!", self.get("/apps/v/")[1])
 +
 +    def test_requests_during_a_change_are_all_answered(self):
 +        app = self.ui()
