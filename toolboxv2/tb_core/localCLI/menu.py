@@ -16,7 +16,7 @@ from ..lang import N_, T
 from ..cliAdapter import Action, Page, Row, Tool, ToolError, guard, load, names
 from . import devices, foreground, jobs, ssh_names, status
 from .output import Output
-from .pages import LOG, Clear, Confirm, Foreground, Form, Home, Local, Open, Place, Screen
+from .pages import LOG, Choice, Clear, Confirm, Foreground, Form, Home, Local, Open, Place, Quit, Screen
 
 KINDS = {"function": N_("Funktion"), "flow": N_("Ablauf"), "mod": "Mod", "app": "App", "command": N_("Befehl"),
          "tool": N_("Werkzeug"),
@@ -59,8 +59,35 @@ def _python(argv):
 
 
 def _whole(argv, env=None):
-    """`tb <argv>` with this terminal."""
-    return Foreground(lambda: foreground.run(_python(argv), {**os.environ, **(env or {})}, jobs.short(shlex.join(argv))))
+    """`tb <argv>` with this terminal. One at a time: another one that was left has to be closed first."""
+    name = jobs.short(shlex.join(argv))
+    start = Foreground(lambda: foreground.run(_python(argv), {**os.environ, **(env or {})}, name))
+    if not (other := foreground.running()):
+        return start
+
+    def instead():
+        foreground.close()
+        return start
+    return Open(Choice(name, T("{0} läuft noch und muss zuerst geschlossen werden", other.name),
+                       (T("{0} schließen und {1} starten", other.name, name), instead),
+                       (T("zurück zu {0}", other.name), lambda: Foreground(foreground.attach))))
+
+
+def _away():
+    """For the head line: the application that was left."""
+    s = foreground.current()
+    if s is None:
+        return ""
+    return T(" ● {0} läuft · F6 ", s.name) if s.code is None else T(" {0} ist fertig · F6 zeigt es ", s.name)
+
+
+def _leave():
+    """The CLI ends and takes the application along: ask before."""
+    if not (s := foreground.running()):
+        return None
+    return Choice(T("Beenden"), T("{0} läuft noch. Sicher beenden?", s.name),
+                  (T("zurück zu {0}", s.name), lambda: Foreground(foreground.attach)),
+                  (T("{0} schließen und die CLI beenden", s.name), Quit))              # _main() closes it
 
 
 def run_command(argv, env=None):
@@ -800,7 +827,9 @@ def _main(tool, out):
         return out.count, rows if start.isaa_on else [e for e in rows if "isaa" not in f"{e.text} {e.more}".lower()]
 
     def whole(screen):
-        if screen.place.tool is start:
+        if foreground.current():
+            screen.result(Foreground(foreground.attach), screen.place)
+        elif screen.place.tool is start:
             screen.enter(whole=True)
 
     def browser(screen):
@@ -813,10 +842,13 @@ def _main(tool, out):
             9: lambda screen: screen.push(Log(log), base=1)}
     screen = Screen(start, run=run_command, admin=person.admin, veil=person.veil, device=platform.node(), ssh=ssh,
                     tools=keys, failed=_failed, log=log, wipe=out.clear, paused=out.paused,
-                    output=create_output(out.terminal))
+                    output=create_output(out.terminal), away=_away, leave=_leave)
     if tool:
         screen.stack.append(Place(load(tool)))
     threading.Thread(target=_tray, args=(start.state["profile"],), daemon=True).start()
-    code = asyncio.run(screen.run())
+    try:
+        code = asyncio.run(screen.run())
+    finally:
+        foreground.close()
     tb_logger.flush(2)
     return code

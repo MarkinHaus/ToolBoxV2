@@ -87,6 +87,16 @@ class TestGlobalIndexedOnce(Base):
         await self.agent(m, "b").backfill(show_progress=False)
         self.assertEqual(len(self.embedded), 5)
 
+    async def test_agents_keep_one_list_of_what_is_indexed(self):
+        self.write("a.md", "alpha " * 30)
+        m = self.memory()
+        first, second = self.agent(m, "eins"), self.agent(m, "zwei")
+        await first.backfill()
+        await second.backfill()
+        self.assertEqual([p for i in (first, second) for p in i._hashes if p.startswith("/global")], [])
+        self.assertIs(first._known("/global/a.md"), second._known("/global/a.md"))
+        self.assertIn("/global/a.md", first._known("/global/a.md"))
+
     async def test_agents_starting_together_embed_once(self):
         for i in range(5):
             self.write(f"f{i}.md", f"Inhalt {i}")

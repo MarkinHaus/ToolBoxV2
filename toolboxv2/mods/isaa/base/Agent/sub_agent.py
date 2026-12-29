@@ -1,8 +1,8 @@
 """
 Sub-Agent System - Parallel Task Execution for FlowAgent
 
-One flow for both engines (V3 = default, page via ISAA_SUB_AGENT_ENGINE=page or
-amd.sub_agent_engine): spawn -> wait_for / sub_agents_status -> resume_sub_agent.
+One flow for both engines (V3 = default, page via isaa.engine.sub_agent_engine in the manifest;
+ISAA_SUB_AGENT_ENGINE and amd.sub_agent_engine override it): spawn -> wait_for / sub_agents_status -> resume_sub_agent.
 
 - Every sub runs in its own task; a wait timeout only ends the waiting.
 - LLM errors and empty replies: 1 + len(RETRY_DELAYS) attempts, then "paused" with the
@@ -524,13 +524,19 @@ class SubAgentManager:
     # Engine selection: v3 (default) | page
     # ------------------------------------------------------------------
     def _sub_engine_kind(self) -> str:
-        """``ISAA_SUB_AGENT_ENGINE`` / ``amd.sub_agent_engine`` = "v3" (default) | "page".
+        """"v3" (default) | "page" from the manifest (isaa.engine.sub_agent_engine). Optional overrides:
+        ``ISAA_SUB_AGENT_ENGINE`` before ``amd.sub_agent_engine`` (one agent) before the manifest.
         Faellt auf v3 zurueck, wenn die Page-Engine nicht importierbar ist."""
+        from toolboxv2.mods.isaa.base.Agent.execution_engine import get_engine_config  # circular at the top
+
         agent = getattr(self.parent_engine, "agent", None)
         kind = (os.getenv("ISAA_SUB_AGENT_ENGINE")
                 or getattr(getattr(agent, "amd", None), "sub_agent_engine", None)
-                or "v3")
-        if str(kind).lower() != "page":
+                or get_engine_config().sub_agent_engine)
+        kind = str(kind).strip().lower()
+        if kind != "page":
+            if kind != "v3":
+                logger.warning("Sub-agent: unknown engine %r (v3 | page) -> using V3", kind)
             return "v3"
         try:
             from toolboxv2.mods.isaa.base.Agent.page.isaa import make_page_sub_engine  # noqa: F401
@@ -1082,6 +1088,21 @@ class _LayeredIndex(PathIndexDict):
 
     def stamp(self, folder: str) -> int:
         return super().stamp(folder) if self.private(folder) else self.base.stamp(folder)
+
+    def own_items(self, state: str | None = None) -> list:
+        """What parent and sub-agent hold themselves, without the files that are only in a SharedMount."""
+        found = list(dict.items(self))
+        found += [(k, self._see(k, v)) for k, v in self.base.own_items() if not self.private(k)]
+        return [(k, v) for k, v in found if state is None or v.state == state]
+
+    def only_shared(self, folder: str):
+        return None if self.private(folder) else self.base.only_shared(folder)
+
+    def attach(self, shared, base) -> None:
+        self.base.attach(shared, base)
+
+    def detach(self) -> None:
+        self.base.detach()
 
 
 class SubAgentVFS(VirtualFileSystemV2):

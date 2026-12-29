@@ -43,7 +43,7 @@ Folgefehler: Nach einem Neustart lieferte die Vektorsuche nichts oder den **fals
 
 | Grenze | Bedeutung |
 |---|---|
-| `/global` mit sehr vielen Dateien | Jeder Agent führt die Dateiliste selbst. 250 Agenten in einem gemeinsamen, wachsenden `/global` brauchen 1.102 MB statt 351 MB |
+| `/global` mit sehr vielen Dateien | Jeder Agent führt die Dateiliste selbst. 250 Agenten in einem gemeinsamen, wachsenden `/global` brauchen 1.102 MB statt 351 MB. Behoben in OODA 8 |
 | Datenbank wird größer | Vektoren stehen jetzt in SQLite, etwa 3 KB je Eintrag bei 768 Dimensionen |
 | Über 64 offenen Datenbanken schreibt page mehr | 100 page-Agenten: 1.343 statt 894 MB geschrieben, 344 statt 372 Aktionen/s. Schließen und Öffnen kostet etwas |
 | page hält 1 Datei und 1 Thread je Agent | Die Sitzungssperre muss offen bleiben |

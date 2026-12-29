@@ -10,6 +10,8 @@ import os
 import sys
 import unittest
 import uuid
+from pathlib import Path
+from unittest import mock
 from unittest.mock import patch
 
 import numpy as np
@@ -382,6 +384,39 @@ class Switch(Base, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.kind(env="page"), "page")
         self.assertEqual(self.kind(amd="page"), "page")
         self.assertEqual(self.kind(env="v3"), "v3")
+
+    def manifest(self, value):
+        """Engine-Config wie nach einem Start mit diesem Wert im Manifest."""
+        from types import SimpleNamespace
+
+        from toolboxv2.mods.isaa.base.Agent import execution_engine as ee
+        from toolboxv2.tb_manifest.schema import IsaaEngineConfig
+        app = SimpleNamespace(manifest=SimpleNamespace(isaa=SimpleNamespace(
+            engine=IsaaEngineConfig.model_validate({"sub_agent_engine": value}))))
+        with mock.patch.object(ee, "get_app", lambda *a, **k: app):
+            ee.get_engine_config(refresh=True)
+        self.addCleanup(ee.get_engine_config, refresh=True)
+
+    async def test_manifest_decides_env_and_agent_override(self):
+        self.manifest("page")
+        self.assertEqual(self.kind(), "page")
+        self.assertEqual(self.kind(env="v3"), "v3")
+        self.assertEqual(self.kind(amd="v3"), "v3")
+        self.assertEqual(self.kind(env="page", amd="v3"), "page")
+
+    async def test_unknown_value_means_v3_and_is_reported(self):
+        self.manifest("V4")
+        with mock.patch.object(sa.logger, "warning") as warn:
+            self.assertEqual(self.kind(), "v3")
+        warn.assert_called_once()
+
+    def test_shipped_manifest_says_v3(self):
+        from toolboxv2.tb_manifest.loader import resolve_env_vars, read_raw
+        from toolboxv2.tb_manifest.schema import TBManifest
+        root = Path(sa.__file__).parents[4]
+        self.assertIn("sub_agent_engine: v3", (root / "tb-manifest.yaml").read_text(encoding="utf-8"))
+        shipped = TBManifest.model_validate(resolve_env_vars(read_raw(root / "tb-manifest.yaml")))
+        self.assertEqual(shipped.isaa.engine.sub_agent_engine, "v3")
 
 
 if __name__ == "__main__":

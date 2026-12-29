@@ -6,8 +6,8 @@
 
 | Weg | Wert |
 |---|---|
-| Standard | V3 |
-| Umgebung | `ISAA_SUB_AGENT_ENGINE=page` oder `v3` |
+| Manifest | `isaa.engine.sub_agent_engine: v3` (Standard) oder `page` – seit OODA 8 |
+| Umgebung, optional | `ISAA_SUB_AGENT_ENGINE=page` oder `v3` |
 | Agent-Einstellung | `amd.sub_agent_engine` (Umgebung geht vor) |
 
 ## 2. Was V3 so viel Speicher gekostet hat

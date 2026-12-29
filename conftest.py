@@ -203,6 +203,7 @@ SLOW = frozenset({
     'toolboxv2/tb_com/tests/test_p6.py::HubLivesTest::test_hub_outlives_a_node_that_leaves_or_dies',
     'toolboxv2/tb_com/tests/test_cli.py',
     'toolboxv2/tb_com/tests/test_share.py',
+    'toolboxv2/tb_com/tests/test_share_large.py::LargeShareTest::test_large_file_does_not_fill_the_ram',
     'toolboxv2/tb_com/tests/test_hub.py::LoadTest',
     'toolboxv2/tb_com/tests/test_hub.py::FailoverTest',
     'toolboxv2/tb_com/tests/test_streams.py::StreamTest::test_one_gib_fast_and_small_memory',

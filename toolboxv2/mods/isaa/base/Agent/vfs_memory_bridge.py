@@ -268,7 +268,7 @@ class VFSMemoryIndexer:
         self.agent_name = session.agent_name
         self._pending: dict[str, float] = {}  # path → not-before timestamp
         self._deletes: set[str] = set()
-        self._hashes: dict[str, str] = {}  # path → content sha1 (indexed state)
+        self._hashes: dict[str, str] = {}  # path → content sha1 (indexed state), /global: see _known
         self._worker: asyncio.Task | None = None
         self._stopped = False
         self._prev_on_change = None
@@ -462,6 +462,11 @@ class VFSMemoryIndexer:
         stores = self.memory.get(space or self.space)
         return stores[0] if stores else None
 
+    def _known(self, path: str) -> dict[str, str]:
+        """Indexed state path belongs to: /global is the same for all agents and lies once at the store."""
+        store = self._store(GLOBAL_INDEX_SPACE) if path.startswith(GLOBAL_PREFIX) else None
+        return self._hashes if store is None else _global_hashes(store)
+
     async def _unindex(self, path: str):
         # a path may have been indexed in the agent space (backfill) or this
         # session's space (live) — invalidate both; global stays separate.
@@ -476,7 +481,7 @@ class VFSMemoryIndexer:
                     store.invalidate_by_source(f"vfs:{path}")
                 except Exception as e:
                     logger.debug(f"[VFSMemoryIndexer] unindex {path} in {sp}: {e}")
-        self._hashes.pop(path, None)
+        self._known(path).pop(path, None)
 
     def _meta_hash(self, path: str) -> str:
         """Cheap change signature from VFS METADATA only — never reads content.
@@ -538,14 +543,14 @@ class VFSMemoryIndexer:
         h = self._meta_hash(path)
         if not h:
             return
-        if self._hashes.get(path) == h:
+        if self._known(path).get(path) == h:
             return  # unchanged (decided from metadata, nothing was read)
         space = self._space_for(path, session_scoped)
         source = f"vfs:{path}"
         store = self._store(space)
         if store is not None and space in (GLOBAL_INDEX_SPACE, self.agent_space) and \
                 _global_hash_current(store, source, h):
-            self._hashes[path] = h
+            self._known(path)[path] = h
             return  # another session already indexed this exact content
         job = (space, source, h)
         if job in _INDEXING:
@@ -566,12 +571,12 @@ class VFSMemoryIndexer:
         # the stored hash), the entry is already correctly embedded — only the
         # hash TYPE is old. Migrate the stored hash to the meta hash WITHOUT
         # re-embedding. From then on only the (cheap) meta hash is compared.
-        prev = self._hashes.get(path)
+        prev = self._known(path).get(path)
         if prev and prev != h:
             content_sha1 = hashlib.sha1(content.encode("utf-8", "replace")).hexdigest()
             if content_sha1 == prev:
                 self._migrate_source_hash(store, source, h)
-                self._hashes[path] = h
+                self._known(path)[path] = h
                 return  # same content, hash migrated, no re-embed
             # else: content genuinely changed -> fall through to normal re-index
         if store is not None:
@@ -591,7 +596,7 @@ class VFSMemoryIndexer:
                 },
             )
             if ok:
-                self._hashes[path] = h
+                self._known(path)[path] = h
         except Exception as e:
             logger.error(f"[VFSMemoryIndexer] index {path} failed: {e}")
 
@@ -650,7 +655,9 @@ class VFSMemoryIndexer:
             except Exception:
                 pass
         self._hashes.update(self._load_indexed_hashes(self.agent_space))
-        self._hashes.update(self._load_indexed_hashes(GLOBAL_INDEX_SPACE))
+        shared = self._store(GLOBAL_INDEX_SPACE)
+        if shared is not None and "_vfs_hashes" not in shared.__dict__:      # the first agent reads them for all
+            _global_hashes(shared).update(self._load_indexed_hashes(GLOBAL_INDEX_SPACE))
 
         # count total up front so the bar has a denominator
         todo = [p for p in list(self.vfs.files.keys()) if self._eligible(p)]
@@ -666,7 +673,7 @@ class VFSMemoryIndexer:
         try:
             for path in todo:
                 h = self._meta_hash(path)
-                if h and self._hashes.get(path) == h:      # already indexed: nothing to wait for
+                if h and self._known(path).get(path) == h:      # already indexed: nothing to wait for
                     done += 1
                     if done % 200 == 0:
                         bar.update(done, path)
@@ -696,6 +703,11 @@ class VFSMemoryIndexer:
 # =============================================================================
 # GLOBAL INDEX TOOL — one-shot / repeatable indexing of the /global folder
 # =============================================================================
+
+
+def _global_hashes(store) -> dict[str, str]:
+    """path → hash of the /global files in this store, one dict for all agents using it"""
+    return store.__dict__.setdefault("_vfs_hashes", {})
 
 
 def _global_hash_current(store, source: str, h: str) -> bool:
@@ -779,6 +791,7 @@ async def index_global_memory(memory, only_new: bool = True,
                             stats["skipped_unchanged"] += 1
                         else:
                             if store is not None:
+                                _global_hashes(store).pop(vpath, None)
                                 try:
                                     store.invalidate_by_source(source)
                                 except Exception:

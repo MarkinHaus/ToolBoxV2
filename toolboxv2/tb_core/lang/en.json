@@ -490,7 +490,19 @@
   "22: ssh entscheidet": "22: ssh decides",
   "aus {0} · Enter übernimmt": "from {0} · Enter takes it over",
   "ssh kennt außerdem:": "ssh also knows:",
-  "Das ist nur ein Vorschlag aus {0}, dort wird nichts geändert": "This is only a suggestion from {0}, nothing is changed there"
+  "Das ist nur ein Vorschlag aus {0}, dort wird nichts geändert": "This is only a suggestion from {0}, nothing is changed there",
+  "{0} läuft noch und muss zuerst geschlossen werden": "{0} is still running and has to be closed first",
+  "── {0} · F6 zurück ins Menü, es läuft weiter · {1}× Strg+C beendet ──": "── {0} · F6 back to the menu, it goes on · {1}× Ctrl+C ends it ──",
+  "Es läuft keine Anwendung": "No application is running",
+  "   Damit F6 sie verlassen kann, ohne sie zu beenden: uv pip install pywinpty": "   For F6 to leave it without ending it: uv pip install pywinpty",
+  "Enter auswählen": "Enter choose",
+  "{0} schließen und {1} starten": "close {0} and start {1}",
+  "zurück zu {0}": "back to {0}",
+  " ● {0} läuft · F6 ": " ● {0} is running · F6 ",
+  " {0} ist fertig · F6 zeigt es ": " {0} has ended · F6 shows it ",
+  "Beenden": "Quit",
+  "{0} läuft noch. Sicher beenden?": "{0} is still running. Really quit?",
+  "{0} schließen und die CLI beenden": "close {0} and quit the CLI"
  },
  "web": {
   "Quelltext": "Source code",

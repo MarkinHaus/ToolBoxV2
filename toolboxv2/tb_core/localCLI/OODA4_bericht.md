@@ -76,3 +76,25 @@ Windows, macOS und ein echtes Tray: Dafür gibt es hier keinen Rechner.
 | Die CLI übergab immer `-p 22` und überschrieb damit einen anderen Port aus der SSH-Konfiguration | ja |
 
 Geprüft gegen einen echten `sshd` mit eigenem Port. Nicht geprüft: Windows.
+
+## F6 verlässt eine Anwendung, ohne sie zu beenden
+
+Sie läuft in einem eigenen Terminal (`foreground.py: Session`), Linux und macOS mit `pty`, Windows mit ConPTY über `pywinpty`.
+Verhalten: specs.md §2. Tests: `tests/test_localui/test_cli_background.py`, echte Abläufe im echten Terminal.
+
+| Windows | Stand |
+|---|---|
+| Ganze CLI mit Windows-Python 3.12 unter Wine: starten, F6 hinaus und hinein, Alt+6, Eingaben, zweite Anwendung, Beenden mit Rückfrage | geht |
+| 3× Strg+C | nur ab der Tastenauswertung geprüft: Die Wine-Konsole endet bei Strg+C selbst, auch mit einem Miniprogramm |
+| Microsofts `conpty.dll` aus `pywinpty`, neue Fenstergröße, das Aussehen, Windows Terminal | **nicht geprüft**, Wine kann das nicht. Dort lief Wines eigenes ConPTY |
+
+## F6 verlässt eine Anwendung, ohne sie zu beenden
+
+Sie läuft in einem eigenen Terminal (`foreground.py: Session`), Linux und macOS mit `pty`, Windows mit ConPTY über `pywinpty`.
+Verhalten: specs.md §2. Tests: `tests/test_localui/test_cli_background.py`, echte Abläufe im echten Terminal.
+
+| Windows | Stand |
+|---|---|
+| Ganze CLI mit Windows-Python 3.12 unter Wine: starten, F6 hinaus und hinein, Alt+6, Eingaben, zweite Anwendung, Beenden mit Rückfrage | geht |
+| 3× Strg+C | nur ab der Tastenauswertung geprüft: Die Wine-Konsole endet bei Strg+C selbst, auch mit einem Miniprogramm |
+| Microsofts `conpty.dll` aus `pywinpty`, neue Fenstergröße, das Aussehen, Windows Terminal | **nicht geprüft**, Wine kann das nicht. Dort lief Wines eigenes ConPTY |

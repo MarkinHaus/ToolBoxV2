@@ -408,6 +408,7 @@ isaa:
     taskmap_preinject: false
     max_dynamic_tools: 10
     adviser_mode: default
+    sub_agent_engine: v3
   observability:
     langfuse_enabled: false
     langfuse_host: ''

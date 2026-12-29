@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+import tempfile
 import threading
 
 from toolboxv2.tb_logger import get_logger
@@ -13,6 +14,8 @@ from toolboxv2.tb_logger import get_logger
 from .errors import ComError, NotAllowed
 
 GATHER_S = 0.05
+SPOOL = 4 * 1024 * 1024         # packages up to this size stay in RAM
+HEAD = 512                      # bytes of the first line: JSON, filled up with blanks
 _LOG = get_logger().getChild("com")
 
 
@@ -32,6 +35,7 @@ class Share:
         com.on_node(self._node)
         self._watch = store.namespace(namespace).watch("", self._changed)
         self._tell("ask")
+        self._tell("changed")                           # what we already hold: the others may be waiting
 
     def close(self) -> None:
         self.closed = True
@@ -89,18 +93,25 @@ class Share:
 
     def _send_package(self, to: str, since) -> None:
         from toolboxv2.tb_data import SinceTooOld
-        buf = io.BytesIO()
-        try:
-            info = self.store.export(buf, namespaces=[self.ns], since=since)
-        except SinceTooOld:
-            info = self.store.export(buf, namespaces=[self.ns])
-        if since is not None and info.count == 0:
-            return
-        head = json.dumps({"key": info.package_key, "seq": info.until_seq, "device": self.store.device_id})
-        try:
-            self.com.send_stream(to, self.name, io.BytesIO(head.encode() + b"\n" + buf.getvalue()))
-        except ComError as e:
-            _LOG.info("tb_com: share %s: %s", self.ns, e)
+        # A file, not RAM: a package can hold large files. Next to the store, because /tmp may be RAM.
+        with tempfile.SpooledTemporaryFile(SPOOL, dir=self.store.blob_dir, suffix=".tmp") as buf:
+            try:
+                buf.write(b" " * HEAD + b"\n")          # the key is only known after the export
+                try:
+                    info = self.store.export(buf, namespaces=[self.ns], since=since)
+                except SinceTooOld:
+                    info = self.store.export(buf, namespaces=[self.ns])
+                if since is not None and info.count == 0:
+                    return
+                buf.seek(0)
+                buf.write(json.dumps({"key": info.package_key, "seq": info.until_seq,
+                                      "device": self.store.device_id}).encode().ljust(HEAD))
+                buf.seek(0)
+                self.com.send_stream(to, self.name, buf)
+            except ComError as e:
+                _LOG.info("tb_com: share %s: %s", self.ns, e)
+            except OSError as e:
+                _LOG.error("tb_com: share %s: package not sent: %s", self.ns, e)
 
     def _package(self, stream) -> None:
         if stream.sender.removeprefix("tb://").partition("/")[0] not in self._ids:

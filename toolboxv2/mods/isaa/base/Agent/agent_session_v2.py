@@ -303,6 +303,7 @@ class AgentSessionV2:
                 vfs_path="/global",
                 readonly=False,
                 auto_sync=True,
+                shared=True,
             )
 
             if mount_result.get("success", True):

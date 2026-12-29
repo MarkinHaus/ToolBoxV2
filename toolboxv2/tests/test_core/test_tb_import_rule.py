@@ -16,7 +16,8 @@ ALLOWED = {                                          # Baustein -> darf außer s
     "tb_data": {"tb_manifest", "tb_logger"},
     "tb_com": {"tb_manifest", "tb_logger", "tb_data"},          # tb_data nur in share.py (lazy)
 }
-ALLOWED |= {p: {*ALLOWED, "tb_core"} for p in ("tb_web", "tb_tauri")}       # noch leer
+ALLOWED["tb_web"] = set(ALLOWED)                                # unter tb_core (tb_web/specs.md §3)
+ALLOWED["tb_tauri"] = {*ALLOWED, "tb_core"}                     # noch leer
 CORE_DEBT = {
     "__main__", "__version__", "flows", "get_app", "init_onboarding", "mods", "tb_root_dir",
     "mods.CloudM.LiveSync.share_store", "mods.CloudM.LogInSystem", "mods.CloudM.ModManager",
@@ -25,10 +26,9 @@ CORE_DEBT = {
     "utils.clis.cli_printing", "utils.clis.config_wizard", "utils.clis.manifest_cli",
     "utils.clis.service_manager", "utils.extras.fallback_tray", "utils.system.code_paths",
     "utils.system.feature_manager", "utils.system.getting_and_closing_app", "utils.system.profile",
-    "utils.system.terminal", "utils.system.types", "utils.system.user_apps", "utils.workers.fast",
-    "utils.workers.fast.account_page", "utils.workers.fast.endpoint", "utils.workers.fast.live_proxy",
-    "utils.workers.fast.wizard_api", "utils.workers.fast_tb", "utils.workers.fast_tb_handler",
-    "utils.workers.server_worker",
+    "utils.system.terminal", "utils.system.types", "utils.system.user_apps",
+    # 2026-12-29 mit account_sync, tray_api und wizard_api aus utils/workers gekommen:
+    "mods.CloudM.LiveSync.data_api_sync", "mods.CloudM.auth.device_account", "utils.system.legacy_value",
 }
 
 
@@ -72,7 +72,7 @@ class ImportRuleTest(unittest.TestCase):
         self.assertEqual(found, set(ALLOWED) | {"tb_core"})
 
     def test_tb_core_gets_no_new_debt(self):
-        now = foreign(PKG, "tb_core", {"tb_manifest", "tb_logger", "tb_data", "tb_com"})
+        now = foreign(PKG, "tb_core", {"tb_manifest", "tb_logger", "tb_data", "tb_com", "tb_web"})
         self.assertEqual({k: v for k, v in now.items() if k not in CORE_DEBT}, {}, "neue Altlast")
         self.assertEqual(CORE_DEBT - set(now), set(), "erledigt: Zeile aus CORE_DEBT streichen")
 
