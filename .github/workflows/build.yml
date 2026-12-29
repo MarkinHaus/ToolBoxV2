@@ -197,7 +197,7 @@ jobs:
       - name: Install all packages
         run: |
           npm install
-          npm install --prefix ./tbjs
+          npm install --prefix ./tb_web/tbjs
           npm install --prefix ./web
 
       - name: Build all
@@ -223,11 +223,11 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Install tbjs dependencies
-        working-directory: ./toolboxv2/tbjs
+        working-directory: ./toolboxv2/tb_web/tbjs
         run: npm install
 
       - name: Run tbjs tests
-        working-directory: ./toolboxv2/tbjs
+        working-directory: ./toolboxv2/tb_web/tbjs
         run: npm run test
 
   # ============================================================================

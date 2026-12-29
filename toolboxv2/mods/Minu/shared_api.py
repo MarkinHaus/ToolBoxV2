@@ -311,11 +311,11 @@ def get_shared_websocket_handlers(app: App):
     Neue Message Types:
     - shared_subscribe: Section abonnieren + WS channel join
     - shared_unsubscribe: Abo beenden + WS channel leave
-    - shared_update: Daten ändern (broadcasts via ZMQ to all containers)
+    - shared_update: Daten ändern (broadcast to all workers)
 
     Cross-Container:
     - subscribe joins the WS channel `shared:{section_id}`
-    - Changes broadcast via ZMQ pub/sub to all containers sharing the broker
+    - Changes are broadcast over tb_com to all workers of this TB_HOME
     - Each container's WS worker delivers to its local connections in that channel
     """
 
@@ -403,7 +403,7 @@ def get_shared_websocket_handlers(app: App):
             if not section.has_permission(user.uid, SharedPermission.WRITE):
                 return {"type": "error", "message": "Keine Schreibberechtigung"}
 
-            # Operation ausführen (broadcasts via ZMQ + local)
+            # Operation ausführen (broadcast)
             if operation == "set":
                 await section.set(path, value, author_id=user.uid)
             elif operation == "merge":

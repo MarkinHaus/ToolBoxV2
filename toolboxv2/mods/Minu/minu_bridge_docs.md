@@ -28,8 +28,7 @@ if WS is unavailable.
 ## Quick start
 
 ```python
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
+from toolboxv2.tb_web import FastTB
 from toolboxv2.mods.Minu.minu_bridge import MinuBridge
 from toolboxv2.mods.Minu.core import MinuView, State, Column, Heading, Text, Button
 
@@ -50,16 +49,10 @@ class Counter(MinuView):
     async def increment(self, event):
         self.count.value += 1  # pushed live via WS
 
-# Start with WS infrastructure
-handler = FastTBHandler(app)
-wsgi_app = handler.as_wsgi_app(enable_ws=True)
-
-# waitress or uvicorn
-from waitress import serve
-serve(wsgi_app, host="0.0.0.0", port=8000)
+app.serve(host="127.0.0.1", port=8000)      # page and WebSocket on one port
 ```
 
-Browse `http://localhost:8000/counter` — state changes are pushed live over WebSocket.
+Browse `http://localhost:8000/openCounter` (a view whose WebSocket is public gets `open` in front of its name) — state changes are pushed live over WebSocket.
 
 ---
 
@@ -72,7 +65,7 @@ and per-view overrides.
 
 ```python
 minu = MinuBridge(app)
-minu.public = True       # Views are public by default (no auth required)
+minu.public = True       # Views are public. Without it: localhost or login
 minu.ws_public = True    # WebSocket connections allowed without auth
 ```
 
@@ -105,8 +98,8 @@ The ToolBoxV2 `AccessController` grants anonymous access to handlers whose
 function name starts with `open`. MinuBridge uses this convention for the
 WebSocket route:
 
-- `ws_public=True` → WS path becomes `/ws/openDashboard` → `AccessController` sees function `openDashboard` → allowed
-- `ws_public=False` → WS path stays `/ws/dashboard` → `AccessController` requires auth
+- `ws_public=True` → WS path becomes `/ws/openDashboard` → everybody may connect
+- `ws_public=False` → WS path stays `/ws/dashboard` → login needed
 
 This is handled automatically by MinuBridge. When `ws_public=True` and
 the path doesn't already contain `open`, the WS path is rewritten:
@@ -127,7 +120,7 @@ and falls back to HTTP POST silently.
 ### How it works
 
 1. Page loads → client renders view from initial JSON
-2. Client opens WebSocket to `/ws/open{Path}` (port from config, default 8100)
+2. Client opens WebSocket to `/ws/open{Path}` on the port of the page
 3. Client sends `{type: "init", sessionId: "..."}` → server binds `_send_callback`
 4. Button clicks → sent as WS events → server runs handler → patches pushed live
 5. If WS fails → client falls back to HTTP POST → patches returned in response
@@ -253,44 +246,9 @@ object, same toast, same console output.
 
 ---
 
-## Standalone mode with WebSocket
+## Start
 
-```python
-handler = FastTBHandler(app)
-wsgi_app = handler.as_wsgi_app(enable_ws=True)
-```
-
-`enable_ws=True` starts three background threads automatically:
-
-1. **ZMQ Broker** — PUB/SUB proxy for inter-worker communication
-2. **WS Worker** — WebSocket server on `config.ws_worker.port` (default 8100)
-3. **Event Bridge** — connects HTTP worker to WS worker via ZMQ, installs `app.ws_send()`
-
-The client JS auto-connects to the WS port. If `enable_ws` is not set,
-it defaults to `True` when any `@minu.view()` or `@app.websocket()` routes exist.
-
-### Inside HTTPWorker (production)
-
-Three lines in `server_worker.py`:
-
-```python
-# 1. __init__
-self._fast_tb_handler = None
-
-# 2. run()
-if fast_tb_app:
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-    self._fast_tb_handler = FastTBHandler(fast_tb_app, self._session_manager)
-    ws_handlers = fast_tb_app.get_websocket_handlers()
-    if ws_handlers:
-        self._app.websocket_handlers.update(ws_handlers)
-
-# 3. wsgi_app() — after toolbox_handler check, before 404
-elif self._fast_tb_handler and self._fast_tb_handler.has_route(request.path, request.method):
-    status, headers, body = self._run_async(
-        self._fast_tb_handler.handle_request(request)
-    )
-```
+`app.serve(...)` locally, `tb workers start --app my_app:app` on a server. View state lives in tb_data, so any web worker can answer the next event of a session.
 
 ---
 
@@ -385,7 +343,7 @@ minu = MinuBridge(app)
 
 | Attribute | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `public` | `bool` | `True` | Default: views are public. `False` = all views require auth |
+| `public` | `bool` | `None` | `None`: localhost or login. `True`: everybody. `False`: always login |
 | `ws_public` | `bool` | `True` | Default: WS open for anonymous. `False` = WS requires auth |
 | `with_3d` | `bool` | `False` | Enable 3D background |
 | `style_toggle` | `bool` | `True` | Show Glass↔Paper toggle |
@@ -402,7 +360,7 @@ minu = MinuBridge(app)
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
 | `path` | `str` | required | URL path (e.g. `"/dashboard"`) |
-| `require_auth` | `bool\|None` | `None` | HTTP auth gate. `None` = use `not minu.public` |
+| `require_auth` | `bool\|None` | `None` | HTTP auth gate. `None` = use `minu.public` |
 | `ws_public` | `bool\|None` | `None` | WS access. `None` = use `minu.ws_public` |
 | `icon` | `str\|None` | `None` | Material Symbols icon for NavMenu |
 | `label` | `str\|None` | `None` | NavMenu label (default: class name) |
@@ -435,24 +393,17 @@ minu = MinuBridge(app)
 ## File layout
 
 ```
-toolboxv2/utils/workers/
-├── fast_tb.py           # FastTB class, decorators, WebSocketContext, mount_static
-├── fast_tb_handler.py   # Dispatch, DI, Result handling, as_wsgi_app, WS infra startup
-├── server_worker.py     # HTTPWorker, WebSocketMessageHandler, AccessController
-├── ws_worker.py         # WebSocket server (websockets lib)
-├── ws_bridge.py         # ZMQ→WS bridge (app.ws_send, app.ws_broadcast)
-├── event_manager.py     # ZMQ PUB/SUB + PUSH/PULL
-├── session.py           # SessionData, SessionManager, SignedCookieSession
-└── config.py            # Config dataclasses (WSWorkerConfig etc.)
+toolboxv2/tb_web/            # FastTB, worker, sessions: see specs.md
 
 toolboxv2/mods/Minu/
 ├── minu_bridge.py       # MinuBridge: @minu.view() decorator, WS+HTTP dispatch
+├── saved.py             # View state in tb_data
 ├── core.py              # MinuView, MinuSession, ReactiveState, Components
 ├── user.py              # AnonymousUser, AuthenticatedUserWrapper, MinuUser
 ├── shared.py            # SharedSection, SharedManager
 └── shared_api.py        # REST + WS endpoints for shared sections
 
-toolboxv2/tbjs/src/ui/
+toolboxv2/tb_web/tbjs/src/ui/
 └── components/Minu/
     └── MinuRenderer.js  # Client-side renderer, _applyPatches, _renderView
 ```

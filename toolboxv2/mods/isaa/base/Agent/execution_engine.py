@@ -2590,6 +2590,7 @@ BEISPIELE:
             # Helper to enrich chunks
             def enrich(chunk):
                 chunk.setdefault("agent", agent_name)
+                chunk.setdefault("run_id", ctx.run_id)
                 chunk.setdefault("iter", ctx.current_iteration)
                 chunk.setdefault("max_iter", ctx.max_iterations)
                 chunk.setdefault("is_sub", is_sub)
@@ -3144,6 +3145,7 @@ BEISPIELE:
         # --- enrich (same as stream_generator) ---
         def enrich(chunk):
             chunk.setdefault("agent", agent_name)
+            chunk.setdefault("run_id", ctx.run_id)
             chunk.setdefault("iter", ctx.current_iteration)
             chunk.setdefault("max_iter", ctx.max_iterations)
             chunk.setdefault("is_sub", is_sub)
@@ -6856,7 +6858,11 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
                 f"but no ctx_snapshot available. Cannot resume without execution state. "
                 f"Increase obs.snapshot_interval or ensure snapshots are written."
             )
+        return await self.resume_from_checkpoint(ctx_snapshot, max_iterations, content, stream)
 
+    async def resume_from_checkpoint(self, ctx_snapshot: dict, max_iterations: int = 30, content: str = "",
+                                     stream: bool = False):
+        """Go on from ExecutionContext.to_checkpoint(), also in another process. Same result as resume_from_disk."""
         # 2. Reconstruct ExecutionContext
         ctx = ExecutionContext.from_checkpoint(ctx_snapshot)
 
@@ -6903,7 +6909,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
         self._active_executions[ctx.run_id] = ctx
 
         self.live.log(
-            f"[COLD RESUME] Restored run {run_id} at iter {ctx.current_iteration}, "
+            f"[COLD RESUME] Restored run {ctx.run_id} at iter {ctx.current_iteration}, "
             f"session={session_id}, skills={len(ctx.matched_skills)}, "
             f"persona={ctx.active_persona.name}",
             logging.INFO,
@@ -6924,6 +6930,16 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
             max_iterations=max_iterations,
             ctx=ctx,
         )
+
+    async def adopt_checkpoint(self, ctx_snapshot: dict) -> str:
+        """Make a checkpoint from another process a paused execution of this one. -> run_id"""
+        ctx = ExecutionContext.from_checkpoint(ctx_snapshot)
+        session_id = ctx.session_id or "default"
+        await self._restore_cold_ctx(ctx, await self.agent.session_manager.get_or_create(session_id))
+        ctx.status = "paused"
+        self._active_executions[ctx.run_id] = ctx
+        self._session_last_run[session_id] = ctx.run_id
+        return ctx.run_id
 
     def get_interrupted_runs(self) -> list[dict]:
         """

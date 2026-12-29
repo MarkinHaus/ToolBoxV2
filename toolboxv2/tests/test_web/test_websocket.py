@@ -37,8 +37,8 @@ except ImportError:
 
 # =================== Configuration ===================
 
-# WebSocket server typically runs on a different port
-WS_PORT = 8100
+# HTTP and WS share one port
+WS_PORT = 8000
 WS_BASE_URL = f"ws://localhost:{WS_PORT}"
 WS_MAIN_URL = f"{WS_BASE_URL}/ws"
 

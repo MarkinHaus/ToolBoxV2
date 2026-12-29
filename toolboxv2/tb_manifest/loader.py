@@ -102,7 +102,7 @@ def default_manifest_data() -> dict:
         "mods": {
             "installed": {"CloudM": "^0.1.0", "DB": "^0.0.3"},
             "init_modules": ["CloudM", "DB"],
-            "open_modules": ["CloudM.AuthHelper", "CloudM.Auth"],
+            "open_modules": [],
         },
         "services": {"enabled": ["workers", "db"]},
     }
@@ -348,10 +348,6 @@ def validate(manifest: Optional[TBManifest] = None) -> Tuple[bool, List[str]]:
     for w in m.workers.http:
         if w.port in ports:
             err(f"Duplicate port {w.port} in HTTP workers")
-        ports.append(w.port)
-    for w in m.workers.websocket:
-        if w.port in ports:
-            err(f"Duplicate port {w.port} (conflicts with HTTP worker)")
         ports.append(w.port)
 
     return not any(x.startswith("ERROR:") for x in msgs), msgs

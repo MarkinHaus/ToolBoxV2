@@ -159,7 +159,15 @@ class ModsConfig(BaseModel):
     )
     open_modules: List[str] = Field(
         default_factory=list,
-        description="Modules accessible via API without auth"
+        description="Every function of these modules is public (login itself needs no entry)"
+    )
+    admin_modules: List[str] = Field(
+        default_factory=lambda: ["ToolBox"],
+        description="Modules only admins may call (tb_web specs §5)"
+    )
+    level_requirements: Dict[str, int] = Field(
+        default_factory=dict,
+        description="Needed level per 'Mod' or 'Mod.function', e.g. {'isaa': 2}; -1 = admin, 0 = public"
     )
     watch_modules: List[str] = Field(
         default_factory=list,
@@ -212,17 +220,6 @@ class ComConfig(BaseModel):
     nodes: Dict[str, ComNode] = Field(default_factory=dict)
 
 
-class ZMQConfig(BaseModel):
-    """ZeroMQ IPC configuration."""
-    pub_endpoint: str = Field(default="tcp://127.0.0.1:5555")
-    sub_endpoint: str = Field(default="tcp://127.0.0.1:5556")
-    req_endpoint: str = Field(default="tcp://127.0.0.1:5557")
-    http_to_ws_endpoint: str = Field(default="tcp://127.0.0.1:5558")
-    hwm_send: int = Field(default=10000)
-    hwm_recv: int = Field(default=10000)
-    cluster_secret: str = Field(default="")
-
-
 class ManagerConfig(BaseModel):
     """Worker manager configuration."""
     web_ui_host: str = Field(default="127.0.0.1")
@@ -239,7 +236,7 @@ class ManagerConfig(BaseModel):
     live_ui_host: str = Field(default="127.0.0.1")
     # Dedicated port for the '/' live-UI owner. THIS is the port the tray icon,
     # the Tauri shell and the browser fallback all open — see
-    # toolboxv2/utils/workers/fast/endpoint.py. Was 8700 here while every other
+    # toolboxv2/tb_web/endpoint.py. Was 8700 here while every other
     # layer defaulted to 5000; unified so an unconfigured install still agrees
     # with itself.
     live_ui_port: int = Field(default=8467)
@@ -253,7 +250,6 @@ class ServicesConfig(BaseModel):
         default_factory=lambda: ["workers", "db"],
         description="Services to run (workers, db, minio, registry)"
     )
-    zmq: ZMQConfig = Field(default_factory=ZMQConfig)
     manager: ManagerConfig = Field(default_factory=ManagerConfig)
 
 
@@ -270,27 +266,28 @@ class HTTPWorkerInstance(BaseModel):
     ssl_key: Optional[str] = Field(default=None)
 
 
-class WSWorkerInstance(BaseModel):
-    """Single WebSocket worker instance configuration."""
-    name: str = Field(default="ws_main")
-    host: str = Field(default="127.0.0.1")
-    port: int = Field(default=8468)  # canonical WS port (matches worker_manager.rs)
-    max_connections: int = Field(default=10000)
-    ping_interval: int = Field(default=30)
-    ping_timeout: int = Field(default=10)
-    compression: bool = Field(default=True)
+class BackgroundWorkers(BaseModel):
+    """Background workers, owner tb_web (tb_web specs §8, §12)."""
+    min: int = Field(default=1, ge=0)
+    max: int = Field(default=4, ge=1)
+    keep_days: float = Field(default=7, ge=0, description="Finished runs are kept this long")
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.min > self.max:
+            raise ValueError(f"workers.background: min {self.min} is larger than max {self.max}")
+        return self
 
 
 class WorkersConfig(BaseModel):
-    """Worker instances configuration - supports multiple HTTP/HTTPS and WS workers."""
+    """Workers of tb_web: web (HTTP, WS, SSE on one port) and background."""
     http: List[HTTPWorkerInstance] = Field(
         default_factory=lambda: [HTTPWorkerInstance()],
         description="HTTP/HTTPS worker instances"
     )
-    websocket: List[WSWorkerInstance] = Field(
-        default_factory=lambda: [WSWorkerInstance()],
-        description="WebSocket worker instances"
-    )
+    app: str = Field(default="toolboxv2.tb_web.default_app:app",
+                     description="FastTB app the workers serve: <module>:<name>")
+    background: BackgroundWorkers = Field(default_factory=BackgroundWorkers)
 
 
 class NginxConfig(BaseModel):
@@ -308,7 +305,6 @@ class NginxConfig(BaseModel):
     rate_limit_rate: str = Field(default="10r/s")
     rate_limit_burst: int = Field(default=20)
     max_http_workers: int = Field(default=8)
-    max_ws_workers: int = Field(default=4)
 
 
 class SessionConfig(BaseModel):

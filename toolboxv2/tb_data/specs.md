@@ -336,19 +336,10 @@ Die Werte und Key-Namen in `r/<seq>.json` bleiben lesbar wie bisher (Werte sind 
 | L6 | Lässt sich eine alte Blob-Datei nicht löschen, weil sie noch offen ist (Windows), gilt der Schreibvorgang trotzdem. Der nächste Schreibvorgang versucht es erneut, der Rest geht mit `status --fix` |
 | L7 | `status --fix` läuft in der Schreibsperre und lässt `.tmp`-Dateien stehen, an denen in der letzten Stunde geschrieben wurde. Scheitert eine Transaktion, wird auch ihre fertige Blob-Datei gelöscht |
 | L8 | `open_reader(key).size` = Länge des Werts (für `Content-Length`). Mods geben große Werte mit `open_reader`/`open_writer` weiter, nicht mit `get`/`set` (Beispiel `mods/FileWidget.py`, Download) |
-| C4 | `db_helpers.scan` in **einer** Abfrage statt einem `get_json` je Key (100 000 Nutzer: 2,4 s). Braucht in tb_data einen Aufruf, der Key und Wert zusammen liefert (z. B. `ns.items(prefix)`); Admin-Listen dazu seitenweise laden |
-| C5 | `import_` in größeren Transaktionen statt einer je Zeile (100 000 Zeilen: 46 s). Die Regel „Zeilen vor dem Fehler sind importiert“ (§9) bleibt |
-| C6 | Abgelaufene `AUTH_BLACKLIST::<jti>` löschen (Feld `expires`). Heute räumt sie niemand auf, der Namensraum wächst dauerhaft |
 
-### 19.4 Grenzen und große Werte (Paket A, freigegeben 2026-12-27)
+### 19.5 Migration wiederholen (Fund auf der Instanz des Owners, 2026-12-29)
 
 | # | Festlegung |
 |---|---|
-| L1 | Die Verbindung gehört dem Thread und schließt, wenn er endet (vorher 2 offene Dateien je beendetem Thread) |
-| L2 | Wird ein großer Wert ersetzt, während ihn jemand liest, liest `get`/`open_reader` die Zeile neu. Zeigt sie zweimal auf dieselbe fehlende Datei, ist es ein `IntegrityError`. Der Export nimmt dann die aktuelle Version des Keys; ihre `seq` liegt über `until_seq`, das nächste Delta bringt sie noch einmal (`unchanged`) |
-| L3 | `BlobReader.read` ist linear, gleich wie groß die Stücke sind |
-| L4 | Präfix-Suche = Bereich `key >= p AND key < ende(p)` über den Index `(ns, key)` (`store.key_range`), Ergebnis wie `str.startswith` |
-| L5 | `set` über `inline_max` geht intern durch `open_writer`: erst die Datei, die Schreibsperre nur für die Zeile. `update` und Konfliktkopien beim Import schreiben weiter in der Sperre (E9) |
-| L6 | Lässt sich eine alte Blob-Datei nicht löschen, weil sie noch offen ist (Windows), gilt der Schreibvorgang trotzdem. Der nächste Schreibvorgang versucht es erneut, der Rest geht mit `status --fix` |
-| L7 | `status --fix` läuft in der Schreibsperre und lässt `.tmp`-Dateien stehen, an denen in der letzten Stunde geschrieben wurde. Scheitert eine Transaktion, wird auch ihre fertige Blob-Datei gelöscht |
-| L8 | `open_reader(key).size` = Länge des Werts (für `Content-Length`). Mods geben große Werte mit `open_reader`/`open_writer` weiter, nicht mit `get`/`set` (Beispiel `mods/FileWidget.py`, Download) |
+| M1 | Lief `tb data migrate` schon einmal, schreibt ein weiterer Lauf nur Keys, die es in tb_data noch nicht gibt. Geänderte und gelöschte Werte bleiben. Eine nur zum Teil gelesene Quelle trägt `partial_<quelle>`; ein Marker irgendeiner lokalen Quelle gilt für alle, `minio` zählt für sich. Der erste Lauf überschreibt wie bisher |
+| M2 | Nicht lesbare Altdateien, die niemand mehr braucht: aus dem Ordner verschieben. Danach endet der Hinweis beim Start |

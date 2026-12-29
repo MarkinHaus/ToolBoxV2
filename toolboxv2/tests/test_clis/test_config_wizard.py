@@ -417,9 +417,8 @@ class TestWorkersSchemaCompatibility(unittest.TestCase):
         data = _fresh_manifest_dict()
         self.assertIsInstance(data["workers"]["http"], list)
 
-    def test_workers_websocket_in_model_dump_is_list(self):
-        data = _fresh_manifest_dict()
-        self.assertIsInstance(data["workers"]["websocket"], list)
+    def test_no_websocket_workers_of_their_own(self):
+        self.assertNotIn("websocket", _fresh_manifest_dict()["workers"])   # tb_web: HTTP and WS on one port
 
     def test_wizard_workers_raises_typeerror_on_schema_dump(self):
         """
@@ -451,10 +450,9 @@ class TestWorkersSchemaCompatibility(unittest.TestCase):
         self.assertIsInstance(result["workers"]["http"][0]["port"], int)
 
     def test_schema_workersconfig_accepts_list_of_instances(self):
-        from toolboxv2.tb_manifest.schema import HTTPWorkerInstance, WSWorkerInstance
+        from toolboxv2.tb_manifest.schema import HTTPWorkerInstance
         wc = WorkersConfig(
             http=[HTTPWorkerInstance(port=8080)],
-            websocket=[WSWorkerInstance(port=8100)],
         )
         self.assertEqual(wc.http[0].port, 8080)
         self.assertIsInstance(wc.http[0].port, int)
@@ -491,10 +489,9 @@ class TestManifestLoaderValidate(unittest.TestCase):
                 tm.validate()
 
     def test_duplicate_worker_port_is_detected(self):
-        from toolboxv2.tb_manifest.schema import HTTPWorkerInstance, WSWorkerInstance
+        from toolboxv2.tb_manifest.schema import HTTPWorkerInstance
         manifest = TBManifest(workers=WorkersConfig(
-            http=[HTTPWorkerInstance(port=8000)],
-            websocket=[WSWorkerInstance(port=8000)],  # conflict!
+            http=[HTTPWorkerInstance(name="a", port=8000), HTTPWorkerInstance(name="b", port=8000)],  # conflict!
         ))
         is_valid, errors = self._loader_with(manifest).validate()
         self.assertFalse(is_valid)

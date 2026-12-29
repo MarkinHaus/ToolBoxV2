@@ -76,8 +76,8 @@ class TestServiceRegistry(unittest.TestCase):
         self.assertIsNotNone(registry.get("workers"))
         self.assertIsNone(registry.get("db"))
 
-        # Infrastructure services
-        self.assertIsNotNone(registry.get("broker"))
+        # tb_com brings its own relay: no broker to start
+        self.assertIsNone(registry.get("broker"))
 
         # Extension services
         self.assertIsNotNone(registry.get("p2p"))

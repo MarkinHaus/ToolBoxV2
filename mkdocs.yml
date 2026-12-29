@@ -74,7 +74,21 @@ plugins:
         core/tbjs.md: frontend/tbjs.md
         core/toolbox_guidelines.md: devdocs/guidelines.md
         core/toolboxv2.md: reference/toolboxv2.md
-        core/workers.md: runtime/workers_core.md
+        core/workers.md: runtime/index.md
+        runtime/config.md: runtime/index.md
+        runtime/debug_runner.md: runtime/index.md
+        runtime/event_manager.md: runtime/index.md
+        runtime/fast_tb_handler.md: runtime/fasttb.md
+        runtime/server_worker.md: runtime/index.md
+        runtime/session.md: runtime/index.md
+        runtime/session_custom.md: runtime/index.md
+        runtime/tauri_integration.md: runtime/index.md
+        runtime/toolbox_integration.md: runtime/index.md
+        runtime/workers_core.md: runtime/index.md
+        runtime/ws_bridge.md: runtime/index.md
+        devdocs/cli_worker_manager.md: runtime/index.md
+        devdocs/toolbox_integration.md: runtime/index.md
+        devdocs/ws_worker.md: runtime/index.md
         tb_browser/index.md: frontend/tb_browser.md
         toolboxv2/flows/adaptive_prompt_system.md: flows/adaptive_prompt_system.md
         toolboxv2/flows/chain.md: flows/chain.md
@@ -90,17 +104,17 @@ plugins:
         toolboxv2/mods/CloudM/mod_manager.md: mods/CloudM/mod_manager.md
         toolboxv2/mods/CloudM/user_data.md: mods/CloudM/user_data.md
         toolboxv2/utils/extras/mkdocs.md: devdocs/docs_toolchain.md
-        toolboxv2/utils/workers/config.md: runtime/config.md
-        toolboxv2/utils/workers/debug_runner.md: runtime/debug_runner.md
-        toolboxv2/utils/workers/event_manager.md: runtime/event_manager.md
+        toolboxv2/utils/workers/config.md: runtime/index.md
+        toolboxv2/utils/workers/debug_runner.md: runtime/index.md
+        toolboxv2/utils/workers/event_manager.md: runtime/index.md
         toolboxv2/utils/workers/fast/FASTTB_DOCS.md: runtime/fasttb.md
-        toolboxv2/utils/workers/fast_tb_handler.md: runtime/fast_tb_handler.md
-        toolboxv2/utils/workers/server_worker.md: runtime/server_worker.md
-        toolboxv2/utils/workers/session.md: runtime/session.md
-        toolboxv2/utils/workers/session_custom.md: runtime/session_custom.md
-        toolboxv2/utils/workers/tauri_integration.md: runtime/tauri_integration.md
-        toolboxv2/utils/workers/toolbox_integration.md: runtime/toolbox_integration.md
-        toolboxv2/utils/workers/ws_bridge.md: runtime/ws_bridge.md
+        toolboxv2/utils/workers/fast_tb_handler.md: runtime/fasttb.md
+        toolboxv2/utils/workers/server_worker.md: runtime/index.md
+        toolboxv2/utils/workers/session.md: runtime/index.md
+        toolboxv2/utils/workers/session_custom.md: runtime/index.md
+        toolboxv2/utils/workers/tauri_integration.md: runtime/index.md
+        toolboxv2/utils/workers/toolbox_integration.md: runtime/index.md
+        toolboxv2/utils/workers/ws_bridge.md: runtime/index.md
         workers/index.md: runtime/index.md
   - mkdocstrings:
       handlers:
@@ -146,20 +160,9 @@ nav:
       - Folder Sync: mods/CloudM/folder_sync.md
       - Dashboards: mods/CloudM/dashboards.md
   - Runtime:
-      - Worker System: runtime/index.md
-      - Workers (Core): runtime/workers_core.md
+      - Web Runtime: runtime/index.md
       - ServiceManager: runtime/service_manager.md
-      - Config: runtime/config.md
-      - Server Worker: runtime/server_worker.md
-      - FastTB Handler: runtime/fast_tb_handler.md
       - FastTB: runtime/fasttb.md
-      - Sessions: runtime/session.md
-      - Custom Sessions: runtime/session_custom.md
-      - Event Manager: runtime/event_manager.md
-      - WS Bridge: runtime/ws_bridge.md
-      - Toolbox Integration: runtime/toolbox_integration.md
-      - Tauri Integration: runtime/tauri_integration.md
-      - Debug Runner: runtime/debug_runner.md
   - Storage:
       - Database Modes (LC/LR/RR/CB): storage/ref_database.md
       - BlobDB & Offline Fallback: storage/ref_blobdb.md

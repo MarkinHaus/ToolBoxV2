@@ -129,7 +129,7 @@ pub, priv = Code.load_keys_from_files("keys")
 
 ## Used By
 
-- [Session Management](../runtime/session.md) — `pem_to_public_key`
+- [Web Runtime](../runtime/index.md)
 - [FileHandlerV2](file_handler.md) — `encrypt_symmetric` (verschlüsselte Configs)
 - [BlobStorage](../storage/ref_blobdb.md) — `Code` für Blob-Verschlüsselung
 - [CloudM Auth](../mods/CloudM/auth.md) — Signaturen, JWT

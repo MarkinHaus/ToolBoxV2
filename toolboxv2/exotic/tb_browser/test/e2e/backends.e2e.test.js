@@ -194,15 +194,12 @@ describe('Backend URL construction', () => {
 
   function getWsUrl(apiBase) {
     if (!apiBase) return null;
-    const isLocal = apiBase.includes('localhost') || apiBase.includes('127.0.0.1');
-    return isLocal
-      ? apiBase.replace(/^http/, 'ws').replace(/:\d+$/, '') + ':5001'
-      : apiBase.replace(/^http/, 'ws');
+    return apiBase.replace(/^http/, 'ws');  // HTTP and WS share one port
   }
 
   test.each([
-    ['local',  'http://localhost:8080', 'ws://localhost:5001'],
-    ['tauri',  'http://localhost:5000', 'ws://localhost:5001'],
+    ['local',  'http://localhost:8080', 'ws://localhost:8080'],
+    ['tauri',  'http://localhost:5000', 'ws://localhost:5000'],
     ['remote', 'https://simplecore.app', 'wss://simplecore.app'],
     ['native', null, null],
   ])('backend=%s → apiBase=%s wsUrl=%s', (backend, expectedApi, expectedWs) => {

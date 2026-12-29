@@ -226,12 +226,22 @@ _SRC = {"minidictdb": (_paths_minidictdb, _load_minidictdb),
                   _load_minio)}
 
 
+def _tried(store) -> set:
+    """Sources an earlier run already imported from, completely or in part (specs §19.5 M1).
+    One run goes over all SOURCES, so one marker speaks for all of them; minio is separate."""
+    if store is None:
+        return set()
+    done = {n for n in (*SOURCES, "minio")
+            if store.meta(f"migrated_{n}") is not None or store.meta(f"partial_{n}") is not None}
+    return done | set(SOURCES) if done & set(SOURCES) else done
+
+
 def run(app_id: str, dry_run: bool = False, from_minio: bool = False) -> int:
     """-> exit code: 1 if a source failed (P5). --dry-run creates nothing (P7)."""
     from .store import now_ms, open_store
     has_db = (tm.data_root() / app_id / "tb_data.db").exists()
     store = open_store(app_id) if (has_db or not dry_run) else None
-    old, rc = _OldKey(), 0
+    old, rc, tried = _OldKey(), 0, _tried(store)
     for name in SOURCES + (("minio",) if from_minio else ()):
         if store is not None and store.meta(f"migrated_{name}") is not None:
             print(f"{name}: already migrated")
@@ -248,15 +258,21 @@ def run(app_id: str, dry_run: bool = False, from_minio: bool = False) -> int:
         rc = 1 if errors else rc
         if dry_run:
             continue
+        kept, again = 0, name in tried
         with store._tx() as tx:
             for ns, key, value in items:
+                if again and tx.con.execute("SELECT 1 FROM kv WHERE ns=? AND key=?",
+                                            (ns, key)).fetchone():
+                    kept += 1                     # imported before; may be newer or deleted by now
+                    continue
                 store.set_value(tx, ns, key, value)
-            if not errors:
-                tx.con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
-                               (f"migrated_{name}", now_ms()))
+            tx.con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+                           (f"{'partial' if errors else 'migrated'}_{name}", now_ms()))
+        if kept:
+            print(f"{name}: {kept} values were already here and stay as they are")
     if rc:
-        print("tb data migrate: fix the sources above and run it again; migrated sources "
-              "are not repeated", file=sys.stderr)
+        print("tb data migrate: fix the sources above and run it again, or move them away if you "
+              "do not need them; values already in tb_data are not overwritten", file=sys.stderr)
     return rc
 
 

@@ -134,7 +134,7 @@ the gate reports and skips them rather than pretending they passed.
 
 ```bash
 # from a ToolBoxV2 checkout
-python tb_atomic.py pack toolboxv2/utils/workers/fast_tb.py \
+python tb_atomic.py pack toolboxv2/tb_web/fasttb.py \
     --root . \
     -o dist_atomic \
     [--name tbv-fast-tb] \
@@ -151,7 +151,7 @@ dist_atomic/
 │  ├─ .tbv_core.json
 │  └─ pyproject.toml
 └─ tbv-fast-tb/              # the leaf
-   ├─ tbv/utils/workers/fast_tb.py
+   ├─ tbv/tb_web/fasttb.py
    └─ pyproject.toml
 ```
 
@@ -213,7 +213,7 @@ Against a real `github.com/MarkinHaus/ToolBoxV2` checkout, in a fresh venv with
 
 - `tbv.mods.isaa.base.hybrid_memory` imports standalone; live FAISS
   `add_embeddings` + `search` roundtrip returns the correct nearest neighbour.
-- `tbv.utils.workers.fast_tb` imports standalone; `FastTB` route registration
+- `tbv.tb_web.fasttb` imports standalone; `FastTB` route registration
   works.
 - Shim: `get_logger` real; `get_app()` raises `ImportError`.
 - A real TB test (`test_styles.py`), selected by the gate and rewritten,

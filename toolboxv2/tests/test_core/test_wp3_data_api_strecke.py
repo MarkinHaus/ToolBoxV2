@@ -117,8 +117,8 @@ class _Server:
         self.users = json.loads(users_file.read_text())
         self.log = open(self.root / "server.log", "wb")
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "toolboxv2.utils.workers.server_worker",
-             "-H", "127.0.0.1", "-p", str(self.port), "-w", "t7b"],
+            [sys.executable, "-m", "toolboxv2.tb_web", "web", "toolboxv2.tb_web.default_app:app",
+             "--host", "127.0.0.1", "--port", str(self.port)],
             env=self.env, cwd=str(self.root), stdout=self.log,
             stderr=subprocess.STDOUT)
         deadline = time.time() + SERVER_START_LIMIT

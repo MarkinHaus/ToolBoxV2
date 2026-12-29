@@ -13,7 +13,7 @@ description: Tauri desktop integration — native window, tray, UI widgets
 enabled: true
 files:
 - utils/clis/tauri_cli.py
-- utils/workers/tauri_integration.py
+- tb_core/localUI/desktop.py
 - utils/extras/base_widget.py
 - utils/extras/show_and_hide_console.py
 - utils/extras/qr.py

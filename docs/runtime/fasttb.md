@@ -1,315 +1,139 @@
-# FastTB — API Reference & Integration Guide
+# FastTB
 
-> **Also see:** [FastTBHandler](fast_tb_handler.md) — internal dispatch engine (DI, routing, WSGI bridge, SSE streaming).
+FastAPI-like routing on [`tb_web`](index.md): HTTP, WebSocket, SSE, static files and background runs in one app.
 
-> FastAPI-like routing for the ToolBoxV2 Worker System.
-> Zero migration, dual-mode: WSGI (Waitress) or ASGI (Uvicorn).
-
----
-
-## Quick Start
+## Quick start
 
 ```python
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.server_worker import ParsedRequest
-from toolboxv2.utils.workers.session import SessionData
+# my_app.py
+from toolboxv2.tb_web import FastTB
 
 app = FastTB(title="MyService")
 
 @app.get("/hello/{name}")
-async def hello(name: str):
+async def open_hello(name: str):        # name starts with open: public
     return {"message": f"Hello {name}"}
 
 @app.post("/items")
-async def create_item(request: ParsedRequest, session: SessionData):
-    data = request.json_data
-    return {"created": True, "user": session.user_name}
+def create_item(request, session, title: str, price: float = 0.0):
+    return 201, {"title": title, "price": price, "user": session.user_name}
+
+if __name__ == "__main__":
+    app.serve(host="127.0.0.1", port=8000)
 ```
 
----
+`python my_app.py` serves everything on one port and also runs the background tasks. On a server: `tb workers start --app my_app:app`.
 
-## Architecture
+## Parameters
 
-```
-                    ┌─────────────────────────────────────────┐
-                    │              FastTB                      │
-                    │  @app.get() / @app.post() / @app.ws()   │
-                    └────────────┬────────────────────────────┘
-                                 │
-                    ┌────────────▼────────────────────────────┐
-                    │          FastTBHandler                   │
-                    │  Route matching · DI · Response format   │
-                    └────────────┬────────────────────────────┘
-                                 │
-              ┌──────────────────┼──────────────────────┐
-              ▼                  ▼                      ▼
-     ┌────────────────┐  ┌──────────────┐  ┌───────────────────┐
-     │  HTTPWorker     │  │  Standalone   │  │  Uvicorn (ASGI)   │
-     │  (WSGI/Waitress)│  │  WSGI app     │  │  via a2wsgi       │
-     │  ← 3 lines mod │  │  .as_wsgi_app │  │  FastTB.__call__  │
-     └────────────────┘  └──────────────┘  └───────────────────┘
-```
+Filled by name, in this order:
 
-Two files, zero dependencies beyond what's already in the project.
+| Source | Match |
+|---|---|
+| request, session | named `request` / `session`, or type `ParsedRequest` / `SessionData` |
+| path | `{name}` in the route |
+| query, JSON body, form | field of the same name |
+| default | Python default; without one the call fails with 500 |
 
----
+Path, query and form values are converted to `int`, `float` or `bool` as annotated. JSON fields arrive as they are.
 
-## API Reference
+## Answers
 
-### `FastTB`
+| Return | Response |
+|---|---|
+| `dict`, `list` | JSON |
+| `str` starting with `<` | HTML |
+| `bytes` | binary |
+| `(status, body)`, `(status, headers, body)` | as given |
+| `Result` | like a mod function |
+
+Errors show their text only to localhost and admins. Everybody else gets a number that is in the log.
+
+## Login
+
+| Setting | Effect |
+|---|---|
+| nothing | localhost, or function name starts with `open`; otherwise login |
+| `@app.get("/x", auth=False)` / `auth=True` | public / always login |
+| `app.auth = True` / `False` | the same for every route without its own setting |
+
+## Slow work
+
+A route has 15 s. Longer work belongs into a background run. It starts at once, survives the browser and, with `save()`, a crash of its worker:
 
 ```python
-class FastTB(title="FastTB", app_instance=None)
+@app.background("report", parallel=2)       # on demand, ends by itself
+async def report(run, topic):
+    state = run.state or {"chapter": 0}     # after a crash or a pause: the last save()
+    for n in range(state["chapter"], 5):
+        ...
+        await run.save({"chapter": n + 1})
+        run.progress((n + 1) / 5, f"chapter {n + 1}")
+    return "done"
+
+@app.service("watcher")                     # 24/7, exactly one per TB_HOME, starts again after an error
+async def watcher(run): ...
+
+@app.post("/report")
+async def start(topic: str):
+    return {"id": app.runs.start("report", topic=topic).id}
+
+@app.get("/report/{id}")
+def look(id: str):
+    run = app.runs.get(id)
+    return {"status": run.status, "progress": run.progress, "result": run.result}
 ```
 
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `get` | `(path: str, name="")` | Register GET endpoint |
-| `post` | `(path: str, name="")` | Register POST endpoint |
-| `put` | `(path: str, name="")` | Register PUT endpoint |
-| `delete` | `(path: str, name="")` | Register DELETE endpoint |
-| `patch` | `(path: str, name="")` | Register PATCH endpoint |
-| `route` | `(path, methods=["GET"], name="")` | Register for multiple methods |
-| `websocket` | `(path: str)` | Register WebSocket handler class |
-| `has_route` | `(path, method) -> bool` | Check if route exists |
-| `resolve_route` | `(path, method) -> (Route, params) \| None` | Match and extract params |
-| `list_routes` | `() -> List[dict]` | Debug: list all registered routes |
-| `get_websocket_handlers` | `() -> Dict` | Export WS handlers for ToolBoxV2 |
-| `__call__` | `(scope, receive, send)` | ASGI entrypoint for Uvicorn |
+| Call | Meaning |
+|---|---|
+| `runs.start(name, **args)` | start; arguments are JSON |
+| `runs.get(id)`, `runs.list(user=…)` | from any process, also after a restart |
+| `await run.wait()`, `async for e in run.events()` | result; progress live |
+| `run.status` | `wartet`, `läuft`, `pausiert`, `fertig`, `fehler`, `abgebrochen` |
+| `run.cancel()`, `run.pause()`, `run.resume()` | a pause takes effect at the next `save()` |
+| `runs.adopt(name, state, **args)` | hand running work over to a worker |
 
-### `FastTBHandler`
+Use `await app.run_cpu(fn, *args)` for a short calculation that would block.
+
+An isaa agent run works the same way: `toolboxv2/mods/isaa/agent_run.py`.
+
+## WebSocket
 
 ```python
-class FastTBHandler(fast_tb_app, session_manager=None)
-```
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `has_route` | `(path, method) -> bool` | Delegates to FastTB |
-| `handle_request` | `async (request: ParsedRequest) -> (status, headers, body)` | Full dispatch pipeline |
-| `as_wsgi_app` | `() -> Callable` | Returns standalone WSGI callable |
-
----
-
-## Path Parameters
-
-FastAPI-style `{param}` syntax, converted to named regex groups internally.
-
-```python
-@app.get("/users/{user_id}/posts/{post_id}")
-async def get_post(user_id: str, post_id: int):
-    # user_id: str from URL
-    # post_id: auto-coerced to int
-    return {"user": user_id, "post": post_id}
-```
-
-Supported type coercions: `str` (default), `int`, `float`, `bool`.
-
----
-
-## Parameter Injection
-
-The handler inspects your function signature and injects parameters automatically:
-
-| Priority | Source | Match Rule |
-|----------|--------|------------|
-| 1 | `ParsedRequest` | Parameter named `request` OR type-hinted `ParsedRequest` |
-| 2 | `SessionData` | Parameter named `session` OR type-hinted `SessionData` |
-| 3 | Path params | Parameter name matches `{param}` in URL |
-| 4 | Query params | Parameter name found in `?key=value` |
-| 5 | JSON body | Parameter name found in `request.json_data` dict |
-| 6 | Form data | Parameter name found in `request.form_data` dict |
-| 7 | Default value | Uses Python default if nothing matched |
-
-Parameters without a match and without a default raise a `ValueError` → HTTP 500.
-
-```python
-@app.get("/search/{category}")
-async def search(
-    request: ParsedRequest,   # ← injected: full request
-    session: SessionData,     # ← injected: session from cookie
-    category: str,            # ← injected: from URL path
-    q: str,                   # ← injected: from ?q=...
-    limit: int = 20,          # ← injected: from ?limit=... or default 20
-):
-    ...
-```
-
----
-
-## Response Formatting
-
-Return whatever is natural — the handler auto-converts:
-
-| Return Type | HTTP Response |
-|-------------|---------------|
-| `dict` / `list` | JSON 200 |
-| `None` | `{"status": "ok"}` 200 |
-| `str` starting with `<` | HTML 200 |
-| `str` (other) | `{"result": "..."}` 200 |
-| `bytes` | `application/octet-stream` 200 |
-| `(status, dict)` | JSON with custom status |
-| `(status, headers, body)` | Full passthrough |
-
-```python
-@app.get("/health")
-async def health():
-    return {"status": "ok"}           # → JSON 200
-
-@app.get("/page")
-async def page():
-    return "<h1>Hello</h1>"           # → HTML 200
-
-@app.post("/create")
-async def create(name: str):
-    return (201, {"id": "abc"})       # → JSON 201
-
-@app.get("/raw")
-async def raw():
-    return (200, {"Content-Type": "text/csv"}, b"a,b\n1,2")  # passthrough
-```
-
----
-
-## WebSocket Handlers
-
-Register a class — methods map to ToolBoxV2's ZMQ-based WebSocket lifecycle:
-
-```python
-@app.websocket("/ws/chat")
-class ChatHandler:
-    async def on_connect(self, conn_id, session):
-        print(f"{conn_id} connected")
-
+@app.websocket("/ws/openChat")
+class Chat:
+    async def on_connect(self, conn_id, session): ...
     async def on_message(self, payload, conn_id, session, request):
-        # payload: parsed dict from client
-        return {"echo": payload}  # auto-sent back via ws_send
-
-    async def on_disconnect(self, conn_id, session):
-        print(f"{conn_id} left")
+        return {"echo": payload}            # goes back to the sender
+    async def on_disconnect(self, conn_id, session): ...
 ```
 
-The `get_websocket_handlers()` method exports these in ToolBoxV2 format so
-`WebSocketMessageHandler` picks them up via ZMQ without any changes.
+Messages of one connection arrive in order. `await app.ws_send(conn_id, data)` and `await app.ws_broadcast(channel, data)` also reach connections of other workers.
 
----
-
-## Integration Mode A: Inside HTTPWorker (Production)
-
-Three insertions in `server_worker.py`, zero rewrites:
-
-### 1. `__init__` — add field
+## SSE
 
 ```python
-self._fast_tb_handler: "FastTBHandler | None" = None
+@app.sse("/ticks")
+async def open_ticks():
+    for i in range(10):
+        yield {"event": "tick", "data": {"i": i}}
 ```
 
-### 2. `run()` — accept and init FastTB
+The generator ends when the browser closes.
 
-```python
-def run(self, host=None, port=None, do_run=True, fast_tb_app=None):
-    ...
-    # After self._toolbox_handler = ToolBoxHandler(...)
-    if fast_tb_app:
-        from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-        self._fast_tb_handler = FastTBHandler(fast_tb_app, self._session_manager)
-        ws_handlers = fast_tb_app.get_websocket_handlers()
-        if ws_handlers:
-            self._app.websocket_handlers.update(ws_handlers)
-```
+## Files and pages
 
-### 3. `wsgi_app()` — add route check before 404
+- `app.mount_static("/assets", "./assets")` serves a folder.
+- `request.files["name"].save_to(path)` keeps an upload. Without it the file is gone after the answer.
+- In development the page reloads on change. `app.hot_reload = False` turns it off, `app.watch("./templates")` adds folders.
+- `app.mount_app(other, "prefix", source="name")` puts another app under this one.
 
-```python
-# After the toolbox_handler.is_api_request check, before else: 404
-elif self._fast_tb_handler and self._fast_tb_handler.has_route(request.path, request.method):
-    status, headers, body = self._run_async(
-        self._fast_tb_handler.handle_request(request)
-    )
-```
+## One port for several programs
 
-### Caller side
+If the port is taken, `serve()` decides:
 
-```python
-from toolboxv2.utils.workers.fast_tb import FastTB
-
-my_app = FastTB(title="MyExtension")
-
-@my_app.get("/ext/hello")
-async def hello():
-    return {"msg": "hello from extension"}
-
-worker = HTTPWorker("http_1", config)
-worker.run(fast_tb_app=my_app)
-```
-
----
-
-## Integration Mode B: Standalone ASGI (Uvicorn)
-
-```python
-# myapp.py
-from toolboxv2.utils.workers.fast_tb import FastTB
-
-app = FastTB(title="Standalone")
-
-@app.get("/health")
-async def health():
-    return {"status": "ok"}
-```
-
-```bash
-pip install uvicorn a2wsgi
-uvicorn myapp:app --port 8000
-```
-
-`FastTB.__call__` → `a2wsgi.WSGIMiddleware` → `FastTBHandler.as_wsgi_app()`.
-
----
-
-## Integration Mode C: Standalone WSGI (Waitress)
-
-```python
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-
-app = FastTB(title="StandaloneWSGI")
-
-@app.get("/health")
-async def health():
-    return {"status": "ok"}
-
-handler = FastTBHandler(app)
-wsgi_app = handler.as_wsgi_app()
-
-# With waitress:
-from waitress import serve
-serve(wsgi_app, host="0.0.0.0", port=8000)
-```
-
----
-
-## File Structure
-
-```
-toolboxv2/utils/workers/
-├── fast_tb.py           # User-facing API (FastTB class, decorators)
-├── fast_tb_handler.py   # Dispatch engine (DI, routing, response formatting)
-├── server_worker.py     # Existing — 3 lines added for integration
-├── session.py           # Existing — SessionData used by DI
-└── ...
-```
-
----
-
-## Testing
-
-```bash
-python -m unittest test_fast_tb -v
-```
-
-74 unit tests covering: path regex, route registration, resolution, WS export,
-parameter injection (all 6 sources), type coercion, response formatting,
-async/sync execution, edge cases.
-
-Test files: `test_fast_tb.py` + `test_stubs.py` (minimal dep stubs).
+| Situation | What happens |
+|---|---|
+| `standby=True` | waits and takes over when the owner ends |
+| `module_path="my_mod.app"` | the owner loads this app as well |
+| otherwise | next free port; `allow_specialist=False` raises instead |
