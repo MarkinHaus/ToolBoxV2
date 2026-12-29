@@ -18,6 +18,7 @@ Patch: `patches/OODA15_isaa_widget_design.patch`. Er baut auf OODA 9 bis 14 auf.
 - **Eigenes gewinnt:** Stile eines Widgets gehen vor. Eine Seite (`htmldoc`), die sich selbst gestaltet, bleibt unverändert auf Weiß.
 - **Höhe:** Neue Widgets ohne feste Größe werden so hoch wie ihr Inhalt, höchstens 8 Zeilen. Gespeicherte und angeheftete Größen bleiben.
 - **Controller, „Active“:** zeigt den Namen aus der Kopfzeile, die Art klein daneben. Beim Zeigen auf eine Zeile wird die Karte umrandet.
+- **Handy:** Der Aktivitäts-Knopf verdeckt das „×“ der ersten Karte nicht mehr.
 - **Der Agent weiß es:** `define_template` nennt die fertigen Elemente und Farben.
 - **Diagrammfarben:** eigene geprüfte Reihe. Die Zustandsfarben der Local-UI sind bei Rot-Grün-Schwäche nicht zu unterscheiden.
 
@@ -27,7 +28,8 @@ Patch: `patches/OODA15_isaa_widget_design.patch`. Er baut auf OODA 9 bis 14 auf.
 |---|---|
 | Alle Texte in 8 Widgets und Controller, dunkel, hell, Handy | kleinste Schrift 13 px (vorher 9), Kontrast überall mindestens 4,5:1 |
 | Verhalten im Browser | 23 von 23 |
-| Gegenproben: 6 eingebaute Fehler | alle rot. Einer blieb zuerst grün, die Prüfung dafür ist ergänzt |
+| Gegenproben: 7 eingebaute Fehler | alle rot. Einer blieb zuerst grün, die Prüfung dafür ist ergänzt |
+| `test_isaa_ui` und die Tests in `mods/isaa/ui/tests` | grün |
 
 ## 4. Gemeldet, nicht geändert
 
