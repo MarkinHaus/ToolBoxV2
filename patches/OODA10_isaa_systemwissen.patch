@@ -1,0 +1,2046 @@
+diff --git a/MANIFEST.in b/MANIFEST.in
+index 21e9e82..989ed7d 100644
+--- a/MANIFEST.in
++++ b/MANIFEST.in
+@@ -2,6 +2,7 @@ recursive-include toolboxv2/features_packed *.zip *.md
+ recursive-include toolboxv2/features/core *
+ recursive-include toolboxv2/features/mini *
+ include env-template
++recursive-include docs *.md
+ include toolboxv2/tb_manifest/*.yaml
+ global-exclude __pycache__
+ global-exclude *.py[cod]
+diff --git a/docs/devdocs/tb_way/isaa_system_knowledge/OODA10_bericht.md b/docs/devdocs/tb_way/isaa_system_knowledge/OODA10_bericht.md
+new file mode 100644
+index 0000000..d0ef7c9
+--- /dev/null
++++ b/docs/devdocs/tb_way/isaa_system_knowledge/OODA10_bericht.md
+@@ -0,0 +1,67 @@
++# OODA 10: Isaa Systemwissen, Teil 1 (Schalter, Wissen, Mods, Flows)
++
++Patch: `patches/OODA10_isaa_systemwissen.patch`. Er baut auf `patches/OODA9_isaa_ui.patch` auf: erst 9, dann 10.
++
++## 1. Ergebnis
++
++| Was | Stand |
++|---|---|
++| Schalter am Builder und im FlowAgent, ohne Wahl nur bei `self` an | fertig |
++| tb-admin-Flows (`toolbox_admin`, `minicli`, `icli_admin`) schalten für ihren Agenten ein, eine eigene Wahl bleibt | fertig |
++| Flow-Werkzeuge hat nicht mehr jeder Agent, sondern nur, wer den Schalter an hat | fertig |
++| Doku, TB way, Mods, Flows und Funktionen nachschlagen, Deutsch und Englisch | fertig |
++| Mods anlegen, bearbeiten, in eigenem Prozess prüfen; Flows anlegen und ändern | fertig |
++| Neues liegt in `TB_HOME/mods` und `TB_HOME/flows`; `tb -c` und `tb -m` starten es von dort | fertig, gemessen |
++| FastTB-Apps in der laufenden UI | Teil 2 |
++
++## 2. Umschalten
++
++| Ort | Bedienung |
++|---|---|
++| Isaa-UI | Agent Config → Systemwissen der ToolBox: Standard, An, Aus |
++| icli | `/agent knowledge on\|off\|default [name]` |
++| icli2 | `/set system_knowledge on\|off\|default` |
++| Code | `builder.with_system_knowledge(True)`, `agent.set_system_knowledge(True)`, `isaa.set_system_knowledge("name", True)` |
++
++Es wirkt ab dem nächsten Lauf und übersteht den Neustart. `isaa.set_system_knowledge` geht auch bei noch nicht gebauten Agenten.
++
++## 3. Was es an Kontext kostet
++
++Erster Modellaufruf, Zeichen durch 4 geteilt (der genaue Tokenizer ist hier nicht ladbar).
++
++| Lage | V3 | page |
++|---|---|---|
++| Aus | 0 | 0 |
++| An, Aufgabe ohne Bezug zur ToolBox | ≈ 65 Tokens | ≈ 50 |
++| An, „bau mir einen neuen Mod“ | ≈ 1.150 (Anleitung und Werkzeuge) | ≈ 50, die Anleitung folgt beim Nachschlagen |
++
++Eine Suche liefert höchstens rund 1.000 Tokens und dauert etwa 20 ms. Der Index entsteht beim ersten Mal in 0,3 s.
++
++## 4. Prüfung
++
++| Prüfung | Ergebnis |
++|---|---|
++| isaa-Tests gegen master | neu rot: 0. Auf master sind 180 schon rot, hier dieselben |
++| Golden-Aufnahme, Schalter aus | 56 Modellaufrufe und 108 Schritte gleich mit master |
++| Neue Tests `test_system_knowledge.py` | grün, V3 und page |
++| Gegenproben: 12 Stellen absichtlich kaputt gemacht | alle 12 rot |
++| UI-Feld im Browser, Deutsch und Englisch | 20 von 20 |
++| Gebautes Wheel mit isaa-Paket, außerhalb des Repos | Doku, Suche und alle Verweise der Anleitungen gehen |
++| Echte Aufgabe mit echtem Sprachmodell | **nicht gelaufen**: hier ist kein Modell erreichbar. Der ganze Weg lief mit vorgegebenen Modellantworten |
++
++Beim Prüfen gefunden und behoben: `check_mod` suchte neue Mods im falschen Ordner, und beim Ausschalten blieben vier Werkzeuge stehen.
++
++## 5. Funde außerhalb
++
++| Fund | Stand |
++|---|---|
++| Vorlage `async_service` des ModManagers erzeugte einen Mod, der nicht lädt | behoben, sonst hätte `create_mod` Defektes geliefert |
++| `docs/devdocs/howto-create-mod.md` beschreibt Aufrufe, die es nicht gibt | offen, in der Suche abgewertet |
++| Die ModManager-Vorlagen `workflow` und `minimal_flow` überschreiben `mods/requirements.txt` des Nutzers | offen; `create_mod` bietet beide nicht an |
++| Andere Felder der Agent Config speichert die UI nur im Speicher; nach dem Neustart gilt wieder die Datei | offen |
++| Im Quell-Checkout ohne gesetztes `TB_HOME` ist das Paket selbst `TB_HOME`. Neue Mods liegen dann im Repo, wie eigene auch | bekannt, so entschieden (localUI E6) |
++
++## 6. Grenzen
++
++- `check_mod` führt den Mod mit deinen Rechten aus. Es schützt Isaa vor Abstürzen, nicht vor schädlichem Code.
++- Ein neuer Mod wird nicht bei jedem Start geladen. Das trägt Isaa erst nach deinem OK ins Manifest ein.
+diff --git a/docs/devdocs/tb_way/isaa_system_knowledge/specs.md b/docs/devdocs/tb_way/isaa_system_knowledge/specs.md
+new file mode 100644
+index 0000000..fad432f
+--- /dev/null
++++ b/docs/devdocs/tb_way/isaa_system_knowledge/specs.md
+@@ -0,0 +1,86 @@
++# Isaa Systemwissen: Specs
++
++> Source of Truth. Freigegeben am 29.12.2026, mit der Änderung an E2; E8 am selben Tag vom Owner bestätigt.
++
++## 1. Ziel
++
++Ein Agent kennt die ToolBox und kann damit Mods, Flows und FastTB-Apps bauen. Er lädt nur, was die Aufgabe braucht.
++
++## 2. Entscheidungen
++
++| Nr. | Entscheidung | Quelle |
++|---|---|---|
++| E1 | Der Schalter sitzt **am Agenten**, nicht im Manifest: `AgentConfig.system_knowledge: bool \| None`, durchgereicht nach `AgentModelData` | Owner |
++| E2 | `None` = nie gewählt → **an** nur für `self`, **aus** für alle anderen, auch in icli und icli2. Wer es braucht, bekommt es dort, wo er gebaut wird: Die tb-admin-Flows (`tb_admin`, `cli_admin`, `icli_admin`) schalten es ein, solange dort noch niemand gewählt hat | Owner |
++| E3 | Ein ausdrückliches An oder Aus gewinnt immer und übersteht den Neustart. Kein Zwangs-An beim Bau | folgt aus E1 |
++| E4 | Umschalten geht von überall und für jeden Agenten, ohne Neubau (§3) | Owner |
++| E5 | Aus = keine Kurzzeile, keine Anleitungen, keine Werkzeuge: 0 Tokens | Owner |
++| E6 | Wissen in Stufen (§4). Volltext nie ungefragt | Owner |
++| E7 | Isaa baut FastTB-Apps, hängt sie in die laufende UI ein und gibt den Link `/apps/<name>` zurück | Owner |
++| E8 | Neues landet nur in `TB_HOME/mods` und `TB_HOME/flows`. Dort lädt sie die ToolBox wie die eigenen des Nutzers. Vorhandenes wird nie überschrieben | Owner, localUI E6 |
++| E9 | Flows startet der Nutzer. Neue Mods werden erst nach seinem OK dauerhaft aktiv | Vorschlag |
++| E10 | Sub-Agents dürfen nachschlagen, aber nichts anlegen oder einhängen | Vorschlag |
++
++## 3. Der Schalter
++
++Eine Stelle entscheidet und eine schaltet; alle Oberflächen rufen diese auf.
++
++| Ort | Bedienung |
++|---|---|
++| Builder | `builder.with_system_knowledge(True \| False \| None)` |
++| FlowAgent | `agent.system_knowledge` (lesen), `agent.set_system_knowledge(True \| False \| None)` (sofort wirksam, wird gespeichert) |
++| Isaa-UI | Schalter in der Konfiguration jedes Agenten, über `PUT /api/agents/{name}/config` als Hot-Feld |
++| icli | `/agent knowledge on\|off\|default [name]`, ohne Namen der aktive Agent |
++| icli2 | `/set system_knowledge on\|off\|default` für den aktiven Agenten |
++
++- Wirkt ab dem nächsten Lauf. Ein laufender Lauf behält seinen Stand, damit der feste Prompt-Anfang gleich bleibt.
++- Noch nicht gebauter Agent: Die Änderung landet in seiner gespeicherten Konfiguration.
++- Die fünf Flow-Werkzeuge der localUI, heute bei jedem Agenten registriert, hängen künftig an diesem Schalter. Andere Agenten haben sie nur nach dem Einschalten.
++
++## 4. Wissensstufen
++
++| Stufe | Inhalt | Wann | Ziel |
++|---|---|---|---|
++| 0 | Kurzzeile im festen Prompt-Teil | immer | ≤ 80 Tokens |
++| 1 | Anleitung: `mod`, `flow`, `app`, `tb_way`, `system` | passende Aufgabe (Skill-System) oder `tb_guide` | ≤ 700 |
++| 2 | Abschnitte aus Doku, Katalog, Mods und Flows | `tb_search` | ≤ 1.500 je Aufruf |
++| 3 | ganze Seite oder Quellcode, nur lesbar | `tb_read` | seitenweise |
++
++- Funktionen und Parameter kommen live aus dem Katalog, nie aus der Doku. Der Katalog lädt im Hintergrund.
++- Suche: Titel und Pfad vor Text, Anleitungen vor Berichten, Deutsch und Englisch finden dasselbe.
++- `docs/` wird im Paket mitgeliefert.
++
++## 5. Werkzeuge
++
++| Werkzeug | Tut |
++|---|---|
++| `tb_guide(topic)` · `tb_search(query, kind="")` · `tb_read(ref, page=1)` | nachschlagen |
++| `create_mod(name, template, description)` · `check_mod(name)` | aus Vorlage anlegen; in eigenem Prozess laden und testen |
++| `create_flow` · `edit_flow` · `get_flow` · `list_flows` · `search_functions` | vorhanden |
++| `publish_app(name)` · `unpublish_app(name)` | prüfen, einhängen, Link zurück; aushängen |
++
++## 6. Apps in der laufenden UI
++
++| Punkt | Regel |
++|---|---|
++| Pfade | Alles liegt unter `/apps/<name>/`: Seiten, API, statische Dateien, WebSockets. Neuer Modus von `FastTB.mount_app`, Standardverhalten unverändert |
++| Vor dem Einhängen | Prüfung in eigenem Prozess: Import, GET-Seiten ohne Parameter, Fehlertext zurück an den Agenten |
++| Neue Fassung | gleicher Link. Schlägt die Prüfung fehl, bleibt die alte aktiv |
++| Neustart | gespeicherte Liste, die Apps kommen wieder. Eine kaputte wird übersprungen und gemeldet |
++| Zugriff | nur vom eigenen Rechner |
++| Anzeige | Liste „Apps“ links: öffnen, neu laden, entfernen |
++| Grenze | Die App läuft im Prozess der UI mit deren Rechten. Die Prüfung findet Fehler, sie schützt nicht vor schädlichem Code |
++
++## 7. Abnahme
++
++| Prüfung | Erwartung |
++|---|---|
++| Schalter | `self` an, tb-admin über seinen Flow an, alle anderen aus (UI, icli, icli2); Aus bei `self` übersteht Neustart; Umschalten über alle Orte |
++| Kosten | Smalltalk kostet nur Stufe 0; bei Aus ist der Prompt bytegleich wie ohne den Baustein |
++| Suche | feste Fragen auf Deutsch und Englisch, richtige Seite unter den ersten drei |
++| Aktualität | Test schlägt an, wenn eine Anleitung etwas nennt, das es nicht gibt |
++| Praxis | Mod, Flow und App von echter Aufgabe bis zum Ergebnis; App mit eigener `/api/chats` stört die Isaa-UI nicht |
++
++## 8. Lieferung
++
++1. Schalter, Wissensstufen, Mods und Flows. 2. Apps. Je ein eigener Patch nach dem Patch der Isaa-UI.
+diff --git a/docs/flows/icli.md b/docs/flows/icli.md
+index d207a80..bf8e182 100644
+--- a/docs/flows/icli.md
++++ b/docs/flows/icli.md
+@@ -126,6 +126,7 @@ echte Zeilenumbrüche. Finale Antwort des Agenten am Ende vollständig.
+ /agent stop <name>               # Tasks eines Agenten stoppen
+ /agent model fast <model>        # LLM-Modell live wechseln
+ /agent model complex <model>     # Komplexes Modell wechseln
++/agent knowledge on [name]       # ToolBox-Wissen an: Doku nachschlagen, Mods und Flows bauen (off, default)
+ /agent checkpoint save [name]    # Zustand speichern
+ /agent checkpoint load [name]    # Zustand laden
+ /agent stats [name]              # Token-Verbrauch und Kosten
+diff --git a/docs/mods/isaa/agents.md b/docs/mods/isaa/agents.md
+index c03ffa7..c1d9e7e 100644
+--- a/docs/mods/isaa/agents.md
++++ b/docs/mods/isaa/agents.md
+@@ -70,12 +70,30 @@ Fluent configuration; `build()` produces the agent. Persistable via `save_config
+ | Context budget | `set_context_max_context_ratio(0.85)` · `set_context_immediate_offload_ratio(0.7)` · `set_context_displacement_threshold(0.4)` · `set_context_safety_margin_tokens(500)` · `set_context_heavy_hitter_min_tokens(1000)` |
+ | Tools | `add_tool(func, name, description, category, flags)` · `add_tools_from_module(module, prefix, exclude)` · `load_mcp_tools_from_config(path_or_dict)` |
+ | World model | `with_world_model(dict)` · `add_world_fact(key, value)` |
++| ToolBox knowledge | `with_system_knowledge(True \| False \| None)`, see below |
+ | Sandboxing | `with_docker_vfs(config)` · `with_docker(True)` · `with_lsp(True)` · `with_vfs_window_lines(n)` |
+ | Serving | `enable_mcp_server(host, port)` · `enable_a2a_server(host, port)` |
+ | Durability | `with_checkpointing(enabled, interval_seconds=300, max_checkpoints=10, max_age_hours=24)` |
+ 
+ <!-- verified: toolboxv2/mods/isaa/base/Agent/builder.py::FlowAgentBuilder @ 31a117e -->
+ 
++###### TOOLBOX KNOWLEDGE
++
++An agent with the switch on looks up docs, mods, flows and functions (`tb_guide`, `tb_search`, `tb_read`) and builds new
++ones (`create_mod`, `check_mod`, `create_flow`, `edit_flow`). Each request carries one line of it; everything else is
++loaded for matching tasks only. Off, nothing of it is sent. Without a choice only `self` has it; the tb-admin flows switch
++it on for their agent.
++
++| Where | How |
++|---|---|
++| Builder | `builder.with_system_knowledge(True)` |
++| Built agent | `agent.set_system_knowledge(True)`; `agent.system_knowledge` tells the state |
++| Any agent, built or not | `isaa.set_system_knowledge("name", True)` |
++| isaa UI | Agent Config → ToolBox system knowledge |
++| icli / icli2 | `/agent knowledge on [name]` / `/set system_knowledge on` |
++
++`None` (`default` in the terminals) goes back to the default. A choice counts from the next run on and survives a restart.
++
+ ---
+ 
+ # Execution Engine V3
+diff --git a/pyproject.toml b/pyproject.toml
+index 527b24d..bf6157f 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -69,6 +69,9 @@ toolboxv2 = [
+     "tb_core/localUI/static/*",
+     "tb_core/lang/*.json",
+ 
++    # ── Beschreibungen der Bausteine: isaa liest sie (extras/system_knowledge) ──
++    "tb_*/*.md", "tb_*/*.MD", "tb_core/*/*.md",
++
+     # ── tb_web: Aussehen der FastTB-Seiten ──
+     "tb_web/tbjs/dist/tbjs.css",
+ 
+diff --git a/setup.py b/setup.py
+new file mode 100644
+index 0000000..7ac72d4
+--- /dev/null
++++ b/setup.py
+@@ -0,0 +1,26 @@
++"""Everything else is in pyproject.toml. Here only: the docs lie beside the package and have to get into the wheel,
++isaa looks them up there (toolboxv2/mods/isaa/extras/system_knowledge/search.py)."""
++import shutil
++from pathlib import Path
++
++from setuptools import setup
++from setuptools.command.build_py import build_py
++
++DOCS = Path(__file__).parent / "docs"
++LEFT_OUT = {"ci_analysis", "prompts", "wp3_prompts"}
++
++
++class WithDocs(build_py):
++    def run(self):
++        super().run()
++        if getattr(self, "editable_mode", False):
++            return
++        target = Path(self.build_lib) / "toolboxv2" / "_docs"
++        for page in DOCS.rglob("*.md"):
++            rel = page.relative_to(DOCS)
++            if not LEFT_OUT & set(rel.parts):
++                (target / rel).parent.mkdir(parents=True, exist_ok=True)
++                shutil.copyfile(page, target / rel)
++
++
++setup(cmdclass={"build_py": WithDocs})
+diff --git a/toolboxv2/flows/isaa/icli.py b/toolboxv2/flows/isaa/icli.py
+index ffec392..2dc48e6 100644
+--- a/toolboxv2/flows/isaa/icli.py
++++ b/toolboxv2/flows/isaa/icli.py
+@@ -3883,6 +3883,7 @@ _help_text = {
+ /agent stop <name>         - Stop agent tasks
+ /agent model <fast|complex> <name> - Change LLM model on the fly
+ /agent engine <v3|page>    - Switch the execution engine at runtime
++/agent knowledge [on|off|default] [name] - ToolBox knowledge: look up docs, build mods and flows
+ /agent checkpoint <save|load> [name] - Manage state persistence
+ /agent checkpoint help     - List information about additional args like path
+ /agent load-all            - Initialize all agents from disk
+@@ -6091,6 +6092,8 @@ class ISAA_Host:
+                 builder.with_models(model, model)
+ 
+             if name == "icli_admin":
++                if builder.config.system_knowledge is None:  # an admin needs it; a choice of the user stays
++                    builder.with_system_knowledge(True)
+                 try:
+                     # Import and register toolbox_admin tools
+                     from toolboxv2.flows.mini.toolbox_admin import (
+@@ -6827,6 +6830,7 @@ class ISAA_Host:
+                     "complex": model_options
+                 },
+                 "engine": {"v3": None, "page": None},
++                "knowledge": {w: {a: None for a in agents} for w in ("on", "off", "default")},
+                 "checkpoint": checkpoint_structure,
+                 "load-all": None,
+                 "save-all": None,
+@@ -8235,6 +8239,14 @@ class ISAA_Host:
+             else:
+                 print_status("Config not found on disk", "error")
+ 
++        elif action == "knowledge":
++            from toolboxv2.mods.isaa.extras.system_knowledge.commands import switch
++            try:
++                print_status(switch(self.isaa_tools, args[2] if len(args) > 2 else self.active_agent_name,
++                                    args[1] if len(args) > 1 else ""), "success")
++            except ValueError as e:
++                print_status(str(e), "error")
++
+         elif action == "engine":
+             # Switch the execution engine at runtime between the valid values.
+             VALID = ("v3", "page")
+diff --git a/toolboxv2/flows/mini/minicli.py b/toolboxv2/flows/mini/minicli.py
+index 24eb5af..3ceb38c 100644
+--- a/toolboxv2/flows/mini/minicli.py
++++ b/toolboxv2/flows/mini/minicli.py
+@@ -941,6 +941,8 @@ class BeastCLI:
+                     with_dangerous_shell=True,
+                 )
+                 builder.with_stream(True)
++                if builder.config.system_knowledge is None:  # an admin needs it; a choice of the user stays
++                    builder.with_system_knowledge(True)
+ 
+                 # Import and register toolbox_admin tools
+                 from toolboxv2.flows.mini.toolbox_admin import (
+diff --git a/toolboxv2/flows/mini/toolbox_admin.py b/toolboxv2/flows/mini/toolbox_admin.py
+index 54b152b..f24e372 100644
+--- a/toolboxv2/flows/mini/toolbox_admin.py
++++ b/toolboxv2/flows/mini/toolbox_admin.py
+@@ -1035,6 +1035,8 @@ async def run(app: App, args=None):
+         add_base_tools=True,
+         with_dangerous_shell=True,
+     ).with_stream(True).with_code(True)# .with_engine("page")
++    if builder.config.system_knowledge is None:  # an admin needs it; a choice of the user stays
++        builder.with_system_knowledge(True)
+ 
+     # --- Register all tool groups ---
+     for func, name, desc, cats in _build_toolbox_tools(isaa, app):
+diff --git a/toolboxv2/mods/CloudM/ModManager.py b/toolboxv2/mods/CloudM/ModManager.py
+index 348fc42..557cacf 100644
+--- a/toolboxv2/mods/CloudM/ModManager.py
++++ b/toolboxv2/mods/CloudM/ModManager.py
+@@ -4170,7 +4170,7 @@ class Tool:
+ @export(mod_name=Name, version=version, initial=True)
+ async def initialize(app: App) -> Result:
+     """Initialize service core"""
+-    core = {MODULE_NAME}Core(app)
++    core = Tool(app)
+     app.{MODULE_NAME_LOWER}_core = core
+     app.print(f"{Name} service initialized")
+     return Result.ok(info="Service ready")
+diff --git a/toolboxv2/mods/isaa/base/Agent/builder.py b/toolboxv2/mods/isaa/base/Agent/builder.py
+index df5a625..8cb21e8 100644
+--- a/toolboxv2/mods/isaa/base/Agent/builder.py
++++ b/toolboxv2/mods/isaa/base/Agent/builder.py
+@@ -506,6 +506,9 @@ class AgentConfig(BaseModel):
+     # write_code/patch_code tools (LSP-diagnostiziert) — default off, self-agent on
+     enable_code: bool = False
+ 
++    # Knows the ToolBox and builds mods and flows. None = nobody chose: on for "self", off for all others
++    system_knowledge: Optional[bool] = None
++
+     # Rule config path
+     rule_config_path: Optional[str] = None
+ 
+@@ -732,6 +735,14 @@ class FlowAgentBuilder:
+         self.config.enable_code = enabled
+         return self
+ 
++    def with_system_knowledge(self, enabled: Optional[bool] = True) -> "FlowAgentBuilder":
++        """The agent knows the ToolBox and builds mods and flows (extras/system_knowledge).
++
++        True or False always wins; None (default) means on for "self" only. A built agent changes it with
++        ``agent.set_system_knowledge(...)``."""
++        self.config.system_knowledge = enabled
++        return self
++
+     # =========================================================================
+     # RATE LIMITER CONFIGURATION
+     # =========================================================================
+@@ -1456,6 +1467,7 @@ class FlowAgentBuilder:
+                     obs_config=self.config.obs,
+                     web_config=self.config.web_config,
+                     enable_jobs=self.config.enable_jobs,
++                    system_knowledge=self.config.system_knowledge,
+                 )
+                 # Select the execution engine (v3 default | page drop-in).
+                 amd.engine = getattr(self.config, "engine", "v3")
+@@ -1482,10 +1494,9 @@ class FlowAgentBuilder:
+                 if self.config.enable_jobs:
+                     self._init_job_tools(agent)
+ 
+-                # Step 5.7: Ablaeufe der localUI anlegen und aendern (localUI specs §4a)
+-                from toolboxv2.tb_core.localUI.flow_tools import get_tools as get_flow_tools
+-                for tool_func, tool_name, tool_desc, tool_category in get_flow_tools():
+-                    agent.add_tool(tool_func, name=tool_name, description=tool_desc, category=tool_category)
++                # Step 5.7: ToolBox knowledge with the tools for mods and flows, if this agent has it
++                from toolboxv2.mods.isaa.extras import system_knowledge
++                system_knowledge.sync(agent)
+ 
+                 # Step 6: Add custom tools
+                 tools_added = 0
+diff --git a/toolboxv2/mods/isaa/base/Agent/execution_engine.py b/toolboxv2/mods/isaa/base/Agent/execution_engine.py
+index 01c6f32..082ac15 100644
+--- a/toolboxv2/mods/isaa/base/Agent/execution_engine.py
++++ b/toolboxv2/mods/isaa/base/Agent/execution_engine.py
+@@ -3584,6 +3584,9 @@ BEISPIELE:
+         ):
+             ctx.context_config = self.agent.amd.context_config
+ 
++        if not self.is_sub_agent:
++            from toolboxv2.mods.isaa.extras import system_knowledge
++            system_knowledge.sync(self.agent)  # before this run counts as running
+         self._active_executions[ctx.run_id] = ctx
+         self._session_last_run[session_id] = ctx.run_id
+         ctx.session_id = session_id
+@@ -3872,6 +3875,9 @@ BEISPIELE:
+             return_exceptions=False,
+         )
+         ctx.matched_skills = matched_skills_result
++        if not self.is_sub_agent:
++            from toolboxv2.mods.isaa.extras.system_knowledge import guides_for
++            ctx.matched_skills = guides_for(self.agent, query) + ctx.matched_skills
+ 
+         self._preload_skill_tools(ctx, query)
+ 
+@@ -6211,6 +6217,12 @@ BEISPIELE:
+         if guide:
+             static_parts.append("\n" + guide)
+ 
++        if not self.is_sub_agent:
++            from toolboxv2.mods.isaa.extras.system_knowledge import prompt_line
++            line = prompt_line(self.agent)
++            if line:
++                static_parts.append("\n" + line)
++
+         # Agent-Weltmodell: letzter statischer Teil. Aendert sich selten; steht es hier statt
+         # oben (in system_message), entwertet eine Aenderung nur diesen Rest des Cache-Praefixes.
+         from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
+@@ -6840,9 +6852,10 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
+         """
+         # 1. Resolve matched_skills from IDs
+         if hasattr(ctx, '_cold_skill_ids') and ctx._cold_skill_ids:
++            from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
+             resolved = []
+             for sid in ctx._cold_skill_ids:
+-                skill = self.skills_manager.skills.get(sid)
++                skill = self.skills_manager.skills.get(sid) or guide_by_id(self.agent, sid)
+                 if skill:
+                     resolved.append(skill)
+             ctx.matched_skills = resolved
+diff --git a/toolboxv2/mods/isaa/base/Agent/flow_agent.py b/toolboxv2/mods/isaa/base/Agent/flow_agent.py
+index 1c3f165..07dba21 100644
+--- a/toolboxv2/mods/isaa/base/Agent/flow_agent.py
++++ b/toolboxv2/mods/isaa/base/Agent/flow_agent.py
+@@ -3191,6 +3191,23 @@ class FlowAgent:
+         """Remove a tool."""
+         self.tool_manager.un_register(name)
+ 
++    @property
++    def system_knowledge(self) -> bool:
++        """Does this agent know the ToolBox and build mods and flows? (extras/system_knowledge)"""
++        from toolboxv2.mods.isaa.extras.system_knowledge import effective
++        return effective(self.amd.name, self.amd.system_knowledge)
++
++    def set_system_knowledge(self, enabled: bool | None) -> bool:
++        """Switch it on or off, or back to the default with None. Counts from the next run on and is saved with the
++        agent. Returns what is in effect."""
++        from toolboxv2.mods.isaa.extras import system_knowledge
++        self.amd.system_knowledge = system_knowledge.valid(enabled)
++        save = getattr(self, "_save_system_knowledge", None)  # set by the isaa module
++        if save is not None:
++            save(enabled)
++        system_knowledge.sync(self)
++        return self.system_knowledge
++
+     def add_tools(self, tools: list[dict]):
+         """Register multiple tools."""
+         for tool in tools:
+diff --git a/toolboxv2/mods/isaa/base/Agent/page/compat_v3.py b/toolboxv2/mods/isaa/base/Agent/page/compat_v3.py
+index 2baf314..d265069 100644
+--- a/toolboxv2/mods/isaa/base/Agent/page/compat_v3.py
++++ b/toolboxv2/mods/isaa/base/Agent/page/compat_v3.py
+@@ -92,6 +92,8 @@ class PageExecutionEngine:
+ 
+     # ------------------------------------------------------------ helpers
+     def _new_ctx(self, query: str, session_id: str) -> ExecutionContext:
++        from toolboxv2.mods.isaa.extras import system_knowledge
++        system_knowledge.sync(self.agent)  # before this run counts as running
+         ctx = ExecutionContext(self.engine, session_id=session_id, query=query)
+         self._active_executions[ctx.run_id] = ctx
+         self._session_last_run[session_id] = ctx.run_id
+diff --git a/toolboxv2/mods/isaa/base/Agent/page/isaa.py b/toolboxv2/mods/isaa/base/Agent/page/isaa.py
+index 8f5bc4b..a4342da 100644
+--- a/toolboxv2/mods/isaa/base/Agent/page/isaa.py
++++ b/toolboxv2/mods/isaa/base/Agent/page/isaa.py
+@@ -629,16 +629,20 @@ def _skills_hook(agent):
+     async def hook(_engine, session) -> str:
+         query = _latest_query(session)
+         sm = getattr(getattr(agent, "session_manager", None), "skills_manager", None)
+-        if not query or sm is None:
++        if not query:
+             return ""
+         try:
+-            if hasattr(sm, "match_skills_async"):
++            if sm is None:
++                skills = []
++            elif hasattr(sm, "match_skills_async"):
+                 skills = await sm.match_skills_async(query, 3)
+             else:
+                 skills = sm.match_skills(query, 3)
+         except Exception as e:  # pragma: no cover - env dependent
+             logger.debug("skills prep hook failed: %s", e)
+             return ""
++        from toolboxv2.mods.isaa.extras.system_knowledge import guides_for
++        skills = guides_for(agent, query) + list(skills or [])
+         if not skills:
+             return ""
+         lines = [f"- {sk.name}: {(sk.description or '').splitlines()[0][:120]}" for sk in skills]
+@@ -709,12 +713,13 @@ def _skill_loader(agent):
+ 
+     def load(name: str):
+         sm = getattr(getattr(agent, "session_manager", None), "skills_manager", None)
+-        if sm is None:
+-            return None
+         skills = getattr(sm, "skills", {}) or {}
+         skill = skills.get(name) or next(
+             (sk for sk in skills.values() if getattr(sk, "name", None) == name), None
+         )
++        if skill is None:
++            from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
++            skill = guide_by_id(agent, name)
+         if skill is None:
+             return None
+         return {
+@@ -1103,16 +1108,18 @@ def _bind_world_model(engine: PageEngine, agent, live: bool = True) -> None:
+     Aenderung nur das Ende des Cache-Praefixes entwertet; mit live=True bei jeder Aenderung neu."""
+     import hashlib
+     from toolboxv2.mods.isaa.base.Agent.builder import on_world_model_change, world_model_block
++    from toolboxv2.mods.isaa.extras.system_knowledge import on_change, prompt_line
+     base = engine.static
+ 
+     def refresh(_wm=None) -> None:
+-        block = world_model_block(agent)
++        block = "\n\n".join(b for b in (prompt_line(agent, page=True) if live else "", world_model_block(agent)) if b)
+         engine.static = f"{base}\n\n{block}" if block else base
+         engine.static_hash = hashlib.sha256(engine.static.encode()).hexdigest()[:12]
+ 
+     refresh()
+     if live:
+         on_world_model_change(agent, refresh)
++        on_change(agent, refresh)
+ 
+ 
+ def get_base_page_engine(agent, root: str | Path | None = None, cfg: Config | None = None) -> PageEngine:
+diff --git a/toolboxv2/mods/isaa/base/Agent/types.py b/toolboxv2/mods/isaa/base/Agent/types.py
+index 1addac5..ad19f6f 100644
+--- a/toolboxv2/mods/isaa/base/Agent/types.py
++++ b/toolboxv2/mods/isaa/base/Agent/types.py
+@@ -807,6 +807,8 @@ class AgentModelData(BaseModel):
+     enable_lsp: bool = True
+     # job tools (spawn_sub_agent etc.); False = tools ausgeblendet
+     enable_jobs: bool = True
++    # looks up and builds for the ToolBox; None = nobody chose, then only "self" (extras/system_knowledge)
++    system_knowledge: bool | None = None
+     enable_docker: bool = True
+     docker_config: DockerConfig | None = None
+     obs_config: ObservabilityConfig = field(default_factory=ObservabilityConfig)
+diff --git a/toolboxv2/mods/isaa/extras/icli2/autocomplete.py b/toolboxv2/mods/isaa/extras/icli2/autocomplete.py
+index d73f526..c4786ad 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/autocomplete.py
++++ b/toolboxv2/mods/isaa/extras/icli2/autocomplete.py
+@@ -4,7 +4,7 @@
+ Quellen der statischen Tokens (nur bewiesene Dispatcher-Argumente):
+ - /plugin  install|confirm|discard|remove|market|markets  (app.py plugin-Dispatch,
+            Backend plugin_* + markets)
+-- /set     Schluessel aus backend.save_setting (T1: max_iterations,
++- /set     Schluessel aus backend.save_setting (T1: max_iterations, system_knowledge,
+            voice_input_device, voice_output_device, tts_provider, tts_voice)
+ - /model   target fast|complex|both an 2. Position (backend._do_model,
+            Name an 1. Position ist frei)
+@@ -20,6 +20,7 @@ from __future__ import annotations
+ 
+ SETTINGS_KEYS: tuple[str, ...] = (
+     "max_iterations",
++    "system_knowledge",
+     "voice_input_device",
+     "voice_output_device",
+     "tts_provider",
+diff --git a/toolboxv2/mods/isaa/extras/icli2/backend.py b/toolboxv2/mods/isaa/extras/icli2/backend.py
+index e4652f5..5745e45 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/backend.py
++++ b/toolboxv2/mods/isaa/extras/icli2/backend.py
+@@ -442,8 +442,11 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
+             return await self._set_agent_value(key, value, cast=float, lo=0.0, hi=1.0)
+         if key == "heavy_hitter_min_tokens":
+             return await self._set_agent_value(key, value, cast=int, lo=1)
++        if key == "system_knowledge":
++            from ..system_knowledge.commands import switch
++            return {"text": switch(self.isaa, self.agent, value)}
+         if key != "max_iterations":
+-            raise ValueError("Einstellbar: max_iterations, fast_llm_model, "
++            raise ValueError("Einstellbar: max_iterations, system_knowledge, fast_llm_model, "
+                              "complex_llm_model, immediate_offload_ratio, "
+                              "heavy_hitter_min_tokens  (Beispiel: /set max_iterations 50)")
+         if not value.isdigit() or not 1 <= int(value) <= 10000:
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py b/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
+new file mode 100644
+index 0000000..46dc31c
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
+@@ -0,0 +1,134 @@
++"""What an agent knows about the ToolBox, and the one switch for it (specs: docs/devdocs/tb_way/isaa_system_knowledge).
++
++The choice lives in ``AgentConfig.system_knowledge`` (bool or None) and, for a built agent, in ``agent.amd``.
++None means nobody chose yet: then only the agent ``self`` has it.
++
++  on   one line in the static prompt, guides for matching tasks, the tools of ``tools.get_tools()``
++  off  nothing of it: the prompt is the same as without this package
++"""
++import json
++from pathlib import Path
++
++DEFAULT_ON = ("self",)
++
++_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods and flows for it. First {}; "
++         "tb_search and tb_read find the rest. Never guess ToolBox names.")
++LINE = _LINE.format("load_tools(['tb_guide','tb_search','tb_read']), then tb_guide('mod'|'flow'|'system'|'tb_way')")
++PAGE_LINE = _LINE.format('tool("tb_guide", {"topic": "mod"|"flow"|"system"|"tb_way"})')  # this engine has no load_tools
++
++
++def effective(name: str, choice: bool | None) -> bool:
++    return name in DEFAULT_ON if choice is None else bool(choice)
++
++
++def valid(choice) -> bool | None:
++    if choice is None or isinstance(choice, bool):
++        return choice
++    raise ValueError(f"system_knowledge is true, false or null, not {choice!r}")
++
++
++def _busy(agent) -> bool:
++    engine = getattr(agent, "_execution_engine_cache", None)
++    return any(c.status == "running" for c in list(getattr(engine, "_active_executions", {}).values()))
++
++
++def sync(agent) -> None:
++    """Bring tools and prompt of a built agent in line with its switch.
++
++    Called by the switch and at the start of every run. A running run keeps its tools: those of a switched-off
++    agent go as soon as it is idle."""
++    manager, on = getattr(agent, "tool_manager", None), getattr(agent, "system_knowledge", False)
++    if manager is None or on == getattr(agent, "_system_knowledge_active", False) or (not on and _busy(agent)):
++        return
++    from .tools import get_tools
++    if on:
++        for func, name, desc, category in get_tools():
++            agent.add_tool(tool_func=func, name=name, description=desc, category=category)
++        agent._system_knowledge_tools = {name: manager.get(name).function for _, name, _, _ in get_tools()}
++    else:  # a tool of the user that took one of the names since then stays
++        for name, func in agent._system_knowledge_tools.items():
++            if manager.get(name) is not None and manager.get(name).function is func:
++                agent.remove_tool(name)
++    agent._system_knowledge_active = on
++    for hook in getattr(agent, "_system_knowledge_listeners", None) or []:
++        hook()
++
++
++def on_change(agent, hook) -> None:
++    """``hook()`` after every change that took effect; the page engine rebuilds its static prompt then."""
++    if getattr(agent, "_system_knowledge_listeners", None) is None:
++        agent._system_knowledge_listeners = []
++    agent._system_knowledge_listeners.append(hook)
++
++
++def prompt_line(agent, page: bool = False) -> str:
++    """'' when switched off."""
++    if not getattr(agent, "system_knowledge", False):
++        return ""
++    return PAGE_LINE if page else LINE
++
++
++def store(path, choice: bool | None) -> bool:
++    """Write only this key into the agent.json. False: the agent was never saved."""
++    from toolboxv2.tb_manifest._fileio import atomic_write_text
++    path = Path(path)
++    if not path.exists():
++        return False
++    data = json.loads(path.read_text(encoding="utf-8"))
++    data["system_knowledge"] = choice
++    atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False))
++    return True
++
++
++# ------------------------------------------------------------------ guides
++
++GUIDES = Path(__file__).parent / "guides"
++TOPICS = ("mod", "flow", "system", "tb_way")
++_TRIGGERS = {
++    "mod": (["tb_guide", "create_mod", "check_mod", "tb_search", "vfs_mount"],
++            ["create a mod", "create mod", "new mod", "build a mod", "write a mod", "toolbox module", "toolbox mod",
++             "mod erstellen", "mod bauen", "mod schreiben", "mod anlegen", "neuen mod", "neues mod", "neuer mod",
++             "einen mod", "ein mod", "eigenen mod", "eigenes mod", "toolbox-mod", "toolbox-modul"]),
++    "flow": (["tb_guide", "create_flow", "search_functions", "list_flows"],
++             ["create a flow", "create flow", "new flow", "build a flow", "toolbox flow", "flow erstellen",
++              "flow bauen", "flow anlegen", "neuen flow", "einen flow", "ablauf erstellen", "ablauf bauen",
++              "ablauf anlegen", "neuen ablauf", "einen ablauf"]),
++    "system": (["tb_guide", "tb_search", "tb_read"],
++               ["toolboxv2", "tb_home", "tb-manifest", "tb_manifest", "toolbox system", "toolbox aufgebaut",
++                "toolbox architecture", "how does the toolbox", "wie funktioniert die toolbox", "tb command",
++                "tb befehl", "tb-befehl"]),
++    "tb_way": (["tb_guide", "tb_search", "tb_read"],
++               ["tb way", "tb-way", "tb weg", "tb-weg", "ooda", "toolbox conventions", "toolbox regeln"]),
++}
++
++
++def guide(topic: str) -> str:
++    return (GUIDES / f"{topic}.md").read_text(encoding="utf-8").strip()
++
++
++def guides_for(agent, query: str, limit: int = 1) -> list:
++    """Guides matching a task as skills. They are never stored among the agent's own skills: those are learned,
++    saved and lose confidence; a guide belongs to the code."""
++    if not getattr(agent, "system_knowledge", False):
++        return []
++    from toolboxv2.mods.isaa.base.Agent.skills import Skill
++    found = []
++    for topic, (tools, triggers) in _TRIGGERS.items():
++        skill = Skill(id=guide_id(topic), name=f"ToolBox: {topic}", triggers=triggers, instruction="",
++                      description=f"How to do it in the ToolBox; full text: tb_guide('{topic}')", tools_used=list(tools))
++        if skill.matches_keywords(query):
++            skill.instruction = guide(topic)
++            found.append(skill)
++    return found[:limit]
++
++
++def guide_id(topic: str) -> str:
++    return f"tb_guide_{topic}"
++
++
++def guide_by_id(agent, skill_id: str):
++    """The guide a paused run had, for its cold restart; None if it is none or the switch is off now."""
++    for topic, (_, triggers) in _TRIGGERS.items():
++        if skill_id in (guide_id(topic), f"ToolBox: {topic}"):
++            return next((s for s in guides_for(agent, triggers[0], len(TOPICS)) if s.id == guide_id(topic)), None)
++    return None
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/check.py b/toolboxv2/mods/isaa/extras/system_knowledge/check.py
+new file mode 100644
+index 0000000..188b47a
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/check.py
+@@ -0,0 +1,76 @@
++"""Load one mod the way the ToolBox does, in a process of its own, and say what is wrong with it.
++
++Started by ``tools.check_mod`` as ``python -m …check <Mod> [function] [json arguments]``; the last line is the result as
++JSON. The mod may crash, hang or leave the process: the agent that asked keeps running.
++"""
++import asyncio
++import importlib
++import json
++import sys
++import traceback
++
++
++def _error(e: BaseException, path: str) -> str:
++    """Type, text and the line inside the mod where it happened."""
++    at = [f for f in traceback.extract_tb(e.__traceback__) if f.filename.startswith(path)]
++    if isinstance(e, SyntaxError) and e.lineno:
++        return f"{type(e).__name__}: {e.msg} (line {e.lineno})"
++    return f"{type(e).__name__}: {e}" + (f" ({at[-1].filename[len(path):].strip('/')} line {at[-1].lineno})" if at else "")
++
++
++async def check(name: str, function: str, args: dict) -> dict:
++    from pathlib import Path
++
++    from toolboxv2 import get_app, mods
++    from toolboxv2.tb_core.localUI import catalog as C
++    from toolboxv2.utils.system.code_paths import link_mods
++    cat = C.load()
++    item = C.find(cat, "mod", name)
++    if item is None:
++        other = next((i for i in cat["items"] if i.get("load") == name), None)
++        if other:
++            return {"path": other["path"], "errors": [f"Name in the file is {other['mod']!r}, it has to be {name!r} like the file"]}
++        return {"errors": [f"no mod {name!r}"]}
++    app = get_app("check_mod")
++    link_mods(mods)
++    main = Path(item["path"])
++    folder = str(main.parent if main.name == "__init__.py" else main)
++    out = {"path": item["path"], "errors": [], "functions": [], "result": None}
++    if item.get("reason"):
++        return {**out, "errors": [item["reason"]]}
++    try:
++        importlib.import_module("toolboxv2.mods." + item["load"])  # shows the real error, app.get_mod hides it
++    except (Exception, SystemExit) as e:
++        return {**out, "errors": [_error(e, folder)]}
++    await app.a_load_mod(item["load"]) if hasattr(app, "a_load_mod") else app.get_mod(item["load"])
++    known = app.functions.get(name) or {}
++    if not known:
++        out["errors"].append(f"no exported function under the name {name!r}: pass mod_name=Name to every @export")
++    out["functions"] = sorted(k for k, v in known.items() if isinstance(v, dict) and callable(v.get("func")))
++    # The start functions run when the mod is loaded; app.get_mod only logs their errors.
++    for key, entry in known.items():
++        if isinstance(entry, dict) and entry.get("initial") and callable(entry.get("func")):
++            r = await app.a_run_any((name, key), get_results=True)
++            if r is not None and hasattr(r, "is_error") and r.is_error():
++                out["errors"].append(f"start function {key}: {r.info.help_text or r.info.exec_code}")
++    if function:
++        if function not in known:
++            out["errors"].append(f"no function {function!r}")
++        else:
++            r = await app.a_run_any((name, function), get_results=True, kwargs_=args)
++            value = r.get() if hasattr(r, "get") and hasattr(r, "is_error") else r
++            if hasattr(r, "is_error") and r.is_error():
++                out["errors"].append(f"{function}: {r.info.help_text or value}")
++            out["result"] = str(value)[:2000]
++    return out
++
++
++if __name__ == "__main__":
++    wanted = [*sys.argv[1:], "", ""]
++    try:
++        found = asyncio.run(check(wanted[0], wanted[1], json.loads(wanted[2] or "{}")))
++    except Exception as e:
++        found = {"errors": [f"{type(e).__name__}: {e}"]}
++    print("\n" + json.dumps(found, ensure_ascii=False), flush=True)
++    import os
++    os._exit(0)  # threads a mod left behind do not hold the check
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/commands.py b/toolboxv2/mods/isaa/extras/system_knowledge/commands.py
+new file mode 100644
+index 0000000..1952cb3
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/commands.py
+@@ -0,0 +1,24 @@
++"""The switch as a typed command, the same in icli and icli2."""
++from toolboxv2.tb_core.lang import T
++
++WORDS = {"on": True, "off": False, "default": None}
++
++
++def switch(isaa, agent_name: str, word: str = "") -> str:
++    """'' shows the state, on / off / default changes it. ValueError with the usage for anything else."""
++    from . import effective
++    if agent_name not in isaa.agent_data and f"agent-instance-{agent_name}" not in isaa.config:
++        raise ValueError(T("Agent {0!r} gibt es nicht", agent_name))
++    word = word.strip().lower()
++    if word and word not in WORDS:
++        raise ValueError(T("Systemwissen: on, off oder default"))
++    if word:
++        isaa.set_system_knowledge(agent_name, WORDS[word])
++    instance = isaa.config.get(f"agent-instance-{agent_name}")
++    choice = instance.amd.system_knowledge if instance is not None else isaa.agent_data[agent_name].get("system_knowledge")
++    state = T("an") if effective(agent_name, choice) else T("aus")
++    if choice is None:
++        state = T("{0} (Standard)", state)
++    if word:
++        return T("Systemwissen von {0}: {1}, ab dem nächsten Lauf", agent_name, state)
++    return T("Systemwissen von {0}: {1}", agent_name, state)
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/guides/flow.md b/toolboxv2/mods/isaa/extras/system_knowledge/guides/flow.md
+new file mode 100644
+index 0000000..8eaa234
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/guides/flow.md
+@@ -0,0 +1,29 @@
++# Create a flow
++
++A flow combines existing functions from blocks. The user sees and edits it as blocks in the local UI (`tb local-ui`).
++
++1. `list_flows()`: extend one marked `[editierbar]` instead of making a second one.
++2. `search_functions("<word>")` gives `Mod.function(parameters)`. Never invent a function or a parameter.
++   If the function is missing, create a mod first (`tb_guide('mod')`).
++3. `create_flow(name, title, blocks)`. Every mistake comes back as text and nothing is saved.
++4. `get_flow(name)` to read it, `edit_flow(name, blocks)` to replace all its blocks.
++5. You never start a flow. Tell the user: open it in the local UI, or `tb -m <name>`.
++
++| Block | Fields |
++|---|---|
++| `start` | `inputs`: `[{"name", "type": str/int/float/bool, "default"}]` |
++| `function`, `flow` | `target`, `args` |
++| `value`, `text` | `value`; `template` with `{x}` and `args` |
++| `if` | `left`, `op` (eq ne gt lt contains empty not_empty), `right`, `then`, `else` |
++| `each` | `list`, `do`; the item is `{"ref": "<id>.item"}` |
++| `output` | `format` (text, table, html), `content` |
++
++A value is `{"value": x}` or `{"ref": "<id of an earlier block>"}`; an input is `{"ref": "<start id>.<name>"}`.
++
++```json
++[{"id": "s", "type": "start", "inputs": [{"name": "n", "type": "int", "default": 3}]},
++ {"id": "t", "type": "text", "template": "n = {n}", "args": {"n": {"ref": "s.n"}}},
++ {"id": "o", "type": "output", "format": "text", "content": {"ref": "t"}}]
++```
++
++Schedules and triggers are set by the user in the local UI. Flows live in `TB_HOME/flows`.
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/guides/mod.md b/toolboxv2/mods/isaa/extras/system_knowledge/guides/mod.md
+new file mode 100644
+index 0000000..f626570
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/guides/mod.md
+@@ -0,0 +1,45 @@
++# Create a mod
++
++A mod is a Python file or package whose functions the ToolBox offers everywhere: terminal, HTTP, flows, agents.
++Use a flow instead if existing functions only need to be combined (`tb_guide('flow')`).
++
++1. Check that it does not exist yet: `tb_search("<what it does>")`.
++2. `create_mod(name, template, description)`. It lands in `TB_HOME/mods`, never in the package.
++
++| Template | For |
++|---|---|
++| `basic` | one file with plain functions |
++| `hybrid` | sync, async, HTTP and cache side by side |
++| `async_service` | a connection that stays open |
++| `api_endpoint` | HTTP routes |
++| `websocket` | live connections |
++
++3. `vfs_mount("<folder create_mod named>", "/MyMod")`, then replace the example functions with `vfs_shell`:
++
++```python
++from toolboxv2 import App, Result, get_app
++
++Name = "MyMod"                      # same name as the file
++export = get_app(f"{Name}.Export").tb
++version = "0.0.1"
++
++@export(mod_name=Name, version=version)
++def add(a: int, b: int = 2) -> Result:
++    """One sentence: search, forms and agents show it."""
++    return Result.ok(data=a + b)
++```
++
++4. `check_mod(name)`, then `check_mod(name, "add", '{"a": 1}')`. Repeat until it says OK.
++5. Tell the user what it does and how to start it: `tb -c MyMod add --kwargs a=1`.
++
++| Topic | Rule |
++|---|---|
++| Parameters | type hints and defaults: forms and flows are built from them |
++| Answer | `Result.ok(data=…)`, `Result.default_user_error("…")`, `Result.html("…")` |
++| App access | first parameter `app: App`; other mods with `await app.a_run_any(("Mod", "fn"), get_results=True, kwargs_={…})` |
++| HTTP | `api=True` gives `/api/MyMod/add`; sign-in is needed unless the name starts with `open` |
++| Start, end | `initial=True`, `exit_f=True` |
++| Paths | from `toolboxv2.tb_manifest`, for example `data_root()`; never the working directory |
++| Texts for people | German and English: `from toolboxv2.tb_core.lang import T` |
++
++Loading it at every start (manifest `mods.init_modules`) only after the user said yes.
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/guides/system.md b/toolboxv2/mods/isaa/extras/system_knowledge/guides/system.md
+new file mode 100644
+index 0000000..ac448d2
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/guides/system.md
+@@ -0,0 +1,28 @@
++# The ToolBox at a glance
++
++| Part | What it does | Read |
++|---|---|---|
++| `tb_manifest` | `TB_HOME`, all paths, `tb-manifest.yaml` | `docs:devdocs/tb_way/tb_manifest/03_verwendung.md` |
++| `tb_logger` | logs in `TB_HOME/logs`, `tb logs` | `docs:devdocs/tb_way/tb_logger/03_verwendung.md` |
++| `tb_data` | encrypted storage and sync | `pkg:tb_data/README.MD` |
++| `tb_com` | messages and tasks between processes and machines | `pkg:tb_com/README.MD` |
++| `tb_web` | one port for HTTP, WebSocket, SSE, background runs; FastTB | `docs:runtime/fasttb.md` |
++| `tb_core` | local UI, terminal menu, languages | `pkg:tb_core/README.MD` |
++| `mods` | features with exported functions; `isaa` is the agent system | `tb_search(…, "mod")` |
++| `flows` | automations and terminal programs | `tb_search(…, "flow")` |
++
++Mods and flows are looked up in the package, then `TB_HOME`, then `EXTERNAL_PATH_RUNNABLE`. The first of a name wins.
++What the user or you create belongs to `TB_HOME`.
++
++| Command | Does |
++|---|---|
++| `tb` | terminal menu |
++| `tb local-ui` | local UI in the browser |
++| `tb -c Mod function --kwargs a=1` | call a function |
++| `tb -m flow` | start a flow |
++| `tb status`, `tb logs` | state, errors |
++| `tb manifest show`, `tb manifest set key value` | settings |
++| `tb --test area` | tests |
++| `tb help` | every command |
++
++Functions and parameters: `tb_search(query, "function")`, it reads the code. Where docs and code differ, the code is right.
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/guides/tb_way.md b/toolboxv2/mods/isaa/extras/system_knowledge/guides/tb_way.md
+new file mode 100644
+index 0000000..dcc8cd2
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/guides/tb_way.md
+@@ -0,0 +1,27 @@
++# The TB way
++
++How the ToolBox itself is changed. For a small mod or flow of the user, only the rules below apply.
++
++| Step | Result | Gate |
++|---|---|---|
++| 1 Analysis | what exists, callers, breaks; questions to the owner | answers |
++| 2 Specs | `specs.md` with numbered decisions: the source of truth | "Specs freigeben" |
++| 3 Tests | check exactly the specs, red while the code is missing | "Tests freigeben", then frozen |
++| 4 Build | code until the tests are green, callers moved, old code deleted | approval |
++| 5 Operation | wheel, installer, desktop, Docker, existing users: really run | approval |
++
++After each step the owner gets `patches/OODA<n>_*.patch` and a report. The patch is checked in a clean worktree first:
++it applies, the tree is identical, the tests run.
++
++Rules:
++- Ask instead of guessing, with options and a recommendation. Never skip a gate.
++- Reports and specs are readable in 2 to 6 minutes: tables, no padding.
++- Every check has a counter-check: break the code, the test must turn red.
++- Errors are loud: no `except Exception: pass`.
++- One rule, one place. Paths only from `tb_manifest`; the only path variable is `TB_HOME`.
++- Every text a person sees exists in German and English, in the same commit.
++- No `tb_*` package imports from `utils`, `toolbox`, `mods` or `flows`.
++- Compare with the baseline: same suite, same command, "neu rot: 0". Tests run through `tb --test`.
++- Report finds outside the task instead of fixing them silently. What did not run is reported as blocked.
++
++More: `docs:devdocs/tb_way/README.md`, `docs:devdocs/tb_way/testen/konvention.md`, `docs:devdocs/testing_guide.md`.
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/search.py b/toolboxv2/mods/isaa/extras/system_knowledge/search.py
+new file mode 100644
+index 0000000..11b70d1
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/search.py
+@@ -0,0 +1,247 @@
++"""Search and read what the ToolBox says about itself: docs, mods, flows, functions, apps.
++
++Guides and docs come from the files, functions always live from the catalog of the localUI (parsed, never imported).
++refs: ``guide:<topic>`` · ``docs:<path>[#heading]`` · ``pkg:<path>[#heading]`` · ``mod:<Name>[/<file>]`` · ``flow:<name>`` · ``fn:<Mod.fn>``
++"""
++import re
++import sqlite3
++import threading
++from pathlib import Path
++
++from toolboxv2.utils.system.code_paths import PACKAGE
++
++GUIDES = Path(__file__).parent / "guides"
++PAGE = 6000      # characters of one tb_read page
++SNIPPET = 260
++_SKIP = ("ci_analysis", "prompts", "wp3_prompts", "node_modules", "features_packed", "tests", ".handoff")
++# Records of finished work: right about their day, not a source for how things are done now.
++_RECORD = re.compile(r"OODA\d|/P\d|upgrade|PLAN|bericht|report|analys|handoff|^WP\d|taskmap|offene_punkte|changelog|mockup", re.I)
++_OUTDATED = ("docs:devdocs/howto-create-mod.md",)  # calls app.tb and lifecycle hooks that do not exist; see guides/mod.md
++_WORDS = [  # German and English find the same
++    ("create", "erstellen", "anlegen", "bauen", "build", "new", "neu", "neue", "neuen", "write", "schreiben"),
++    ("flow", "ablauf", "abläufe", "flows"), ("mod", "modul", "module", "mods"),
++    ("settings", "einstellungen", "config", "konfiguration", "configuration", "manifest"),
++    ("path", "pfad", "pfade", "paths", "tb_home"), ("log", "logs", "logger", "protokoll"),
++    ("test", "tests", "testen", "testing"), ("language", "sprache", "sprachen", "übersetzung", "translation"),
++    ("login", "anmeldung", "auth", "anmelden"), ("rule", "rules", "regel", "regeln", "konvention", "convention"),
++    ("store", "speichern", "storage", "speicher", "save"), ("message", "nachricht", "nachrichten", "messages"),
++    ("background", "hintergrund"), ("upload", "hochladen"), ("command", "befehl", "befehle", "commands"),
++    ("two", "zwei"), ("process", "prozess", "prozesse"), ("data", "daten"), ("send", "senden"),
++    ("server", "worker"), ("start", "starten", "run", "ausführen"),
++]
++_STOP = frozenset("""a an and the to of in on for is are how do does i my with what where which can
++wie was wo ist sind ich ein eine einen einem einer der die das den dem und oder mit für fuer im am zu man kann mache
++mein meinen meine es wird werden toolbox toolboxv2 tb""".split())
++
++
++def _stem(word: str) -> str:
++    """Enough for German and English endings: erstelle, erstellen -> erstell; tests -> test."""
++    return re.sub(r"(ungen|ung|ing|en|es|er|e|n|s|t)$", "", word) if len(word) > 4 or word in ("baue", "logs", "mods") else word
++
++
++_same = {_stem(w): tuple(dict.fromkeys(x for g in group for x in (g, _stem(g)))) for group in _WORDS for w in group}
++_lock = threading.Lock()
++_state = {"sig": None, "db": None}
++
++
++def doc_roots() -> list:
++    """[(prefix, folder)]. An installed package carries the docs in ``toolboxv2/_docs`` (setup.py)."""
++    docs = PACKAGE / "_docs"
++    if not docs.is_dir():
++        docs = PACKAGE.parent / "docs"
++        if not (docs / "devdocs" / "tb_way").is_dir():
++            docs = None
++    return ([("docs", docs)] if docs else []) + [("pkg", PACKAGE)]
++
++
++def doc_files() -> dict:
++    out = {f"guide:{p.stem}": p for p in sorted(GUIDES.glob("*.md"))}
++    for prefix, root in doc_roots():
++        places = [root] if prefix == "docs" else [*sorted(root.glob("tb_*")), *sorted((root / "mods").glob("*"))]
++        for place in places:
++            for p in sorted(place.rglob("*.[mM][dD]")) if place.is_dir() else []:
++                rel = p.relative_to(root)
++                if not set(rel.parts[:-1]) & set(_SKIP):
++                    out[f"{prefix}:{rel.as_posix()}"] = p
++    return out
++
++
++def _weight(ref: str) -> float:
++    """How much a hit on this page counts."""
++    if ref.startswith("guide:"):
++        return 3.0
++    if _RECORD.search(ref) or ref in _OUTDATED:
++        return .3
++    return .5 if ref.startswith("pkg:mods/") else 1.0
++
++
++def sections(text: str) -> list:
++    """[(heading, line number, text)]; the part before the first heading has the heading ''."""
++    out, fence = [("", 0, [])], False
++    for n, line in enumerate(text.splitlines()):
++        fence ^= line.lstrip().startswith("```")
++        if not fence and (m := re.match(r"#{1,4}\s+(.+?)\s*#*$", line)):
++            out.append((re.sub(r"[`*]|\]\(.*?\)|\[", "", m[1]).strip(), n, []))
++        else:
++            out[-1][2].append(line)
++    return [(h, n, "\n".join(body).strip()) for h, n, body in out if h or "".join(body).strip()]
++
++
++def _index():
++    files = doc_files()
++    sig = tuple((ref, (st := p.stat()).st_mtime_ns, st.st_size) for ref, p in files.items())
++    with _lock:
++        if sig == _state["sig"]:
++            return _state["db"]
++        db = sqlite3.connect(":memory:", check_same_thread=False)
++        db.execute("CREATE VIRTUAL TABLE d USING fts5(ref UNINDEXED, page UNINDEXED, weight UNINDEXED, title, path, body, "
++                   "tokenize = \"unicode61 remove_diacritics 2 tokenchars '_'\")")
++        rows = []
++        for ref, p in files.items():
++            text = p.read_text(encoding="utf-8", errors="replace")
++            parts, weight = sections(text), _weight(ref)
++            page = next((h for h, _, _ in parts if h), p.stem)
++            names = re.sub(r"[/_\-.]", " ", ref.partition(":")[2].rsplit(".", 1)[0])
++            for h, _, body in parts:
++                title = page if h in ("", page) else f"{page} › {h}"
++                if len(re.sub(r"\W", "", body)) > 40:  # a heading alone answers nothing
++                    rows.append((ref + (f"#{h}" if h else ""), ref, weight, title, names, body))
++        db.executemany("INSERT INTO d VALUES (?, ?, ?, ?, ?, ?)", rows)
++        _state.update(sig=sig, db=db)
++        return db
++
++
++def words(query: str) -> list:
++    """[(word, all words that mean the same)] without filler."""
++    found = [w for w in re.findall(r"\w+", query.lower()) if len(w) > 1]
++    kept = [w for w in found if w not in _STOP] or found
++    return [(w, tuple(dict.fromkeys((w, _stem(w), *_same.get(_stem(w), ()))))) for w in dict.fromkeys(kept)]
++
++
++def search_docs(query: str, limit: int = 6) -> list:
++    """[(ref, title, snippet)], sections holding more of the words first; at most two of one page."""
++    terms, db = words(query), _index()
++    if not terms:
++        return []
++    score, covered = {}, {}
++    with _lock:
++        for w, group in terms:
++            match = " OR ".join(f'"{x}"' + ("*" if len(x) > 3 else "") for x in group)
++            for rowid, rank, page, weight in db.execute(
++                    "SELECT rowid, bm25(d, 0, 0, 0, 8, 6, 1), page, weight FROM d WHERE d MATCH ? "
++                    "ORDER BY 2 LIMIT 600", (match,)):
++                hits, total, *_ = score.get(rowid, (0, 0.0))
++                score[rowid] = hits + 1, total - rank * weight, page
++                covered.setdefault(page, set()).add(w)
++        # A section counts by its own words; the words its page holds elsewhere count half.
++        best = sorted(score, key=lambda r: -score[r][1] * ((score[r][0] + len(covered[score[r][2]])) / 2) ** 2)
++        out, pages = [], {}
++        for rowid in best:
++            ref, title, body = db.execute("SELECT ref, title, body FROM d WHERE rowid = ?", (rowid,)).fetchone()
++            page = ref.partition("#")[0]
++            if pages.get(page, 0) < 2:
++                pages[page] = pages.get(page, 0) + 1
++                out.append((ref, title, _snippet(body, terms)))
++            if len(out) == limit:
++                break
++    return out
++
++
++def _snippet(body: str, terms: list) -> str:
++    flat = re.sub(r"\s+", " ", body)
++    low = flat.lower()
++    at = min((i for _, group in terms for x in group if (i := low.find(x)) >= 0), default=0)
++    start = max(0, at - 60)
++    return ("…" if start else "") + flat[start:start + SNIPPET] + ("…" if len(flat) > start + SNIPPET else "")
++
++
++# ------------------------------------------------------------------ catalog
++
++KINDS = {"function": "fn", "mod": "mod", "flow": "flow", "app": "app"}
++
++
++def catalog() -> list:
++    from toolboxv2.tb_core.localUI import catalog as C
++    return C.load()["items"]
++
++
++def signature(item: dict) -> str:
++    return item["name"] + "(" + ", ".join(
++        f"{p['name']}: {p['type'] or 'any'}" + ("" if p["required"] else f" = {p['default']!r}")
++        for p in item.get("params") or []) + ")"
++
++
++def search_catalog(query: str, kind: str = "", limit: int = 4) -> list:
++    """[(ref, title, description)]"""
++    terms, hits = words(query), []
++    for n, i in enumerate(catalog()):
++        if kind and i["kind"] != kind:
++            continue
++        name, desc = f"{i['name']} {i.get('title') or ''}".lower(), (i.get("desc") or "").lower()
++        points = sum(3 if any(x in name for x in group) else any(x in desc for x in group) for _, group in terms)
++        if points:
++            hits.append((-points, len(i["name"]), n, i))
++    out = []
++    for *_, i in sorted(hits, key=lambda h: h[:3])[:limit]:
++        title = signature(i) if i["kind"] == "function" else i.get("title") or i["name"]
++        out.append((f"{KINDS.get(i['kind'], i['kind'])}:{i['name']}", title, (i.get("desc") or "")[:SNIPPET]))
++    return out
++
++
++# ------------------------------------------------------------------ read
++
++def read(ref: str) -> str:
++    """Whole text behind a ref. LookupError with what to do instead, if there is nothing."""
++    prefix, _, rest = ref.strip().partition(":")
++    if prefix in ("guide", "docs", "pkg"):
++        page, _, heading = rest.partition("#")
++        path = doc_files().get(f"{prefix}:{page}")
++        if path is None:
++            raise LookupError(f"no page {prefix}:{page}. Use a ref from tb_search.")
++        text = path.read_text(encoding="utf-8", errors="replace")
++        if not heading:
++            return text
++        start = next((n for h, n, _ in sections(text) if h == heading), None)
++        if start is None:
++            raise LookupError(f"{prefix}:{page} has no heading {heading!r}. Its headings: "
++                              + ", ".join(h for h, _, _ in sections(text) if h))
++        return "\n".join(text.splitlines()[start:])
++    kind = next((k for k, short in KINDS.items() if short == prefix), None)
++    if kind is None:
++        raise LookupError("a ref starts with guide:, docs:, pkg:, mod:, flow:, fn: or app:")
++    name, _, file = rest.partition("/")
++    item = next((i for i in catalog() if i["kind"] == kind and i["name"] == name), None)
++    if item is None:
++        raise LookupError(f"no {kind} {name!r}. Use tb_search({name!r}).")
++    if kind == "function":
++        return f"{signature(item)}\n{item.get('desc') or ''}\nmod: mod:{item['mod']}  callable: {item['callable']}" \
++               + (f" ({item.get('reason')})" if not item["callable"] else "")
++    if kind == "flow" or kind == "app":
++        path = Path(item["path"]) if item.get("path") else None
++        return path.read_text(encoding="utf-8") if path else f"{item['title']}\n{item.get('desc') or ''}"
++    return _mod(item, file)
++
++
++def _mod(item: dict, file: str) -> str:
++    from toolboxv2.tb_core.localUI import catalog as C
++    places = C.files(item)
++    if file:
++        if file not in places:
++            raise LookupError(f"mod:{item['name']} has no file {file!r}. Files: {', '.join(places)}")
++        return places[file].read_text(encoding="utf-8")
++    fns = [i for i in catalog() if i["kind"] == "function" and i["mod"] == item["name"]]
++    return "\n".join([f"# {item['name']} ({item['source']})", item.get("desc") or item.get("reason") or "", "",
++                      f"files (read with mod:{item['name']}/<file>): {', '.join(places)}", "", "functions:",
++                      *(f"- {signature(f)} – {f.get('desc') or ''}" for f in fns)])
++
++
++def pages(text: str) -> list:
++    """Cut at line ends; a single longer line is cut hard."""
++    out, now = [], ""
++    for line in text.splitlines(keepends=True):
++        while len(line) > PAGE:
++            out, now, line = [*out, *([now] if now else []), line[:PAGE]], "", line[PAGE:]
++        if len(now) + len(line) > PAGE:
++            out, now = [*out, now], ""
++        now += line
++    return [*out, now] if now or not out else out
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/tools.py b/toolboxv2/mods/isaa/extras/system_knowledge/tools.py
+new file mode 100644
+index 0000000..e13c3ad
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/tools.py
+@@ -0,0 +1,138 @@
++"""The tools behind the switch ``system_knowledge``: look up for everybody, create only for the main agent.
++
++Mistakes come back as text, like in tb_core/localUI/flow_tools.py.
++"""
++import asyncio
++import functools
++import inspect
++import json
++import os
++import sys
++from pathlib import Path
++
++from toolboxv2.tb_core.localUI import flow_tools
++from toolboxv2.tb_core.localUI.service import Files, Problem
++
++from . import TOPICS, guide, search
++
++CATEGORY = ["toolbox"]
++CHECK_S = 60
++# "workflow" and "minimal_flow" of the ModManager are flows: create_flow makes those.
++TEMPLATES = ("basic", "hybrid", "async_service", "api_endpoint", "websocket")
++_CREATES = ("create_flow", "edit_flow")
++
++
++def tb_guide(topic: str) -> str:
++    if topic not in TOPICS:
++        return f"No guide {topic!r}. There are: {', '.join(TOPICS)}. For anything else use tb_search."
++    return guide(topic)
++
++
++async def tb_search(query: str, kind: str = "") -> str:
++    kinds = ("docs", *search.KINDS)
++    if kind and kind not in kinds:
++        return f"kind is empty or one of: {', '.join(kinds)}"
++
++    def look():
++        if kind == "docs":
++            return search.search_docs(query, 10)
++        if kind:
++            return search.search_catalog(query, kind, 12)
++        return search.search_docs(query, 6) + search.search_catalog(query, "", 5)
++    hits = await asyncio.to_thread(look)
++    if not hits:
++        return "No hits. Try fewer or other words, German or English."
++    return "\n".join(f"{ref}\n  {title}" + (f"\n  {text}" if text else "") for ref, title, text in hits)
++
++
++async def tb_read(ref: str, page: int = 1) -> str:
++    try:
++        parts = search.pages(await asyncio.to_thread(search.read, ref))
++    except LookupError as e:
++        return f"Error: {e}"
++    page = max(1, int(page))
++    if page > len(parts):
++        return f"Error: {ref} has {len(parts)} pages."
++    more = f"\n\n[page {page} of {len(parts)}, next: tb_read({ref!r}, {page + 1})]" if page < len(parts) else ""
++    return parts[page - 1] + more
++
++
++async def create_mod(name: str, template: str = "basic", description: str = "") -> str:
++    if template not in TEMPLATES:
++        return f"Error: template is one of: {', '.join(TEMPLATES)}. For an automation use create_flow."
++    from toolboxv2 import get_app
++    try:
++        path = await Files(get_app("isaa.create_mod").prefix).new_mod(name, template, description)
++    except Problem as e:
++        return f"Error: {e}"
++    folder = str(Path(path).parent if Path(path).is_file() else path)
++    return (f"Created {path} from the template {template!r}. To edit it: vfs_mount({folder!r}, '/{name}'), then write "
++            f"the file under /{name}/ with vfs_shell; it is saved to disk. Then call check_mod({name!r}).")
++
++
++async def check_mod(name: str, function: str = "", args: str = "") -> str:
++    try:
++        given = json.loads(args) if args else {}
++    except ValueError as e:
++        return f"Error: args is no JSON: {e}"
++    if not isinstance(given, dict):
++        return 'Error: args is a JSON object: {"parameter": value}'
++    from toolboxv2.tb_manifest import home
++    from toolboxv2.utils.system.code_paths import PACKAGE
++    env = {**os.environ, "TB_HOME": str(home()), "PYTHONIOENCODING": "utf-8",
++           "PYTHONPATH": os.pathsep.join(p for p in (str(PACKAGE.parent), os.environ.get("PYTHONPATH")) if p)}
++    proc = await asyncio.create_subprocess_exec(
++        sys.executable, "-m", __package__ + ".check", name, function, json.dumps(given), env=env,
++        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
++    try:
++        out = (await asyncio.wait_for(proc.communicate(), CHECK_S))[0].decode("utf-8", "replace")
++    except asyncio.TimeoutError:
++        return f"Error: {name} did not finish within {CHECK_S} s: something blocks while loading or in {function or 'a start function'}."
++    finally:
++        if proc.returncode is None:
++            proc.kill()
++            await proc.wait()
++    try:
++        found = json.loads(out.strip().splitlines()[-1])
++    except (ValueError, IndexError):
++        return f"Error: {name} ended the process (exit code {proc.returncode}). Last output:\n{out[-1500:]}"
++    lines = [f"{'PROBLEMS' if found['errors'] else 'OK'}: {name}", *(f"- {e}" for e in found["errors"])]
++    if found.get("functions"):
++        lines.append("functions: " + ", ".join(found["functions"]))
++    if found.get("result") is not None and function:
++        lines.append(f"{function} returned: {found['result']}")
++    if found.get("path"):
++        lines.append(f"file: {found['path']}")
++    return "\n".join(lines)
++
++
++def _main_only(func):
++    """Sub-agents look things up; what is created or changed is the main agent's to decide."""
++    @functools.wraps(func)
++    async def guarded(*args, **kwargs):
++        from toolboxv2.mods.isaa.base.Agent.sub_agent import current_sub
++        if current_sub.get() is not None:
++            return "Error: a sub-agent can only look up. Report what should be created; the main agent does it."
++        result = func(*args, **kwargs)
++        return await result if inspect.isawaitable(result) else result
++    return guarded
++
++
++@functools.lru_cache(1)
++def get_tools() -> tuple:
++    """(function, name, description, categories), built once."""
++    own = [
++        (tb_guide, "tb_guide", f"Short how-to for the ToolBox. topic: {' | '.join(TOPICS)}"),
++        (tb_search, "tb_search", "Search ToolBox docs, functions, mods, flows and apps, German or English. Returns refs "
++                                 "for tb_read. kind: empty = all, or docs | function | mod | flow | app"),
++        (tb_read, "tb_read", "Read a ref from tb_search page by page: a doc page or section, a mod with its functions, "
++                             "the source of a mod file (mod:<Name>/<file>) or of a flow"),
++        (_main_only(create_mod), "create_mod",
++         f"Create a new mod in the user's TB_HOME from a template: {' | '.join(TEMPLATES)}. Never overwrites"),
++        (_main_only(check_mod), "check_mod",
++         "Load a mod in a process of its own and report errors and functions; with function and args (JSON object) "
++         "also call that function"),
++    ]
++    flows = [(_main_only(f) if name in _CREATES else f, name, desc, cat)
++             for f, name, desc, cat in flow_tools.get_tools()]
++    return (*((f, name, desc, CATEGORY) for f, name, desc in own), *((f, n, d, [*CATEGORY, *c]) for f, n, d, c in flows))
+diff --git a/toolboxv2/mods/isaa/module.py b/toolboxv2/mods/isaa/module.py
+index 1952d96..fdd9082 100644
+--- a/toolboxv2/mods/isaa/module.py
++++ b/toolboxv2/mods/isaa/module.py
+@@ -2096,6 +2096,7 @@ class Tools(MainTool):
+         # agent_instance.
+ 
+         self.config[instance_key] = agent_instance
++        agent_instance._save_system_knowledge = lambda choice: self._store_system_knowledge(agent_name, choice)
+         try:
+             self._restore_packed_tools(agent_name, agent_instance)
+             _task = asyncio.create_task(self._auto_pack(agent_name, agent_instance))
+@@ -2112,6 +2113,25 @@ class Tools(MainTool):
+         self.print(f"Built and cached FlowAgent instance: {agent_name}")
+         return agent_instance
+ 
++    def set_system_knowledge(self, agent_name: str, enabled: bool | None) -> bool:
++        """Switch for any agent, built or not (extras/system_knowledge). Returns what is in effect."""
++        from toolboxv2.mods.isaa.extras.system_knowledge import effective, valid
++        instance = self.config.get(f"agent-instance-{agent_name}")
++        if instance is not None:
++            return instance.set_system_knowledge(enabled)
++        self._store_system_knowledge(agent_name, valid(enabled))
++        return effective(agent_name, enabled)
++
++    def _store_system_knowledge(self, agent_name: str, choice: bool | None) -> None:
++        """Every place the next build reads from: waiting builder, configuration in memory, agent.json."""
++        from toolboxv2.mods.isaa.extras.system_knowledge import store
++        builder = row_agent_builder_sto.get(agent_name)
++        if builder is not None:
++            builder.config.system_knowledge = choice
++        if agent_name in self.agent_data:
++            self.agent_data[agent_name]["system_knowledge"] = choice
++        store(Path(f"{get_app().data_dir}/Agents/{agent_name}/agent.json"), choice)
++
+     async def delete_agent(self, agent_name: str) -> bool:
+         """
+         Löscht einen Agenten vollständig aus dem System (RAM & Disk).
+diff --git a/toolboxv2/mods/isaa/ui/routes/agents.py b/toolboxv2/mods/isaa/ui/routes/agents.py
+index a0590ad..0722f1e 100644
+--- a/toolboxv2/mods/isaa/ui/routes/agents.py
++++ b/toolboxv2/mods/isaa/ui/routes/agents.py
+@@ -10,6 +10,8 @@ from __future__ import annotations
+ 
+ import json
+ 
++from toolboxv2.mods.isaa.extras.system_knowledge import effective, valid
++
+ # Fields that can be hot-applied to an existing built agent.
+ HOT_FIELDS = {
+     "system_message",
+@@ -23,6 +25,7 @@ HOT_FIELDS = {
+     "obs",
+     "web_config",
+     "context_config",
++    "system_knowledge",
+ }
+ 
+ # Fields that force a rebuild.
+@@ -63,7 +66,7 @@ def register(app, ctx):
+         cfg = isaa.agent_data.get(name) #TODO fix dosnot foud self agent
+         if cfg is None:
+             return (404, {"error": "Agent not found"})
+-        return cfg
++        return {**cfg, "system_knowledge_default": effective(name, None)}
+ 
+     @app.put("/api/agents/{name}/config")
+     async def update_config(name: str, request):
+@@ -71,6 +74,11 @@ def register(app, ctx):
+         cfg = dict(isaa.agent_data.get(name) or {})
+         if not cfg:
+             return (404, {"error": "Agent not found"})
++        body.pop("system_knowledge_default", None)
++        try:
++            valid(body.get("system_knowledge"))
++        except ValueError as e:
++            return (400, {"error": str(e)})
+ 
+         changed_hot = []
+         changed_rebuild = []
+@@ -86,6 +94,9 @@ def register(app, ctx):
+ 
+         isaa.agent_data[name] = cfg
+ 
++        if "system_knowledge" in changed_hot:
++            isaa.set_system_knowledge(name, cfg["system_knowledge"])
++
+         # Hot-apply where possible.
+         instance = isaa.config.get(f"agent-instance-{name}")
+         if instance and changed_hot:
+diff --git a/toolboxv2/mods/isaa/ui/static/sidebar.js b/toolboxv2/mods/isaa/ui/static/sidebar.js
+index 7949610..1d4e8f2 100644
+--- a/toolboxv2/mods/isaa/ui/static/sidebar.js
++++ b/toolboxv2/mods/isaa/ui/static/sidebar.js
+@@ -8,6 +8,12 @@
+ 
+   window.ISAA.texts({
+     'laden…': 'loading…',
++    'Systemwissen der ToolBox': 'ToolBox system knowledge',
++    'Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.':
++      'The agent knows docs, mods and flows and can build new ones. Switched off, this costs no tokens.',
++    'Standard ({0})': 'Default ({0})',
++    'An': 'On',
++    'Aus': 'Off',
+     'Fehler: {0}': 'Error: {0}',
+     'Engine der Sub-Agents': 'Engine of the sub-agents',
+     'Womit neue Sub-Agents arbeiten. Eine Einstellung am Agenten selbst geht vor.':
+@@ -446,6 +452,14 @@ const src = modal.querySelector('#m-text').value;
+           <select id="f-persona-sel">${pOpts.join('')}</select>
+           <input id="f-persona" value="${escape(curPersona)}" placeholder="custom persona…" style="margin-top:4px">
+         </div>
++        <div><label for="f-know">${escape(T`Systemwissen der ToolBox`)}</label>
++          <p class="es-help">${escape(T`Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.`)}</p>
++          <select id="f-know">
++            <option value="">${escape(T`Standard (${cfg.system_knowledge_default ? T`an` : T`aus`})`)}</option>
++            <option value="on" ${cfg.system_knowledge === true ? 'selected' : ''}>${escape(T`An`)}</option>
++            <option value="off" ${cfg.system_knowledge === false ? 'selected' : ''}>${escape(T`Aus`)}</option>
++          </select>
++        </div>
+         <details class="cfg-advanced">
+           <summary>Advanced</summary>
+           <div><label>Max Tokens Output</label><input id="f-mto" type="number" value="${cfg.max_tokens_output ?? 2048}"></div>
+@@ -497,6 +511,7 @@ const src = modal.querySelector('#m-text').value;
+           vfs_max_window_lines: int('#f-vfs', 250),
+           use_fast_response: chk('#f-fast-resp'),
+           stream: chk('#f-stream'),
++          system_knowledge: { on: true, off: false }[fieldsHost.querySelector('#f-know').value] ?? null,
+           verbose_logging: chk('#f-verbose'),
+           obs: {
+             enabled: chk('#f-obs-en'),
+diff --git a/toolboxv2/tb_core/lang/en.json b/toolboxv2/tb_core/lang/en.json
+index dbe7fd3..56ca791 100644
+--- a/toolboxv2/tb_core/lang/en.json
++++ b/toolboxv2/tb_core/lang/en.json
+@@ -1,5 +1,10 @@
+ {
+  "python": {
++  "Agent {0!r} gibt es nicht": "There is no agent {0!r}",
++  "Systemwissen: on, off oder default": "System knowledge: on, off or default",
++  "Systemwissen von {0}: {1}": "System knowledge of {0}: {1}",
++  "Systemwissen von {0}: {1}, ab dem nächsten Lauf": "System knowledge of {0}: {1}, from the next run on",
++  "{0} (Standard)": "{0} (default)",
+   "Auf Port {0} läuft noch ein älterer Stand{1}. Beende ihn und starte `tb local-ui` neu.": "An older version is still running on port {0}{1}. Stop it and start `tb local-ui` again.",
+   "Kein freier Port ab {0}": "No free port from {0} on",
+   "Lokale Oberfläche im Browser öffnen": "Open the local interface in the browser",
+diff --git a/toolboxv2/tests/test_isaa/test_base/test_agent/test_system_knowledge.py b/toolboxv2/tests/test_isaa/test_base/test_agent/test_system_knowledge.py
+new file mode 100644
+index 0000000..83b9783
+--- /dev/null
++++ b/toolboxv2/tests/test_isaa/test_base/test_agent/test_system_knowledge.py
+@@ -0,0 +1,485 @@
++"""ToolBox knowledge of an agent and its switch (specs: docs/devdocs/tb_way/isaa_system_knowledge).
++
++Real isaa module, FlowAgent, engines and docs; only the LLM and the embedding are replaced."""
++import ast
++import asyncio
++import inspect
++import json
++import os
++import re
++import tempfile
++import unittest
++import uuid
++from pathlib import Path
++from unittest.mock import patch
++
++import toolboxv2
++from toolboxv2.mods.isaa import module as isaa_module
++from toolboxv2.mods.isaa.base.Agent.builder import AgentConfig
++from toolboxv2.mods.isaa.base.Agent.flow_agent import FlowAgent
++from toolboxv2.mods.isaa.base.Agent.sub_agent import current_sub
++from toolboxv2.mods.isaa.base.Agent.types import AgentModelData
++from toolboxv2.mods.isaa.extras import system_knowledge as sk
++from toolboxv2.mods.isaa.extras.system_knowledge import search, tools
++from toolboxv2.mods.isaa.extras.system_knowledge.commands import switch
++from toolboxv2.tests.test_isaa.test_base.test_agent.test_sub_agents_engines import Base, Router, fin, tc
++
++NAMES = {name for _, name, _, _ in tools.get_tools()}
++
++
++def tokens(text):
++    import tiktoken
++    try:
++        return len(tiktoken.get_encoding("cl100k_base").encode(text))
++    except Exception:  # its vocabulary comes from the network
++        return len(text) // 3
++
++
++class Switch(unittest.IsolatedAsyncioTestCase):
++    """Default, the user's choice and every place that changes it."""
++
++    def setUp(self):
++        self.isaa = toolboxv2.get_app().get_mod("isaa")
++        self.name = f"know_{uuid.uuid4().hex[:8]}"
++        self.folder = Path(toolboxv2.get_app().data_dir) / "Agents" / self.name
++
++    async def asyncTearDown(self):
++        await self.isaa.delete_agent(self.name)
++
++    async def build(self, choice=None):
++        builder = self.isaa.get_agent_builder(self.name, add_base_tools=False).with_system_knowledge(choice)
++        await self.isaa.register_agent(builder)
++        return await self.isaa.get_agent(self.name)
++
++    async def restart(self):
++        """What a new process sees: only the agent.json."""
++        self.isaa.config.pop(f"agent-instance-{self.name}", None)
++        isaa_module.row_agent_builder_sto.pop(self.name, None)
++        self.isaa.agent_data[self.name] = json.loads((self.folder / "agent.json").read_text(encoding="utf-8"))
++        return await self.isaa.get_agent(self.name)
++
++    def has(self, agent):
++        found = {n for n in NAMES if agent.tool_manager.exists(n)}
++        self.assertIn(found, (set(), NAMES), "all tools or none")
++        self.assertEqual(bool(found), agent.system_knowledge)
++        return bool(found)
++
++    def test_only_self_has_it_unless_somebody_chose(self):
++        for name in ("self", "tb-admin", "icli", "icli_admin", "tb_admin_coder", "Normal", "x"):
++            self.assertEqual(name == "self", sk.effective(name, None), name)
++            self.assertEqual((True, False), (sk.effective(name, True), sk.effective(name, False)), name)
++        self.assertIsNone(AgentConfig(name="x").system_knowledge)
++        for wrong in ("on", 1, 0, "false"):
++            with self.assertRaises(ValueError):
++                sk.valid(wrong)
++
++    async def test_the_builder_decides_and_the_choice_survives_a_restart(self):
++        self.assertFalse(self.has(await self.build()))
++        self.assertTrue(self.has(await self.build(True)))
++        self.assertTrue(self.has(await self.restart()))
++        self.assertFalse(self.has(await self.build(False)))
++        self.assertFalse(self.has(await self.restart()))
++
++    async def test_the_agent_itself_changes_it_for_good(self):
++        agent = await self.build()
++        self.assertTrue(agent.set_system_knowledge(True))
++        self.assertTrue(self.has(agent))
++        agent = await self.restart()
++        self.assertTrue(self.has(agent))
++        self.assertFalse(agent.set_system_knowledge(None))
++        self.assertFalse(self.has(agent))
++        self.assertIsNone(json.loads((self.folder / "agent.json").read_text(encoding="utf-8"))["system_knowledge"])
++
++    async def test_an_agent_that_is_not_built_yet_can_be_switched(self):
++        await self.isaa.register_agent(self.isaa.get_agent_builder(self.name, add_base_tools=False))
++        self.assertTrue(self.isaa.set_system_knowledge(self.name, True))
++        self.assertTrue(self.has(await self.isaa.get_agent(self.name)))
++        self.assertTrue(self.has(await self.restart()))
++
++    async def test_a_rebuild_keeps_what_was_switched_at_runtime(self):
++        agent = await self.build()
++        agent.set_system_knowledge(True)
++        self.isaa.config.pop(f"agent-instance-{self.name}")
++        self.assertTrue(self.has(await self.isaa.get_agent(self.name)))
++
++    async def test_the_command_of_both_terminals(self):
++        agent = await self.build()
++        for word, on in (("on", True), ("off", False), ("ON ", True), ("default", False)):
++            switch(self.isaa, self.name, word)
++            self.assertEqual(on, self.has(agent), word)
++        before = switch(self.isaa, self.name)
++        self.assertIn(self.name, before)
++        self.assertFalse(agent.system_knowledge, "asking changes nothing")
++        for name, word in ((self.name, "maybe"), ("no_such_agent", "on")):
++            with self.assertRaises(ValueError):
++                switch(self.isaa, name, word)
++
++    async def test_the_web_interface(self):
++        from toolboxv2.mods.isaa.ui.routes import agents
++        from toolboxv2.mods.isaa.ui.tests.test_run_control import App, request
++        agent, app = await self.build(), App()
++        agents.register(app, {"isaa": self.isaa, "bridge": None})
++        get, put = (app.routes[m, "/api/agents/{name}/config"] for m in ("GET", "PUT"))
++
++        self.assertEqual((None, False), ((await get(self.name))["system_knowledge"],
++                                         (await get(self.name))["system_knowledge_default"]))
++        for choice in (True, False, None):
++            answer = await self.call(put, self.name, request({"system_knowledge": choice}))
++            self.assertIn("system_knowledge", str(answer))
++            self.assertEqual(bool(choice), self.has(agent))
++            self.assertIs(choice, (await get(self.name))["system_knowledge"])
++        self.assertEqual(400, (await self.call(put, self.name, request({"system_knowledge": "yes"})))[0])
++        await self.call(put, self.name, request({"system_knowledge": True}))
++        self.assertTrue(self.has(await self.restart()))
++
++    @staticmethod
++    async def call(handler, *args):
++        result = handler(*args)
++        return await result if asyncio.iscoroutine(result) else result
++
++    def test_every_tb_admin_flow_switches_it_on_and_respects_a_choice(self):
++        root = Path(toolboxv2.__file__).parent / "flows"
++        for file in ("isaa/icli.py", "mini/minicli.py", "mini/toolbox_admin.py"):
++            code = (root / file).read_text(encoding="utf-8")
++            self.assertRegex(code, r"if builder\.config\.system_knowledge is None:.*\n\s+builder\.with_system_knowledge\(True\)",
++                             file)
++
++
++class Player(Router):
++    """A step that is an async function acts during the model call."""
++
++    async def stream(self, *, messages=None, tools=None, **kw):
++        self.now = messages
++        if self.main and inspect.iscoroutinefunction(self.main[0]):
++            self.main[0] = await self.main[0]()
++        async for chunk in super().stream(messages=messages, tools=tools, **kw):
++            yield chunk
++
++
++class Runs(Base):
++    """What the model gets: the same in both engines."""
++    PROMPT = "TOOLBOX: You can look up ToolBoxV2"
++    LOOK = []
++
++    def setUp(self):
++        super().setUp()
++        engines = "toolboxv2.tests.test_isaa.test_base.test_agent.test_sub_agents_engines.Router"
++        player = patch(engines, Player)
++        player.start()
++        self.addCleanup(player.stop)
++
++    def seen(self, who="main"):
++        return [(str(messages), json.dumps(defs, default=str)) for w, messages, defs in self.router.seen if w == who]
++
++    async def test_switched_off_nothing_of_it_is_sent(self):
++        await self.play([fin("ok")], [], query="bau mir einen neuen mod für die toolbox")
++        for messages, defs in self.seen():
++            self.assertNotIn(self.PROMPT, messages)
++            self.assertNotIn("ToolBox: mod", messages)
++            self.assertFalse([n for n in NAMES if n in messages + defs])
++
++    async def test_switched_on_another_task_gets_one_line_only(self):
++        self.agent.set_system_knowledge(True)
++        await self.play([fin("ok")], [], query="wie wird das wetter")
++        messages, defs = self.seen()[0]
++        self.assertEqual(1, messages.count(self.PROMPT))
++        self.assertNotIn("ToolBox: ", messages)
++        self.assertFalse([n for n in NAMES if n + '"' in defs])
++
++    async def test_on_and_off_again_leaves_the_first_prompt(self):
++        await self.play([fin("ok")], [], session="a")
++        first = self.router.seen[0][1][0]
++        self.agent.set_system_knowledge(True)
++        await self.play([fin("ok")], [], session="b")
++        self.assertNotEqual(first, self.router.seen[0][1][0])
++        self.agent.set_system_knowledge(False)
++        await self.play([fin("ok")], [], session="c")
++        self.assertEqual(first, self.router.seen[0][1][0])
++
++    async def test_a_running_run_keeps_its_tools(self):
++        self.agent.set_system_knowledge(True)
++        during = []
++
++        async def off():
++            self.agent.set_system_knowledge(False)
++            during.append(self.agent.tool_manager.exists("tb_guide"))
++            return fin("ok")
++        await self.play([off], [])
++        self.assertEqual([True], during)
++        await self.play([fin("ok")], [], session="s2")
++        self.assertFalse(self.agent.tool_manager.exists("tb_guide"))
++        self.assertNotIn(self.PROMPT, self.seen()[0][0])
++
++    async def test_the_line_names_tools_this_engine_can_call(self):
++        self.agent.set_system_knowledge(True)
++        results = await self.play([*self.LOOK, fin("ok")], [])
++        self.assertIn("create_mod(name, template, description)", str(results))
++        for call in re.findall(r"(load_tools|tool)\(", sk.prompt_line(self.agent, page=self.ENGINE == "page")):
++            self.assertIn(f'"name": "{call}"', self.seen()[0][1])
++
++
++class V3(Runs, unittest.IsolatedAsyncioTestCase):
++    ENGINE = "v3"
++    LOOK = [tc("load_tools", tools=["tb_guide"]), tc("tb_guide", topic="mod")]
++
++    async def test_switched_on_a_task_about_mods_brings_the_guide(self):
++        self.agent.set_system_knowledge(True)
++        await self.play([fin("ok")], [], query="bau mir einen neuen mod für die toolbox")
++        messages, defs = self.seen()[0]
++        self.assertEqual(1, messages.count(self.PROMPT))
++        self.assertIn("ToolBox: mod", messages)
++        self.assertIn('"create_mod"', defs)
++
++    async def test_a_mod_from_the_first_word_to_the_checked_result(self):
++        """The whole way of the guide, with the tools the agent really has."""
++        self.agent.set_system_knowledge(True)
++        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"TB_HOME": home}):
++            code = re.search(r"```python\n(.+?)```", sk.guide("mod"), re.S)[1].replace("MyMod", "KnowWay")
++
++            async def mount():
++                folder = re.search(r"vfs_mount\('(.+?)', '(.+?)'\)", "\n".join(str(m.get("content")) for m in self.router.now))
++                self.file = next(Path(home).rglob("KnowWay*.py"))
++                return tc("vfs_mount", local_path=folder[1], vfs_path=folder[2])
++
++            async def write():
++                return tc("vfs_shell", reason="code", command=f"write /KnowWay/{self.file.name} <<'EOF'\n{code}\nEOF")
++            answers = await self.play([tc("create_mod", name="KnowWay", template="basic", description="adds"), mount, write,
++                                       tc("check_mod", name="KnowWay", function="add", args='{"a": 1}'), fin("ok")], [],
++                                      query="bau mir einen neuen mod für die toolbox, der addiert")
++            self.assertIn("return Result.ok(data=a + b)", self.file.read_text(encoding="utf-8"), answers)
++        self.assertIn("add returned: 3", str(answers))
++
++    async def test_the_line_is_not_for_sub_agents(self):
++        self.agent.set_system_knowledge(True)
++        for engine in ("v3", "page"):
++            with patch.dict(os.environ, {"ISAA_SUB_AGENT_ENGINE": engine}):
++                await self.play([self.spawn(wait=True), fin("ok")], [fin("EINS")], session=engine)
++            self.assertTrue(self.seen("sub"))
++            for messages, _ in self.seen("sub"):
++                self.assertNotIn(self.PROMPT, messages)
++
++
++class Page(Runs, unittest.IsolatedAsyncioTestCase):
++    ENGINE = "page"
++    LOOK = [tc("tool", name="tb_guide", args={"topic": "mod"})]
++
++    def setUp(self):
++        super().setUp()
++        self.agent.amd.engine = "page"
++
++    async def test_the_guide_is_offered_and_can_be_activated(self):
++        from toolboxv2.mods.isaa.base.Agent.page import isaa as page
++        self.agent.set_system_knowledge(True)
++        with patch.object(page, "_latest_query", lambda _s: "bau mir einen neuen mod"):
++            self.assertIn("ToolBox: mod", await page._skills_hook(self.agent)(None, None))
++            self.agent.set_system_knowledge(False)
++            self.assertNotIn("ToolBox: mod", await page._skills_hook(self.agent)(None, None))
++        self.assertIsNone(page._skill_loader(self.agent)("ToolBox: mod"))
++        self.agent.set_system_knowledge(True)
++        found = page._skill_loader(self.agent)("ToolBox: mod")
++        self.assertEqual((sk.guide("mod"), True), (found["instruction"], "create_mod" in found["tools"]))
++
++
++class Tools(unittest.IsolatedAsyncioTestCase):
++
++    async def test_a_sub_agent_looks_up_but_creates_nothing(self):
++        funcs = {name: f for f, name, _, _ in tools.get_tools()}
++        token = current_sub.set("sub_1")
++        try:
++            for name, args in (("create_mod", ("SubMod",)), ("check_mod", ("SubMod",)),
++                               ("create_flow", ("sub_flow", "Sub", [])), ("edit_flow", ("sub_flow", []))):
++                self.assertIn("sub-agent can only look up", await funcs[name](*args), name)
++            self.assertIn("create_mod", funcs["tb_guide"]("mod"))
++            self.assertTrue(await funcs["tb_search"]("manifest", "docs"))
++        finally:
++            current_sub.reset(token)
++
++    async def test_a_tool_of_the_user_with_the_same_name_stays(self):
++        agent = FlowAgent(AgentModelData(name="own_tool", fast_llm_model="m", complex_llm_model="m",
++                                         enable_docker=False, enable_lsp=False), auto_load_checkpoint=False)
++        agent.set_system_knowledge(True)
++        agent.add_tool(lambda: "mine", name="tb_guide", description="mine")
++        agent.set_system_knowledge(False)
++        self.assertEqual(["tb_guide"], [n for n in NAMES if agent.tool_manager.exists(n)])
++
++    async def test_mistakes_come_back_as_text(self):
++        self.assertIn("No guide", tools.tb_guide("nope"))
++        self.assertIn("kind is", await tools.tb_search("x", "nope"))
++        self.assertIn("No hits", await tools.tb_search("qqqzzzxxx"))
++        self.assertIn("template is one of", await tools.create_mod("X", "workflow"))
++        self.assertIn("no JSON", await tools.check_mod("X", "f", "{"))
++        self.assertIn("JSON object", await tools.check_mod("X", "f", "[1]"))
++        for ref in ("docs:nope.md", "docs:../setup.py", "docs:../../../../etc/passwd", "guide:../search.py", "pkg:../setup.py",
++                    "mod:NoSuch", "flow:nope", "nonsense", ""):
++            self.assertTrue((await tools.tb_read(ref)).startswith("Error"), ref)
++        self.assertIn("pages", await tools.tb_read("guide:mod", 99))
++
++    async def test_every_page_of_a_long_document_can_be_read(self):
++        whole = search.read("docs:runtime/service_manager.md")
++        parts, n = [], 1
++        while True:
++            text = await tools.tb_read("docs:runtime/service_manager.md", n)
++            parts.append(text.split("\n\n[page ")[0])
++            self.assertLessEqual(len(parts[-1]), search.PAGE)
++            if "next: tb_read" not in text:
++                break
++            n += 1
++        self.assertGreater(n, 1)
++        self.assertEqual(re.sub(r"\s", "", whole), re.sub(r"\s", "", "".join(parts)))
++
++
++class NewMods(unittest.IsolatedAsyncioTestCase):
++    """create_mod and check_mod in a TB_HOME of their own, with the process they really use."""
++
++    async def asyncSetUp(self):
++        home = tempfile.TemporaryDirectory()
++        self.addCleanup(home.cleanup)
++        self.home = Path(home.name)
++        env = patch.dict(os.environ, {"TB_HOME": home.name})
++        env.start()
++        self.addCleanup(env.stop)
++
++    async def test_every_template_loads_and_nothing_is_overwritten(self):
++        names = {t: f"Know{t.title().replace('_', '')}" for t in tools.TEMPLATES}
++        for template, name in names.items():
++            self.assertIn(f"Created {self.home}", await tools.create_mod(name, template, "x"))
++        results = await asyncio.gather(*(tools.check_mod(n) for n in names.values()))
++        self.assertEqual([], [r for r in results if not r.startswith("OK")])
++        file = next(self.home.rglob("KnowBasic*.py"))
++        file.write_text("mine", encoding="utf-8")
++        self.assertIn("Error", await tools.create_mod("KnowBasic", "basic", "x"))
++        self.assertEqual("mine", file.read_text(encoding="utf-8"))
++
++    async def test_mods_and_flows_land_where_the_user_loads_theirs(self):
++        from toolboxv2.tb_core.localUI import catalog
++        from toolboxv2.utils.system.code_paths import home_dirs
++        blocks = json.loads(re.search(r"```json\n(.+?)```", sk.guide("flow"), re.S)[1])
++        create_flow = next(f for f, n, _, _ in tools.get_tools() if n == "create_flow")
++        await tools.create_mod("KnowPlace", "basic", "x")
++        await create_flow("know_place", "Place", blocks)
++        self.assertEqual((self.home / "mods", self.home / "flows"), home_dirs())
++        for kind, name, folder in (("mod", "KnowPlace", "mods"), ("flow", "know_place", "flows")):
++            item = catalog.find(catalog.load(), kind, name)
++            self.assertEqual("home", item["source"])
++            self.assertEqual(self.home / folder, Path(item["path"]).parent)
++
++    async def test_the_check_calls_a_function_and_shows_every_kind_of_mistake(self):
++        guide = re.search(r"```python\n(.+?)```", sk.guide("mod"), re.S)[1]
++        folder = self.home / "mods"
++        folder.mkdir()
++        broken = {"KnowRaise": "\n\n@export(mod_name=Name, version=version)\ndef bad():\n    raise ValueError('KAPUTT')\n",
++                  "KnowImport": "\nimport no_such_package\n", "KnowSyntax": "\ndef (:\n",
++                  "KnowName": "", "KnowExit": "\nimport os\nos._exit(3)\n",
++                  "KnowStart": "\n\n@export(mod_name=Name, version=version, initial=True)\ndef start():\n    1 / 0\n"}
++        (folder / "KnowAdd.py").write_text(guide.replace("MyMod", "KnowAdd"), encoding="utf-8")
++        for name, more in broken.items():
++            (folder / f"{name}.py").write_text(guide.replace("MyMod", "Other" if name == "KnowName" else name) + more,
++                                               encoding="utf-8")
++        wants = [("KnowAdd", "add", '{"a": 1}', "add returned: 3"), ("KnowRaise", "bad", "", "KAPUTT"),
++                 ("KnowImport", "", "", "no_such_package"), ("KnowSyntax", "", "", "invalid syntax"),
++                 ("KnowName", "", "", "it has to be 'KnowName'"), ("KnowExit", "", "", "exit code 3"),
++                 ("KnowStart", "", "", "division by zero"), ("NoSuchMod", "", "", "no mod")]
++        results = await asyncio.gather(*(tools.check_mod(n, f, a) for n, f, a, _ in wants))
++        for (name, *_, want), result in zip(wants, results):
++            self.assertIn(want, result, name)
++            self.assertEqual(name == "KnowAdd", result.startswith("OK"), result)
++
++
++class Search(unittest.IsolatedAsyncioTestCase):
++    QUESTIONS = [
++        ("Wie erstelle ich einen Mod?", "guide:mod"), ("how do I create a mod", "guide:mod"),
++        ("Wie baue ich einen Flow?", "guide:flow"), ("create a flow", "guide:flow"),
++        ("TB way OODA", "guide:tb_way"), ("Regeln tb way", "guide:tb_way"),
++        ("FastTB websocket", "docs:runtime/fasttb.md"), ("Hintergrundlauf in FastTB", "docs:runtime/fasttb.md"),
++        ("background run FastTB", "docs:runtime/fasttb.md"),
++        ("Wo liegen die Pfade TB_HOME?", "docs:devdocs/tb_way/tb_manifest/01_aufbau.md"),
++        ("log senden openobserve", "docs:devdocs/tb_way/tb_logger/03_verwendung.md"),
++        ("Texte übersetzen zwei Sprachen", "pkg:tb_core/lang/README.md"),
++        ("translate texts two languages", "pkg:tb_core/lang/README.md"),
++        ("tests ausführen tb --test", "guide:tb_way"), ("how to run tests", "guide:tb_way"),
++        ("Nachrichten zwischen Prozessen", "pkg:tb_com/README.MD"),
++        ("daten speichern blob", "docs:storage/ref_blobdb.md"),
++        ("isaa sub agents", "docs:devdocs/tb_way/isaa_sub_agents/specs.md"),
++        ("mod manager", "docs:mods/CloudM/mod_manager.md"),
++    ]
++
++    def test_german_and_english_questions_find_the_page(self):
++        missed = []
++        for question, page in self.QUESTIONS:
++            refs = [ref for ref, *_ in search.search_docs(question, 3)]
++            if page not in {ref.split("#")[0] for ref in refs}:
++                missed.append((question, page, refs))
++        self.assertEqual([], missed)
++
++    def test_every_hit_can_be_read(self):
++        for question, _ in self.QUESTIONS:
++            for ref, *_ in search.search_docs(question, 6) + search.search_catalog(question, "", 5):
++                self.assertTrue(search.read(ref).strip(), ref)
++
++    async def test_an_answer_stays_short(self):
++        for question, _ in self.QUESTIONS:
++            self.assertLess(len(await tools.tb_search(question)), 4500, question)  # about 1,500 tokens
++
++    async def test_the_code_is_searched_too(self):
++        self.assertIn("fn:", await tools.tb_search("version", "function"))
++        self.assertIn("mod:isaa", await tools.tb_search("isaa", "mod"))
++        self.assertIn("flow:", await tools.tb_search("icli", "flow"))
++
++
++class Guides(unittest.TestCase):
++    """A guide may name only what exists."""
++
++    def test_size(self):
++        self.assertLessEqual(max(tokens(sk.LINE), tokens(sk.PAGE_LINE)), 80)
++        for topic in sk.TOPICS:
++            self.assertLessEqual(tokens(sk.guide(topic)), 700, topic)
++
++    def test_tools_and_references_exist(self):
++        known = NAMES | {"load_tools", "vfs_mount", "vfs_shell"}
++        for topic in sk.TOPICS:
++            text = sk.guide(topic)
++            for ref in re.findall(r"`((?:docs|pkg):[^`]+)`", text):
++                self.assertTrue(search.read(ref), f"{topic}: {ref}")
++            for name in re.findall(r"`((?:tb_guide|tb_search|tb_read|\w+_(?:mod|flow|flows|functions)))\(", text):
++                self.assertIn(name, known, topic)
++            self.assertLessEqual(set(sk._TRIGGERS[topic][0]), known)
++        self.assertLessEqual(set(re.findall(r"tb_(?:guide|search|read)", sk.LINE)), known)
++
++    def test_commands_exist(self):
++        import subprocess
++        import sys
++        text = subprocess.run([sys.executable, "-m", "toolboxv2", "help"], capture_output=True, text=True, timeout=100,
++                              stdin=subprocess.DEVNULL)
++        text = text.stdout + text.stderr
++        for command in ("local-ui", "status", "logs", "manifest"):
++            self.assertIn(command, text)
++
++    def test_the_example_mod_and_the_example_flow_are_valid(self):
++        code = re.search(r"```python\n(.+?)```", sk.guide("mod"), re.S)[1]
++        for node in ast.walk(ast.parse(code)):
++            if isinstance(node, ast.ImportFrom):
++                module = __import__(node.module, fromlist=["x"])
++                for alias in node.names:
++                    self.assertTrue(hasattr(module, alias.name), alias.name)
++        from toolboxv2.tb_core.localUI import flow_tools
++        blocks = json.loads(re.search(r"```json\n(.+?)```", sk.guide("flow"), re.S)[1])
++        name = f"guide_{uuid.uuid4().hex[:6]}"
++        create = next(f for f, n, _, _ in flow_tools.get_tools() if n == "create_flow")
++        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"TB_HOME": home}):
++            answer = create(name, "Guide", blocks)
++            self.assertNotRegex(str(answer), "(?i)error|fehler", answer)
++            self.assertTrue(list(Path(home).rglob(f"{name}*")), answer)
++
++    def test_a_paused_run_gets_its_guide_back(self):
++        agent = FlowAgent(AgentModelData(name="self", fast_llm_model="m", complex_llm_model="m",
++                                         enable_docker=False, enable_lsp=False), auto_load_checkpoint=False)
++        self.assertTrue(agent.system_knowledge)
++        for topic in sk.TOPICS:
++            self.assertEqual(sk.guide(topic), sk.guide_by_id(agent, sk.guide_id(topic)).instruction)
++        self.assertIsNone(sk.guide_by_id(agent, "something_else"))
++        agent.amd.system_knowledge = False
++        self.assertIsNone(sk.guide_by_id(agent, sk.guide_id("mod")))
++
++
++if __name__ == "__main__":
++    unittest.main()
