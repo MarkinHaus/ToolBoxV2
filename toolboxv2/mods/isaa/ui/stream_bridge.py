@@ -19,6 +19,7 @@ import uuid
 from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
@@ -454,6 +455,8 @@ class StreamBridge:
             agent = await self.agent((meta.agent if meta else "") or "self")
             session = await agent.session_manager.get_or_create(chat_id)
             settled = await self._end_runs(agent._get_execution_engine(), chat_id)
+            if meta and meta.run_id and getattr(agent, "obs", None):
+                agent.obs.forget_paused(meta.run_id)
         except Exception:
             logger.exception("[bridge] rollback: agent of chat %s not reachable", chat_id)
 
@@ -491,7 +494,12 @@ class StreamBridge:
                 chat = session._chat_session
                 # not add_message: that would write every entry to the long-term memory again
                 chat.history = history_from_frames(self.store.read_all(chat_id))[-chat.max_length:]
-                memory = settled
+                turn = next((f for f in reversed(frames[:cut]) if f.get("type") == "user_msg"), None)
+                since = datetime.fromisoformat(turn["ts"]).timestamp() if turn and turn.get("ts") else None
+                if since is not None:
+                    # The memory holds one summary per turn, so the whole cut turn goes.
+                    await asyncio.to_thread(chat.forget_since, since)
+                memory = settled and since is not None
                 await agent.save()
             except Exception:
                 logger.exception("[bridge] rollback: history of chat %s not rebuilt", chat_id)

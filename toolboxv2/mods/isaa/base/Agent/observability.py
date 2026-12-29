@@ -396,6 +396,10 @@ class ObservabilityLayer:
     def _ctx_path(self, run_id: str) -> str:
         return os.path.join(self.obs_dir, f"live_{run_id}.ctx.json")
 
+    def _paused_path(self, run_id: str) -> str:
+        """Last ctx of a run that ended paused or at its step limit."""
+        return os.path.join(self.obs_dir, f"paused_{run_id}.ctx.json")
+
     def _run_path(self, run_id: str) -> str:
         return os.path.join(self.obs_dir, f"run_{run_id}.json")
 
@@ -593,14 +597,23 @@ class ObservabilityLayer:
 
     def _remove_live(self, run_id: str):
         for path in (self._live_path(run_id), self._ctx_path(run_id)):
-            try:
-                os.remove(path)
-            except FileNotFoundError:
-                continue
-            except OSError as e:
-                logger.warning(f"[Obs] live file not removable: {e}")
+            self._remove_file(path)
 
-    def end_run(self, success: bool, final_answer: str = ""):
+    def forget_paused(self, run_id: str):
+        """The paused run must not be resumed any more."""
+        self._remove_file(self._paused_path(run_id))
+
+    @staticmethod
+    def _remove_file(path: str):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.warning(f"[Obs] file not removable: {e}")
+
+    def end_run(self, success: bool, final_answer: str = "", resume_ctx: dict | None = None):
+        """`resume_ctx`: checkpoint of a run that is paused or at its step limit, kept for get_resumable_run."""
         slot = self._slot()
         if slot is None or slot.run is None:
             return
@@ -629,6 +642,16 @@ class ObservabilityLayer:
         # Persist completed run
         self._persist_run(run)
         # Remove live file (data is now in run file)
+        if resume_ctx is not None:
+            path = self._paused_path(run.run_id)
+            try:
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(resume_ctx, f, ensure_ascii=False, default=str)
+                os.replace(path + ".tmp", path)
+            except OSError as e:
+                logger.warning(f"[Obs] paused run {run.run_id} not stored: {e}")
+        else:
+            self.forget_paused(run.run_id)
         self._remove_live(run.run_id)
 
         # Rotate ring buffer
@@ -973,6 +996,7 @@ class ObservabilityLayer:
                 os.remove(old_path)
             except OSError:
                 pass
+            self.forget_paused(old_id)
         self._save_index(index)
 
     def _load_index(self) -> list[str]:
@@ -1017,8 +1041,8 @@ class ObservabilityLayer:
                 with open(run_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 record = RunRecord.from_dict(data)
-                # No ctx_snapshot in completed runs (steps don't store them)
-                return record, None
+                # Only paused runs have one: steps don't store them
+                return record, self._read_ctx(self._paused_path(run_id))
             except (OSError, json.JSONDecodeError) as e:
                 logger.warning(f"[Obs] load run failed: {e}")
                 return None
@@ -1037,14 +1061,18 @@ class ObservabilityLayer:
         except OSError as e:
             logger.warning(f"[Obs] live read failed: {e}")
             return None
+        return record, self._read_ctx(self._ctx_path(run_id)) or last_snapshot
+
+    @staticmethod
+    def _read_ctx(path: str) -> dict | None:
         try:
-            with open(self._ctx_path(run_id), "r", encoding="utf-8") as f:
-                last_snapshot = json.load(f)
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
         except FileNotFoundError:
-            pass                                                             # run had no snapshot yet
+            return None
         except (OSError, json.JSONDecodeError) as e:
             logger.warning(f"[Obs] ctx snapshot unreadable: {e}")
-        return record, last_snapshot
+            return None
 
     # =========================================================================
     # INTERRUPTED RUN DISCOVERY (for cold resume)
@@ -1052,7 +1080,8 @@ class ObservabilityLayer:
 
     def get_interrupted_runs(self) -> list[dict]:
         """
-        Find runs that were interrupted (have live_*.jsonl but no run_*.json).
+        Find runs that can go on: interrupted ones (live_*.jsonl but no run_*.json) and
+        those that ended paused or at their step limit (paused_*.ctx.json).
 
         Returns:
             List of {run_id, step_count, last_step_id, has_snapshot, live_file}
@@ -1101,6 +1130,17 @@ class ObservabilityLayer:
                     "live_file": live_path,
                 })
 
+        for fname in os.listdir(self.obs_dir):
+            if not fname.startswith("paused_") or not fname.endswith(".ctx.json"):
+                continue
+            run_id = fname[len("paused_"):-len(".ctx.json")]
+            if os.path.exists(self._live_path(run_id)):        # goes on right now, or was cut off: listed above
+                continue
+            ctx = self._read_ctx(self._paused_path(run_id))
+            if ctx:
+                step = ctx.get("current_iteration", 0)
+                results.append({"run_id": run_id, "step_count": step, "last_step_id": step,
+                                "has_snapshot": True, "live_file": ""})
         return results
 
     # =========================================================================

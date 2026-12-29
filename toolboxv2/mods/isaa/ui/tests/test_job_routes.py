@@ -197,11 +197,12 @@ class ListTest(JobCase):
     def test_running_route(self):
         self._write_live("job_1")
         app = FakeApp()
-        chats = [SimpleNamespace(chat_id="c", agent_name="a", run_id="r", current_iter=2, started_at=5.0,
-                                 live={"context_pct": 12.5, "thought": "t", "phase": "tool"}),
+        chats = [SimpleNamespace(chat_id="c", agent_name="a", run_id="r", current_iter=2, started_at=5.0),
                  SimpleNamespace(chat_id="d", agent_name="a", run_id="r", current_iter=0, started_at=6.0)]
         running.register(app, {"isaa": self.isaa, "store": SimpleNamespace(get_meta=lambda c: None),
-                               "bridge": SimpleNamespace(running=lambda: chats)})
+                               "bridge": SimpleNamespace(
+                                   running=lambda: chats, live=lambda c: {"context_pct": 12.5, "thought": "t", "phase": "tool"}
+                                   if c == "c" else None)})
         with_live, without, job = asyncio.run(app.routes[("get", "/api/running")]())
         self.assertEqual((with_live["context_pct"], with_live["last_thought"], with_live["phase"]),
                          (12.5, "t", "tool"))

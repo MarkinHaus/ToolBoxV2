@@ -7,8 +7,10 @@ chats; whatever acts goes through the bridge onto theirs.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import logging
+import os
 import re
 from collections import deque
 from itertools import islice
@@ -22,6 +24,7 @@ logger = logging.getLogger("isaa.ui.live")
 SUB_ID = re.compile(r"^sub_[0-9a-f]+$")
 ITEM = re.compile(r"^\s*- \[([ xX])\]\s*(.*)$", re.MULTILINE)
 EVENTS = 200
+SUB_AGENTS = 300
 NOTE_FILES = ("checklist", "findings", "open")
 # A resumed sub-agent gets the same fresh token budget a new one starts with.
 RESUME_BUDGET = 64000
@@ -106,18 +109,31 @@ def register(app, ctx):
         engine = getattr(agent, "_execution_engine_cache", None)
         return getattr(engine, "_sub_managers", {}).get(chat_id)
 
-    def _sub_agents(agent, agent_name: str, chat_id: str) -> tuple[dict[str, dict], Path]:
-        """Stored ones, overwritten by what the process knows. Every entry carries its "result"."""
-        folder = sub_agent_log_root(agent, agent_name, chat_id)
-        found = {m["id"]: m for m in stored_sub_agents(folder)}
-        manager = _manager(agent, chat_id)
+    def _known(agent, chat_id: str) -> dict[str, dict]:
+        """What the process knows. Every entry carries its "result"."""
+        manager, found = _manager(agent, chat_id), {}
         if manager is not None:
             for sub_id, done in list(manager._completed.items()):
                 found[sub_id] = {**sub_agent_meta(done), "result": done.result or ""}
             for sub_id, state in list(manager._sub_agents.items()):
                 text = state.result or (state.log.text if state.log else "")
                 found[sub_id] = {**sub_agent_meta(state), "result": text}
-        return found, folder
+        return found
+
+    def _newest(agent, agent_name: str, chat_id: str) -> tuple[list[dict], int]:
+        """All unfinished and the newest others, SUB_AGENTS at most. -> (sub-agents, how many there are)
+        A chat can have thousands and the page polls: only what is shown is read."""
+        known = _known(agent, chat_id)
+        folder, stored = sub_agent_log_root(agent, agent_name, chat_id), []
+        if folder.is_dir():
+            with os.scandir(folder) as entries:
+                stored = [(e.stat().st_mtime, e.name) for e in entries if e.name not in known and SUB_ID.match(e.name)]
+        ids = [name for _, name in heapq.nlargest(SUB_AGENTS, stored)]
+        subs = [*known.values(), *stored_sub_agents(folder, ids)]
+        for sub in subs:
+            sub.pop("result", None)
+        subs.sort(key=lambda s: (s["status"] in ("running", "pending"), s.get("started_at") or 0), reverse=True)
+        return subs[:SUB_AGENTS], len(known) + len(stored)
 
     @app.get("/api/chats/{chat_id}/live")
     async def live(chat_id: str, request):
@@ -133,16 +149,15 @@ def register(app, ctx):
                 return built, await built.session_manager.get_or_create(chat_id)
             agent, session = await bridge._on_loop(build(), bridge._loop)
 
-        subs, _folder = _sub_agents(agent, name, chat_id)
-        for sub in subs.values():
-            sub.pop("result", None)
+        subs, total = _newest(agent, name, chat_id)
         return {
             "running": bridge.is_running(chat_id),
             "loaded": session is not None,
             "resumable": bridge.resumable(chat_id),
             "live": bridge.live(chat_id),
             "notes": read_notes(session.vfs) if session is not None else [],
-            "sub_agents": sorted(subs.values(), key=lambda s: s.get("started_at") or 0, reverse=True),
+            "sub_agents": subs,
+            "sub_agents_total": total,
         }
 
     @app.get("/api/chats/{chat_id}/sub_agents/{sub_id}")
@@ -155,8 +170,8 @@ def register(app, ctx):
             after = int(after[0] if isinstance(after, list) else after)
         except ValueError:
             return (400, {"error": "after must be a number"})
-        subs, folder = _sub_agents(chat[1], chat[0], chat_id)
-        sub = subs.get(sub_id)
+        folder = sub_agent_log_root(chat[1], chat[0], chat_id)
+        sub = _known(chat[1], chat_id).get(sub_id) or next(iter(stored_sub_agents(folder, [sub_id])), None)
         if sub is None:
             return (404, {"error": "Not found"})
         summary = folder / sub_id / "summary.md"
@@ -199,7 +214,8 @@ def register(app, ctx):
                 await manager.resume(sub_id, iterations, RESUME_BUDGET, str(body.get("context") or "") or None,
                                      wait=False)
             except ValueError as e:
-                return str(e)
+                logger.info("[live] resume of %s refused: %s", sub_id, e)
+                return "not_resumable"
             return None
         if error := await bridge._on_loop(resume(), bridge._loop):
             return (409, {"error": error})

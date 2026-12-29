@@ -18,6 +18,7 @@ Author: FlowAgent V3
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import hashlib
 import json
@@ -1850,6 +1851,10 @@ def clean_tc_dict(tc: dict):
     func["arguments"] = json.dumps(args, ensure_ascii=False)
     return tc
 
+# (engine, session) of the run in this task
+_run_session: contextvars.ContextVar = contextvars.ContextVar("isaa_run_session", default=(None, None))
+
+
 class ExecutionEngine(SubAgentResumeExtension):
     """
     Main orchestration engine for FlowAgent.
@@ -1922,7 +1927,7 @@ class ExecutionEngine(SubAgentResumeExtension):
         # Active executions for pause/resume
         self._active_executions: Dict[str, ExecutionContext] = {}
         self._session_last_run: dict[str, str] = {}  # session_id → run_id
-        self._current_session: "AgentSessionV2" = None
+        self._last_session: "AgentSessionV2 | None" = None
 
         # Finalization locks (for background commit after final_answer)
         self._finalize_locks: Dict[str, asyncio.Lock] = {}  # per session
@@ -2209,7 +2214,7 @@ BEISPIELE:
                 if _obs:
                     # Always snapshot final ctx → cold resume reliable after eviction
                     _obs.end_step(ctx_checkpoint=ctx.to_checkpoint())
-                    _obs.end_run(success=success, final_answer=final_response or "")
+                    _obs.end_run(success=success, final_answer=final_response or "", resume_ctx=self._resume_ctx(ctx))
             except Exception as e:
                 self.live.log(f"[Finalize] OBS end_step failed: {e}", logging.ERROR)
 
@@ -2521,7 +2526,8 @@ BEISPIELE:
             # OBS: IMMER end_run, auch bei crash
             _obs = getattr(self.agent, 'obs', None)
             if _obs and _obs.active_run():
-                _obs.end_run(success=success, final_answer=(final_response if isinstance(final_response, str) else final_response.final_text_content) if final_response is not None else "CRASH")
+                _obs.end_run(success=success, final_answer=(final_response if isinstance(final_response, str) else final_response.final_text_content) if final_response is not None else "CRASH",
+                             resume_ctx=self._resume_ctx(ctx))
         if get_ctx:
             return final_response, ctx
         return final_response
@@ -3076,7 +3082,8 @@ BEISPIELE:
                 if ctx.status == "running":
                     ctx.status = "paused"  # F4: andere Endstatus nicht ueberschreiben (B12)
                 if _obs and _obs.active_run():
-                    _obs.end_run(success=success, final_answer=final_response or "CRASH")
+                    _obs.end_run(success=success, final_answer=final_response or "CRASH",
+                                 resume_ctx=self._resume_ctx(ctx))
             yield enrich(
                 {"type": "done", "success": success, "final_answer": final_response}
             )
@@ -3524,7 +3531,8 @@ BEISPIELE:
                 # OBS: IMMER end_run, auch bei crash
                 _obs = getattr(self.agent, 'obs', None)
                 if _obs and _obs.active_run():
-                    _obs.end_run(success=success, final_answer=final_response or "CRASH")
+                    _obs.end_run(success=success, final_answer=final_response or "CRASH",
+                                 resume_ctx=self._resume_ctx(ctx))
 
             yield enrich(
                 {"type": "done", "success": success, "final_answer": final_response}
@@ -3918,6 +3926,12 @@ BEISPIELE:
             task = asyncio.create_task(finalize_coro)
             self._pending_finalize_tasks[ctx.run_id] = task
 
+    def _resume_ctx(self, ctx: ExecutionContext) -> dict | None:
+        """Checkpoint of a run that can go on, also after a restart. Sub-agents are resumed by their manager."""
+        if self.is_sub_agent or ctx.status not in ("paused", "max_iterations"):
+            return None
+        return ctx.to_checkpoint()
+
     def _loop_preamble(self, ctx: ExecutionContext) -> tuple[str | None, list[dict], str]:
         """Iteration bookkeeping + loop warning. Returns warning msg or None."""
         if ctx.steering:
@@ -3996,6 +4010,18 @@ BEISPIELE:
             manager = self._sub_managers[session_id] = SubAgentManager(
                 parent_engine=self, parent_session=session, is_sub_agent=False)
         manager.parent_session = session
+
+    @property
+    def _current_session(self) -> "AgentSessionV2 | None":
+        """Session of the run this task belongs to: several chats share one engine and run side by side.
+        Outside of a run: the session that was set last."""
+        engine, session = _run_session.get()
+        return session if engine is self else self._last_session
+
+    @_current_session.setter
+    def _current_session(self, session) -> None:
+        _run_session.set((self, session))
+        self._last_session = session
 
     @property
     def _sub_agent_manager(self) -> SubAgentManager | None:

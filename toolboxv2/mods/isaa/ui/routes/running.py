@@ -38,7 +38,7 @@ def register(app, ctx):
         # 1. UI-attached streams
         for rs in bridge.running():
             meta = store.get_meta(rs.chat_id)
-            live = getattr(rs, "live", None) or {}
+            live = bridge.live(rs.chat_id) or {}
             items.append({
                 "kind": "chat",
                 "chat_id": rs.chat_id,

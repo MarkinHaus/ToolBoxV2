@@ -115,7 +115,7 @@ class StopOneSubAgent(Base, unittest.IsolatedAsyncioTestCase):
         sub_id = self.ids()[0]
         root = sa.sub_agent_log_root(self.agent, "", "s1")
 
-        meta = next(m for m in sa.stored_sub_agents(root) if m["id"] == sub_id)
+        meta = next(m for m in sa.stored_sub_agents(root, os.listdir(root)) if m["id"] == sub_id)
 
         self.assertEqual(("completed", "ANTWORT", False), (meta["status"], meta["result"], meta["resumable"]))
         self.assertLessEqual({"task", "runtime", "iterations_used", "max_iterations", "tokens_used", "token_budget",
@@ -123,7 +123,7 @@ class StopOneSubAgent(Base, unittest.IsolatedAsyncioTestCase):
                               "output_dir"}, set(meta))
         path = root / sub_id / "meta.json"
         path.write_text(path.read_text().replace('"status": "completed"', '"status": "running"'))
-        self.assertEqual("lost", sa.stored_sub_agents(root)[0]["status"])
+        self.assertEqual("lost", sa.stored_sub_agents(root, os.listdir(root))[0]["status"])
 
 
 if __name__ == "__main__":

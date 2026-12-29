@@ -26,7 +26,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Iterable, Optional
 
 from toolboxv2 import get_logger
 from toolboxv2.mods.isaa.base.Agent.vfs_v2 import (
@@ -341,11 +341,13 @@ def sub_agent_log_root(agent: Any, agent_name: str, session_id: str) -> Path:
     return base / "sub_agents" / name
 
 
-def stored_sub_agents(folder: Path) -> list[dict]:
-    """meta.json of every sub-agent below `folder`. Meant for those the process does not know:
+def stored_sub_agents(folder: Path, sub_ids: Iterable[str]) -> list[dict]:
+    """meta.json of these sub-agents below `folder`. Meant for those the process does not know:
     one that was still running is "lost"."""
     found = []
-    for path in Path(folder).glob("*/meta.json"):
+    for path in (Path(folder) / sub_id / "meta.json" for sub_id in sub_ids):
+        if not path.is_file():
+            continue
         try:
             meta = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:

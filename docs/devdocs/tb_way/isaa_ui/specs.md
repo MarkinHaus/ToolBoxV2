@@ -8,7 +8,7 @@ Auftrag des Owners: drei Fehler beheben, Priorität 1 vollständig, dazu Pause/F
 |---|---|---|
 | E1 | Frames mit `_sub_agent_id` kommen nicht in den Chat. Sie werden weder gespeichert noch gesendet und beenden nie den Lauf des Chats | sonst vermischen sich Texte; der Verlauf steht ohnehin auf der Platte |
 | E2 | Der Browser fragt **eine** Stelle ab: `GET /api/chats/{id}/live`, alle 1,5 s | eine Quelle für Leiste und Aktivität |
-| E3 | Rollback: Lauf beenden, Dateien über das VFS-Änderungsprotokoll zurücknehmen, Verlauf der Sitzung aus den verbleibenden Chat-Frames neu aufbauen | der Agent weiß danach genau das, was man sieht; der Verlauf klappt auch nach einem Neustart |
+| E3 | Rollback: Lauf beenden, Dateien über das VFS-Änderungsprotokoll zurücknehmen, Verlauf der Sitzung aus den verbleibenden Chat-Frames neu aufbauen, Einträge des Langzeitgedächtnisses ab diesem Durchgang entfernen | der Agent weiß danach genau das, was man sieht; der Verlauf klappt auch nach einem Neustart |
 | E4 | Steering geht ohne Umweg über ein Modell in eine Warteschlange des Laufs und wird am Anfang des nächsten Schritts eingefügt | direkt in den Verlauf geschrieben, könnte es zwischen Tool-Aufruf und Antwort landen, das lehnen Anbieter ab |
 | E5 | War der Lauf schneller fertig als der Hinweis, wird der Hinweis zur nächsten Nachricht | nichts geht verloren |
 | E6 | Pause gilt ab dem nächsten Schritt | so arbeitet die Engine; die UI zeigt „pausiert nach diesem Schritt“ |
@@ -35,13 +35,15 @@ Baut den Agenten nur bei `load=1`; sonst nur, was schon geladen ist (dann `loade
              "active": "…", "next": "…", "files": {"checklist": "/notes/…/checklist.md", "findings": "…", "open": "…"}}],
   "sub_agents": [{"id": "sub_1a2b", "task": "…", "status": "running", "runtime": "v3", "iterations_used": 3,
                   "max_iterations": 120, "tokens_used": 900, "token_budget": 64000, "started_at": 1.0, "completed_at": null,
-                  "narrator_msg": "…", "reason": "", "resumable": false, "files_written": ["…"], "output_dir": "…"}]
+                  "narrator_msg": "…", "reason": "", "resumable": false, "files_written": ["…"], "output_dir": "…"}],
+  "sub_agents_total": 1
 }
 ```
 
 `live` ist `null`, wenn nichts läuft. `phase`: `start` · `thinking` · `writing` · `tool` · `saving`.
 `resumable`: `null` oder `{"run_id": "…", "reason": "paused"|"max_iterations", "iteration": 12}`.
 Status eines Sub-Agents: `pending` · `running` · `completed` · `failed` · `max_iterations` · `paused` · `lost` (lief, als der Prozess endete).
+`sub_agents`: laufende zuerst, dann die neuesten, höchstens 300; `sub_agents_total` zählt alle.
 `notes`: neueste zuerst. `active`/`next` stammen aus den Zeilen `ACTIVE:`/`NEXT:` am Ende von `findings.md`.
 
 ### Sub-Agents
@@ -64,13 +66,17 @@ Status eines Sub-Agents: `pending` · `running` · `completed` · `failed` · `m
 | `POST /api/jobs/{job_id}/{action}` | `pause` · `resume` · `fire` |
 | `DELETE /api/jobs/{job_id}` | |
 
+Fehlercodes: 400 `name_required` · `agent_required` · `query_required` · `unknown_agent` · `invalid_timeout` · `unknown_trigger_type` · `invalid_interval` · `invalid_cron` · `cron_unavailable` · `invalid_datetime` · `datetime_in_past` · `invalid_watch_job_id` · `invalid_watch_path`; 404 `no_such_job`; 409 `not_active` · `not_paused` · `already_running` · `scheduler_stopped`; 503 `no_scheduler`. `at_datetime` ohne Zeitzone gilt als UTC.
+
+icli und UI teilen sich `jobs.json`: Zeit- und Systemauslöser feuert nur der Prozess, der `jobs.json.tick.lock` hält; endet er, übernimmt der andere. In der UI startet der Planer mit der ersten geöffneten Seite.
+
 `GET /api/running`: `kind` ist `chat` oder `job`; `started_at` ist immer eine Zahl.
 
 ### Einstellungen
 
 `GET /api/settings/engine` → `{"fields": [{"name", "type": "bool"|"int"|"str", "value", "default", "choices": null|[…], "env", "env_value": null|"…", "takes_effect": "now"|"restart"}]}`
 `value` = Wert im Manifest. Ist `env_value` gesetzt, gewinnt die Umgebung.
-`PUT /api/settings/engine` Body `{"sub_agent_engine": "page"}` → dieselbe Antwort wie GET; 400 bei unbekanntem Feld oder falschem Wert, dann wird nichts geschrieben.
+`PUT /api/settings/engine` Body `{"sub_agent_engine": "page"}` → dieselbe Antwort wie GET; 400 bei unbekanntem Feld oder falschem Wert, dann wird nichts geschrieben. 409 `remote_manifest` · `manifest_invalid`.
 
 ### WebSocket, neue `op`
 

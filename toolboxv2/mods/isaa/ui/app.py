@@ -100,6 +100,17 @@ class ChatWSHandler:
     async def on_connect(self, ctx) -> None:
         self._contexts[ctx.conn_id] = ctx
         logger.info("[ws] connect %s", ctx.conn_id)
+        self._later(self._start_jobs())
+
+    async def _start_jobs(self) -> None:
+        """Jobs run on the loop of the chats, because both use the same agents. Isaa itself is loaded
+        without a running loop here, so nothing else has started them."""
+        scheduler = getattr(getattr(self.bridge, "isaa", None), "job_scheduler", None)
+        if scheduler is None or scheduler._running:
+            return
+        await scheduler.start()
+        if self.bridge.isaa.config.get("catchup_missed_jobs", True):
+            await scheduler.fire_missed_jobs()
 
     async def on_disconnect(self, ctx) -> None:
         cid = self._connections.pop(ctx.conn_id, None)

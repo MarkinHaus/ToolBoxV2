@@ -115,6 +115,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
 
         async def send(chat_id, frame):
             self.sent.append(frame)
+        self.send = send
         self.isaa = Isaa(self.name, self.agent)
         self.bridge = StreamBridge(self.isaa, self.store, BridgeBroadcaster(send=send))
         self.app = App()
@@ -122,6 +123,15 @@ class Base(unittest.IsolatedAsyncioTestCase):
             module.register(self.app, {"store": self.store, "bridge": self.bridge, "isaa": self.isaa})
 
     # -- helpers ------------------------------------------------------------
+    def restart(self):
+        """New process: same files, nothing in memory."""
+        self.agent = FlowAgent(AgentModelData(
+            name=self.name, fast_llm_model="openrouter/mock/mock", complex_llm_model="openrouter/mock/mock",
+            enable_docker=False, enable_lsp=False), auto_load_checkpoint=False)
+        self.agent._router = self.router
+        self.isaa.agent = self.isaa.config[f"agent-instance-{self.name}"] = self.agent
+        self.bridge = StreamBridge(self.isaa, self.store, BridgeBroadcaster(send=self.send))
+
     async def idle(self):
         for _ in range(1000):
             if not self.bridge.is_running(self.chat):
@@ -217,6 +227,30 @@ class PauseAndResume(Base):
         self.assertEqual(["max_iterations"], [f["reason"] for f in self.frames("resumed")])
         self.assertEqual("jetzt fertig", self.frames("final_answer")[-1]["answer"])
         self.assertIsNone(self.bridge.resumable(self.chat))
+
+    async def test_resume_after_a_restart(self):
+        for reason in ("paused", "max_iterations"):
+            with self.subTest(reason):
+                self.chat = self.store.create(agent=self.name).chat_id
+                stop = {"paused": self.during(lambda: self.bridge.pause(self.chat), shell("echo MARKE")),
+                        "max_iterations": shell("echo MARKE")}[reason]
+                self.router.steps = [stop]
+                with patch.object(self.agent, "a_stream",
+                                  functools.partial(self.agent.a_stream, max_iterations=1 if reason != "paused" else 30)):
+                    await self.say("arbeite")
+                await self.engine.wait_all_pending_finalizes()
+
+                self.restart()
+                self.assertEqual(reason, self.bridge.resumable(self.chat)["reason"])
+                self.router.steps = [fin("nach dem Neustart")]
+                self.assertTrue(await self.bridge.resume(self.chat))
+                await self.idle()
+
+                self.assertEqual("nach dem Neustart", self.frames("final_answer")[-1]["answer"])
+                self.assertIn("MARKE", str(self.router.seen[-1]))
+                await self.engine.wait_all_pending_finalizes()
+                self.restart()
+                self.assertIsNone(self.bridge.resumable(self.chat), "it is finished now")
 
     async def test_a_finished_run_cannot_be_resumed(self):
         await self.say("kurz")
@@ -314,6 +348,26 @@ class LiveState(Base):
         self.assertIn("checklist", warnings[0]["message"])
 
 
+    async def test_the_notes_of_another_chat_do_not_hold_back_the_answer(self):
+        self.engine.notes_gate = True
+        other = self.store.create(agent=self.name).chat_id
+
+        async def busy_elsewhere():                     # another chat runs while this one works; it has open items
+            await self.bridge.start(other, self.name, "anderer")
+            while self.bridge.is_running(other):
+                await asyncio.sleep(0.01)
+            vfs = (await self.agent.session_manager.get_or_create(other)).vfs
+            vfs.mkdir("/notes/fremd", parents=True)
+            vfs.create("/notes/fremd/checklist.md", "- [ ] fremder Punkt")
+            vfs.open("/notes/fremd/checklist.md")
+        self.router.steps = [shell(f"echo {i}") for i in range(6)] + [
+            self.during(busy_elsewhere, fin("meine Antwort"))]
+        await self.say("arbeite")
+
+        self.assertEqual("meine Antwort", self.frames("final_answer")[-1]["answer"])
+        self.assertEqual([], [f for f in self.frames("warning") if f.get("reason") == "notes_gate"])
+
+
 class Rollback(Base):
 
     async def two_turns(self):
@@ -343,8 +397,8 @@ class Rollback(Base):
                          [(m["role"], m["content"]) for m in history])
 
         await self.say("FRAGE-DREI")
-        # system messages may still carry hits of the long-term memory, which a rollback cannot take back
-        told = str([m for m in self.router.seen[-1] if m["role"] != "system"])
+        told = str(self.router.seen[-1])                # with the hits of the long-term memory
+        self.assertIn("ANTWORT-EINS", told)
         self.assertNotIn("ANTWORT-ZWEI", told)
         self.assertNotIn("echo neu", told, "the old run was resumed")
         again = await self.bridge.rollback(self.chat, self.frames("iteration_start")[0]["step_id"])
@@ -418,6 +472,18 @@ class Routes(Base):
                          [(s["id"], s["status"], s["resumable"]) for s in data["sub_agents"]])
         self.assertNotIn("result", data["sub_agents"][0])
 
+    async def test_thousands_of_sub_agents_only_the_newest_are_sent(self):
+        folder = sub_agent_log_root(None, self.name, self.chat)
+        with patch.object(live_routes, "SUB_AGENTS", 5):
+            for i in range(12):
+                sub = folder / f"sub_{i:x}"
+                sub.mkdir(parents=True)
+                (sub / "meta.json").write_text('{"id": "sub_%x", "status": "completed", "started_at": %d}' % (i, i))
+                os.utime(sub, (i, i))
+            data = await self.get_live()
+        self.assertEqual(([f"sub_{i:x}" for i in (11, 10, 9, 8, 7)], 12),
+                         ([s["id"] for s in data["sub_agents"]], data["sub_agents_total"]))
+
     async def test_notes_are_read_without_opening_them(self):
         session = await self.agent.session_manager.get_or_create(self.chat)
         session.vfs.mkdir("/notes/job", parents=True)
@@ -471,6 +537,27 @@ class WebSocketOps(Base):
 
         self.assertEqual(["erste"], [f["text"] for f in self.frames("user_msg")])
         self.assertEqual(["DABEI\n\n[Attached: /up.txt]"], [f["text"] for f in self.frames("steering")])
+
+    async def test_the_first_page_starts_the_jobs_once_on_the_loop_of_the_chats(self):
+        started = []
+
+        class Scheduler:
+            _running = False
+
+            async def start(self):
+                self._running = True
+                started.append(asyncio.get_running_loop())
+
+            async def fire_missed_jobs(self):
+                started.append("missed")
+        self.isaa.job_scheduler = Scheduler()
+        from toolboxv2.mods.isaa.ui.app import ChatWSHandler
+        handler = ChatWSHandler()
+        handler.attach(self.bridge, self.store)
+        for conn in ("a", "b"):
+            await handler.on_connect(SimpleNamespace(conn_id=conn))
+        await asyncio.gather(*handler._tasks)
+        self.assertEqual([asyncio.get_running_loop(), "missed"], started)
 
 
 if __name__ == "__main__":

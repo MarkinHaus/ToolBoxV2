@@ -6,6 +6,7 @@
   'use strict';
 
   window.ISAA.texts({
+    'Hier stehen die neuesten {0} von {1}.': 'Showing the newest {0} of {1}.',
     'Jobs stehen rechts neben jedem geöffneten Chat.': 'Jobs are shown to the right of every open chat.',
     'Aktivität': 'Activity',
     'Schließen': 'Close',
@@ -474,7 +475,7 @@
     badge.hidden = !running;
     const base = toggle.title || T`Aktivität ein- oder ausblenden`;
     toggle.setAttribute('aria-label', running ? `${base}, ${T`${running} Sub-Agents laufen`}` : base);
-    section('agents', [!!live, all, filter, limit, Array.from(busy)], all.length ? String(all.length) : '', () => {
+    section('agents', [!!live, all, live && live.sub_agents_total, filter, limit, Array.from(busy)], all.length ? String(Math.max(all.length, live.sub_agents_total || 0)) : '', () => {
       if (!live) return empty(T`Wird geladen…`);
       if (!all.length) return empty(T`Noch keine Sub-Agents in diesem Chat.`);
       const chips = Object.entries(GROUPS).map(([id, [states, label]]) =>
@@ -492,7 +493,8 @@
             </button>
             ${agentButtons(a) ? `<div class="act-actions">${agentButtons(a)}</div>` : ''}
           </article>`).join('') || empty(T`Keine Sub-Agents mit diesem Filter.`)}</div>
-        ${rest > 0 ? `<button type="button" class="act-btn act-more" data-act="more">${esc(T`${rest} weitere anzeigen`)}</button>` : ''}`;
+        ${rest > 0 ? `<button type="button" class="act-btn act-more" data-act="more">${esc(T`${rest} weitere anzeigen`)}</button>` : ''}
+        ${live.sub_agents_total > all.length ? `<p class="act-empty">${esc(T`Hier stehen die neuesten ${all.length} von ${live.sub_agents_total}.`)}</p>` : ''}`;
     });
   }
 
