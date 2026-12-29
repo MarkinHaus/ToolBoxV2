@@ -694,6 +694,9 @@ SHARED_TRIGGERS = frozenset({
 })
 
 
+STOP_TIMEOUT_S = 5.0  # how long stop() waits for the loop the scheduler runs on
+
+
 class JobScheduler:
     """Async scheduler that manages jobs, evaluates triggers, fires callbacks.
 
@@ -934,7 +937,16 @@ class JobScheduler:
         _log.debug("JobScheduler started with %d jobs", len(self._jobs))
 
     async def stop(self):
-        """Stop the scheduler."""
+        """Stop the scheduler, from whatever loop: its tasks belong to the one it was started on."""
+        loop = self._tick_task.get_loop() if self._tick_task else None
+        if loop is not None and loop is not asyncio.get_running_loop():
+            if loop.is_running():
+                future = asyncio.run_coroutine_threadsafe(self.stop(), loop)
+                try:
+                    return await asyncio.wait_for(asyncio.wrap_future(future), STOP_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    _log.warning("JobScheduler: its loop does not answer, stopping without it")
+            self._tick_task = None  # that loop is over, and with it the task
         self._running = False
         if self._tick_task:
             self._tick_task.cancel()
@@ -1024,6 +1036,8 @@ class JobScheduler:
         import time
         if job.job_id in self._firing:
             return  # F5: kein Doppel-Fire (manuelles fire waehrend der Job laeuft)
+        if self._live and self._live.runs_elsewhere(job.job_id):
+            return  # started by hand in another process
         self._firing.add(job.job_id)
         job._last_fired_ts = time.time()
         job.last_run_at = datetime.now(timezone.utc).isoformat()

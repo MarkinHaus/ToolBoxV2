@@ -556,7 +556,7 @@ body.is-running .isa-logo,
 .step-body hr { border: none; border-top: 1px solid #333; margin: 1em 0; }
 .step-body table { border-collapse: collapse; margin: 0.5em 0; }
 .step-body th, .step-body td { border: 1px solid #444; padding: 0.3em 0.6em; }
-.step-body th { background: #2a2a2a; font-weight: 600; }
+.step-body th { background: var(--surface-hover, #2a2a2a); font-weight: 600; }
 
 .step-l1 {
   display: none;

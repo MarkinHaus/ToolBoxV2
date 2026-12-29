@@ -1068,6 +1068,7 @@ class ExecutionContext:
     last_response: str = ""      # letzte final_response (fuer chat-history bei resume)
     resume_count: int = 0        # wie oft resumed wurde
     error: str = ""              # Grund, wenn der Lauf mit einem Fehler abbrach (nicht im Checkpoint)
+    answered: bool = False       # the final answer is there: a pause comes too late (not in the checkpoint)
 
     clean_done: dict = field(default_factory=dict, repr=False)   # see clean_messages (not in the checkpoint)
 
@@ -2354,7 +2355,7 @@ BEISPIELE:
                         **llm_kwargs,
                     )
                 except Exception as e:
-                    self.live.error = str(e)
+                    self.live.error = ctx.error = str(e)
                     self.live.enter(AgentPhase.ERROR, f"LLM Error: {e}")
                     final_response = f"Es ist ein Fehler aufgetreten: {str(e)}\n\nIch konnte die Aufgabe leider nicht abschließen."
                     success = False
@@ -2476,12 +2477,14 @@ BEISPIELE:
                             break
 
                     if final_in_batch:
+                        ctx.answered = True
                         self._narrator.on_summarise()
                         break
                     # else: loop continues, model gets correction system-message
                 else:
                     if response and response.content:
                         final_response = response.content
+                        ctx.answered = True
                         break
 
             # 6. Handle max iterations reached
@@ -2514,6 +2517,7 @@ BEISPIELE:
         except Exception as e:
             log.exception("[Engine] CRASH")
             self.live.log(f"[CRASH] {type(e).__name__}: {e}", logging.ERROR)
+            ctx.error = f"{type(e).__name__}: {e}"
             success = False
             if ctx.status == "running":
                 ctx.status = "paused"  # F1: fortsetzbar, aber nie mehr 'running'
@@ -2916,6 +2920,7 @@ BEISPIELE:
                             if _obs:
                                 _obs.record_tool_end("final_answer", result_summary="break loop", status="ok")
                             self._narrator.on_summarise()
+                            ctx.answered = True
                             yield enrich(
                                 {
                                     "type": "final_answer",
@@ -3030,6 +3035,7 @@ BEISPIELE:
                     else:
                         if collected_content:
                             final_response = collected_content
+                            ctx.answered = True
                             yield enrich({"type": "final_answer", "answer": final_response})
                             break
 
@@ -3418,6 +3424,7 @@ BEISPIELE:
                             if _obs:
                                 _obs.record_tool_end("final_answer", result_summary="break loop", status="ok")
                             self._narrator.on_summarise()
+                            ctx.answered = True
                             yield enrich(
                                 {
                                     "type": "final_answer",
@@ -3483,12 +3490,14 @@ BEISPIELE:
                             yield nc
 
                         if final_response is not None:
+                            ctx.answered = True
                             self._narrator.on_summarise()
                             break
                     else:
                         # No tool calls — content IS the final answer
                         if content:
                             final_response = content
+                            ctx.answered = True
                             yield enrich({"type": "content", "chunk": content})
                             yield enrich({"type": "final_answer", "answer": final_response})
                             break
@@ -3896,6 +3905,8 @@ BEISPIELE:
         persist_blocking: bool = False,
     ):
         """Common post-loop: stats + finalize."""
+        if ctx.answered and ctx.status == "paused":
+            ctx.status = "running"  # paused during the model call that brought the answer: nothing is left to resume
         if not hasattr(ctx.active_persona, "stats"):
             ctx.active_persona.stats = PersonaStats()
 
@@ -6712,7 +6723,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
             ExecutionContext if found and paused, None otherwise
         """
         ctx = self._active_executions.get(execution_id)
-        if ctx is None:
+        if ctx is None or ctx.answered:
             return None
 
         ctx.status = "paused"
@@ -7031,6 +7042,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
                 return f"Error: Execution {execution_id} is not resumable (status: {ctx.status})"
 
             ctx.status = "running"
+            ctx.error, ctx.answered = "", False
             ctx.max_iterations = ctx.current_iteration + max_iterations
             ctx.resume_count += 1
             if content:

@@ -226,7 +226,7 @@ def register(app, ctx):
             ok = await _write(sch, lambda: sch.resume_job(job_id))
             return {"ok": True} if ok else (409, {"error": "not_paused"})
         # A manual fire also runs a paused or expired job once; its status stays.
-        if job_id in sch._firing:
+        if job_id in sch._firing or (sch._live and sch._live.runs_elsewhere(job_id)):
             return 409, {"error": "already_running"}
 
         def fire():

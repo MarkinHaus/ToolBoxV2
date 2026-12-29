@@ -343,7 +343,7 @@ def sub_agent_log_root(agent: Any, agent_name: str, session_id: str) -> Path:
 
 def stored_sub_agents(folder: Path, sub_ids: Iterable[str]) -> list[dict]:
     """meta.json of these sub-agents below `folder`. Meant for those the process does not know:
-    one that was still running is "lost"."""
+    one that was still running is "lost", and none can go on, because its context died with the process."""
     found = []
     for path in (Path(folder) / sub_id / "meta.json" for sub_id in sub_ids):
         if not path.is_file():
@@ -354,7 +354,8 @@ def stored_sub_agents(folder: Path, sub_ids: Iterable[str]) -> list[dict]:
             logger.warning("Sub-agent meta %s not readable: %s", path, e)
             continue
         if meta.get("status") in (SubAgentStatus.RUNNING.value, SubAgentStatus.PENDING.value):
-            meta["status"], meta["resumable"] = "lost", False
+            meta["status"] = "lost"
+        meta["resumable"] = False
         found.append(meta)
     return found
 
@@ -573,6 +574,24 @@ class SubAgentManager:
         for sub_id in list(self._sub_agents):
             self.cancel(sub_id, "stopped by the main agent")
 
+    def discard_since(self, since: float | None) -> None:
+        """The chat was cut at `since` (None: at its start): stopped subs from after it cannot go on."""
+        for state in list(self._sub_agents.values()):
+            running = state._task is not None and not state._task.done()
+            if running or (since is not None and state.started_at and state.started_at.timestamp() < since):
+                continue
+            state.resumable = False
+            if state.log:
+                state.log.flush()
+            self._completed[state.id] = self._result(state)
+            del self._sub_agents[state.id]
+            self._release_later(state)
+
+    def _release_later(self, state: SubAgentState) -> None:
+        task = asyncio.create_task(self._release(state))
+        self._release_tasks.add(task)
+        task.add_done_callback(self._release_tasks.discard)
+
     def _result(self, state: SubAgentState) -> SubAgentResult:
         end = state.completed_at or datetime.now()
         return SubAgentResult(
@@ -718,7 +737,7 @@ class SubAgentManager:
         engine.sub_agent_budget = state.config.max_tokens
         if ctx is not None:                                                # resumed
             ctx.max_iterations = ctx.current_iteration + steps
-            ctx.error = ""
+            ctx.error, ctx.answered = "", False
             ctx.resume_count += 1
             _answer_open_tool_calls(ctx.working_history)
             ctx.working_history.append({"role": "user", "content": query})
@@ -727,6 +746,7 @@ class SubAgentManager:
         ctx = state.execution_context
         async for chunk in stream(ctx):
             state.iterations_used = ctx.current_iteration
+            state.iteration_limit = ctx.max_iterations           # `think` and tool loading extend it
             yield chunk
         if ctx.error:
             raise RuntimeError(ctx.error)
@@ -772,9 +792,7 @@ class SubAgentManager:
             del self._sub_agents[state.id]
         self._forward_final(state)
         if not state.resumable:
-            task = asyncio.create_task(self._release(state))
-            self._release_tasks.add(task)
-            task.add_done_callback(self._release_tasks.discard)
+            self._release_later(state)
 
     @staticmethod
     def _write_result_file(state: SubAgentState, vfs: Any) -> None:

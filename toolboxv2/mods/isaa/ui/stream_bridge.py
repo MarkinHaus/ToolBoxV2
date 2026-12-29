@@ -398,7 +398,8 @@ class StreamBridge:
         if ctx is not None:
             if ctx.status not in RESUMABLE:
                 return None
-            return {"run_id": meta.run_id, "reason": ctx.status, "iteration": ctx.current_iteration}
+            reason = "error" if getattr(ctx, "error", "") else ctx.status
+            return {"run_id": meta.run_id, "reason": reason, "iteration": ctx.current_iteration}
         cached = self._paused_on_disk.get(chat_id)
         if cached is None or cached[0] != meta.run_id:  # reading the run files on every poll is too much
             obs = getattr(agent, "obs", None)
@@ -488,14 +489,19 @@ class StreamBridge:
         self._paused_on_disk.pop(chat_id, None)
         self._paused_in_store.pop(chat_id, None)
 
+        turn = next((f for f in reversed(frames[:cut]) if f.get("type") == "user_msg"), None)
+        since = datetime.fromisoformat(turn["ts"]).timestamp() if turn and turn.get("ts") else None
+        if agent is not None:
+            manager = getattr(agent._get_execution_engine(), "_sub_managers", {}).get(chat_id)
+            if manager is not None:
+                manager.discard_since(since)
+
         memory = False
         if session is not None:
             try:
                 chat = session._chat_session
                 # not add_message: that would write every entry to the long-term memory again
                 chat.history = history_from_frames(self.store.read_all(chat_id))[-chat.max_length:]
-                turn = next((f for f in reversed(frames[:cut]) if f.get("type") == "user_msg"), None)
-                since = datetime.fromisoformat(turn["ts"]).timestamp() if turn and turn.get("ts") else None
                 if since is not None:
                     # The memory holds one summary per turn, so the whole cut turn goes.
                     await asyncio.to_thread(chat.forget_since, since)
@@ -631,6 +637,10 @@ class StreamBridge:
                             rs.sub_idx = 0
                             self._mark(rs, chunk["step_id"])
 
+                    crash = getattr(rs.ctx, "error", "") if ctype == "done" else ""
+                    if crash and rs.status != "error":  # the engine reports it only as a failed "done"
+                        rs.status, rs.error = "error", crash
+                        await self._emit(chat_id, {"type": "error", "error": crash, "step_id": chunk.get("step_id")})
                     rs.observe(ctype, chunk)
                     self._note(rs, ctype, chunk)
                     ended = ended or ctype in TERMINAL_TYPES
@@ -698,11 +708,11 @@ class StreamBridge:
         del self._running[rs.chat_id]
         self._paused_on_disk.pop(rs.chat_id, None)
         waiting = rs.take_steering()
-        if not waiting or rs.status == "cancelled":
+        if not waiting:
             return
         if rs.status == "done":  # the run was faster than the hint: it is the next message
             await self.start(rs.chat_id, rs.agent_name, "\n".join(waiting), source="steering")
-        else:
+        else:  # paused, failed or cancelled: the chat shows the hint, so the next model call gets it
             self._kept[rs.chat_id] = waiting
 
     @staticmethod

@@ -33,6 +33,13 @@
     'Fehlgeschlagen': 'Failed',
     'Schrittlimit': 'Step limit',
     'Pausiert': 'Paused',
+    'Bericht an den Hauptagenten': 'Report to the main agent',
+    'Von dir gestoppt': 'Stopped by you',
+    'Vom Hauptagenten gestoppt': 'Stopped by the main agent',
+    'Der Chat wurde zurückgesetzt': 'The chat was rolled back',
+    'Ohne Antwort beendet': 'Ended without an answer',
+    'Der Sub-Agent konnte die Aufgabe nach eigener Angabe nicht abschließen': 'The sub-agent reported that it could not finish the task',
+    'Schrittlimit nach {0} Schritten erreicht': 'Step limit reached after {0} steps',
     'Verloren (Prozess beendet)': 'Lost (process ended)',
     'Laufend': 'Running',
     'Beendet': 'Finished',
@@ -447,6 +454,19 @@
     finished: [['completed'], () => T`Beendet`],
     problem: [['failed', 'max_iterations', 'paused', 'lost'], () => T`Probleme`],
   };
+  // The model reads these reasons too, so the server keeps them in English.
+  const REASONS = {
+    'stopped by the user': () => T`Von dir gestoppt`,
+    'stopped by the main agent': () => T`Vom Hauptagenten gestoppt`,
+    'the chat was rolled back': () => T`Der Chat wurde zurückgesetzt`,
+    'the engine ended without an answer': () => T`Ohne Antwort beendet`,
+    'the sub-agent itself reported that it could not finish (success=false)': () => T`Der Sub-Agent konnte die Aufgabe nach eigener Angabe nicht abschließen`,
+  };
+  function reasonText(reason) {
+    const limit = /^iteration limit reached after (\d+) iterations$/.exec(reason);
+    if (limit) return T`Schrittlimit nach ${limit[1]} Schritten erreicht`;
+    return REASONS[reason] ? REASONS[reason]() : reason;
+  }
   const isRunning = (a) => GROUPS.running[0].includes(a.status);
   function statusChip(status) {
     const [icon, word] = STATUS[status] || ['•', () => status];
@@ -578,9 +598,9 @@
       ${a.narrator_msg && isRunning(a) ? `<p class="act-thought" data-key="thought">${esc(a.narrator_msg)}</p>` : ''}
       ${agentButtons(a) ? `<div class="act-actions" data-key="actions">${agentButtons(a)}</div>` : ''}
       ${block('task', T`Auftrag`, `<p class="act-full">${esc(a.task)}</p>`)}
-      ${a.reason ? block('reason', T`Grund`, `<p class="act-full">${esc(a.reason)}</p>`) : ''}
+      ${a.reason ? block('reason', T`Grund`, `<p class="act-full">${esc(reasonText(a.reason))}</p>`) : ''}
       ${a.result ? block('result', T`Ergebnis`, `<div class="act-md">${markdown(a.result)}</div>`) : ''}
-      ${a.summary && a.summary !== a.result ? block('summary', T`Zusammenfassung`, `<div class="act-md">${markdown(a.summary)}</div>`) : ''}
+      ${a.summary && a.summary !== a.result ? block('summary', T`Bericht an den Hauptagenten`, `<div class="act-md">${markdown(a.summary)}</div>`) : ''}
       ${files.length ? block('files', T`Dateien`, `<ul class="act-files">${files.map(f => `<li><button type="button" class="act-link" data-act="file" data-path="${esc(f)}">${esc(f)}</button></li>`).join('')}</ul>`) : ''}`);
   }
 

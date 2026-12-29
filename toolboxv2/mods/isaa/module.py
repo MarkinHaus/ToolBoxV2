@@ -541,6 +541,32 @@ class AgentNetworkManifest(BaseModel):
 # =============================================================================
 
 
+def _job_run(agent, session_id: str):
+    """Context of the newest run of this session, or None."""
+    engine = getattr(agent, "_execution_engine_cache", None)
+    return getattr(engine, "_active_executions", {}).get(getattr(engine, "_session_last_run", {}).get(session_id))
+
+
+async def _watch_job(live, job_id: str, agent, session_id: str) -> None:
+    """Show step, tool and context of a running job once a second; ends by being cancelled."""
+    shown = None
+    while live is not None:
+        await asyncio.sleep(1)
+        run = _job_run(agent, session_id)
+        if run is None or not hasattr(run, "tools_used"):  # the page engine keeps other contexts
+            continue
+        engine = agent._execution_engine_cache
+        tool = run.tools_used[-1] if run.tools_used else None
+        now = (run.current_iteration, len(run.tools_used))
+        if now == shown:
+            continue
+        live.update_iteration(job_id, iteration=run.current_iteration,
+                              tool=tool if shown is None or now[1] != shown[1] else None,
+                              context_used=engine._calculate_context_load(run),
+                              context_max=engine._get_max_context_tokens(run))
+        shown = now
+
+
 class Tools(MainTool):
     def __init__(self, app=None):
         self.run_callback = None
@@ -739,7 +765,15 @@ class Tools(MainTool):
             return await agent.a_dream(dream_cfg)
 
         agent = await self.get_agent(job.agent_name)
-        return await agent.a_run(job.query, session_id=job.run_session())
+        session_id = job.run_session()
+        watch = asyncio.create_task(_watch_job(getattr(getattr(self, "job_scheduler", None), "_live", None), job.job_id, agent, session_id))
+        try:
+            result = await agent.a_run(job.query, session_id=session_id)
+        finally:
+            watch.cancel()
+        if error := getattr(_job_run(agent, session_id), "error", ""):  # a_run returns it as an answer
+            raise RuntimeError(error)
+        return result
 
     # =========================================================================
     # CHAIN SUPPORT - Helper Methods
@@ -1551,14 +1585,16 @@ class Tools(MainTool):
         self.config["VAULTS"] = os.getenv("VAULTS")
 
     async def on_exit(self):
-        tasks = [self.job_scheduler.stop()]
+        tasks = [self.job_scheduler.stop()]  # one that fails must not keep the config from being saved
         for agent_name, agent_instance in self.config.items():
             if agent_name.startswith("agent-instance-") and agent_instance:
                 if isinstance(agent_instance, FlowAgent):
                     tasks.append(agent_instance.close())
 
         threading.Thread(target=self.save_to_mem_sync, daemon=True).start()
-        await asyncio.gather(*tasks)
+        for problem in await asyncio.gather(*tasks, return_exceptions=True):
+            if isinstance(problem, Exception):
+                get_logger().error("isaa on_exit: %s: %s", type(problem).__name__, problem, exc_info=problem)
         if self.config.get("controller-init"):
             self.controller.save(self.config["controller_file"])
         cleanup_sessions()

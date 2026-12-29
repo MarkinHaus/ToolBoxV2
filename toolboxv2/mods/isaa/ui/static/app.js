@@ -25,6 +25,8 @@
     'Hinweis wartet auf den nächsten Schritt': 'Hint waits for the next step',
     'Pausiert bei Schritt {0}': 'Paused at step {0}',
     'Schrittlimit erreicht ({0})': 'Step limit reached ({0})',
+    'Nach einem Fehler bei Schritt {0} angehalten': 'Stopped by an error at step {0}',
+    '{0} konnte nicht hochgeladen werden.': '{0} could not be uploaded.',
     'Weiter': 'Continue',
     'Fortsetzen nicht möglich: kein pausierter Lauf vorhanden.': 'Cannot continue: there is no paused run.',
     'Meldung des Servers: {0}': 'Server notice: {0}',
@@ -295,7 +297,8 @@
     if (resumable) {
       const max = data.resumable.iteration;
       setText(q('.rb-reason'), data.resumable.reason === 'max_iterations'
-        ? T`Schrittlimit erreicht (${max})` : T`Pausiert bei Schritt ${max}`);
+        ? T`Schrittlimit erreicht (${max})` : data.resumable.reason === 'error'
+          ? T`Nach einem Fehler bei Schritt ${max} angehalten` : T`Pausiert bei Schritt ${max}`);
       q('.rb-resume').disabled = _resumeSent;
     }
   }
@@ -590,12 +593,16 @@
     fd.append('session_id', chatId);
     fd.append('file', file);
     fd.append('path', '/uploads');
-    let r;
+    let data;
     try {
-      r = await fetch('/api/vfs/upload', { method: 'POST', credentials: 'same-origin', body: fd });
-    } catch (e) { console.error('upload failed', e); return; }
-    if (!r.ok) { console.error('upload status', r.status); return; }
-    const data = await r.json();
+      const r = await fetch('/api/vfs/upload', { method: 'POST', credentials: 'same-origin', body: fd });
+      data = await r.json();
+      if (!r.ok) throw new Error(data.error || r.status);
+    } catch (e) {
+      console.error('upload failed', e);
+      window.ISAA.UI.toast(T`${file.name} konnte nicht hochgeladen werden.`, 'warning');
+      return;
+    }
     if (data.ok && data.upload_id && Store.activeChatId === chatId) {
       Store.addAttachment({ upload_id: data.upload_id, vfs_path: data.vfs_path, name: file.name });
     }
