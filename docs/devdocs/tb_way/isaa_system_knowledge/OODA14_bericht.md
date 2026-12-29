@@ -28,3 +28,13 @@ Nebenbei: Links in Antworten öffnen jetzt einen neuen Tab, statt den Chat zu er
 - Die Prüfung ruft GET-Seiten wirklich auf. Eine Seite, die beim Anzeigen etwas ändert, tut das auch dabei.
 - `@app.service` und `@app.background` einer entfernten App bleiben bis zum Neustart der Oberfläche angemeldet.
 - `app.run_cpu` geht nur mit Funktionen aus einem Mod, nicht aus dem App-Ordner.
+
+## 3. Prüfung
+
+| Prüfung | Ergebnis |
+|---|---|
+| Echter Server, echter Prüfprozess: einhängen, ersetzen, Anfragen während des Wechsels, Neustart, anderer Prozess, Zugriff aus dem Netz | 12 Tests grün |
+| Der Weg vom ersten Wort bis zum Link mit den Werkzeugen und dem Code aus dem Leitfaden | grün |
+| Browser gegen die echte Isaa-UI: veröffentlichen, öffnen, Fehler, entfernen, Handy | 11 von 11 |
+
+Gemeldet, nicht geändert: Ohne die gebaute Datei `tb_web/tbjs/dist/tbjs.css` startet kein FastTB-Server. Sie fehlt in einem frischen Checkout, bis das Frontend gebaut ist.

@@ -11,8 +11,8 @@ from pathlib import Path
 
 DEFAULT_ON = ("self",)
 
-_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods, flows and apps for it. First {}; "
-         "tb_search and tb_read find the rest. Never guess ToolBox names.")
+_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods, flows, apps for it. First {}; "
+         "tb_search, tb_read find the rest. Never guess ToolBox names.")
 LINE = _LINE.format("load_tools(['tb_guide','tb_search','tb_read']), then tb_guide('mod'|'flow'|'app'|'system'|'tb_way')")
 PAGE_LINE = _LINE.format('tool("tb_guide", {"topic": "mod"|"flow"|"app"|"system"|"tb_way"})')  # this engine has no load_tools
 
