@@ -58,7 +58,7 @@ Stand 2026-12-28 · geprüft gegen [`specs.md`](specs.md), neu dort: §21 · vor
 
 ## 5. Was du wissen musst
 
-- **Weg sind** `tb broker`, `tb session`, `tb http_worker`, `tb ws_worker`. Niemand muss mehr einen Vermittler starten.
+- **Weg sind** `tb broker`, `tb session`, `tb ws_worker`. `tb http_worker` startet einen einzelnen Web-Worker. Niemand muss mehr einen Vermittler starten.
 - **Desktop-App und Server zusammen aktualisieren.** Die neue Oberfläche spricht WS nur mit einem Server, der tb_web hat.
 - **Rust nicht übersetzt.** `worker_manager.rs` kennt nur noch einen Port; geprüft ist nur die Schreibweise, denn hier fehlen die Abhängigkeiten.
 - Nicht geprüft: Windows, macOS, echte Anmeldung bei Discord oder Google.

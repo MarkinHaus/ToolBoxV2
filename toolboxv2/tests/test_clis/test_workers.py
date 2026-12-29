@@ -268,8 +268,11 @@ class ManagerDiesTest(WorkersCase):
         self.assertEqual(len(pids), 3)
 
         import socket
-        other = socket.create_server(("127.0.0.1", self.port + 1))      # somebody else has the next port
-        self.addCleanup(other.close)
+        try:                                                        # somebody else has the next port
+            other = socket.create_server(("127.0.0.1", self.port + 1))
+            self.addCleanup(other.close)
+        except OSError:                                             # really so already
+            pass
         old = self.ready("web", 1)[0]
         self.tb("update")                                           # the only one: its successor comes first
         end = time.monotonic() + 45
