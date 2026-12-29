@@ -1,0 +1,1509 @@
+diff --git a/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md b/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md
+new file mode 100644
+index 0000000..034d283
+--- /dev/null
++++ b/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md
+@@ -0,0 +1,30 @@
++# OODA 14: Eigene Web-Apps in der laufenden Oberfläche (Systemwissen, Teil 2)
++
++Patch: `patches/OODA14_isaa_apps.patch`. Er baut auf OODA 9 bis 13 auf. Vorgaben: `specs.md` §6.
++
++## 1. Ablauf
++
++1. Der Agent legt mit `create_app` eine kleine lauffähige App in `TB_HOME/apps/<name>/` an und ändert sie.
++2. `publish_app` lädt sie in einem eigenen Prozess und ruft jede GET-Seite ohne Pflichtangaben auf (Beispiel-App: 0,4 s).
++3. Ist alles in Ordnung, hängt sie ohne Neustart unter `/apps/<name>/` in der offenen Oberfläche. Der Agent gibt nur den Link weiter.
++
++| Punkt | Umsetzung |
++|---|---|
++| Fehler | kommen mit Datei und Zeile zurück, auch Adressen, die aus der App herausführen |
++| Neue Fassung | gleicher Link, Wechsel in einem Schritt. Eine kaputte ersetzt die laufende nie |
++| Neustart | Veröffentlichte Apps kommen nach der Prüfung wieder, eine kaputte wird übersprungen und angezeigt |
++| Zugriff | nur vom eigenen Rechner, auch bei WebSockets und trotz `auth=False` |
++| Anzeige | Seitenleiste „Apps“: öffnen, neu laden, veröffentlichen, entfernen. Entfernen löscht keine Dateien |
++| Terminal | Ein Agent in einem anderen Prozess veröffentlicht in die laufende Oberfläche. Läuft keine, erscheint die App beim nächsten Start |
++| Schalter | Werkzeuge und Leitfaden hängen am Schalter `system_knowledge`. Sub-Agents können nichts veröffentlichen |
++
++Der Kern liegt in `tb_core/localUI/own_apps.py` und gilt für `tb local-ui` und die Isaa-UI. Neues Manifest-Feld: `paths.apps_dir` (Vorgabe `./apps`).
++
++Nebenbei: Links in Antworten öffnen jetzt einen neuen Tab, statt den Chat zu ersetzen.
++
++## 2. Grenzen
++
++- Eine App läuft im Prozess der Oberfläche mit deren Rechten. Die Prüfung findet Fehler, sie schützt nicht vor schädlichem Code.
++- Die Prüfung ruft GET-Seiten wirklich auf. Eine Seite, die beim Anzeigen etwas ändert, tut das auch dabei.
++- `@app.service` und `@app.background` einer entfernten App bleiben bis zum Neustart der Oberfläche angemeldet.
++- `app.run_cpu` geht nur mit Funktionen aus einem Mod, nicht aus dem App-Ordner.
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py b/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
+index 46dc31c..389cb36 100644
+--- a/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
+@@ -11,10 +11,10 @@ from pathlib import Path
+ 
+ DEFAULT_ON = ("self",)
+ 
+-_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods and flows for it. First {}; "
++_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods, flows and apps for it. First {}; "
+          "tb_search and tb_read find the rest. Never guess ToolBox names.")
+-LINE = _LINE.format("load_tools(['tb_guide','tb_search','tb_read']), then tb_guide('mod'|'flow'|'system'|'tb_way')")
+-PAGE_LINE = _LINE.format('tool("tb_guide", {"topic": "mod"|"flow"|"system"|"tb_way"})')  # this engine has no load_tools
++LINE = _LINE.format("load_tools(['tb_guide','tb_search','tb_read']), then tb_guide('mod'|'flow'|'app'|'system'|'tb_way')")
++PAGE_LINE = _LINE.format('tool("tb_guide", {"topic": "mod"|"flow"|"app"|"system"|"tb_way"})')  # this engine has no load_tools
+ 
+ 
+ def effective(name: str, choice: bool | None) -> bool:
+@@ -83,7 +83,7 @@ def store(path, choice: bool | None) -> bool:
+ # ------------------------------------------------------------------ guides
+ 
+ GUIDES = Path(__file__).parent / "guides"
+-TOPICS = ("mod", "flow", "system", "tb_way")
++TOPICS = ("mod", "flow", "app", "system", "tb_way")
+ _TRIGGERS = {
+     "mod": (["tb_guide", "create_mod", "check_mod", "tb_search", "vfs_mount"],
+             ["create a mod", "create mod", "new mod", "build a mod", "write a mod", "toolbox module", "toolbox mod",
+@@ -93,6 +93,9 @@ _TRIGGERS = {
+              ["create a flow", "create flow", "new flow", "build a flow", "toolbox flow", "flow erstellen",
+               "flow bauen", "flow anlegen", "neuen flow", "einen flow", "ablauf erstellen", "ablauf bauen",
+               "ablauf anlegen", "neuen ablauf", "einen ablauf"]),
++    "app": (["tb_guide", "create_app", "publish_app", "vfs_mount"],
++            ["create an app", "create app", "new app", "build an app", "web app", "webapp", "fasttb",
++             "app erstellen", "app bauen", "app anlegen", "neue app", "eine app", "eigene app", "web-app", "web-oberfläche", "weboberfläche"]),
+     "system": (["tb_guide", "tb_search", "tb_read"],
+                ["toolboxv2", "tb_home", "tb-manifest", "tb_manifest", "toolbox system", "toolbox aufgebaut",
+                 "toolbox architecture", "how does the toolbox", "wie funktioniert die toolbox", "tb command",
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/guides/app.md b/toolboxv2/mods/isaa/extras/system_knowledge/guides/app.md
+new file mode 100644
+index 0000000..81925ea
+--- /dev/null
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/guides/app.md
+@@ -0,0 +1,39 @@
++# Create a web app
++
++A web app is a folder `TB_HOME/apps/<name>/` with `app.py`. It runs inside the open UI at `/apps/<name>/`: no own port, no restart.
++
++1. `create_app(name, title)` makes a small one that works. An existing one: `tb_search("<name>", "app")`.
++2. `vfs_mount("<folder create_app named>", "/<name>")`, then change `app.py` and `static/` with `vfs_shell`:
++
++```python
++from pathlib import Path
++from toolboxv2.tb_web import FastTB
++
++HERE = Path(__file__).parent
++app = FastTB("My notes")                          # has to be called app
++app.mount_static("/static", str(HERE / "static"))
++
++@app.get("/")                                      # start page, required
++def index():
++    return (HERE / "static" / "index.html").read_text(encoding="utf-8")
++
++@app.post("/api/notes/{day}")                      # path, query and JSON values by name
++async def add(day: str, text: str):
++    return {"day": day, "text": text}
++```
++
++3. `publish_app(name)`. It loads the app and calls every GET page without parameters, first in a process of its own. Fix what it reports, call it again. A broken version never replaces the running one.
++4. Give the user the link it returns, not the code.
++
++| Topic | Rule |
++|---|---|
++| Addresses in pages | without a leading `/`: `fetch('api/notes')`, `static/app.js`. `/api/notes` would leave the app |
++| WebSocket | `@app.websocket("/ws/live")` on a class with `on_connect`, `on_message`, `on_disconnect`; in the page `new WebSocket(new URL('ws/live', location.href).href.replace('http', 'ws'))` |
++| Stream | `@app.sse("/events")` on an async generator; `new EventSource('events')` |
++| More files | `from . import helper` for `helper.py` beside `app.py` |
++| ToolBox functions | `from toolboxv2 import get_app`, then `await get_app().a_run_any(("Mod", "fn"), get_results=True, kwargs_={…})` |
++| Keep data | `toolboxv2.tb_data` or files below `data_root()` from `toolboxv2.tb_manifest`; never in the app folder |
++| Long work | more than 15 s: `@app.background("name")` and `app.runs.start("name")` |
++| Start | no `app.serve()`, no code that waits while loading |
++| Who | only this machine; the app has the rights of the UI process, so no foreign code |
++| Texts for people | in the language of the user |
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/search.py b/toolboxv2/mods/isaa/extras/system_knowledge/search.py
+index 11b70d1..f34628d 100644
+--- a/toolboxv2/mods/isaa/extras/system_knowledge/search.py
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/search.py
+@@ -162,7 +162,10 @@ KINDS = {"function": "fn", "mod": "mod", "flow": "flow", "app": "app"}
+ 
+ def catalog() -> list:
+     from toolboxv2.tb_core.localUI import catalog as C
+-    return C.load()["items"]
++    from toolboxv2.tb_core.localUI import own_apps
++    own = [{"kind": "app", "name": i["name"], "title": f"{i['title']} (own app, {i['path']})", "desc": i["error"] or "",
++            "path": str(own_apps.folder() / i["name"] / "app.py")} for i in own_apps.listing()]
++    return [*own, *C.load()["items"]]
+ 
+ 
+ def signature(item: dict) -> str:
+diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/tools.py b/toolboxv2/mods/isaa/extras/system_knowledge/tools.py
+index e13c3ad..b7a13a0 100644
+--- a/toolboxv2/mods/isaa/extras/system_knowledge/tools.py
++++ b/toolboxv2/mods/isaa/extras/system_knowledge/tools.py
+@@ -10,7 +10,7 @@ import os
+ import sys
+ from pathlib import Path
+ 
+-from toolboxv2.tb_core.localUI import flow_tools
++from toolboxv2.tb_core.localUI import flow_tools, own_apps
+ from toolboxv2.tb_core.localUI.service import Files, Problem
+ 
+ from . import TOPICS, guide, search
+@@ -106,6 +106,40 @@ async def check_mod(name: str, function: str = "", args: str = "") -> str:
+     return "\n".join(lines)
+ 
+ 
++async def create_app(name: str, title: str = "") -> str:
++    try:
++        path = await asyncio.to_thread(own_apps.create, name, title)
++    except Problem as e:
++        return f"Error: {e}"
++    return (f"Created {path} with app.py and static/index.html. To edit it: vfs_mount({str(path)!r}, '/{name}'), then "
++            f"write the files under /{name}/ with vfs_shell. Then call publish_app({name!r}).")
++
++
++async def publish_app(name: str) -> str:
++    try:
++        r = await asyncio.to_thread(own_apps.publish, name)
++    except Problem as e:
++        return f"Error: {e}"
++    if not r["ok"]:
++        return "\n".join([f"NOT PUBLISHED: {name}. A version that ran before keeps running.",
++                          *(f"- {e}" for e in r["errors"])])
++    lines = [f"OK: {name}, checked pages: {', '.join(r['pages'])}", *(f"- hint: {w}" for w in r["warnings"])]
++    if r["url"]:
++        lines.append(f"Give the user this link: [{r['title']}]({r['path']}) (full address: {r['url']})")
++    else:
++        lines.append(f"No UI is running now. When it starts, the app is at {r['path']}")
++    return "\n".join(lines)
++
++
++async def unpublish_app(name: str) -> str:
++    try:
++        was = await asyncio.to_thread(own_apps.unpublish, name)
++    except (Problem, OSError) as e:
++        return f"Error: {e}"
++    return (f"{name} is out of the UI. Its files stay in {own_apps.folder() / name}." if was
++            else f"{name} was not published.")
++
++
+ def _main_only(func):
+     """Sub-agents look things up; what is created or changed is the main agent's to decide."""
+     @functools.wraps(func)
+@@ -132,6 +166,12 @@ def get_tools() -> tuple:
+         (_main_only(check_mod), "check_mod",
+          "Load a mod in a process of its own and report errors and functions; with function and args (JSON object) "
+          "also call that function"),
++        (_main_only(create_app), "create_app",
++         "Create a small web app (FastTB) of the user in TB_HOME/apps. name: small letters, digits, _. Never overwrites"),
++        (_main_only(publish_app), "publish_app",
++         "Check a web app of TB_HOME/apps in a process of its own and mount it in the running UI at /apps/<name>/; "
++         "call it again after every change. Returns errors or the link for the user"),
++        (_main_only(unpublish_app), "unpublish_app", "Take a web app out of the UI; its files stay"),
+     ]
+     flows = [(_main_only(f) if name in _CREATES else f, name, desc, cat)
+              for f, name, desc, cat in flow_tools.get_tools()]
+diff --git a/toolboxv2/mods/isaa/module.py b/toolboxv2/mods/isaa/module.py
+index fdd9082..9d94b6f 100644
+--- a/toolboxv2/mods/isaa/module.py
++++ b/toolboxv2/mods/isaa/module.py
+@@ -4139,6 +4139,8 @@ async def serve_app(self, app=None, host: str = DEFAULT_HOST, port: int = DEFAUL
+     # If ISAA ends up the owner, let OBS join it.
+     from toolboxv2.tb_core.localUI.tray_api import register_collective_commands
+     register_collective_commands(isaa_app)
++    from toolboxv2.tb_core.localUI import own_apps
++    own_apps.attach(isaa_app)
+ 
+     self.print(f"[ISAA UI] serving on http://{host}:{port}")
+     from toolboxv2.mods.isaa.extras.live_obs_server import app, start_disk_scanner
+diff --git a/toolboxv2/mods/isaa/ui/app.py b/toolboxv2/mods/isaa/ui/app.py
+index 38d34df..5b58f62 100644
+--- a/toolboxv2/mods/isaa/ui/app.py
++++ b/toolboxv2/mods/isaa/ui/app.py
+@@ -449,7 +449,10 @@ def __getattr__(name: str):
+ 
+ 
+ def main(host: str = "127.0.0.1", port: int = 8765) -> None:
+-    build_app().serve(host=host, port=port)
++    from toolboxv2.tb_core.localUI import own_apps
++    app = build_app()
++    own_apps.attach(app)
++    app.serve(host=host, port=port)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/toolboxv2/mods/isaa/ui/static/index.html b/toolboxv2/mods/isaa/ui/static/index.html
+index 0025baf..3628e03 100644
+--- a/toolboxv2/mods/isaa/ui/static/index.html
++++ b/toolboxv2/mods/isaa/ui/static/index.html
+@@ -45,6 +45,11 @@
+           <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+         </svg>
+       </button>
++      <button class="sb-icon" data-panel="apps" title="Apps">
++        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
++          <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M17.5 14v7M14 17.5h7"/>
++        </svg>
++      </button>
+       <button class="sb-icon" data-panel="settings" title="Einstellungen" data-t-title>
+         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+           <path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/>
+@@ -115,6 +120,7 @@
+     <button class="mn-btn" data-panel="agent" title="Agent">⚙</button>
+     <button class="mn-btn" data-panel="skills" title="Skills">✦</button>
+     <button class="mn-btn" data-panel="tools" title="Tools">🔧</button>
++    <button class="mn-btn" data-panel="apps" title="Apps">▦</button>
+     <button class="mn-btn" data-panel="settings" title="Einstellungen" data-t-title>☰</button>
+   </nav>
+ 
+diff --git a/toolboxv2/mods/isaa/ui/static/isaa.css b/toolboxv2/mods/isaa/ui/static/isaa.css
+index 5b486e7..ddd069f 100644
+--- a/toolboxv2/mods/isaa/ui/static/isaa.css
++++ b/toolboxv2/mods/isaa/ui/static/isaa.css
+@@ -1419,3 +1419,16 @@ button.rf-item:hover .rf-agent { text-decoration: underline; }
+ .es-status { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+ .es-status p { margin: 0 0 4px; }
+ .es-save:disabled { opacity: 0.45; cursor: default; }
++
++/* Apps panel */
++.app-hint { margin: 0 0 var(--space-3, 12px); font-size: 12px; line-height: 1.45; opacity: 0.7; }
++.app-row { padding: var(--space-3, 12px) 0; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); }
++.app-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2, 8px); }
++.app-title { min-width: 0; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
++.app-state { flex: none; font-size: 11px; opacity: 0.8; }
++.app-state[data-state="running"] { color: var(--success, #22c55e); }
++.app-state[data-state="failed"] { color: var(--error, #ff4757); }
++.app-path { font-size: 11px; opacity: 0.6; }
++.app-error { margin: 6px 0 0; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; color: var(--error, #ff4757); }
++.app-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
++.app-buttons .btn-secondary { text-decoration: none; }
+diff --git a/toolboxv2/mods/isaa/ui/static/md-render.js b/toolboxv2/mods/isaa/ui/static/md-render.js
+index a555987..1683319 100644
+--- a/toolboxv2/mods/isaa/ui/static/md-render.js
++++ b/toolboxv2/mods/isaa/ui/static/md-render.js
+@@ -21,6 +21,8 @@
+     var html = marked.parse(raw);
+     el.innerHTML = html;
+     el.dataset.mdParsed = 'true';
++    // a link in an answer must not replace the chat
++    el.querySelectorAll('a[href]').forEach(function (a) { a.target = '_blank'; a.rel = 'noopener'; });
+     el.querySelectorAll('pre code').forEach(function (block) {
+       hljs.highlightElement(block);
+     });
+diff --git a/toolboxv2/mods/isaa/ui/static/sidebar.js b/toolboxv2/mods/isaa/ui/static/sidebar.js
+index 1d4e8f2..1ef2d67 100644
+--- a/toolboxv2/mods/isaa/ui/static/sidebar.js
++++ b/toolboxv2/mods/isaa/ui/static/sidebar.js
+@@ -8,6 +8,22 @@
+ 
+   window.ISAA.texts({
+     'laden…': 'loading…',
++    'Eigene Web-Apps. Der Agent baut sie, hier laufen sie ohne eigenen Port und nur auf diesem Rechner.':
++      'Own web apps. The agent builds them, they run here without a port of their own and only on this machine.',
++    'Noch keine Apps. Frag den Agenten zum Beispiel: „Bau mir eine App für meine Notizen.“':
++      'No apps yet. Ask the agent, for example: "Build me an app for my notes."',
++    'Dieser Server bietet keine eigenen Apps an. Starte die Oberfläche neu.':
++      'This server does not offer own apps. Restart the UI.',
++    'läuft': 'running',
++    'wird geprüft…': 'being checked…',
++    'Fehler': 'error',
++    'nicht veröffentlicht': 'not published',
++    'Öffnen': 'Open',
++    'Neu laden': 'Reload',
++    'Veröffentlichen': 'Publish',
++    'Entfernen': 'Remove',
++    '„{0}“ aus der Oberfläche entfernen? Die Dateien bleiben erhalten.': 'Remove "{0}" from the UI? Its files stay.',
++    'Die laufende Fassung ist die alte.': 'The running version is the old one.',
+     'Systemwissen der ToolBox': 'ToolBox system knowledge',
+     'Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.':
+       'The agent knows docs, mods and flows and can build new ones. Switched off, this costs no tokens.',
+@@ -727,6 +743,58 @@ const src = modal.querySelector('#m-text').value;
+     load();
+   }
+ 
++  // ============================================================================
++  // APPS: own FastTB apps in this UI (tb_core/localUI/own_apps.py)
++  // ============================================================================
++
++  let _appsTimer = null;
++
++  async function renderApps(panel) {
++    clearTimeout(_appsTimer);
++    panel.innerHTML = `<h3 class="sb-panel-title">Apps</h3>
++      <p class="app-hint">${escape(T`Eigene Web-Apps. Der Agent baut sie, hier laufen sie ohne eigenen Port und nur auf diesem Rechner.`)}</p>
++      <div id="app-list"><em>${escape(T`laden…`)}</em></div>`;
++    const list = panel.querySelector('#app-list');
++    const STATES = { running: T`läuft`, checking: T`wird geprüft…`, failed: T`Fehler`, off: T`nicht veröffentlicht` };
++
++    const load = async () => {
++      let apps;
++      try { ({ apps } = await get('/api/apps')); }
++      catch (e) {
++        list.innerHTML = `<em>${escape(e.message.startsWith('404')
++          ? T`Dieser Server bietet keine eigenen Apps an. Starte die Oberfläche neu.` : T`Fehler: ${e.message}`)}</em>`;
++        return;
++      }
++      if (!list.isConnected) return;
++      list.innerHTML = apps.length ? apps.map(a => `
++        <div class="app-row" data-name="${escape(a.name)}">
++          <div class="app-head"><span class="app-title">${escape(a.title)}</span>
++            <span class="app-state" data-state="${escape(a.state)}">${escape(STATES[a.state] || a.state)}</span></div>
++          <code class="app-path">${escape(a.path)}</code>
++          ${a.error ? `<pre class="app-error">${a.state === 'running' ? escape(T`Die laufende Fassung ist die alte.`) + '\n' : ''}${escape(a.error)}</pre>` : ''}
++          <div class="app-buttons">
++            ${a.state === 'running' ? `<a class="btn-secondary" href="${escape(a.path)}" target="_blank" rel="noopener">${escape(T`Öffnen`)}</a>` : ''}
++            <button class="btn-secondary" data-do="publish" ${a.state === 'checking' ? 'disabled' : ''}>${escape(a.published ? T`Neu laden` : T`Veröffentlichen`)}</button>
++            ${a.published ? `<button class="btn-secondary" data-do="unpublish">${escape(T`Entfernen`)}</button>` : ''}
++          </div>
++        </div>`).join('')
++        : `<em>${escape(T`Noch keine Apps. Frag den Agenten zum Beispiel: „Bau mir eine App für meine Notizen.“`)}</em>`;
++      list.querySelectorAll('[data-do]').forEach(b => b.addEventListener('click', async () => {
++        const a = apps.find(x => x.name === b.closest('.app-row').dataset.name);
++        if (b.dataset.do === 'unpublish' && !await window.ISAA.UI.confirm(
++          T`„${a.title}“ aus der Oberfläche entfernen? Die Dateien bleiben erhalten.`, { danger: true, okLabel: T`Entfernen` })) return;
++        b.disabled = true;
++        try { await post(`/api/apps/${encodeURIComponent(a.name)}/${b.dataset.do}`); }
++        catch (e) { window.ISAA.UI.toast(T`Fehler: ${e.message}`, 'error'); }
++        load();
++      }));
++      clearTimeout(_appsTimer);
++      // a check runs, or the agent publishes something while the list is open
++      _appsTimer = setTimeout(() => { if (list.isConnected) load(); }, apps.some(a => a.state === 'checking') ? 700 : 5000);
++    };
++    await load();
++  }
++
+   // delete helper (del is shadowed inside renderTools scope by param name)
+   async function del2(path) {
+     const r = await fetch(path, { method: 'DELETE', credentials: 'same-origin' });
+@@ -950,6 +1018,7 @@ const src = modal.querySelector('#m-text').value;
+     else if (name === 'agent') renderAgent(panel);
+     else if (name === 'skills') renderSkills(panel);
+     else if (name === 'tools') renderTools(panel);
++    else if (name === 'apps') renderApps(panel);
+     else if (name === 'settings') renderSettings(panel);
+   }
+ 
+@@ -1051,6 +1120,7 @@ const src = modal.querySelector('#m-text').value;
+     else if (name === 'agent') renderAgent(panel);
+     else if (name === 'skills') renderSkills(panel);
+     else if (name === 'tools') renderTools(panel);
++    else if (name === 'apps') renderApps(panel);
+     else if (name === 'settings') renderSettings(panel);
+   }
+ 
+diff --git a/toolboxv2/tb_core/lang/en.json b/toolboxv2/tb_core/lang/en.json
+index 56ca791..917e1cc 100644
+--- a/toolboxv2/tb_core/lang/en.json
++++ b/toolboxv2/tb_core/lang/en.json
+@@ -1,5 +1,17 @@
+ {
+  "python": {
++  "Name einer App: kleine Buchstaben, Ziffern und _, höchstens 40 Zeichen, vorn ein Buchstabe": "Name of an app: small letters, digits and _, at most 40 characters, starting with a letter",
++  "Es gibt keine App {0!r}: {1} fehlt": "There is no app {0!r}: {1} is missing",
++  "app.py braucht eine Variable app = FastTB(\"Titel\")": "app.py needs a variable app = FastTB(\"Title\")",
++  "Nach {0} s nicht fertig: Etwas blockiert beim Laden, zum Beispiel app.serve() ohne if __name__ == \"__main__\"": "Not finished after {0} s: something blocks while loading, for example app.serve() without if __name__ == \"__main__\"",
++  "Die App hat den Prozess beendet (Code {0}). Letzte Ausgabe:": "The app ended the process (code {0}). Last output:",
++  "Diese Adressen sind schon belegt: {0}": "These addresses are taken already: {0}",
++  "{0!r} ist nicht veröffentlicht": "{0!r} is not published",
++  "{0}: / führt zur Oberfläche, die Startseite der App ist ./": "{0}: / leads to the UI, the start page of the app is ./",
++  "{0}: {1} zeigt aus der App heraus. Ohne / am Anfang schreiben: {2}": "{0}: {1} points out of the app. Write it without the leading /: {2}",
++  "keine Antwort nach {0} s": "no answer after {0} s",
++  "leitet auf {0} um, das liegt außerhalb der App. Ohne / am Anfang schreiben": "redirects to {0}, which is outside of the app. Write it without the leading /",
++  "Es fehlt die Startseite: @app.get(\"/\")": "The start page is missing: @app.get(\"/\")",
+   "Agent {0!r} gibt es nicht": "There is no agent {0!r}",
+   "Systemwissen: on, off oder default": "System knowledge: on, off or default",
+   "Systemwissen von {0}: {1}": "System knowledge of {0}: {1}",
+diff --git a/toolboxv2/tb_core/localUI/app.py b/toolboxv2/tb_core/localUI/app.py
+index e6a8d7d..5514b38 100644
+--- a/toolboxv2/tb_core/localUI/app.py
++++ b/toolboxv2/tb_core/localUI/app.py
+@@ -398,7 +398,7 @@ def free_port(wanted):
+ 
+ def build(prefix="main", tb_app=None):
+     """(FastTB-App, Service) samt Tray-Schnittstelle, fuer `tb local-ui`, `tb workers` und den Desktop."""
+-    from . import tray_api
++    from . import own_apps, tray_api
+     from .account_sync import AccountSync
+     if tb_app is None:
+         from toolboxv2 import get_app
+@@ -407,6 +407,7 @@ def build(prefix="main", tb_app=None):
+     svc.account_sync = AccountSync(tb_app)
+     tray_api.mount_tray_api(app)
+     tray_api.register_collective_commands(app)
++    own_apps.attach(app)
+     return app, svc
+ 
+ 
+diff --git a/toolboxv2/tb_core/localUI/hub.py b/toolboxv2/tb_core/localUI/hub.py
+index a9c8ed0..1a4bbe7 100644
+--- a/toolboxv2/tb_core/localUI/hub.py
++++ b/toolboxv2/tb_core/localUI/hub.py
+@@ -34,7 +34,9 @@ def _feature_files():
+ def apps(app, isaa=True):
+     """Every app of feature.yaml plus whatever else is mounted, with its address and state."""
+     from toolboxv2.utils.system.user_apps import _entries
+-    mounted = {m["source"]: m["prefix"] for m in app.list_mounted()}
++    listed = app.list_mounted()
++    mounted = {m["source"]: m["prefix"] for m in listed}
++    titles = {m["source"]: m["title"] for m in listed if m["source"].startswith("own:")}
+     out = []
+     for f in _feature_files():
+         installed = (f.parent / ".installed").exists()
+@@ -46,7 +48,7 @@ def apps(app, isaa=True):
+                         "can_mount": bool(a["mount"]) and installed, "yaml": f.parent.name})
+             mounted.pop(source, None)
+     for source, prefix in mounted.items():
+-        out.append({"name": source.removeprefix("app:"), "title": source.removeprefix("app:"), "desc": "",
++        out.append({"name": source.removeprefix("app:"), "title": titles.get(source) or source.removeprefix("app:"), "desc": "",
+                     "feature": None, "path": "/" + str(prefix).strip("/"), "source": source, "running": True,
+                     "installed": True, "can_mount": False, "yaml": None})
+     return out if isaa else [a for a in out if a["feature"] != "isaa" and "isaa" not in a["name"].lower()]
+diff --git a/toolboxv2/tb_core/localUI/own_apps.py b/toolboxv2/tb_core/localUI/own_apps.py
+new file mode 100644
+index 0000000..85e5626
+--- /dev/null
++++ b/toolboxv2/tb_core/localUI/own_apps.py
+@@ -0,0 +1,355 @@
++"""Own FastTB apps: ``TB_HOME/apps/<name>/app.py`` becomes ``/apps/<name>/`` in the running local UI.
++
++A published app is remembered and comes back at the next start. Every version is checked in a process of its own first
++(own_apps_check.py); if that fails, the version that runs stays. An app runs inside the UI process with its rights: the
++check finds mistakes, it does not protect from harmful code. Only this machine reaches an app.
++
++Works in the process of the UI and in any other one (terminal, agent): then the running UI is asked over HTTP.
++"""
++import html
++import importlib
++import importlib.machinery
++import importlib.util
++import itertools
++import json
++import os
++import re
++import subprocess
++import sys
++import threading
++import urllib.error
++import urllib.request
++from pathlib import Path
++
++from toolboxv2.tb_logger import get_logger
++
++from ..lang import T, language
++from .problem import Problem
++
++PREFIX = "/apps/"
++CHECK_S = 60
++_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
++_PACKAGE = "tb_own_app"
++_owner = None                       # the FastTB app this process serves
++_lock = threading.RLock()           # one change at a time
++_versions = itertools.count(1)
++_modules = {}                       # name -> package name of the version that runs
++_failed = {}                        # name -> why it does not run
++_working = set()                    # names being checked right now
++
++_APP = '''"""{title}"""
++from pathlib import Path
++
++from toolboxv2.tb_web import FastTB
++
++HERE = Path(__file__).parent
++app = FastTB({title!r})
++app.mount_static("/static", str(HERE / "static"))
++
++
++@app.get("/")
++def index():
++    return (HERE / "static" / "index.html").read_text(encoding="utf-8")
++
++
++@app.get("/api/hello")
++def hello(name: str = "ToolBox"):
++    return {{"text": f"Hello {{name}}"}}
++'''
++_PAGE = '''<!doctype html>
++<html lang="{lang}">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <title>{title}</title>
++</head>
++<body>
++  <h1>{title}</h1>
++  <p id="out"></p>
++  <script>
++    // addresses without a leading slash: the app lives below /apps/{name}/
++    fetch('api/hello').then(r => r.json()).then(d => document.getElementById('out').textContent = d.text);
++  </script>
++</body>
++</html>
++'''
++
++
++def folder() -> Path:
++    from toolboxv2 import tb_manifest as tm
++    try:
++        paths = tm.get_manifest().paths
++    except tm.ManifestError:
++        paths = tm.TBManifest().paths
++    return tm.resolve(paths.apps_dir)
++
++
++def _checked(name) -> Path:
++    if not isinstance(name, str) or not _NAME.fullmatch(name):
++        raise Problem(400, T("Name einer App: kleine Buchstaben, Ziffern und _, höchstens 40 Zeichen, vorn ein Buchstabe"))
++    return folder() / name
++
++
++def _existing(name) -> Path:
++    path = _checked(name)
++    if not (path / "app.py").is_file():
++        raise Problem(404, T("Es gibt keine App {0!r}: {1} fehlt", name, str(path / "app.py")))
++    return path
++
++
++def names() -> list:
++    root = folder()
++    return sorted(p.name for p in root.iterdir() if _NAME.fullmatch(p.name) and (p / "app.py").is_file()) \
++        if root.is_dir() else []
++
++
++def create(name, title="") -> Path:
++    """A small app that works; never over an existing one."""
++    from toolboxv2.tb_manifest._fileio import atomic_write_text
++    path = _checked(name)
++    if path.exists():
++        raise Problem(409, T("{0!r} gibt es schon", name))
++    title = " ".join(str(title or name).split())
++    (path / "static").mkdir(parents=True)
++    atomic_write_text(path / "static" / "index.html",
++                      _PAGE.format(lang=language(), title=html.escape(title), name=name))
++    atomic_write_text(path / "app.py", _APP.format(title=title.replace("\\", "").replace('"', "'")))
++    return path
++
++
++# ------------------------------------------------------------------ what is published
++
++def _published():
++    from toolboxv2 import get_app, tb_data
++    return tb_data.open_store(get_app("own_apps").id).namespace("own_apps")
++
++
++def published() -> list:
++    return _published().list()
++
++
++# ------------------------------------------------------------------ load and check
++
++def load(name):
++    """-> (FastTB, package name). Every call is a fresh copy, so a failed one leaves the running version alone."""
++    from toolboxv2.tb_web import FastTB
++    path = _existing(name)
++    package = f"{_PACKAGE}_{name}_{next(_versions)}"
++    spec = importlib.machinery.ModuleSpec(package, None, is_package=True)
++    spec.submodule_search_locations = [str(path)]
++    sys.modules[package] = importlib.util.module_from_spec(spec)
++    importlib.invalidate_caches()
++    try:
++        app = getattr(importlib.import_module(package + ".app"), "app", None)
++        if not isinstance(app, FastTB):
++            raise Problem(400, T("app.py braucht eine Variable app = FastTB(\"Titel\")"))
++    except BaseException:
++        _forget(package)
++        raise
++    return app, package
++
++
++def _forget(package) -> None:
++    for module in [m for m in sys.modules if m == package or m.startswith(package + ".")]:
++        del sys.modules[module]
++
++
++def check(name) -> dict:
++    """{"errors", "warnings", "title", "pages"} from a process of its own: it may crash or hang."""
++    from toolboxv2.tb_manifest import home
++    from toolboxv2.utils.system.code_paths import PACKAGE
++    _existing(name)
++    env = {**os.environ, "TB_HOME": str(home()), "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1",
++           "PYTHONPATH": os.pathsep.join(p for p in (str(PACKAGE.parent), os.environ.get("PYTHONPATH")) if p)}
++    try:
++        done = subprocess.run([sys.executable, "-m", __package__ + ".own_apps_check", name], env=env, timeout=CHECK_S,
++                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
++    except subprocess.TimeoutExpired:
++        return {"errors": [T("Nach {0} s nicht fertig: Etwas blockiert beim Laden, zum Beispiel app.serve() ohne "
++                             "if __name__ == \"__main__\"", CHECK_S)], "warnings": []}
++    out = done.stdout.decode("utf-8", "replace")
++    try:
++        return json.loads(out.strip().splitlines()[-1])
++    except (ValueError, IndexError):
++        return {"errors": [T("Die App hat den Prozess beendet (Code {0}). Letzte Ausgabe:", done.returncode)
++                           + "\n" + out[-1500:]], "warnings": []}
++
++
++# ------------------------------------------------------------------ publish
++
++def address(name) -> dict:
++    """Path in the UI and, if a UI runs, the whole address."""
++    path = f"{PREFIX}{name}/"
++    base = _base()
++    return {"path": path, "url": base + path if base else None}
++
++
++def _base():
++    if _owner is not None:
++        return f"http://127.0.0.1:{_owner._server.effective_port}" if _owner._server else None
++    from toolboxv2.tb_web.endpoint import local_ui_port
++    base = f"http://127.0.0.1:{local_ui_port()}"
++    try:
++        _ask(base + "/api/apps", timeout=3)
++    except (OSError, ValueError):
++        return None
++    return base
++
++
++def _ask(url, method="GET", timeout=20):
++    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
++    with opener.open(urllib.request.Request(url, method=method), timeout=timeout) as r:
++        return json.load(r)
++
++
++def _mount(name) -> None:
++    """Into the UI of this process. Raises; the version that runs stays then."""
++    app, package = load(name)
++    conflicts = _owner.mount_app(app, PREFIX + name, _source(name), contained=True, local_only=True)
++    if conflicts:
++        _forget(package)
++        raise Problem(409, T("Diese Adressen sind schon belegt: {0}", ", ".join(conflicts)))
++    old, _modules[name] = _modules.get(name), package
++    if old:
++        _forget(old)
++    _failed.pop(name, None)
++
++
++def _source(name) -> str:
++    return f"own:{name}"
++
++
++def _reason(e: BaseException) -> str:
++    return str(e) if isinstance(e, Problem) else f"{type(e).__name__}: {e}"
++
++
++def publish(name) -> dict:
++    """Check, remember, mount. {"ok", "errors", "warnings", "path", "url"}; url None: no UI runs, it comes at its start."""
++    _existing(name)
++    _working.add(name)
++    try:
++        with _lock:
++            found = check(name)
++            errors = found["errors"]
++            if not errors:
++                ns, new = _published(), name not in published()
++                ns.set_json(name, {"title": found.get("title") or name})
++                try:
++                    if _owner is not None:
++                        _mount(name)
++                    elif base := _base():
++                        errors = _ask(f"{base}/api/apps/{name}/mount", "POST").get("errors") or []
++                except (Exception, SystemExit) as e:
++                    get_logger().error(f"own_apps: {name} was checked but could not be mounted: {_reason(e)}", exc_info=e)
++                    errors = [_reason(e)]
++                if errors and new:
++                    ns.delete(name)
++            if errors:
++                _failed[name] = "\n".join(errors)
++        return {"ok": not errors, "errors": errors, "warnings": found.get("warnings", []),
++                "pages": found.get("pages", []), "title": found.get("title") or name, **address(name)}
++    finally:
++        _working.discard(name)
++
++
++def unpublish(name) -> bool:
++    """Takes it out of the UI; its files stay. False: it was not published."""
++    _checked(name)
++    with _lock:
++        was = _published().delete(name)
++        _failed.pop(name, None)
++        if _owner is not None:
++            _owner.unmount_app(_source(name))
++            if package := _modules.pop(name, None):
++                _forget(package)
++        elif base := _base():
++            _ask(f"{base}/api/apps/{name}/unpublish", "POST")
++    return was
++
++
++def listing() -> list:
++    """All own apps. state: checking | running | failed | off"""
++    known, mounted = published(), {m["source"] for m in _owner.list_mounted()} if _owner is not None else set()
++    out = []
++    for name in sorted({*names(), *known}):
++        runs = _source(name) in mounted
++        state = "checking" if name in _working else "running" if runs else "failed" if name in _failed else "off"
++        out.append({"name": name, "title": (_published().get_json(name) or {}).get("title") or name, "state": state,
++                    "published": name in known, "error": _failed.get(name), **address(name)})
++    return out
++
++
++# ------------------------------------------------------------------ the UI side
++
++def _in_background(todo) -> None:
++    """Checks take seconds, a request must not wait for them."""
++    def work():
++        for name in todo:
++            try:
++                publish(name)
++            except Problem as e:
++                _failed[name] = str(e)
++            except Exception as e:
++                get_logger().error(f"own_apps: {name}: {_reason(e)}", exc_info=e)
++                _failed[name] = _reason(e)
++            finally:
++                _working.discard(name)
++    _working.update(todo)
++    threading.Thread(target=work, name="own_apps", daemon=True).start()
++
++
++def attach(app) -> None:
++    """Make `app` (what this process serves) the place for own apps and bring the published ones back."""
++    global _owner
++    from toolboxv2.tb_data import DataError
++
++    from .local_only import _ensure_local
++    _owner = app
++
++    def answer(request, work):
++        if (err := _ensure_local(request)) is not None:
++            return err
++        try:
++            return work()
++        except Problem as e:
++            return e.status, {"error": str(e)}
++
++    @app.get("/api/apps")
++    def own_apps(request):
++        return answer(request, lambda: {"apps": listing(), "folder": str(folder())})
++
++    @app.post("/api/apps/{name}/publish")
++    def publish_app(request, name):
++        def work():
++            _existing(name)
++            if name not in _working:
++                _in_background([name])
++            return {"state": "checking"}
++        return answer(request, work)
++
++    @app.post("/api/apps/{name}/unpublish")
++    def unpublish_app(request, name):
++        return answer(request, lambda: {"ok": unpublish(name)})
++
++    @app.post("/api/apps/{name}/mount")
++    def mount_app(request, name):
++        """Another process has checked and published it."""
++        def work():
++            _checked(name)
++            with _lock:
++                if name not in published():
++                    raise Problem(409, T("{0!r} ist nicht veröffentlicht", name))
++                try:
++                    _mount(name)
++                except (Exception, SystemExit) as e:
++                    return {"errors": [_reason(e)]}
++            return {"errors": []}
++        return answer(request, work)
++
++    try:
++        todo = published()
++    except DataError as e:  # the UI starts without them
++        get_logger().error(f"own_apps: the published apps cannot be read: {e}", exc_info=e)
++        return
++    if todo:
++        _in_background(todo)
+diff --git a/toolboxv2/tb_core/localUI/own_apps_check.py b/toolboxv2/tb_core/localUI/own_apps_check.py
+new file mode 100644
+index 0000000..c2d29c2
+--- /dev/null
++++ b/toolboxv2/tb_core/localUI/own_apps_check.py
+@@ -0,0 +1,129 @@
++"""Load one own app and call its pages, in a process of its own (own_apps.check).
++
++The last line of the output is the result as JSON.
++"""
++import asyncio
++import io
++import json
++import logging
++import os
++import re
++import sys
++import traceback
++
++from ..lang import T
++
++PAGE_S = 15             # what a request gets in the UI, too
++_LINK = re.compile(r"""(?:\b(?:href|src|action|poster)\s*=\s*|\b(?:fetch|EventSource|WebSocket)\s*\(\s*|\burl\(\s*)["'`]?"""
++                   r"""(/(?!/)[^"'`\s)>]*)|location\.host\b[^/\n]{0,8}(/[^"'`\s]*)""")
++
++
++def where(e: BaseException, folder: str) -> str:
++    """Type, text and the line in the app where it happened."""
++    if isinstance(e, SyntaxError) and e.lineno:
++        return f"{type(e).__name__}: {e.msg} ({os.path.basename(e.filename or '')}:{e.lineno})"
++    at = [f for f in traceback.extract_tb(e.__traceback__) if f.filename.startswith(folder)]
++    return f"{type(e).__name__}: {e}" + (f" ({os.path.relpath(at[-1].filename, folder)}:{at[-1].lineno})" if at else "")
++
++
++def absolute_links(folder, app) -> tuple:
++    """-> (errors, warnings): addresses that leave /apps/<name>/ although the app means itself."""
++    from pathlib import Path
++    own = {r.path.split("{")[0].rstrip("/") for r in [*app._routes, *app._ws_routes]} | {p for p, _ in app._static_mounts}
++    own.discard("")
++    errors, warnings = [], []
++    for f in sorted(Path(folder).rglob("*")):
++        if f.suffix not in (".py", ".html", ".js", ".css") or "node_modules" in f.parts or f.stat().st_size > 1_000_000:
++            continue
++        for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
++            for m in _LINK.finditer(line):
++                link, at = m[1] or m[2], f"{f.relative_to(folder).as_posix()}:{n}"
++                path = re.split(r"[?#$]", link)[0]
++                if path == "/":
++                    warnings.append(T("{0}: / führt zur Oberfläche, die Startseite der App ist ./", at))
++                elif any(path.rstrip("/") == o or path.startswith(o + "/") for o in own):
++                    errors.append(T("{0}: {1} zeigt aus der App heraus. Ohne / am Anfang schreiben: {2}", at, link, link[1:]))
++    return errors, warnings
++
++
++async def call(handler, path: str, prefix: str):
++    """Text of what is wrong with a page, else None."""
++    from toolboxv2.tb_web.request import parse_request
++    from toolboxv2.tb_web.session import SessionData
++    request = parse_request({"REQUEST_METHOD": "GET", "PATH_INFO": path, "QUERY_STRING": "", "REMOTE_ADDR": "127.0.0.1",
++                             "HTTP_HOST": "127.0.0.1", "SERVER_NAME": "127.0.0.1", "SERVER_PORT": "80",
++                             "HTTP_ACCEPT": "text/html", "wsgi.input": io.BytesIO(), "tb.session": SessionData()})
++    try:
++        status, headers, body = await asyncio.wait_for(handler.handle_request(request), PAGE_S)
++    except asyncio.TimeoutError:
++        return T("keine Antwort nach {0} s", PAGE_S)
++    target = headers.get("Location", "")
++    if status in (301, 302, 303, 307, 308) and target.startswith("/") and not target.startswith((prefix, "/web/")):
++        return T("leitet auf {0} um, das liegt außerhalb der App. Ohne / am Anfang schreiben", target)
++    if status >= 500:
++        text = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
++        return f"{status}: {text[:300]}"
++    return None
++
++
++async def check(name: str) -> dict:
++    import inspect
++
++    from toolboxv2.tb_web import FastTB
++    from toolboxv2.tb_web.fasttb_handler import FastTBHandler
++
++    from . import own_apps
++    folder = str(own_apps.folder() / name)
++    out = {"errors": [], "warnings": [], "title": name, "pages": []}
++    try:
++        app, _ = own_apps.load(name)
++    except own_apps.Problem as e:
++        return {**out, "errors": [str(e)]}
++    except (Exception, SystemExit) as e:
++        return {**out, "errors": [where(e, folder)]}
++    out["title"] = app.title
++    if not any(r.path == "/" and r.method == "GET" for r in app._routes):
++        out["errors"].append(T("Es fehlt die Startseite: @app.get(\"/\")"))
++    errors, out["warnings"] = absolute_links(folder, app)
++    out["errors"] += errors
++
++    raised = []
++
++    class Catch(logging.Handler):
++        def emit(self, record):
++            if record.exc_info and record.exc_info[1]:
++                raised.append(record.exc_info[1])
++    logging.getLogger().addHandler(catch := Catch())
++    from toolboxv2.tb_web import request as web_request
++    web_request.logger.addHandler(catch)
++
++    owner, prefix = FastTB("check"), own_apps.PREFIX + name
++    owner.mount_app(app, prefix, name, contained=True, local_only=True)
++    handler = FastTBHandler(owner)
++    for r in app._routes:
++        needs = [p for k, p in inspect.signature(getattr(r.handler, "__wrapped__", r.handler)).parameters.items()
++                 if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
++                 and k not in ("self", "request", "session") and getattr(p.annotation, "__name__", "") not in ("ParsedRequest", "SessionData")]
++        if r.method != "GET" or r.param_names or needs:
++            continue  # only a caller knows its values
++        raised.clear()
++        wrong = await call(handler, prefix + r.path, prefix + "/")
++        if wrong:
++            out["errors"].append(f"GET {r.path}: " + (where(raised[-1], folder) if raised else wrong))
++        out["pages"].append(r.path)
++    return out
++
++
++async def main() -> None:
++    try:
++        found = await check(sys.argv[1])
++    except Exception as e:
++        traceback.print_exc()
++        found = {"errors": [f"{type(e).__name__}: {e}"], "warnings": []}
++    sys.stdout.flush()
++    print("\n" + json.dumps(found, ensure_ascii=False), flush=True)
++    os._exit(0)  # threads and pages that hang do not hold the check
++
++
++if __name__ == "__main__":
++    asyncio.run(main())
+diff --git a/toolboxv2/tb_core/localUI/tray_api.py b/toolboxv2/tb_core/localUI/tray_api.py
+index e6d0813..4a50cbb 100644
+--- a/toolboxv2/tb_core/localUI/tray_api.py
++++ b/toolboxv2/tb_core/localUI/tray_api.py
+@@ -375,6 +375,9 @@ def reload_from_src(module_path: str, attr: str = "app",
+ def _cmd_unmount_app(source: str, **_) -> dict:
+     if _owner_app is None:
+         return {"unmounted": False, "error": "no owner app"}
++    if source.startswith("own:"):
++        from . import own_apps
++        return {"unmounted": own_apps.unpublish(source[4:]), "source": source}
+     ok = _owner_app.unmount_app(source)
+     if ok and source.startswith("app:"):
+         _save_mounted_apps([n for n in load_mounted_apps() if n != source[4:]])
+diff --git a/toolboxv2/tb_manifest/example-manifest.yaml b/toolboxv2/tb_manifest/example-manifest.yaml
+index e846648..e10fcf6 100644
+--- a/toolboxv2/tb_manifest/example-manifest.yaml
++++ b/toolboxv2/tb_manifest/example-manifest.yaml
+@@ -159,6 +159,7 @@ paths:
+   logs_dir: "./logs"
+   mods_dir: "./mods"
+   flows_dir: "./flows"
++  apps_dir: "./apps"
+   mods_dev_dir: "./mods_dev"
+   mods_storage_dir: "./mods_sto"
+   dist_dir: "./dist"    # relative = below TB_HOME
+diff --git a/toolboxv2/tb_manifest/schema.py b/toolboxv2/tb_manifest/schema.py
+index 5e92770..5dd70cf 100644
+--- a/toolboxv2/tb_manifest/schema.py
++++ b/toolboxv2/tb_manifest/schema.py
+@@ -334,6 +334,7 @@ class PathsConfig(BaseModel):
+     # Module directories
+     mods_dir: str = Field(default="./mods")
+     flows_dir: str = Field(default="./flows")
++    apps_dir: str = Field(default="./apps", description="Own FastTB apps, one folder each")
+     mods_dev_dir: str = Field(default="./mods_dev")
+     mods_storage_dir: str = Field(default="./mods_sto")
+     # Build/Distribution - IMPORTANT for nginx static_root!
+diff --git a/toolboxv2/tb_web/README.MD b/toolboxv2/tb_web/README.MD
+index 9c053b5..cb9fdd0 100644
+--- a/toolboxv2/tb_web/README.MD
++++ b/toolboxv2/tb_web/README.MD
+@@ -27,6 +27,12 @@ app.serve(port=8000)
+ 
+ **Wer darf hinein?** Ohne Angabe: jeder von localhost, aus dem Netz nur angemeldete Nutzer. Öffentlich wird eine Route mit `auth=False` oder wenn der Name der Funktion mit `open` beginnt.
+ 
++## Eine App in einer laufenden
++
++`eltern.mount_app(app, "/apps/wetter", "wetter", contained=True, local_only=True)` hängt alles von `app` unter `/apps/wetter/` ein: Seiten, API, statische Dateien, WebSockets. Seiten brauchen dafür Adressen ohne `/` am Anfang. Ein zweiter Aufruf ersetzt die alte Fassung in einem Schritt. `local_only` antwortet nur dem eigenen Rechner. Ohne `contained` wandert wie bisher nur `/` unter den Präfix.
++
++Eigene Apps in `TB_HOME/apps/<name>/app.py` prüft und veröffentlicht `tb_core/localUI/own_apps.py`.
++
+ ## Lange Aufgaben
+ 
+ ```python
+diff --git a/toolboxv2/tb_web/fasttb.py b/toolboxv2/tb_web/fasttb.py
+index a56dade..77a12ae 100644
+--- a/toolboxv2/tb_web/fasttb.py
++++ b/toolboxv2/tb_web/fasttb.py
+@@ -534,10 +534,11 @@ connect();
+     # =========================================================================
+ 
+     def _rebuild_index(self):
+-        self._route_index.clear()
+-        for route in self._routes:
+-            self._route_index.setdefault(route.method, []).append(route)
+         self._index_dirty = False
++        index: Dict[str, List[Route]] = {}
++        for route in self._routes:
++            index.setdefault(route.method, []).append(route)
++        self._route_index = index       # in one step: other threads answer requests meanwhile
+ 
+     def resolve_route(self, path: str, method: str) -> Optional[Tuple[Route, Dict[str, str]]]:
+         """Find matching route and extract path params.
+@@ -628,9 +629,14 @@ connect();
+                 bad.append(f"WS {w.path}")
+         return bad
+ 
+-    def mount_app(self, other: "FastTB", fallback_prefix: str, source: str) -> List[str]:
++    def mount_app(self, other: "FastTB", fallback_prefix: str, source: str, *,
++                  contained: bool = False, local_only: bool = False) -> List[str]:
+         """Merge `other`'s routes into this app (Modell A).
+ 
++        contained: everything of `other` (pages, API, static files, WS) lives below the prefix and
++        nothing outside of it; its pages have to use relative addresses. A mounted source is replaced
++        in one step. local_only: below the prefix, only this machine gets an answer.
++
+         - other '/'  -> relocated to '/<fallback_prefix>' (matches with/without
+           trailing slash)
+         - all other routes -> merged top-level, unchanged
+@@ -642,6 +648,8 @@ connect();
+         re-mounting the same source first unmounts it.
+         """
+         fp = "/" + fallback_prefix.strip("/")
++        if contained:
++            return self._mount_contained(other, fp, source, local_only)
+         conflicts = self.mount_conflicts(other, fp)
+         if conflicts:
+             adopt = self._adoptable_conflicts(other, fp, conflicts)
+@@ -694,11 +702,48 @@ connect();
+ 
+         self._mounted_sources[source] = {
+             "routes": added_routes, "static": added_static,
+-            "ws_routes": added_ws, "prefix": fp,
++            "ws_routes": added_ws, "prefix": fp, "title": other.title, "local_only": local_only,
+         }
+         self._index_dirty = True
+         return []
+ 
++    def _mount_contained(self, other: "FastTB", fp: str, source: str, local_only: bool) -> List[str]:
++        def moved(r):
++            path = fp + "/" + r.path.lstrip("/")
++            pattern, names = _path_to_regex(path)
++            return replace(r, path=path, pattern=pattern, param_names=names,
++                           auth=r.auth if r.auth is not None else other.auth)
++
++        def to_root():      # without the slash, relative addresses of the page would miss the prefix
++            return 302, {"Location": fp + "/"}, b""
++        pattern, _ = _path_to_regex(fp)
++        routes = [Route(fp, "GET", to_root, pattern, [], auth=False), *map(moved, other._routes)]
++        ws = [moved(w) for w in other._ws_routes]
++        static = [(fp + p, d) for p, d in other._static_mounts]
++
++        old = self._mounted_sources.get(source) or {"routes": [], "ws_routes": [], "static": []}
++        gone = {id(x) for x in (*old["routes"], *old["ws_routes"])}
++        kept, kept_ws = [r for r in self._routes if id(r) not in gone], [w for w in self._ws_routes if id(w) not in gone]
++        taken = {(r.method, r.path) for r in kept} | {("WS", w.path) for w in kept_ws}
++        bad = [f"{m} {p}" for m, p in [*((r.method, r.path) for r in routes), *(("WS", w.path) for w in ws)]
++               if (m, p) in taken]
++        if bad:
++            return bad
++        for mount, asked in zip(static, other._static_mounts):
++            own = other._static_auth.get(asked)
++            self._static_auth[mount] = own if own is not None else other.auth
++        self._mounted_sources[source] = {"routes": routes, "ws_routes": ws, "static": static, "prefix": fp,
++                                         "title": other.title, "local_only": local_only, "contained": True}
++        self._routes, self._ws_routes = kept + routes, kept_ws + ws
++        self._static_mounts = [s for s in self._static_mounts if s not in old["static"]] + static
++        self._index_dirty = True
++        return []
++
++    def mount_of(self, path: str) -> dict:
++        """The contained or local-only app this path belongs to, else {}."""
++        return next((m for m in list(self._mounted_sources.values()) if (m.get("contained") or m.get("local_only"))
++                     and (path == m["prefix"] or path.startswith(m["prefix"] + "/"))), {})
++
+     def _adoptable_conflicts(self, other: "FastTB", fp: str,
+                              conflicts: List[str]):
+         """Prueft, ob alle Konflikte von derselben Modul-App stammen.
+@@ -756,7 +801,7 @@ connect();
+ 
+     def list_mounted(self) -> List[Dict[str, str]]:
+         """Sources currently merged into this owner app (for UI display)."""
+-        return [{"source": src, "prefix": meta["prefix"]}
++        return [{"source": src, "prefix": meta["prefix"], "title": meta.get("title") or ""}
+                 for src, meta in self._mounted_sources.items()]
+ 
+     def has_route(self, path: str, method: str) -> bool:
+diff --git a/toolboxv2/tb_web/fasttb_handler.py b/toolboxv2/tb_web/fasttb_handler.py
+index 9d26a45..509dfaf 100644
+--- a/toolboxv2/tb_web/fasttb_handler.py
++++ b/toolboxv2/tb_web/fasttb_handler.py
+@@ -297,6 +297,9 @@ class FastTBHandler:
+ 
+         Also serves static files from mounted directories.
+         """
++        mounted = self._app.mount_of(request.path)
++        if mounted.get("local_only") and not is_localhost(request.environ or {}):
++            return error_response("Only from this machine", 403, "Forbidden")
+         match = self._app.resolve_route(request.path, request.method)
+         if self._needs_login(request, match):
+             # Browser -> login page with the way back; everything else -> JSON 401
+@@ -317,7 +320,10 @@ class FastTBHandler:
+         if result is None and request.method.upper() == "GET":
+             static_path = self._app.resolve_static(request.path)
+             if static_path is not None:
+-                return self._serve_static_file(static_path)
++                status, headers, body = self._serve_static_file(static_path)
++                if mounted.get("contained"):
++                    headers["Cache-Control"] = "no-cache"   # the next version has the same address
++                return status, headers, body
+ 
+         if result is None:
+             return error_response("Not Found", 404, "NotFound")
+diff --git a/toolboxv2/tb_web/ws.py b/toolboxv2/tb_web/ws.py
+index 2aa7c35..0b651bd 100644
+--- a/toolboxv2/tb_web/ws.py
++++ b/toolboxv2/tb_web/ws.py
+@@ -335,7 +335,8 @@ class WebSocketMessageHandler:
+             if need is None:
+                 # the name in the code decides, never a value the client put into a placeholder
+                 need = not (local or is_open_name(route.path.rstrip("/").rpartition("/")[2]))
+-            return path.strip("/"), entry, params, need and not session.is_authenticated
++            refused = need and not session.is_authenticated
++            return path.strip("/"), entry, params, refused or (not local and self.ftb.mount_of(path).get("local_only", False))
+         handler_id = self._get_handler_from_path(path)
+         if handler_id:
+             ok, _ = self._allowed(handler_id, session)
+diff --git a/toolboxv2/tests/test_isaa/test_base/test_agent/test_system_knowledge.py b/toolboxv2/tests/test_isaa/test_base/test_agent/test_system_knowledge.py
+index 83b9783..b0f5f15 100644
+--- a/toolboxv2/tests/test_isaa/test_base/test_agent/test_system_knowledge.py
++++ b/toolboxv2/tests/test_isaa/test_base/test_agent/test_system_knowledge.py
+@@ -249,6 +249,36 @@ class V3(Runs, unittest.IsolatedAsyncioTestCase):
+             self.assertIn("return Result.ok(data=a + b)", self.file.read_text(encoding="utf-8"), answers)
+         self.assertIn("add returned: 3", str(answers))
+ 
++    async def test_a_web_app_from_the_first_word_to_the_link(self):
++        from toolboxv2.tb_core.localUI import own_apps
++        from toolboxv2.tb_web import FastTB
++        self.agent.set_system_knowledge(True)
++        code = re.search(r"```python\n(.+?)```", sk.guide("app"), re.S)[1]
++        said = lambda: "\n".join(str(m.get("content")) for m in self.router.now)      # noqa: E731
++        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"TB_HOME": home}):
++            ui = FastTB("UI")
++            with patch.object(own_apps, "_owner", None):
++                own_apps.attach(ui)
++
++                async def mount():
++                    folder = re.search(r"vfs_mount\('(.+?)', '(.+?)'\)", said())
++                    return tc("vfs_mount", local_path=folder[1], vfs_path=folder[2])
++
++                async def write():
++                    return tc("vfs_shell", reason="code", command=f"write /know_notes/app.py <<'EOF'\n{code}\nEOF")
++                answers = await self.play([tc("create_app", name="know_notes", title="Notes"), mount, write,
++                                           tc("publish_app", name="know_notes"), fin("ok")], [],
++                                          query="bau mir eine web-app für meine notizen")
++                self.assertIn('"create_app"', self.seen()[0][1], "the guide brings its tools")
++                self.assertTrue(ui.resolve_route("/apps/know_notes/api/notes/monday", "POST"), answers)
++                self.assertIn("/apps/know_notes/", str(answers))
++                (own_apps.folder() / "know_notes" / "app.py").write_text("1 / 0", encoding="utf-8")
++                self.assertIn("ZeroDivisionError", await tools.publish_app("know_notes"))
++                self.assertIn("app:know_notes", await tools.tb_search("notes", "app"))
++                self.assertIn("1 / 0", await tools.tb_read("app:know_notes"))
++                self.assertIn("files stay", await tools.unpublish_app("know_notes"))
++                self.assertIsNone(ui.resolve_route("/apps/know_notes/", "GET"))
++
+     async def test_the_line_is_not_for_sub_agents(self):
+         self.agent.set_system_knowledge(True)
+         for engine in ("v3", "page"):
+@@ -287,7 +317,8 @@ class Tools(unittest.IsolatedAsyncioTestCase):
+         token = current_sub.set("sub_1")
+         try:
+             for name, args in (("create_mod", ("SubMod",)), ("check_mod", ("SubMod",)),
+-                               ("create_flow", ("sub_flow", "Sub", [])), ("edit_flow", ("sub_flow", []))):
++                               ("create_flow", ("sub_flow", "Sub", [])), ("edit_flow", ("sub_flow", [])),
++                               ("create_app", ("sub_app",)), ("publish_app", ("sub_app",)), ("unpublish_app", ("sub_app",))):
+                 self.assertIn("sub-agent can only look up", await funcs[name](*args), name)
+             self.assertIn("create_mod", funcs["tb_guide"]("mod"))
+             self.assertTrue(await funcs["tb_search"]("manifest", "docs"))
+diff --git a/toolboxv2/tests/test_localui/test_own_apps.py b/toolboxv2/tests/test_localui/test_own_apps.py
+new file mode 100644
+index 0000000..4e9d16a
+--- /dev/null
++++ b/toolboxv2/tests/test_localui/test_own_apps.py
+@@ -0,0 +1,301 @@
++"""Own FastTB apps in the running UI: real server, real check process, own TB_HOME (localUI/own_apps.py)."""
++import asyncio
++import json
++import os
++import re
++import shutil
++import subprocess
++import sys
++import tempfile
++import time
++import unittest
++import urllib.error
++import urllib.request
++from pathlib import Path
++from unittest.mock import patch
++
++from toolboxv2.tb_core.localUI import own_apps
++from toolboxv2.tb_core.localUI.problem import Problem
++from toolboxv2.tb_web import FastTB
++
++LAN = {"REMOTE_ADDR": "192.168.1.20"}
++
++
++HOME = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)     # one for the file: the server keeps its store open
++
++
++def tearDownModule():
++    HOME.cleanup()
++
++
++class NoRedirect(urllib.request.HTTPRedirectHandler):
++    def redirect_request(self, *a):
++        return None
++
++
++def http(url, method="GET", data=None):
++    body = None if data is None else json.dumps(data).encode()
++    r = urllib.request.Request(url, data=body, method=method, headers={"Content-Type": "application/json"} if body else {})
++    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
++    try:
++        with opener.open(r, timeout=20) as a:
++            return a.status, a.read().decode(), a.headers
++    except urllib.error.HTTPError as e:
++        return e.code, e.read().decode(), e.headers
++
++
++def until(want, limit=30):
++    end = time.monotonic() + limit
++    while not (got := want()):
++        if time.monotonic() > end:
++            raise AssertionError("not reached in time")
++        time.sleep(0.05)
++    return got
++
++
++class Case(unittest.TestCase):
++
++    def setUp(self):
++        env = patch.dict(os.environ, {"TB_HOME": HOME.name, "TB_LOCAL_UI_PORT": "1"})
++        env.start()
++        self.addCleanup(env.stop)
++        self.reset()
++        self.addCleanup(self.reset)
++        shutil.rmtree(own_apps.folder(), ignore_errors=True)
++        for name in own_apps.published():
++            own_apps._published().delete(name)
++
++    @staticmethod
++    def reset():
++        """What a new process starts with."""
++        own_apps._owner = None
++        for package in own_apps._modules.values():
++            own_apps._forget(package)
++        for state in (own_apps._modules, own_apps._failed, own_apps._working):
++            state.clear()
++
++    def ui(self):
++        app = FastTB("UI")
++        app.get("/")(lambda: "<p>UI</p>")
++        app.get("/api/hello")(lambda: {"text": "UI"})
++        own_apps.attach(app)
++        app.serve(port=0, blocking=False)
++        self.addCleanup(app.close)
++        self.base = f"http://127.0.0.1:{app._server.effective_port}"
++        return app
++
++    def write(self, name, code, **files):
++        folder = own_apps.folder() / name
++        folder.mkdir(parents=True, exist_ok=True)
++        (folder / "app.py").write_text("from toolboxv2.tb_web import FastTB\napp = FastTB('T')\n" + code, encoding="utf-8")
++        for file, text in files.items():
++            (folder / file.replace("__", ".")).write_text(text, encoding="utf-8")
++
++    def get(self, path, *a, **kw):
++        return http(self.base + path, *a, **kw)
++
++
++PAGE = "@app.get('/')\ndef index():\n    return '<p>%s</p>'\n"
++
++
++class Mounting(Case):
++
++    def test_everything_of_the_app_lives_below_its_address(self):
++        self.ui()
++        own_apps.create("notes", "Meine <Notizen>")
++        result = own_apps.publish("notes")
++        self.assertTrue(result["ok"], result)
++        self.assertEqual(("/apps/notes/", self.base + "/apps/notes/"), (result["path"], result["url"]))
++
++        self.assertIn("Meine &lt;Notizen&gt;", self.get("/apps/notes/")[1])
++        self.assertEqual("Hello X", json.loads(self.get("/apps/notes/api/hello?name=X")[1])["text"])
++        status, _, headers = self.get("/apps/notes/static/index.html")
++        self.assertEqual((200, "no-cache"), (status, headers["Cache-Control"]))
++        status, _, headers = self.get("/apps/notes")
++        self.assertEqual((302, "/apps/notes/"), (status, headers["Location"]))
++        self.assertEqual(("UI", "<p>UI</p>" in self.get("/")[1]), (json.loads(self.get("/api/hello")[1])["text"], True))
++        self.assertEqual(404, self.get("/static/index.html")[0])
++        self.assertEqual(404, self.get("/apps/notesx/")[0])
++
++    def test_path_values_post_stream_and_websocket(self):
++        app = self.ui()
++        self.write("full", PAGE % "x" + """
++from . import helper
++@app.post('/api/add/{a}')
++async def add(a: int, b: int):
++    return {'sum': helper.add(a, b)}
++@app.sse('/events')
++async def events():
++    yield {'n': 1}
++@app.websocket('/ws/echo/{room}')
++class Echo:
++    async def on_message(self, payload, conn_id, session, request):
++        return {'echo': payload, 'room': session['params']['room']}
++""", helper__py="def add(a, b):\n    return a + b\n")
++        result = own_apps.publish("full")
++        self.assertTrue(result["ok"], result)
++        self.assertEqual(5, json.loads(self.get("/apps/full/api/add/2", "POST", {"b": 3})[1])["sum"])
++        self.assertIn('"n": 1', self.get("/apps/full/events")[1])
++
++        async def talk():
++            import aiohttp
++            async with aiohttp.ClientSession() as s, s.ws_connect(self.base + "/apps/full/ws/echo/r1") as ws:
++                await ws.send_json({"a": 1})
++                return await ws.receive_json(timeout=10)
++        self.assertEqual({"echo": {"a": 1}, "room": "r1"}, asyncio.run(talk()))
++        self.assertIsNone(app.resolve_ws_route("/ws/echo/r1"))
++
++    def test_only_this_machine_gets_in(self):
++        from toolboxv2.tb_web import fasttb_handler, ws
++        app = self.ui()
++        self.write("mine", "app.auth = False\n" + PAGE % "geheim" + "@app.websocket('/ws/x')\nclass X:\n    pass\n")
++        self.assertTrue(own_apps.publish("mine")["ok"])
++        with patch.object(fasttb_handler, "is_localhost", return_value=False):
++            for path in ("/apps/mine/", "/apps/mine"):
++                status, text, _ = self.get(path)
++                self.assertEqual((403, False), (status, "geheim" in text), path)
++        session = type("S", (), {"is_authenticated": True})()
++        gate = ws.WebSocketMessageHandler(None, app, None)
++        self.assertEqual([True, False], [gate.resolve("/apps/mine/ws/x", session, local)[3] for local in (False, True)])
++
++    def test_a_new_version_replaces_the_old_and_a_broken_one_does_not(self):
++        app = self.ui()
++        self.write("v", PAGE % "eins" + "app.get('/alt')(lambda: 'x')\n")
++        self.assertTrue(own_apps.publish("v")["ok"])
++        self.write("v", PAGE % "zwei!")
++        self.assertTrue(own_apps.publish("v")["ok"])
++        self.assertIn("zwei!", self.get("/apps/v/")[1])
++        self.assertEqual(404, self.get("/apps/v/alt")[0])
++        self.assertEqual(1, len([m for m in sys.modules if re.fullmatch(r"tb_own_app_v_\d+", m)]))
++
++        self.write("v", "1 / 0\n")
++        result = own_apps.publish("v")
++        self.assertEqual((False, True), (result["ok"], "ZeroDivisionError" in result["errors"][0]), result)
++        self.assertIn("zwei!", self.get("/apps/v/")[1])
++        self.assertEqual(("running", True), tuple((i["state"], "ZeroDivision" in i["error"]) for i in own_apps.listing())[0])
++        self.assertIn("own:v", {m["source"] for m in app.list_mounted()})
++
++    def test_requests_during_a_change_are_all_answered(self):
++        app = self.ui()
++        self.write("busy", PAGE % "da")
++        self.assertTrue(own_apps.publish("busy")["ok"])
++        stop, seen = [], []
++
++        def ask():
++            while not stop:
++                seen.append((self.get("/apps/busy/")[0], self.get("/api/hello")[0]))
++        import threading
++        threads = [threading.Thread(target=ask) for _ in range(4)]
++        [t.start() for t in threads]
++        for _ in range(60):
++            own_apps._mount("busy")
++        stop.append(1)
++        [t.join() for t in threads]
++        self.assertGreater(len(seen), 10)
++        self.assertEqual({(200, 200)}, set(seen))
++        self.assertEqual(1, len([r for r in app._routes if r.path == "/apps/busy/"]))
++
++
++class Remembering(Case):
++
++    def test_published_apps_come_back_and_a_broken_one_is_skipped(self):
++        for name in ("good", "bad", "gone", "private"):
++            self.write(name, PAGE % name)
++        for name in ("good", "bad", "gone"):
++            result = own_apps.publish(name)
++            self.assertEqual((True, None), (result["ok"], result["url"]), result)
++        self.write("bad", "import no_such_package\n")
++        (own_apps.folder() / "gone" / "app.py").unlink()
++        self.reset()
++
++        self.ui()
++        states = until(lambda: (s := {i["name"]: i for i in json.loads(self.get("/api/apps")[1])["apps"]})
++                       and all(i["state"] != "checking" for i in s.values()) and s)
++        self.assertEqual({"good": "running", "bad": "failed", "gone": "failed", "private": "off"},
++                         {n: i["state"] for n, i in states.items()})
++        self.assertIn("no_such_package", states["bad"]["error"])
++        self.assertEqual((200, 404, 404), tuple(self.get(f"/apps/{n}/")[0] for n in ("good", "bad", "private")))
++
++    def test_the_list_of_the_ui_publishes_and_removes(self):
++        self.ui()
++        self.write("a", PAGE % "a")
++        self.assertEqual(200, self.get("/api/apps/a/publish", "POST")[0])
++        until(lambda: json.loads(self.get("/api/apps")[1])["apps"][0]["state"] == "running")
++        self.assertEqual(200, self.get("/api/apps/a/unpublish", "POST")[0])
++        self.assertEqual(404, self.get("/apps/a/")[0])
++        self.assertEqual([], own_apps.published())
++        self.assertTrue((own_apps.folder() / "a" / "app.py").exists())
++        self.assertEqual(404, self.get("/api/apps/nope/publish", "POST")[0])
++        self.assertEqual(409, self.get("/api/apps/a/mount", "POST")[0])
++
++    def test_another_process_publishes_into_the_running_ui(self):
++        self.ui()
++        self.write("far", PAGE % "fern")
++        code = ("import json; from toolboxv2.tb_core.localUI import own_apps as o; r = o.publish('far');"
++                "print('\\n' + json.dumps([r['ok'], r['url'], r['errors']]), flush=True)")
++        env = {**os.environ, "TB_LOCAL_UI_PORT": self.base.rpartition(":")[2]}
++        out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
++        self.assertIn(json.dumps([True, self.base + "/apps/far/", []]), out.stdout, out.stderr[-800:])
++        self.assertIn("fern", self.get("/apps/far/")[1])
++
++
++class Checking(Case):
++
++    def test_every_mistake_is_named_with_its_line(self):
++        cases = {
++            "syntax": ("def (:\n", "app.py:3"),
++            "missing": ("import no_such_package\n", "no_such_package"),
++            "noapp": ("app = 1\n", "FastTB("),
++            "noroot": ("app.get('/x')(lambda: 1)\n", '@app.get("/")'),
++            "page": ("@app.get('/')\ndef index():\n    return {}['weg']\n", "'weg' (app.py:5)"),
++            "second": (PAGE % "x" + "@app.get('/api/x')\ndef x():\n    raise ValueError('KAPUTT')\n", "GET /api/x: ValueError: KAPUTT"),
++            "exits": ("import os\nos._exit(3)\n", "3)"),
++            "link": (PAGE % "<script>fetch(\"/api/x\")</script>" + "app.get('/api/x')(lambda: 1)\n", "app.py:5: /api/x"),
++            "socket": (PAGE % "x" + "S = \"new WebSocket('ws://' + location.host + '/ws/x')\"\n"
++                       "@app.websocket('/ws/x')\nclass X: pass\n", "/ws/x"),
++            "leaves": ("app.get('/')(lambda: (302, {'Location': '/start'}, b''))\n", "/start"),
++        }
++        for name, (code, _) in cases.items():
++            self.write(name, code)
++        from concurrent.futures import ThreadPoolExecutor
++        with ThreadPoolExecutor(4) as pool:
++            found = dict(zip(cases, pool.map(own_apps.check, cases)))
++        for name, (_, want) in cases.items():
++            self.assertIn(want, "\n".join(found[name]["errors"]), name)
++
++    def test_what_is_no_mistake(self):
++        self.write("fine", PAGE % "<a href=\"/\">UI</a><a href=\"/other\">y</a><script src=\"//cdn/x.js\"></script>" + """
++@app.get('/api/one/{id}')
++def one(id): raise ValueError('needs an id')
++@app.get('/api/search')
++def search(q): raise ValueError('needs q')
++@app.get('/closed')
++def closed(): return 404, {'error': 'x'}
++@app.sse('/events')
++async def events():
++    while True:
++        yield 1
++if __name__ == '__main__':
++    app.serve()
++""")
++        found = own_apps.check("fine")
++        self.assertEqual(([], ["/", "/closed", "/events"]), (found["errors"], found["pages"]))
++        self.assertEqual(1, len(found["warnings"]), found)
++
++    def test_an_app_that_blocks_is_given_up(self):
++        self.write("hangs", "import time; time.sleep(60)\n")
++        with patch.object(own_apps, "CHECK_S", 3):
++            self.assertIn("3", own_apps.check("hangs")["errors"][0])
++
++    def test_names_stay_in_their_folder(self):
++        for name in ("../x", "a/b", "A", "1a", "", "a.b", "x" * 41, None, "a\n"):
++            for do in (own_apps.create, own_apps.publish, own_apps.unpublish):
++                with self.assertRaises(Problem, msg=repr(name)):
++                    do(name)
++        own_apps.create("once")
++        with self.assertRaises(Problem):
++            own_apps.create("once")
++
++
++if __name__ == "__main__":
++    unittest.main()
