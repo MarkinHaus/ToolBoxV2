@@ -68,7 +68,7 @@ class FlowsTest(unittest.IsolatedAsyncioTestCase):
 class TokensTest(unittest.TestCase):
 
     def test_every_css_variable_of_the_pages_exists(self):
-        for css in ("tbjs/src/styles/tbjs-main.css", "tbjs/dist/tbjs.css"):
+        for css in ("tb_web/tbjs/src/styles/tbjs-main.css", "tb_web/tbjs/dist/tbjs.css"):
             defined = set(re.findall(r"(--[\w-]+)\s*:", (ROOT / css).read_text(encoding="utf-8")))
             for page in ("index.html", "web/mainContent.html"):
                 html = (ROOT / page).read_text(encoding="utf-8")

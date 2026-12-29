@@ -13,14 +13,14 @@ from unittest import mock
 
 
 def _cors(origin=None, **env):
-    from toolboxv2.utils.workers.server_worker import HTTPWorker
+    from toolboxv2.tb_web.server import HTTPWorker
     environ = {"HTTP_ORIGIN": origin} if origin is not None else {}
     environ.update(env)
     return HTTPWorker._get_cors_headers(None, environ)
 
 
 def _csrf(method="POST", origin=None, **env):
-    from toolboxv2.utils.workers.server_worker import csrf_rejection
+    from toolboxv2.tb_web.access import csrf_rejection
     environ = {"REQUEST_METHOD": method, **env}
     if origin is not None:
         environ["HTTP_ORIGIN"] = origin
@@ -85,11 +85,7 @@ class TestCsrfOverHttp(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        try:
-            import waitress  # noqa: F401
-        except ImportError:
-            raise unittest.SkipTest("waitress not installed")
-        from toolboxv2.utils.workers.fast_tb import FastTB
+        from toolboxv2.tb_web import FastTB
         cls.calls = []
         app = FastTB(title="csrf-test")
         app.auth = False
@@ -102,13 +98,12 @@ class TestCsrfOverHttp(unittest.TestCase):
         cls.app = app
         cls.port = _free_port()
         cls.server = app.serve(host="127.0.0.1", port=cls.port, blocking=False,
-                               enable_ws=False, allow_specialist=False)
+                               allow_specialist=False)
         time.sleep(0.5)
 
     @classmethod
     def tearDownClass(cls):
-        # FastTB.close() stops the request-loop pool (fasttb-loop threads) and the
-        # waitress server; server.close() alone left the loop threads running.
+        # FastTB.close() stops the server together with its threads.
         cls.app.close()
 
     def _post(self, headers):

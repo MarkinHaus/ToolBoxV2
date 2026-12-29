@@ -1,0 +1,211 @@
+/* tbjs/ui/components/Modal/Modal.css
+   ============================================================================
+   TBJS Glass Modal — v3.0 conformant
+   Supersedes the Tailwind-replica version with --tb-modal-* tokens.
+
+   Expectations from Modal.js:
+   - Overlay element has ID pattern "tb-modal-{id}-overlay"
+   - Container element has ID pattern "tb-modal-{id}"
+   - Title element has ID pattern "tb-modal-{id}-title"
+
+   Recommended JS migration: add explicit classes to header/body/footer
+   (.modal-header, .modal-body, .modal-footer) instead of relying on
+   :first-child / :last-child selectors. CSS below supports both for now.
+   ============================================================================ */
+
+
+/* ==========================================================================
+   1. OVERLAY
+   ========================================================================== */
+
+[id^="tb-modal-"][id$="-overlay"] {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-normal) var(--ease-default),
+    visibility var(--duration-normal) var(--ease-default);
+}
+
+[id^="tb-modal-"][id$="-overlay"].is-active {
+  opacity: 1;
+  visibility: visible;
+}
+
+[data-theme="light"] [id^="tb-modal-"][id$="-overlay"] {
+  background: rgba(10, 40, 60, 0.5);
+}
+
+
+/* ==========================================================================
+   2. MODAL CONTAINER
+   ========================================================================== */
+
+[id^="tb-modal-"]:not([id$="-overlay"]) {
+  width: 100%;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    var(--highlight-inset),
+    0 10px 30px rgba(0, 0, 0, 0.7);
+
+  color: var(--text-main);
+
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity var(--duration-normal) var(--ease-default),
+    transform var(--duration-normal) var(--ease-out);
+}
+
+[id^="tb-modal-"]:not([id$="-overlay"]).is-active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Scroll container — modal body handles overflow, not container */
+[id^="tb-modal-"]:not([id$="-overlay"]) > * {
+  flex-shrink: 0;
+}
+
+
+/* ==========================================================================
+   3. HEADER
+   ========================================================================== */
+
+/* Preferred: explicit class */
+.modal-header,
+/* Fallback: first div inside modal */
+[id^="tb-modal-"]:not([id$="-overlay"]) > div:first-child:not(:only-child) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Title */
+[id^="tb-modal-"][id$="-title"] {
+  margin: 0;
+  font-size: var(--text-h3);
+  font-weight: 600;
+  color: var(--text-main);
+  letter-spacing: -0.02em;
+}
+
+/* Close button — mirrors .nav-toggle */
+.modal-header button.material-symbols-outlined,
+[id^="tb-modal-"]:not([id$="-overlay"]) > div:first-child:not(:only-child) button.material-symbols-outlined {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-full);
+  color: var(--text-muted);
+  cursor: pointer;
+
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.modal-header button.material-symbols-outlined:hover,
+[id^="tb-modal-"]:not([id$="-overlay"]) > div:first-child:not(:only-child) button.material-symbols-outlined:hover {
+  background: var(--surface-hover);
+  color: var(--text-main);
+}
+
+.modal-header button.material-symbols-outlined:focus-visible {
+  outline: 1px solid var(--primary);
+  outline-offset: 2px;
+}
+
+
+/* ==========================================================================
+   4. BODY
+   ========================================================================== */
+
+.modal-body,
+[id^="tb-modal-"]:not([id$="-overlay"]) > div:only-child,
+[id^="tb-modal-"]:not([id$="-overlay"]) > div:not(:first-child):not(:last-child) {
+  flex: 1 1 auto;
+  overflow-y: auto;
+
+  padding: var(--space-5);
+  color: var(--text-main);
+  font-size: var(--text-base);
+  line-height: 1.6;
+
+  /* Thin scrollbar inside modal */
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+
+/* ==========================================================================
+   5. FOOTER
+   ========================================================================== */
+
+.modal-footer,
+[id^="tb-modal-"]:not([id$="-overlay"]) > div:last-child:not(:only-child) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+  margin-top: auto;
+}
+
+
+/* ==========================================================================
+   6. RESPONSIVE
+   ========================================================================== */
+
+@media (max-width: 767px) {
+  [id^="tb-modal-"]:not([id$="-overlay"]) {
+    border-radius: var(--radius-md);
+    max-height: 95vh;
+  }
+
+  .modal-header,
+  .modal-footer,
+  [id^="tb-modal-"]:not([id$="-overlay"]) > div:first-child:not(:only-child),
+  [id^="tb-modal-"]:not([id$="-overlay"]) > div:last-child:not(:only-child) {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .modal-body,
+  [id^="tb-modal-"]:not([id$="-overlay"]) > div:only-child,
+  [id^="tb-modal-"]:not([id$="-overlay"]) > div:not(:first-child):not(:last-child) {
+    padding: var(--space-4);
+  }
+}

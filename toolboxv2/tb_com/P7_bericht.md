@@ -44,6 +44,7 @@ Ein Prozess wird nur wiederverwendet, wenn er sauber ist: kein Thread übrig, ke
 | Dateien lesen | immer UTF-8 |
 | `test_stream_breaks_with_node_…` | hält nach 15 Teilen an, statt auf den richtigen Moment zu hoffen |
 | `test_level_prozess_…` | wartet auch auf den zweiten Prozess |
+| `test_tb_start_creates_no_backslash_entries` (`manifest`) | war auch unter Linux rot: `tb manifest` startet keine App mehr und legt `.info/pids` zu Recht nicht an. Der Test startet jetzt zusätzlich `tb -v` und damit wieder die App |
 
 ## 4. Offen
 
@@ -53,5 +54,4 @@ Ein Prozess wird nur wiederverwendet, wenn er sauber ist: kein Thread übrig, ke
 | Umlauf p50 1,7–2,15 ms statt 1 ms (§15): Rohwert von ZMQ dort messen, dann entscheiden | isaa, dann du |
 | 1 GiB, 10 000 Nachrichten, Umlauf: unter Wine nicht aussagekräftig (rohes ZMQ 25-mal langsamer als Linux) | isaa, T1 |
 | 6 Tests des echten `tb com`-Eingangs liefen nur unter Linux | isaa, T1 |
-| `test_tb_start_creates_no_backslash_entries` ist auch unter Linux rot, schon auf master: `.info/pids` wird bei `tb manifest validate` nicht angelegt. Mit Backslash hat es nichts zu tun | eigener Auftrag |
 | Sandbox, Windows ↔ Sandbox | isaa, sobald Docker läuft |

@@ -209,12 +209,7 @@ def _start_tray(app, url: str) -> bool:
 
 
 def _serve_local_ui(port: int = 8467) -> bool:
-    """Serve localUI (tb_core/localUI) on a loopback port. Blocks. Returns
-    False immediately if waitress is missing so the caller can fall through.
-    """
-    import importlib.util
-    if importlib.util.find_spec("waitress") is None:
-        return False
+    """Serve localUI (tb_core/localUI) on a loopback port. Blocks."""
     from toolboxv2 import get_app
     from toolboxv2.tb_core.localUI.app import serve
     return serve(get_app("launch_ui"), port, browser=True) == 0
@@ -231,7 +226,7 @@ def launch_ui(app, prefer: str = "auto", host: str = "127.0.0.1",
       3. Local CLI dashboard -- terminal, always available.
 
     ponytail: no new UI is built. Each rung reuses an existing entry and falls
-    through on absence (missing binary / missing waitress / no display).
+    through on absence (missing binary / no display).
     """
     prefer = (prefer or "auto").lower()
 
@@ -241,18 +236,16 @@ def launch_ui(app, prefer: str = "auto", host: str = "127.0.0.1",
         try:
             from toolboxv2.utils.clis.tauri_cli import get_installed_app_path, run_app
             if get_installed_app_path():
-                run_app(with_worker=True, http_port=port, ws_port=port + 1,
-                        download_if_missing=False)
+                run_app(with_worker=True, http_port=port, download_if_missing=False)
                 return "tauri"
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"Desktop app does not start ({type(e).__name__}: {e}), using the browser")
 
     # 2) Local web UI + tray + browser.
     if prefer in ("auto", "web", "browser"):
         _start_tray(app, f"http://{host}:{port}")
         if _serve_local_ui(port):   # opens the browser, blocks until Ctrl+C
             return "web"
-        # waitress missing -> fall through to CLI.
 
     # 3) Local CLI dashboard -- always works.
     try:

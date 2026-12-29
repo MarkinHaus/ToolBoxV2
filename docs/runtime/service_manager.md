@@ -67,16 +67,14 @@ registry = ServiceRegistry()   # immer dieselbe Instanz
 | Name | Beschreibung |
 |---|---|
 | `custom` | Beliebiger TB-Custom-Command |
-| `workers` | Worker-Orchestrierung (HTTP, WS, Broker) |
+| `workers` | Worker-Orchestrierung (Web, Hintergrund, localUI) |
 | `db` | MinIO Blob Storage Management (async) |
 | `isaaK` | Discord & Telegram Kernel Agent (async) |
 
 #### 🔧 Infrastructure
 | Name | Beschreibung |
 |---|---|
-| `broker` | Event-Management via ZMQ |
-| `http_worker` | HTTP Worker Server |
-| `ws_worker` | WebSocket Worker Server |
+| `http_worker` | Ein Web-Worker (HTTP, WS, SSE) |
 
 #### 🔌 Extension
 | Name | Beschreibung |

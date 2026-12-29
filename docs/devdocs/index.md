@@ -18,9 +18,7 @@ Reference documentation for ToolBoxV2 core utilities and infrastructure.
 | Doc | Source File | Description |
 |-----|------------|-------------|
 | [RegistryClient](registry_client.md) | `utils/extras/registry_client.py` | TB-Registry client: install, publish, search |
-| [WorkerManager](cli_worker_manager.md) | `utils/clis/cli_worker_manager.py` | Worker process + Nginx management |
-| [WSWorker](ws_worker.md) | `utils/workers/ws_worker.py` | WebSocket worker: connections, heartbeat |
-| [Toolbox Integration](toolbox_integration.md) | `utils/workers/toolbox_integration.py` | AccessController, ModuleRouter, ZMQEventBridge |
+| [Web Runtime](../runtime/index.md) | `tb_web/`, `utils/clis/cli_worker_manager.py` | Workers, nginx, login, background runs |
 | [ManifestServiceManager](manifest_service_manager.md) | `utils/manifest/service_manager.py` | Manifest-driven service sync |
 | [Utils Analysis](utils_analysis.md) | — | Coverage matrix, loose ends, priorities |
 

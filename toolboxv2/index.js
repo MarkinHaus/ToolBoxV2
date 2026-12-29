@@ -3,8 +3,8 @@
 // Importiere die tbjs Bibliothek und ihr CSS
 import TB from 'tbjs/src/index.js';
 import 'tbjs/dist/tbjs.css';
-// import  '../toolboxv2/tbjs/dist/tbjs.js'; # for production fix THree errro
-import  '../toolboxv2/tbjs/dist/tbjs.css';
+// import  '../toolboxv2/tb_web/tbjs/dist/tbjs.js'; # for production fix THree errro
+import  '../toolboxv2/tb_web/tbjs/dist/tbjs.css';
 import {NavMenu} from "tbjs/src/ui/index.js";
 
 // Optional: Importiere das Haupt-CSS deiner Anwendung, wenn es separat existiert

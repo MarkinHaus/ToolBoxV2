@@ -1,9 +1,8 @@
 # file: toolboxv2/mods/Kurse/__init__.py
 """Kurse — Open-Mod: Aufgaben-Seiten für Coach & Teilnehmer.
 
-Production (mount into HTTPWorker behind nginx):
-    from toolboxv2.mods.Kurse import app as fast_tb_app
-    worker.run(fast_tb_app=fast_tb_app)
+Production (behind nginx):
+    tb workers start --app toolboxv2.mods.Kurse:app
 
 Standalone / dev:
     tb -c Kurse web --port 8080
@@ -11,26 +10,17 @@ Standalone / dev:
 
 from toolboxv2 import get_app, Style
 
-from .app import app                      # FastTB instance (ASGI-capable)
+from .app import app                      # FastTB instance
 
 Name = "Kurse"
 version = "1.0.0"
 tb = get_app(Name).tb
 
-try:                                      # standalone WSGI (waitress)
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-    handler = FastTBHandler(app)
-    wsgi_app = handler.as_wsgi_app(enable_ws=True)
-except Exception:
-    handler = wsgi_app = None
-
-__all__ = ["app", "handler", "wsgi_app", "run", "web"]
+__all__ = ["app", "run", "web"]
 
 
 def run(host: str = "0.0.0.0", port: int = 5010):
-    from waitress import serve
     app.serve(host=host, port=port, blocking=True)
-    # serve(wsgi_app, host=host, port=port)
 
 
 @tb(name="web", mod_name=Name, version=version, helper="Run the Kurse web app")

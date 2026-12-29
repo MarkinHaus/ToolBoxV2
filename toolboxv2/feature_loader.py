@@ -61,7 +61,6 @@ FEATURE_DETECTION: Dict[str, List[str]] = {
     "web": [
         "websockets",
         "webauthn",
-        "waitress",
     ],
     "desktop": [
         "pygetwindow",

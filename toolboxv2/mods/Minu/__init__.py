@@ -35,6 +35,7 @@ from .flows import (
     action_bar,
     ui_result,
 )
+from . import saved
 from .shared_api import get_shared_websocket_handlers
 
 # Module metadata
@@ -82,6 +83,24 @@ def get_or_create_session(session_id: str) -> MinuSession:
     if session_id not in _sessions:
         _sessions[session_id] = MinuSession(session_id)
     return _sessions[session_id]
+
+
+async def _fetch(session_id: str, view_id: str, app: App, request: RequestData):
+    """(session, view, view name) at the newest state, also after another web worker answered before."""
+    def create(name):
+        view_class = get_view_class(name)
+        if view_class is None:
+            scan_and_register_flows(app)
+            view_class = get_view_class(name)
+        view = view_class() if view_class else None
+        if view is not None:
+            view.request_data = request
+        return view
+    session = _sessions.get(session_id) or MinuSession(session_id)
+    view, name = await saved.fetch(session, view_id, create, app)
+    if view is not None:
+        _sessions[session_id] = session
+    return session, view, name
 
 
 def cleanup_session(session_id: str):
@@ -195,6 +214,7 @@ async def render_view(
 
         # Register view in session (for future WebSocket updates)
         session.register_view(view_instance)
+        await asyncio.to_thread(saved.save, session_id, view_name, view_instance)
 
         # Render based on format
         if format == "json":
@@ -496,10 +516,10 @@ async def handle_event(
         "payload": {...}
     }
     """
-    session = _sessions.get(session_id)
-    if not session:
+    session, view, name = await _fetch(session_id, view_id, app, request)
+    if not view:
         return Result.default_user_error(
-            info=f"Session '{session_id}' not found", exec_code=404
+            info=f"View '{view_id}' not found in session '{session_id}'", exec_code=404
         )
 
     event_data = {
@@ -510,6 +530,7 @@ async def handle_event(
     }
 
     result = await session.handle_event(event_data, request=request, app=app)
+    await asyncio.to_thread(saved.save, session_id, name, view)
 
     if "error" in result:
         return Result.default_user_error(info=result["error"])
@@ -539,11 +560,7 @@ async def update_state(
         "value": "New Value"
     }
     """
-    session = _sessions.get(session_id)
-    if not session:
-        return Result.default_user_error(info=f"Session '{session_id}' not found")
-
-    view = session.get_view(view_id)
+    session, view, name = await _fetch(session_id, view_id, app, request)
     if not view:
         return Result.default_user_error(info=f"View '{view_id}' not found")
 
@@ -555,6 +572,7 @@ async def update_state(
         state = getattr(view, state_name)
         if hasattr(state, "value"):
             state.value = value
+            await asyncio.to_thread(saved.save, session_id, name, view)
             return Result.json(data={"success": True, "path": path, "value": value})
 
     return Result.default_user_error(info=f"State '{path}' not found in view")
@@ -854,7 +872,7 @@ async def stream_updates(
 
 @export(mod_name=Name, websocket_handler="task_stream")
 def register_task_stream_websocket(app: App, request: RequestData = None):
-    from toolboxv2.utils.workers.interface_registry import get_registry
+    from toolboxv2.utils.system.interface_registry import get_registry
     registry = get_registry()
 
     async def on_message(websocket, data: dict):

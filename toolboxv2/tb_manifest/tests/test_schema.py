@@ -122,8 +122,7 @@ class ValidateChecksTest(HomeCase):
     def test_duplicate_worker_ports(self):
         ok, errors = self._errors("""
             workers:
-              http: [{name: a, port: 9000}]
-              websocket: [{name: b, port: 9000}]
+              http: [{name: a, port: 9000}, {name: b, port: 9000}]
         """)
         self.assertFalse(ok)
         self.assertTrue(any("9000" in x for x in errors), errors)

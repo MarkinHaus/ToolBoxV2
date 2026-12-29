@@ -33,7 +33,8 @@ AREAS = {
     "core": ("toolboxv2/tests/test_core", "toolboxv2/tests/test_gitignore.py",
              "toolboxv2/tests/test_testumgebung_isoliert.py"),
     "mini": ("toolboxv2/tests/test_mini",),
-    "web": ("toolboxv2/tests/test_web",),
+    # tb_web (specs §17): eigener Prozess, echte Ports und Kindprozesse
+    "web": ("toolboxv2/tests/test_web", "toolboxv2/tb_web/tests", "toolboxv2/mods/Minu/tests"),
     "isaa": ("toolboxv2/tests/test_isaa", "tests/test_isaa",
              "toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py",
              "toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py",
@@ -93,7 +94,8 @@ OWN_RUN = {
 # kurse ersetzt beim Import sys.modules["toolboxv2"] durch einen Stub (test_store.py);
 # data: tb_data (Store-Cache, Poll-Thread, Uhr-Double) wie tb_logger.
 # com: misst Umlaufzeiten zwischen echten Prozessen, vertraegt keine Nachbarn.
-OWN_PROCESS = ("tb_logger", "kurse", "data", "com")
+# web2: misst Antwortzeiten unter Last, vertraegt keine Nachbarn.
+OWN_PROCESS = ("tb_logger", "kurse", "data", "com", "web")
 
 # Bereiche ohne geteilten Zustand zwischen Tests (kein setUpClass, eigenes TB_HOME je Test): freie Worker
 # nehmen einzelne Tests statt ganzer Dateien, sonst haengt der Lauf am Ende an der laengsten Datei.
@@ -215,6 +217,27 @@ SLOW = frozenset({
     'toolboxv2/tb_com/tests/test_tasks.py::StatusTest',
     'toolboxv2/tb_com/tests/test_tasks.py::FailTest',
     'toolboxv2/tb_com/tests/test_tasks.py::CancelTest::test_cancel_while_waiting_never_runs',
+    # tb_web P5 (V4): >= 1,3 s gemessen (Kindprozesse, Ausfaelle, Zeitlimits, echter nginx)
+    'toolboxv2/tb_web/tests/test_runs.py::ControlTest',
+    'toolboxv2/tb_web/tests/test_runs.py::KeepTest',
+    'toolboxv2/tb_web/tests/test_runs.py::LostWorkerTest',
+    'toolboxv2/tb_web/tests/test_runs.py::TriesTest',
+    'toolboxv2/tb_web/tests/test_runs.py::ApiTest::test_events_are_live',
+    'toolboxv2/tb_web/tests/test_runs.py::ApiTest::test_parallel_limits_one_worker',
+    'toolboxv2/tb_web/tests/test_bg.py',
+    'toolboxv2/tb_web/tests/test_sse.py::SseTest::test_no_time_limit',
+    'toolboxv2/tb_web/tests/test_sse.py::SseTest::test_events_arrive_one_by_one',
+    'toolboxv2/tb_web/tests/test_server.py::TimeoutTest',
+    'toolboxv2/tb_web/tests/test_server.py::CloseTest',
+    'toolboxv2/tb_web/tests/test_server.py::PortRoleTest',
+    'toolboxv2/tb_web/tests/test_server.py::HttpTest::test_blocking_handlers_do_not_stop_websockets',
+    'toolboxv2/tb_web/tests/test_ws.py::LoadTest',
+    'toolboxv2/tb_web/tests/test_access.py::DeviceTrustTest',
+    'toolboxv2/tb_web/tests/test_access.py::ClientIpTest',
+    'toolboxv2/tb_web/tests/test_settings.py::SettingsTest::test_wrong_values_are_loud',
+    'toolboxv2/tb_web/tests/test_fasttb.py::FastTbTest::test_cpu_processes_recover_and_end_with_the_worker',
+    'toolboxv2/tb_web/tests/test_isolation.py::IsolationTest::test_full_use_loads_only_tb_modules',
+    'toolboxv2/tb_web/tests/test_nginx.py',
     # OODA 5: Waechter B1/B2 (echte Unterprozesse)
     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestAbbruchOhneWaisen',
     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestEigeneVenvSammeltEigenenBaum',

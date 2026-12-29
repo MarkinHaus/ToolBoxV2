@@ -92,7 +92,7 @@ tb --guide         # interactive usage guide
 ###### BY PROFILE
 
 - **Consumer / Homelab** — `tb gui` starts the graphical interface; `tb mods` opens the interactive module manager. Install mods with `tb -i <name>`.
-- **Server** — [Worker System](../runtime/index.md): `tb workers start`, sessions, the ZMQ broker (`tb broker`), and the [ServiceManager](../runtime/service_manager.md) for auto-start/restart (`tb --init-sm`).
+- **Server** — [Worker System](../runtime/index.md): `tb workers start`, background runs, and the [ServiceManager](../runtime/service_manager.md) for auto-start/restart (`tb --init-sm`).
 - **Developer** — [Coding Guidelines](../devdocs/guidelines.md), then [Core Types](../devdocs/types.md). See also [First Run Wizard](first_run.md). `tb -c <MOD> <FUNC>` executes any module function directly; `--debug` enables hot-reload.
 - **Agents** — [ISAA](../mods/isaa/index.md) is the agent framework. `tb mcp` starts an MCP server so external agents can drive this instance.
 
@@ -105,7 +105,7 @@ The full surface, grouped the way `tb -h` groups it:
 | Interfaces | `gui` · `mods` · `browser` · `docksh` · `access` |
 | Execution | `flow` · `run` · `-c MOD FUNC` · `--kwargs k=v` |
 | Accounts | `login` · `logout` · `user` |
-| Operations | `status` · `obs` · `workers` · `session` · `broker` · `http_worker` · `ws_worker` |
+| Operations | `status` · `obs` · `workers` |
 | Data | `db` · `--delete-config` · `--delete-data` *(destructive — guarded)* |
 | Build & Dev | `build` · `venv` · `--test` · `--profiler` · `--debug` · `-sfe` |
 | Agents | `mcp` |

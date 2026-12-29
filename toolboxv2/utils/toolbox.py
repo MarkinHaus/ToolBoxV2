@@ -2068,7 +2068,7 @@ class App(AppType, metaclass=Singleton):
         if self._web_context is None:
             try:
                 print(os.path.join(self.data_dir.split(".data")[0],"dist","helper.html"), self.data_dir)
-                from toolboxv2.utils.workers.fast.endpoint import dist_dir
+                from toolboxv2.tb_web.endpoint import dist_dir
                 helper_file = dist_dir()
                 if helper_file is None or not (helper_file/ "helper.html").exists():
                     raise FileNotFoundError(f"Helper file not found: {helper_file/ 'helper.html'}")

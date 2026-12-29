@@ -81,7 +81,17 @@ Tests: `data` 213 und `manifest` 147 grün. `core`, `mini`, `web`, `clis`, `cont
 
 **`master`:** Zwei Fixtures sind dort 0 Byte groß (`evil/blobs.db`, `srv1/offline.db`). Dieser Branch hat die richtigen Dateien.
 
-## 8. Funde außerhalb (nicht behoben)
+## 8. Echte Instanz (Windows, 2026-12-29)
+
+`tb data status`: 2 807 Änderungen, 10 Namensräume, 0 Konflikte. Keine Auffälligkeit in der Datenbank.
+
+| Fund | Fix |
+|---|---|
+| `migrate` ließ Quellen mit unlesbaren Dateien offen und importierte bei **jedem** Lauf ihre lesbaren Werte neu: neuere Einstellungen wurden zurückgesetzt, gelöschte kamen wieder | Specs §19.5 M1, `test_p10_migrate.py` (vorher 3 von 5 rot) |
+
+Zusammenspiel mit tb_com: [`tb_core/00_bereitschaft.md`](../../docs/devdocs/tb_way/tb_core/00_bereitschaft.md).
+
+## 9. Funde außerhalb (nicht behoben)
 
 | # | Fund |
 |---|---|

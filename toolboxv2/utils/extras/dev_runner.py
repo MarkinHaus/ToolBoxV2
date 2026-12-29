@@ -10,23 +10,12 @@ Startet Module isoliert mit "Smart UI" Erkennung.
 
 import argparse
 import asyncio
-import logging
-import os
-import sys
-import threading
 import json
 import inspect
-from typing import Dict, Any
 
-try:
-    from a2wsgi import WSGIMiddleware
-except ImportError:
-    WSGIMiddleware = None
 # Toolbox Imports
 from toolboxv2 import init_cwd
-from toolboxv2.utils.workers.config import load_config
-from toolboxv2.utils.workers.event_manager import ZMQEventManager
-from toolboxv2.utils.workers.server_worker import HTTPWorker, ToolBoxHandler
+from toolboxv2.tb_web import FastTB
 from toolboxv2.utils.system.getting_and_closing_app import get_app
 
 # --- STYLE DEFINITION (STRICT DARK) ---
@@ -268,208 +257,98 @@ HTML_TEMPLATE = """
 
 # --- LOGIC ---
 
-class DevRunnerDispatcher:
-    """
-    Routet Anfragen:
-    1. Checkt auf native UI des Moduls (Minu Support)
-    2. Wenn nicht vorhanden -> Custom Auto-UI
-    3. API Calls an HTTPWorker
-    """
-
-    def __init__(self, api_app, app_instance, module_name):
-        self.api_app = api_app
-        self.app = app_instance
-        self.module_name = module_name
-
-        # Analysiere Modul für Auto-UI
-        self.functions_meta = self._analyze_module()
-
-    def _analyze_module(self):
-        """Extrahiert API-Funktionen und deren Parameter."""
-        meta = {}
-        if self.module_name not in self.app.functions:
-            return meta
-
-        funcs = self.app.functions[self.module_name]
-        for func_name, data in funcs.items():
-            if not isinstance(data, dict) or not data.get('api', True):
-                continue
-
-            # Parametertypen extrahieren (simpel)
-            params = {}
-            if 'params' in data:
-                # Toolbox params structure handling could go here
-                pass
-
-            # Introspection fallback
-            func_obj = data.get('func')
-            if func_obj:
-                sig = inspect.signature(func_obj)
-                for name, param in sig.parameters.items():
-                    if name in ['self', 'args', 'kwargs', 'app', 'request']: continue
-                    params[name] = str(param.annotation) if param.annotation != inspect.Parameter.empty else "any"
-
-            meta[func_name] = {"endpoint": f"/api/{self.module_name}/{func_name}", "params": params}
+def _functions(app, module_name):
+    """Extrahiert API-Funktionen und deren Parameter."""
+    meta = {}
+    if module_name not in app.functions:
         return meta
 
-    async def __call__(self, scope, receive, send):
-        path = scope.get("path", "/")
+    funcs = app.functions[module_name]
+    for func_name, data in funcs.items():
+        if not isinstance(data, dict) or not data.get('api', True):
+            continue
 
-        # 1. API Pass-through
-        if path.startswith(("/api", "/auth", "/ws")):
-            await self.api_app(scope, receive, send)
-            return
+        # Parametertypen extrahieren (simpel)
+        params = {}
+        if 'params' in data:
+            # Toolbox params structure handling could go here
+            pass
 
-        # 2. Root Access -> Smart UI Check
-        if path == "/" or path == "/index.html":
-            # CHECK: Native UI Function?
-            native_ui_funcs = ["ui", "index", "main", "render", "render_main"]
-            target_func = None
+        # Introspection fallback
+        func_obj = data.get('func')
+        if func_obj:
+            sig = inspect.signature(func_obj)
+            for name, param in sig.parameters.items():
+                if name in ['self', 'args', 'kwargs', 'app', 'request']: continue
+                params[name] = str(param.annotation) if param.annotation != inspect.Parameter.empty else "any"
 
-            mod_funcs = self.app.functions.get(self.module_name, {})
+        meta[func_name] = {"endpoint": f"/api/{module_name}/{func_name}", "params": params}
+    return meta
 
-            # Priorität: explizite 'ui' funktion
-            for name in native_ui_funcs:
-                if name in mod_funcs:
-                    target_func = name
-                    break
 
-            if target_func:
-                # Modul hat eine UI -> Redirect oder Render
-                # Wir simulieren einen API Call an die UI Funktion
-                # In Produktion würde der HTTPWorker das rendern, hier machen wir einen internen Redirect
-                scope["path"] = f"/api/{self.module_name}/{target_func}"
-                # Wir müssen sicherstellen, dass Minu SSR oder HTML zurückkommt
-                await self.api_app(scope, receive, send)
-                return
+def _auto_ui(app, module_name):
+    """A page with one form per function of the module."""
+    functions_meta = _functions(app, module_name)
+    sidebar_html = ""
+    # Sortieren: 'open' zuerst
+    sorted_keys = sorted(functions_meta.keys(), key=lambda k: (not k.startswith('open'), k))
 
-            # FALLBACK: Custom Auto-UI
-            await self._serve_auto_ui(send)
-            return
+    for name in sorted_keys:
+        meta = functions_meta[name]
+        params_json = json.dumps(meta['params']).replace('"', '&quot;')
+        endpoint = meta['endpoint']
 
-        # 404
-        await send({"type": "http.response.start", "status": 404, "headers": []})
-        await send({"type": "http.response.body", "body": b"Not Found"})
+        # JS Call to load form
+        onclick = f"loadForm('{name}', '{endpoint}', {params_json})"
 
-    async def _serve_auto_ui(self, send):
-        sidebar_html = ""
-        # Sortieren: 'open' zuerst
-        sorted_keys = sorted(self.functions_meta.keys(), key=lambda k: (not k.startswith('open'), k))
+        badge = "API"
+        if name.startswith("get"): badge = "GET"
+        if name.startswith("set") or name.startswith("do"): badge = "POST"
 
-        for name in sorted_keys:
-            meta = self.functions_meta[name]
-            params_json = json.dumps(meta['params']).replace('"', '&quot;')
-            endpoint = meta['endpoint']
+        sidebar_html += f"""
+        <div class="func-btn" onclick="{onclick}">
+            <span>{name}</span>
+            <span class="method-badge">{badge}</span>
+        </div>
+        """
 
-            # JS Call to load form
-            onclick = f"loadForm('{name}', '{endpoint}', {params_json})"
-
-            badge = "API"
-            if name.startswith("get"): badge = "GET"
-            if name.startswith("set") or name.startswith("do"): badge = "POST"
-
-            sidebar_html += f"""
-            <div class="func-btn" onclick="{onclick}">
-                <span>{name}</span>
-                <span class="method-badge">{badge}</span>
-            </div>
-            """
-
-        html = HTML_TEMPLATE.format(
-            module_name=self.module_name,
-            css=STRICT_DARK_CSS,
-            sidebar_buttons=sidebar_html
-        )
-
-        await send({
-            "type": "http.response.start",
-            "status": 200,
-            "headers": [(b"content-type", b"text/html; charset=utf-8")]
-        })
-        await send({"type": "http.response.body", "body": html.encode()})
+    return HTML_TEMPLATE.format(
+        module_name=module_name,
+        css=STRICT_DARK_CSS,
+        sidebar_buttons=sidebar_html
+    )
 
 
 def run_dev_server(target_module: str = None, port: int = 5000):
-    """
-    Startet den Server. Wenn target_module None ist, versucht er alles zu laden
-    und zeigt ein Dashboard (optional, hier Fokus auf Single Mod).
-    """
-
-    if WSGIMiddleware is None:
-        print("No a2wsgi istalld run pip install a2wsgi")
-        return
-
-    # 1. Config & Environment
-    if sys.platform == "win32":
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-
-    config = load_config()
-
-    # 2. Loading Modules from CWD
+    """Loads the modules of the current folder and serves one of them: its own page if it has one,
+    else a page with a form per function. API, login and WS are those of tb_web."""
     print(f"\033[94m[DEV]\033[0m Loading externals from {init_cwd}")
-
-    # Infrastructure Thread
-    def start_infra():
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        broker = ZMQEventManager("dev_broker",
-                                 config.zmq.pub_endpoint, config.zmq.sub_endpoint,
-                                 config.zmq.req_endpoint, config.zmq.rep_endpoint,
-                                 config.zmq.http_to_ws_endpoint, is_broker=True)
-        loop.run_until_complete(broker.start())
-        loop.run_forever()
-
-    threading.Thread(target=start_infra, daemon=True).start()
-
-    # 3. App Initialization
     app = get_app(name="DevRunner", from_="DevRunner")
+    asyncio.run(app.load_all_mods_in_file(init_cwd))
 
-    # LOAD ALL MODS (Async Sync Hack)
-    loop = asyncio.new_event_loop()
-    loop.run_until_complete(app.load_all_mods_in_file(init_cwd))
-    loop.close()
-
-    # 4. Determine Target
     if not target_module:
         # Wenn kein Modul angegeben, nimm das erste gefundene (außer System Module)
         candidates = [m for m in app.functions.keys() if m not in ["System", "CloudM", "DB"]]
-        if candidates:
-            target_module = candidates[0]
-            print(f"\033[93m[DEV]\033[0m No module specified. Auto-selecting: {target_module}")
-        else:
+        if not candidates:
             print("\033[91m[ERROR]\033[0m No modules found in current directory.")
             return
+        target_module = candidates[0]
+        print(f"\033[93m[DEV]\033[0m No module specified. Auto-selecting: {target_module}")
 
-    # 5. HTTP Worker Setup
-    http_worker = HTTPWorker(f"dev_http_{target_module}", config, app=app)
-    http_worker._init_session_manager()
-    http_worker._init_access_controller()
-    http_worker._init_auth_handler()
+    web = FastTB(title=f"{target_module} (dev)", app_instance=app)
 
-    # Event Manager Thread
-    def start_em():
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(http_worker._init_event_manager())
-        loop.run_forever()
+    @web.get("/")
+    def index():
+        own = next((f for f in ("ui", "index", "main", "render", "render_main")
+                    if f in app.functions.get(target_module, {})), None)
+        if own:
+            return 302, {"Location": f"/api/{target_module}/{own}"}, b""
+        return _auto_ui(app, target_module)
 
-    threading.Thread(target=start_em, daemon=True).start()
-
-    # Handler Init
-    http_worker._toolbox_handler = ToolBoxHandler(
-        app, config, http_worker._access_controller, "/api"
-    )
-
-    # 6. Dispatcher Construction
-    api_asgi = WSGIMiddleware(http_worker.wsgi_app)
-    dev_app = DevRunnerDispatcher(api_asgi, app, target_module)
-
-    print(f"\n\033[92m[READY]\033[0m Dev Server running for module: \033[1m{target_module}\033[0m")
-    print(f"        UI URL: http://localhost:{port}")
+    print(f"\n\033[92m[READY]\033[0m Dev Server for module: \033[1m{target_module}\033[0m")
     print(f"        CWD   : {init_cwd}\n")
+    web.serve(port=port)
 
-    import uvicorn
-    uvicorn.run(dev_app, host="0.0.0.0", port=port, log_level="warning")
 
 def main():
 

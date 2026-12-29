@@ -21,7 +21,7 @@ flowchart TD
     MV --> RENDER["Render HTML Template"]
     RENDER --> WS_HOOK["Inject WebSocket Script"]
     WS_HOOK --> RESPONSE["HTML Response to Browser"]
-    
+
     BROWSER["Browser"] -->|WebSocket| SESSION["MinuSession"]
     SESSION --> HANDLER["minu_handler"]
     HANDLER --> UPDATE["DOM Patch / Event"]
@@ -130,12 +130,11 @@ tb -c Minu live_dashboard
 ## Common Pitfalls
 
 - **Template path**: Templates müssen unter `toolboxv2/mods/Minu/templates/` oder Mod-eigenem templates Ordner liegen.
-- **WebSocket required**: Live-Updates funktionieren nur wenn WSWorker läuft (`tb workers start --type ws`).
+- **WebSocket required**: Live-Updates laufen auf demselben Port wie die Seite, nichts extra starten.
 - **Session cleanup**: `MinuSession.close()` MUSS aufgerufen werden, sonst Memory Leak.
 
 ## Related
 
 - [FastTB](../../runtime/fasttb.md) — decorator-based routing für HTML endpoints
-- [WSWorker](../../devdocs/ws_worker.md) — WebSocket Worker
-- [Event Manager](../../runtime/event_manager.md) — ZMQ Event System
+- [Web Runtime](../../runtime/index.md)
 - [How-to: Mod erstellen](../../devdocs/howto-create-mod.md) — Tutorial

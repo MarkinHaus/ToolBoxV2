@@ -290,7 +290,7 @@ def _guarded_import(
     Importiere `attr` aus `module_path` nur wenn `feature` aktiv ist.
 
     Args:
-        module_path:    Vollständiger Modul-Pfad, z.B. "toolboxv2.utils.workers"
+        module_path:    Vollständiger Modul-Pfad, z.B. "toolboxv2.tb_web"
         attr:           Attribut-Name, z.B. "cli_http_worker". Leer → ganzes Modul.
         feature:        Feature-Name, z.B. "web"
         abort_on_error: True → sys.exit(1) wenn kein auto_install und Import schlägt fehl.
@@ -422,6 +422,25 @@ try:
     from .utils.system.types import Result, ApiResult, RequestData
 except ImportError:
     Result = ApiResult = RequestData = None
+
+
+
+def _wire_web():
+    """Hand the ToolBox side to tb_web (tb_web specs §3); tb_web itself imports nothing from here."""
+    def device_owner(app):
+        from toolboxv2.mods.CloudM.auth.device_account import local_trust_provider
+        return local_trust_provider(app, False)
+
+    def needs_account():
+        from toolboxv2.utils.system.profile import onboarding_state
+        return onboarding_state().get("needs_account")
+
+    from .tb_web import wire
+    wire(get_app=lambda: get_app(from_="tb_web"), request_type=RequestData,
+         device_owner=device_owner, needs_account=needs_account)
+
+
+_wire_web()
 
 try:
     from .utils.security.cryp import Code

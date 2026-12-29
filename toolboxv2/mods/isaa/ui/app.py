@@ -16,8 +16,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.upload_manager import get_upload_manager
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.uploads import get_upload_manager
 
 from .chat_store import ChatStore
 from .stream_bridge import StreamBridge, BridgeBroadcaster
@@ -26,6 +26,7 @@ from .routes import vfs as vfs_routes
 from .routes import agents as agents_routes
 from .routes import skills as skills_routes
 from .routes import running as running_routes
+from .routes import runs as runs_routes
 from .routes import tools as tools_routes
 
 logger = logging.getLogger("isaa.ui")
@@ -324,6 +325,7 @@ def build_app(tb_app=None) -> FastTB:
     agents_routes.register(app, ctx)
     skills_routes.register(app, ctx)
     running_routes.register(app, ctx)
+    runs_routes.register(app, ctx)
     tools_routes.register(app, ctx)
 
     @app.get("/api/omni")
@@ -354,7 +356,7 @@ def build_app(tb_app=None) -> FastTB:
         return idx.read_text(encoding="utf-8")
 
     # WebSocket
-    @app.websocket("/ws/open_chat")
+    @app.websocket("/ws/chat")
     class _WS:
         async def on_connect(self, conn_id, session, ctx=None, **kw):
             # Accept either signature; build a WebSocketContext-like accessor.
@@ -421,18 +423,7 @@ def __getattr__(name: str):
 
 
 def main(host: str = "127.0.0.1", port: int = 8765) -> None:
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-    app = build_app()
-    wsgi_app = FastTBHandler(app).as_wsgi_app(enable_ws=True)
-
-    print(f"[ISAA UI] serving on http://{host}:{port}")
-    try:
-        from waitress import serve as _serve
-        _serve(wsgi_app, host=host, port=port, threads=int(os.getenv("ISAA_UI_THREADS", "32")))
-    except ImportError:
-        logger.warning("[ISAA UI] waitress not installed, falling back to wsgiref.simple_server")
-        from wsgiref.simple_server import make_server
-        make_server(host, port, wsgi_app).serve_forever()
+    build_app().serve(host=host, port=port)
 
 
 if __name__ == "__main__":

@@ -89,7 +89,7 @@ def _background(work, state: dict) -> None:
 
 
 def build_app(manager: RunManager | None = None):
-    from toolboxv2.utils.workers.fast_tb import FastTB
+    from toolboxv2.tb_web import FastTB
     app = FastTB(title="isaa bench")
     app.inject_style = False
     app.hot_reload = False
@@ -276,25 +276,6 @@ def build_app(manager: RunManager | None = None):
     return app
 
 
-def local_only(handler, port: int):
-    """Nur eigene Seiten, nur eigene Routen. Host-Pruefung gegen DNS-Rebinding, Origin gegen fremde Seiten."""
-    wsgi = handler.as_wsgi_app(enable_ws=False)
-    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-
-    def guarded(environ, start_response):
-        origin = environ.get("HTTP_ORIGIN")
-        if environ.get("HTTP_HOST", "").lower() not in hosts or \
-                (origin and origin.lower() not in {f"http://{h}" for h in hosts}):
-            code, msg = "403 Forbidden", b"nur von diesem Rechner"
-        elif not handler.has_route(environ.get("PATH_INFO", "/"), environ.get("REQUEST_METHOD", "GET")):
-            code, msg = "404 Not Found", b"gibt es nicht"
-        else:
-            return wsgi(environ, start_response)
-        start_response(code, [("Content-Type", "text/plain; charset=utf-8"), ("Content-Length", str(len(msg)))])
-        return [msg]
-    return guarded
-
-
 def _scheduler(m: RunManager, stop: threading.Event):
     from toolboxv2 import get_logger
     while not stop.wait(0.4):
@@ -306,17 +287,16 @@ def _scheduler(m: RunManager, stop: threading.Event):
 
 
 def serve(port: int = PORT) -> None:
-    from waitress import serve as waitress_serve
-
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
     app = build_app()
     stop = threading.Event()
     threading.Thread(target=_scheduler, args=(app.bench, stop), daemon=True).start()
     print(f"  isaa bench: http://127.0.0.1:{port}  (Strg+C beendet die UI; laufende Aufträge laufen weiter)", flush=True)
     try:
-        wsgi = local_only(FastTBHandler(app), port)
-        with ctrl_c():
-            waitress_serve(wsgi, host="127.0.0.1", port=port, threads=8, _quiet=True)
+        with ctrl_c():                  # before the port opens: Ctrl+C has to work from the first moment
+            # tb_web lets localhost in without login and checks host and origin itself
+            app.serve(host="127.0.0.1", port=port, blocking=False, allow_specialist=False).run()
+    except KeyboardInterrupt:
         print("  Beendet.", flush=True)
     finally:
         stop.set()
+        app.close()

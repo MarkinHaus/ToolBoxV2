@@ -30,7 +30,7 @@ import re
 import requests
 from prompt_toolkit.document import Document
 
-from toolboxv2.utils.workers import get_registry
+from toolboxv2.utils.system.interface_registry import get_registry
 from toolboxv2.utils.extras.Style import Spinner
 from toolboxv2.utils.extras.pt_spinner_patch import apply_prompt_toolkit_patch_safe, get_spinner_toolbar_fragment, register_app
 
@@ -15503,7 +15503,7 @@ async def main_cli():
 
     # ── GUI Mode ───────────────────────────────────────────────────
     if args.gui:
-        from toolboxv2.utils.workers.interface_registry import get_registry
+        from toolboxv2.utils.system.interface_registry import get_registry
 
         gui_session = args.gui_session or args.session
         reg = get_registry()

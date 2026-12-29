@@ -173,21 +173,18 @@ tb            # the same in the terminal
 #### Start Worker System
 
 ```bash
-# Start all workers (HTTP + WebSocket)
-cd toolboxv2/utils/workers
-python cli_worker_manager.py start
-
-# Or use the tb command
-tb workers start
+tb workers start                    # nginx config, web and background workers
+tb workers start --app my_mod:app   # serve your own FastTB app
+tb workers status
 ```
 
 #### Worker Components
 
-- **HTTP Workers**: Handle API requests via raw WSGI (~5000 req/s per worker)
-- **WebSocket Workers**: Handle real-time connections (~10,000 concurrent per instance)
-- **ZeroMQ Event Broker**: High-performance inter-worker communication
+- **Web workers**: answer HTTP, WebSocket and SSE on one port
+- **Background workers**: run what takes long, their number follows the load
+- **tb_com / tb_data**: messages between the workers and their shared state, nothing to start
 
-For full documentation, see [toolboxv2/utils/workers/README.md](toolboxv2/utils/workers/README.md).
+For full documentation, see [docs/runtime/index.md](docs/runtime/index.md).
 
 ---
 
@@ -276,7 +273,7 @@ ToolBoxV2 can be used to build a wide range of applications, including:
 *   [🧭 Installer Deep-Dive (roles, modes, decision-tree, pitfalls)](docs/installer-story.md)
 *   [🐍 PyPI Package](https://pypi.org/project/ToolBoxV2)
 *   [🐙 GitHub Repository](https://github.com/MarkinHaus/ToolBoxV2)
-*   [⚙️ Worker System Documentation](toolboxv2/utils/workers/README.md)
+*   [⚙️ Worker System Documentation](docs/runtime/index.md)
 
 ---
 ## 📄 License

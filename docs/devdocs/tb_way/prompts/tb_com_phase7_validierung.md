@@ -63,7 +63,6 @@ Kontrolle: Die Prüfsumme von `toolboxv2/tb_com/hub.py` ist auf beiden Seiten gl
 | | Test | Ursache |
 |---|---|---|
 | K2 | `test_one_gib_fast_and_small_memory` verfehlt auf manchen CPUs 200 MiB/s | Die Prüfsumme SHA-256 bremst, wenn die CPU keine Befehle dafür hat (Linux: `grep -c sha_ni /proc/cpuinfo` ist 0). Gemessen: 180 statt 200 MiB/s |
-| K4 | `test_tb_start_creates_no_backslash_entries` (Manifest) ist rot, auch unter Linux | `.info/pids` fehlt nach `tb manifest validate`; nicht tb_com |
 
 **Zweiter Durchgang:** Der erste fand F-Hub1 und Läufe von 35 Minuten. Beides ist behoben, Ursachen in `toolboxv2/tb_com/P7_bericht.md`. Wiederhole T1–T4 und **S1** (Dienst A hart beenden und neu starten: B muss weiterarbeiten). S2–S5 waren in Ordnung und brauchen nur einen kurzen Gegentest.
 

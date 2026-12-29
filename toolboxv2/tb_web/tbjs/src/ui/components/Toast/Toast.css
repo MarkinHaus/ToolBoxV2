@@ -1,0 +1,339 @@
+/* tbjs/ui/components/Toast/Toast.css
+   ============================================================================
+   TBJS Glass Toast — v3.0 conformant
+   Glass panels, quiet elevation, --toast-color set per-instance via JS.
+   ============================================================================ */
+
+
+/* ==========================================================================
+   1. CONTAINER (positioning wrapper)
+   ========================================================================== */
+
+.tb-toast-container {
+  position: fixed;
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  pointer-events: none;
+
+  width: 100%;
+  max-width: 420px;
+}
+
+/* Position variants — JS toggles these */
+.tb-toast-container.pos-top-right    { top: 0; right: 0; align-items: flex-end; }
+.tb-toast-container.pos-top-left     { top: 0; left: 0; align-items: flex-start; }
+.tb-toast-container.pos-top-center   { top: 0; left: 50%; transform: translateX(-50%); align-items: center; }
+.tb-toast-container.pos-bottom-right { bottom: 0; right: 0; align-items: flex-end; }
+.tb-toast-container.pos-bottom-left  { bottom: 0; left: 0; align-items: flex-start; }
+.tb-toast-container.pos-bottom-center{ bottom: 0; left: 50%; transform: translateX(-50%); align-items: center; }
+
+
+/* ==========================================================================
+   2. TOAST PANEL
+   ========================================================================== */
+
+.tb-toast {
+  pointer-events: auto;
+  position: relative;
+  overflow: hidden;
+
+  min-width: 280px;
+  max-width: 380px;
+
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    var(--highlight-inset),
+    0 8px 24px rgba(0, 0, 0, 0.35);
+
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+
+  /* Fallback --toast-color defaults to primary if JS doesn't set one */
+  --toast-color: var(--primary);
+
+  transform: translateY(-8px) scale(0.98);
+  opacity: 0;
+  transition: all var(--duration-normal) var(--ease-default);
+  will-change: transform, opacity;
+}
+
+[data-theme="light"] .tb-toast {
+  box-shadow:
+    var(--highlight-inset),
+    0 8px 24px rgba(50, 100, 120, 0.2);
+}
+
+
+/* ==========================================================================
+   3. STATES
+   ========================================================================== */
+
+.tb-toast.tb-toast-showing {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+
+.tb-toast.tb-toast-hiding {
+  transform: translateY(-4px) scale(0.98);
+  opacity: 0;
+  transition: all var(--duration-fast) var(--ease-default);
+}
+
+.tb-toast.tb-toast-hidden {
+  display: none;
+}
+
+
+/* ==========================================================================
+   4. HEADER (icon + title + close)
+   ========================================================================== */
+
+.tb-toast-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  min-height: 36px;
+}
+
+.tb-toast-icon {
+  color: var(--toast-color);
+  font-size: 18px !important;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.tb-toast-title {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  color: var(--toast-color);
+}
+
+.tb-toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.tb-toast-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-main);
+}
+
+.tb-toast-close:focus-visible {
+  outline: 1px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.tb-toast-close .material-symbols-outlined {
+  font-size: 16px !important;
+  line-height: 1;
+}
+
+
+/* ==========================================================================
+   5. MESSAGE BODY
+   ========================================================================== */
+
+.tb-toast-message {
+  padding: 0 var(--space-4) var(--space-3);
+  color: var(--text-main);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+
+/* ==========================================================================
+   6. ACTION BUTTONS
+   ========================================================================== */
+
+.tb-toast-actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.tb-toast-action-btn {
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+
+  background: var(--toast-color);
+  color: #000;
+  border: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--highlight-inset);
+  cursor: pointer;
+
+  transition:
+    transform var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
+}
+
+.tb-toast-action-btn:hover {
+  transform: translateY(-1px);
+  background: color-mix(in oklch, var(--toast-color) 90%, white);
+}
+
+.tb-toast-action-btn:active {
+  transform: translateY(0);
+}
+
+.tb-toast-action-btn:focus-visible {
+  outline: 1px solid var(--primary);
+  outline-offset: 2px;
+}
+
+
+/* ==========================================================================
+   7. PROGRESS BAR
+   ========================================================================== */
+
+.tb-toast-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.tb-toast-progress-bar {
+  height: 100%;
+  background: var(--toast-color);
+  transform-origin: left;
+  transition: transform 0.1s linear;
+  will-change: transform;
+}
+
+
+/* ==========================================================================
+   8. DOT INDICATOR (collapsed toast)
+   ========================================================================== */
+
+.tb-toast-dot {
+  pointer-events: auto;
+  width: 10px;
+  height: 10px;
+  margin: var(--space-1);
+
+  background: var(--toast-color);
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--toast-color) 50%, transparent);
+  cursor: pointer;
+
+  opacity: 0;
+  transform: scale(0.5);
+  animation: tb-toast-dot-appear var(--duration-normal) var(--ease-out) forwards;
+  transition:
+    transform var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.tb-toast-dot:hover {
+  transform: scale(1.4);
+  box-shadow: 0 0 10px color-mix(in oklch, var(--toast-color) 70%, transparent);
+}
+
+.tb-toast-dot.tb-toast-dot-hiding {
+  animation: tb-toast-dot-disappear var(--duration-fast) var(--ease-default) forwards;
+}
+
+@keyframes tb-toast-dot-appear {
+  from { opacity: 0; transform: scale(0.5); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+@keyframes tb-toast-dot-disappear {
+  from { opacity: 1; transform: scale(1); }
+  to   { opacity: 0; transform: scale(0.5); }
+}
+
+
+/* ==========================================================================
+   9. SEMANTIC VARIANTS — set --toast-color via class
+   ========================================================================== */
+
+.tb-toast.is-success,
+.tb-toast-dot.is-success { --toast-color: var(--success); }
+
+.tb-toast.is-warning,
+.tb-toast-dot.is-warning { --toast-color: var(--warning); }
+
+.tb-toast.is-error,
+.tb-toast-dot.is-error   { --toast-color: var(--error); }
+
+.tb-toast.is-info,
+.tb-toast-dot.is-info    { --toast-color: var(--info); }
+
+
+/* ==========================================================================
+   10. RESPONSIVE
+   ========================================================================== */
+
+@media (max-width: 640px) {
+  .tb-toast-container {
+    max-width: calc(100vw - var(--space-4));
+    padding: var(--space-3);
+  }
+
+  .tb-toast {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
+
+  .tb-toast-close {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+
+/* ==========================================================================
+   11. PERFORMANCE & PRINT
+   ========================================================================== */
+
+.tb-toast,
+.tb-toast-dot {
+  backface-visibility: hidden;
+}
+
+@media print {
+  .tb-toast-container,
+  .tb-toast,
+  .tb-toast-dot {
+    display: none !important;
+  }
+}

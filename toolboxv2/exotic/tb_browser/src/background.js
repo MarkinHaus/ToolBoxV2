@@ -94,11 +94,7 @@ class ToolBoxBackground {
 
     setupWebSocket() {
         if (this.useNative || !this.apiBase || !this.isConnected) return;
-        const isLocal = this.apiBase.includes('localhost') || this.apiBase.includes('127.0.0.1');
-        const wsBase = isLocal
-            ? this.apiBase.replace(/^http/, 'ws').replace(/:\d+$/, '') + ':8468'  // one local WS port (ws_worker.port)
-            : this.apiBase.replace(/^http/, 'ws');
-        this._connectWS(wsBase + '/ws');
+        this._connectWS(this.apiBase.replace(/^http/, 'ws') + '/ws');  // HTTP and WS share one port
     }
 
     _connectWS(url) {

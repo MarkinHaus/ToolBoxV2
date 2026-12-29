@@ -118,11 +118,7 @@ class ToolBoxBackground {
 
   setupWebSocket() {
     if (this.useNative || !this.apiBase || !this.isConnected) return null;
-    const isLocal = this.apiBase.includes('localhost') || this.apiBase.includes('127.0.0.1');
-    const wsBase = isLocal
-      ? this.apiBase.replace(/^http/, 'ws').replace(/:\d+$/, '') + ':8468'  // one local WS port (ws_worker.port)
-      : this.apiBase.replace(/^http/, 'ws');
-    return wsBase + '/ws';
+    return this.apiBase.replace(/^http/, 'ws') + '/ws';  // HTTP and WS share one port
   }
 
   async loadPromptLibrary() {
@@ -317,20 +313,20 @@ describe('storeAuthCredentials', () => {
 
 // ── WebSocket URL construction ────────────────────────────────────────────────
 describe('setupWebSocket URL', () => {
-  test('local → ws on port 8468', () => {
+  test('local → ws on the same port', () => {
     const bg = new ToolBoxBackground();
     bg.apiBase = 'http://localhost:8467';
     bg.isConnected = true;
     const url = bg.setupWebSocket();
-    expect(url).toBe('ws://localhost:8468/ws');
+    expect(url).toBe('ws://localhost:8467/ws');
   });
 
-  test('tauri → ws on port 8468', () => {
+  test('tauri → ws on the same port', () => {
     const bg = new ToolBoxBackground();
     bg.apiBase = 'http://localhost:8467';
     bg.isConnected = true;
     const url = bg.setupWebSocket();
-    expect(url).toBe('ws://localhost:8468/ws');
+    expect(url).toBe('ws://localhost:8467/ws');
   });
 
   test('remote → wss same port', () => {

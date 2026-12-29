@@ -57,8 +57,8 @@ def openui(app: App=None):
     if app is None:
         app = get_app("openui")
 
-    from toolboxv2.utils.workers.config import load_config
-    from toolboxv2.utils.workers.server_worker import AccessController
+    from toolboxv2.tb_web.settings import load as load_config
+    from toolboxv2.tb_web.access import AccessController
     access = AccessController(load_config())
     uis = json.loads(app.config_fh.get_file_handler("CloudM::UI", "{}"))
     # "/" is the start page itself; older versions registered it as an app
