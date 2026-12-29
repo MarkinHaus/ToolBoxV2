@@ -862,6 +862,8 @@ def _register_ui_tools(agent, bridge: "StreamBridge", store) -> None:
         template_id: built-in adapter ('markdown', 'vega', 'code', 'table', 'form')
                      or a previously registered custom template id.
         props: data for the adapter (e.g. {'spec': <vega-lite>} or {'md': '...'}).
+               form: {'title', 'submit_label', 'fields': [{'id', 'label', 'type': 'text'|'textarea'|'number'|'select',
+               'options': [...], 'default'}]}. The answers arrive as the next message of the user: end your turn, do not wait.
         pin: optional {x, y, w, h} to fix size/position (also makes it non-draggable).
         """
         chat_id = _calling_chat(agent, bridge, store)
@@ -963,7 +965,8 @@ def _register_ui_tools(agent, bridge: "StreamBridge", store) -> None:
 
     for fn, name, desc in [
         (create_widget, "create_widget",
-         "Create a UI widget displayed in the chat (e.g. chart, table, form). Returns widget_id."),
+         "Create a UI widget displayed in the chat (e.g. chart, table, form). Returns widget_id. "
+         "Answers of a form arrive as a message of the user."),
         (update_widget, "update_widget",
          "Update a previously created widget with a props patch."),
         (close_widget, "close_widget",

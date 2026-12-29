@@ -538,6 +538,31 @@ class WebSocketOps(Base):
         self.assertEqual(["erste"], [f["text"] for f in self.frames("user_msg")])
         self.assertEqual(["DABEI\n\n[Attached: /up.txt]"], [f["text"] for f in self.frames("steering")])
 
+    async def test_answers_of_a_form_are_a_message_or_a_hint(self):
+        from toolboxv2.mods.isaa.ui.app import ChatWSHandler
+        ws = ChatWSHandler()
+        ws.attach(self.bridge, self.store)
+
+        async def ignore(frame):
+            pass
+        ctx = SimpleNamespace(conn_id="c", send=ignore)
+        await ws.on_message({"op": "hello", "chat_id": self.chat}, ctx)
+
+        def submit(text, action="submit"):
+            return ws.on_message({"op": "widget_action", "widget_id": "w1", "action": action,
+                                  "payload": {"a": "1"}, "text": text}, ctx)
+        await submit("")
+        await submit("von einem anderen Knopf", action="clicked")
+        self.assertFalse(self.bridge.is_running(self.chat))
+        self.router.steps = [self.during(lambda: submit("ZWEITE"), shell("echo 1")), fin("ok")]
+
+        await submit("ERSTE")
+        await self.idle()
+
+        self.assertEqual(["ERSTE"], [f["text"] for f in self.frames("user_msg")])
+        self.assertEqual(["ZWEITE"], [f["text"] for f in self.frames("steering")])
+        self.assertEqual(["submit", "clicked", "submit", "submit"], [f["action"] for f in self.frames("widget_event")])
+
     async def test_a_new_page_gets_everything_its_widgets_need(self):
         """The page builds its widgets from the stored chat; templates may come from another chat of the agent."""
         from toolboxv2.mods.isaa.ui.app import ChatWSHandler

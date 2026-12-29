@@ -237,7 +237,8 @@ class ChatWSHandler:
         elif op == "widget_action":
             # Widget emitted an action back to us. Three sub-actions:
             #   - "set_var": persist + broadcast (no agent involvement needed)
-            #   - others: persist as event frame; the agent can pick it up next turn
+            #   - others: persist as event frame
+            #   - "submit" of a form also comes with its answers as `text`: a message of the user
             widget_id = payload.get("widget_id", "")
             action = payload.get("action", "")
             data = payload.get("payload", {})
@@ -257,7 +258,7 @@ class ChatWSHandler:
                     "type": "var_set", "scope": scope, "key": key, "value": value,
                 })
             else:
-                # Surface as an event frame so the agent (or later replay) sees it.
+                # An event frame, so a replay knows it too.
                 frame = {
                     "type": "widget_event",
                     "widget_id": widget_id,
@@ -267,6 +268,9 @@ class ChatWSHandler:
                 if self.store:
                     self.store.append(chat_id, frame)
                 await self.broadcast(chat_id, frame)
+                text = str(payload.get("text") or "").strip()
+                if action == "submit" and text and self.bridge:
+                    await self._say(ctx, chat_id, text, [])
 
     async def _say(self, ctx, chat_id: str, text: str, atts: list[dict]) -> None:
         """A message of the user: a hint while the agent runs, else the start of a run."""

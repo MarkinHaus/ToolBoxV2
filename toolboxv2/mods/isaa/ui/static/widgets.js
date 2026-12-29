@@ -24,6 +24,9 @@
 
   const Store = window.ISAA.Store;
   window.ISAA.texts({
+    'Antworten aus „{0}“:': 'Answers from "{0}":',
+    'Formular': 'Form',
+    'Gesendet ✓': 'Sent ✓',
     'Widgets lassen sich nicht anzeigen: {0}': 'Widgets cannot be shown: {0}',
   });
   const CDN = {
@@ -130,10 +133,21 @@
         + (props.fields || []).map(f => `<label style="font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-label)">${escape(f.label || nameOf(f))}</label>${control(f)}`).join('')
         + `<button class="btn-primary" type="submit">${escape(props.submit_label || 'Submit')}</button></form>`;
       const values = () => Object.fromEntries([...root.querySelectorAll('input, textarea, select')].map(i => [i.name, i.value]));
-      root.querySelector('form').addEventListener('input', () => api.saveDraft(values()));
+      const button = root.querySelector('button[type=submit]');
+      const showSent = () => {   // sent is what the server has; a changed answer can be sent again
+        const sent = JSON.stringify(values()) === JSON.stringify(api.sent());
+        button.disabled = sent;
+        button.textContent = sent ? T`Gesendet ✓` : (props.submit_label || 'Submit');
+      };
+      api.onSent = showSent;
+      showSent();
+      root.querySelector('form').addEventListener('input', () => { api.saveDraft(values()); showSent(); });
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
-        api.emit('submit', values());
+        button.disabled = true;   // until the server confirms it or an answer changes
+        const answers = values();
+        api.answer(answers, [T`Antworten aus „${props.title || T`Formular`}“:`,
+          ...(props.fields || []).map(f => `- ${f.label || nameOf(f)}: ${answers[nameOf(f)] || '–'}`)].join('\n'));
       });
     },
 
@@ -238,7 +252,7 @@
   // `specs` is what this chat has, shown or not. The stored chat decides which widgets of the agent exist;
   // the browser adds what only it knows: position, half-filled forms, widgets the user opened himself.
   // `widgets` are the ones in the grid; it lives only while the widget view is shown.
-  const specs = new Map();    // widget_id -> { template, props, pin, geom, draft, local }
+  const specs = new Map();    // widget_id -> { template, props, pin, geom, draft, sent, local }
   let grid = null;
   let opening = null;         // promise while gridstack loads
   const widgets = new Map();  // widget_id -> { template, props, el, api }
@@ -357,12 +371,13 @@
         specs.set(id, { template: f.template, props: { ...f.props }, pin: f.pin || null, local: false });
       } else if (f.type === 'widget_update' && sp) Object.assign(sp.props, f.props_patch);
       else if (closes(f)) specs.delete(id);
+      else if (submits(f) && sp) sp.sent = sp.draft = f.payload;
       else if (f.type === 'template_register') handleFrame(f);
     }
     for (const s of loadLayout()) {
       const geom = s.w ? { x: s.x, y: s.y, w: s.w, h: s.h } : null;
       if (s.widgetId === CONTROLLER_ID) { ctlGeom = geom; continue; }
-      if (specs.has(s.widgetId)) Object.assign(specs.get(s.widgetId), { geom, draft: s.draft });
+      if (specs.has(s.widgetId)) Object.assign(specs.get(s.widgetId), { geom }, s.draft && { draft: s.draft });
       else if (s.local !== false && s.template && !known.has(s.widgetId)) {
         specs.set(s.widgetId, { template: s.template, props: s.props || {}, pin: s.pin || null, geom, draft: s.draft, local: true });
       }
@@ -388,6 +403,8 @@
   // ============================================================================
 
   const closes = (f) => f.type === 'widget_close' || (f.type === 'widget_event' && f.action === 'closed');
+
+  const submits = (f) => f.type === 'widget_event' && f.action === 'submit';
 
   function addCard(id, title, geom, pin, closable) {
     const g = geom || pin || {};
@@ -419,6 +436,9 @@
     const api = {
       emit: send,
       set_var: (scope, key, value) => send('set_var', { scope, key, value }),
+      // The answers of a form go to the agent as a message of the user: `text` is that message.
+      answer: (payload, text) => window.ISAA.WS.sendWhenReady({ op: 'widget_action', widget_id: id, action: 'submit', payload, text }),
+      sent: () => sp.sent,
       draft: () => sp.draft,
       saveDraft: (values) => { sp.draft = values; saveLayout(); },
     };
@@ -672,6 +692,12 @@
     }
     if (closes(frame)) {
       closeWidget(frame.widget_id);
+      return true;
+    }
+    if (submits(frame)) {
+      const sp = specs.get(frame.widget_id), w = widgets.get(frame.widget_id);
+      if (sp) sp.sent = frame.payload;
+      if (w && w.api.onSent) w.api.onSent();
       return true;
     }
     if (frame.type === 'template_register') {
