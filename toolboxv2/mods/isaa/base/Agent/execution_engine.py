@@ -56,11 +56,12 @@ from toolboxv2.mods.isaa.base.Agent.skills import (
 from toolboxv2.mods.isaa.base.Agent.sub_agent import (
     PARALLEL_SUBTASKS_SKILL,
     SUB_AGENT_TOOLS,
+    EmptyReplyError,
     RestrictedVFSWrapper,
     SubAgentManager,
-    SubAgentResult,
-    SubAgentStatus,
+    is_permanent_error,
 )
+from toolboxv2.mods.isaa.base.Agent import sub_agent as _sub
 
 # Import Resume Extension
 from toolboxv2.mods.isaa.base.Agent.sub_agent_resume_extension import (
@@ -967,6 +968,7 @@ class ContextLoadTracker:
             e.anchored = False
         for e in sent_entries:
             e.anchored = True
+        self._anchored_chars = sum(e.chars for e in self._entries if e.anchored)
         self._anchor_tokens = tokens
         self._anchor_chars = sent_chars
         self._overhead_dirty = False
@@ -1009,7 +1011,17 @@ class ContextLoadTracker:
         entries = []
         hist_chars = 0
         anchored_chars = 0
-        for i, msg in enumerate(history):
+        start = 0
+        if n_old and len(history) >= n_old:
+            for e, msg in zip(old, history):            # same_object, inline: runs for every stream chunk
+                if not (e.msg is msg and msg.get("content") is e.content
+                        and msg.get("tool_calls") is e.tool_calls):
+                    break
+            else:                                       # only new messages at the end, or none
+                entries, start = old, n_old
+                hist_chars, anchored_chars = self._hist_chars, self._anchored_chars
+        for i in range(start, len(history)):
+            msg = history[i]
             e = old[i] if i < n_old else None
             if e is None or not e.same_object(msg):
                 # Neues dict (clean_messages kopiert), verschoben oder geaendert:
@@ -1054,6 +1066,9 @@ class ExecutionContext:
     status: str = "running"  # "running", "paused", "completed", "cancelled"
     last_response: str = ""      # letzte final_response (fuer chat-history bei resume)
     resume_count: int = 0        # wie oft resumed wurde
+    error: str = ""              # Grund, wenn der Lauf mit einem Fehler abbrach (nicht im Checkpoint)
+
+    clean_done: dict = field(default_factory=dict, repr=False)   # see clean_messages (not in the checkpoint)
 
     # Tool Management (dynamic tools, separate from static)
     dynamic_tools: List[ToolSlot] = field(default_factory=list)
@@ -1156,6 +1171,13 @@ class ExecutionContext:
             if evict:
                 self.remove_tool(evict.name)
         return True
+
+    def note_tool(self, name: str, args: dict, result: Any) -> None:
+        """Tool calls of the run for the caller (bench); only the last 100 in full."""
+        self.tools_dict.append({"name": name, "args": args, "result": result})
+        if len(self.tools_dict) > 100:
+            old = self.tools_dict[-101]
+            old["args"], old["result"] = str(old["args"])[:200], str(old["result"])[:200]
 
     def to_checkpoint(self) -> dict:
         """Serialize context for pause/resume"""
@@ -1887,8 +1909,9 @@ class ExecutionEngine(SubAgentResumeExtension):
         self._tokens_used = 0
         self._iterations_used = 0
 
-        # SubAgentManager (None for sub-agents, they can't spawn)
-        self._sub_agent_manager: SubAgentManager | None = None
+        # One SubAgentManager per chat (empty for sub-agents, they can't spawn)
+        self._sub_managers: dict[str, SubAgentManager] = {}
+        self.sub_agent_id = ""        # set by the SubAgentManager
 
         # Active executions for pause/resume
         self._active_executions: Dict[str, ExecutionContext] = {}
@@ -2668,32 +2691,55 @@ BEISPIELE:
                     if ctx.active_persona.temperature is not None:
                         stream_kwargs["temperature"] = ctx.active_persona.temperature
 
-                    stream_fn = await self.agent.a_run_llm_completion(
-                        messages=messages,
-                        tools=current_tools,
-                        max_tokens=16384,
-                        stream=True,
-                        with_context=False,
-                        get_response_message=True,
-                        **stream_kwargs,
-                    )
+                    async def open_stream():
+                        return await self.agent.a_run_llm_completion(
+                            messages=messages,
+                            tools=current_tools,
+                            max_tokens=16384,
+                            stream=True,
+                            with_context=False,
+                            get_response_message=True,
+                            **stream_kwargs,
+                        )
+
+                    stream_fn = await open_stream()
 
                     async def pump_stream():
-                        try:
-                            last_tc = None
-                            last_usage = None
-                            async for item in stream_fn():
-                                await multiplex_queue.put({"_type": "chunk", "data": item})
-                                if hasattr(item, "tool_calls"):
-                                    last_tc = item.tool_calls
-                                    last_usage = getattr(item, "usage", None)
-                            await multiplex_queue.put(
-                                {"_type": "done", "tool_calls": last_tc, "usage": last_usage}
-                            )
-                        except ToolValidationError as err:
-                            await multiplex_queue.put({"_type": "tool_error", "error": err})
-                        except Exception as err:
-                            await multiplex_queue.put({"_type": "error", "error": err})
+                        # Sub-agents try again after an error or an empty reply; the main agent
+                        # has exactly one attempt, as before.
+                        delays = _sub.RETRY_DELAYS if self.is_sub_agent else ()
+                        attempt_fn = stream_fn
+                        for delay in (*delays, None):
+                            try:
+                                last_tc = None
+                                last_usage = None
+                                text = False
+                                if attempt_fn is None:
+                                    attempt_fn = await open_stream()
+                                async for item in attempt_fn():
+                                    await multiplex_queue.put({"_type": "chunk", "data": item})
+                                    if hasattr(item, "tool_calls"):
+                                        last_tc = item.tool_calls
+                                        last_usage = getattr(item, "usage", None)
+                                        text = text or bool((getattr(item, "content", None) or "").strip())
+                                    elif isinstance(item, str):
+                                        text = text or bool(item.strip())
+                                if self.is_sub_agent and not last_tc and not text:
+                                    raise EmptyReplyError("the model returned an empty reply")
+                                await multiplex_queue.put(
+                                    {"_type": "done", "tool_calls": last_tc, "usage": last_usage}
+                                )
+                                return
+                            except ToolValidationError as err:
+                                await multiplex_queue.put({"_type": "tool_error", "error": err})
+                                return
+                            except Exception as err:
+                                if delay is None or is_permanent_error(err):
+                                    await multiplex_queue.put({"_type": "error", "error": err})
+                                    return
+                                await multiplex_queue.put({"_type": "retry", "error": err, "delay": delay})
+                                attempt_fn = None
+                            await asyncio.sleep(delay)
 
                     pump_task = asyncio.create_task(pump_stream())
                     tool_validation_fail_msg = None
@@ -2711,6 +2757,12 @@ BEISPIELE:
                                 tool_calls = item["tool_calls"]
                                 ctx.context_load.end_request(item.get("usage"))
                                 break
+
+                            if item["_type"] == "retry":
+                                collected_content = ""
+                                yield enrich({"type": "warning", "message":
+                                              f"LLM call failed ({item['error']}), next attempt in {item['delay']}s"})
+                                continue
 
                             if item["_type"] == "tool_error":
                                 tool_validation_fail_msg = str(item["error"])
@@ -2903,6 +2955,7 @@ BEISPIELE:
                                 yield chunk_event
                         # 2b) Sub-agent tools: parallel tasks + merged chunk draining
                         if sub_agent_tcs:
+                            sub_chunks = self._sub_managers[ctx.session_id]._chunk_queue
                             sub_tasks = {
                                 asyncio.create_task(self._execute_tool_call(ctx, tc)): tc
                                 for tc in sub_agent_tcs
@@ -2911,10 +2964,10 @@ BEISPIELE:
                             pending = set(sub_tasks.keys())
                             while pending:
                                 # Drain any queued chunks
-                                while not self._sub_agent_manager._chunk_queue.empty():
+                                while not sub_chunks.empty():
                                     try:
                                         sub_chunk = (
-                                            self._sub_agent_manager._chunk_queue.get_nowait()
+                                            sub_chunks.get_nowait()
                                         )
                                         if sub_chunk.get("type") != "_sub_done":
                                             yield sub_chunk
@@ -2941,7 +2994,7 @@ BEISPIELE:
                                     # Yield control briefly so other tasks can progress
                                     try:
                                         sub_chunk = await asyncio.wait_for(
-                                            self._sub_agent_manager._chunk_queue.get(),
+                                            sub_chunks.get(),
                                             timeout=0.05,
                                         )
                                         if sub_chunk.get("type") != "_sub_done":
@@ -2950,10 +3003,10 @@ BEISPIELE:
                                         pass
 
                             # Final drain
-                            while not self._sub_agent_manager._chunk_queue.empty():
+                            while not sub_chunks.empty():
                                 try:
                                     sub_chunk = (
-                                        self._sub_agent_manager._chunk_queue.get_nowait()
+                                        sub_chunks.get_nowait()
                                     )
                                     if sub_chunk.get("type") != "_sub_done":
                                         yield sub_chunk
@@ -3004,6 +3057,7 @@ BEISPIELE:
             except Exception as e:
                 log.exception("[Engine] CRASH")
                 self.live.log(f"[CRASH] {type(e).__name__}: {e}", logging.ERROR)
+                ctx.error = f"{type(e).__name__}: {e}"
                 success = False
                 crash_msg = f"\n\n⚠️ INTERNAL ERROR: {type(e).__name__}: {e}"
                 final_response = (
@@ -3193,13 +3247,28 @@ BEISPIELE:
                         if ctx.active_persona.temperature is not None:
                             llm_kwargs["temperature"] = ctx.active_persona.temperature
 
-                        response = await self.agent.a_run_llm_completion(
-                            messages=messages,
-                            tools=current_tools,
-                            **llm_kwargs,
-                        )
+                        delays = _sub.RETRY_DELAYS if self.is_sub_agent else ()
+                        for delay in (*delays, None):
+                            try:
+                                response = await self.agent.a_run_llm_completion(
+                                    messages=messages,
+                                    tools=current_tools,
+                                    **llm_kwargs,
+                                )
+                                if self.is_sub_agent and not (response and (
+                                        (response.content or "").strip() or getattr(response, "tool_calls", None))):
+                                    raise EmptyReplyError("the model returned an empty reply")
+                                break
+                            except Exception as err:
+                                if delay is None or is_permanent_error(err):
+                                    raise
+                                yield enrich({"type": "warning", "message":
+                                              f"LLM call failed ({err}), next attempt in {delay}s"})
+                            await asyncio.sleep(delay)
                         ctx.context_load.end_request(getattr(response, "usage", None))
                     except Exception as e:
+                        if self.is_sub_agent:
+                            raise                       # context stays, the SubAgentManager reports "paused"
                         self.live.error = str(e)
                         self.live.enter(AgentPhase.ERROR, f"LLM Error: {e}")
                         final_response = f"Es ist ein Fehler aufgetreten: {str(e)}\n\nIch konnte die Aufgabe leider nicht abschließen."
@@ -3434,6 +3503,7 @@ BEISPIELE:
             except Exception as e:
                 log.exception("[Engine] CRASH")
                 self.live.log(f"[CRASH] {type(e).__name__}: {e}", logging.ERROR)
+                ctx.error = f"{type(e).__name__}: {e}"
                 success = False
                 crash_msg = f"\n\n⚠️ INTERNAL ERROR: {type(e).__name__}: {e}"
                 final_response = (
@@ -3496,15 +3566,13 @@ BEISPIELE:
             self._evict_if_over_limit(exclude_run_id=ctx.run_id)
 
         await self._wait_for_pending_finalize(session_id)
-        if self._sub_agent_manager is None:
-            self._sub_agent_manager = SubAgentManager(
-                parent_engine=self, parent_session=session, is_sub_agent=False
-            )
         if self.is_sub_agent:
-            if self.sub_agent_output_dir:
+            if self.sub_agent_output_dir and not isinstance(session.vfs, RestrictedVFSWrapper):
                 session.vfs = RestrictedVFSWrapper(
                     session.vfs, self.sub_agent_output_dir
                 )
+        else:
+            self._bind_sub_manager(session_id, session)
 
         self._current_session = session
         # Wire VFS → Obs delta tracking
@@ -3872,7 +3940,7 @@ BEISPIELE:
                 )
             ctx.working_history.append({"role": "system", "content": warning})
             ctx.loop_warning_given = True
-        ctx.working_history = clean_messages(ctx.working_history)
+        ctx.working_history = clean_messages(ctx.working_history, ctx.clean_done)
 
         # Mid-run compact (P2, 10.11.2026): naive threshold (requirement):
         # compact at 60% of the model context, hard max 60_000 tokens. Before
@@ -3898,6 +3966,74 @@ BEISPIELE:
         ctx.context_load.set_dynamic(dynamic_msg)
 
         return warning, messages, task_type
+
+    def _bind_sub_manager(self, session_id: str, session) -> None:
+        """Every chat has its own sub-agents. Managers of closed chats are dropped."""
+        manager = self._sub_managers.get(session_id)
+        if manager is None:
+            open_chats = getattr(self.agent.session_manager, "sessions", None)
+            if isinstance(open_chats, dict):
+                for sid in [s for s, m in self._sub_managers.items()
+                            if s not in open_chats and not m._sub_agents]:
+                    del self._sub_managers[sid]
+            manager = self._sub_managers[session_id] = SubAgentManager(
+                parent_engine=self, parent_session=session, is_sub_agent=False)
+        manager.parent_session = session
+
+    @property
+    def _sub_agent_manager(self) -> SubAgentManager | None:
+        """Sub-agents of the chat that ran last."""
+        return self._sub_managers.get(getattr(self._current_session, "session_id", None))
+
+    async def _sub_agent_tool(self, ctx: ExecutionContext, name: str, args: dict) -> str:
+        """spawn_sub_agent, wait_for, resume_sub_agent, sub_agents_status -> text for the main agent"""
+        if self.is_sub_agent:
+            return "ERROR: Sub-agents cannot spawn or steer other sub-agents! Max depth is 1."
+        manager = self._sub_managers.get(ctx.session_id)
+        if manager is None:
+            return "ERROR: SubAgentManager not initialized."
+        sub_id = args.get("sub_agent_id") or args.get("id") or args.get("agent") or ""
+        try:
+            if name == "spawn_sub_agent":
+                output_dir = args.get("output_dir") or f"task_{uuid.uuid4().hex[:6]}"
+                spawned = await manager.spawn(
+                    task=args.get("task", ""), output_dir=output_dir, wait=args.get("wait", True),
+                    budget=args.get("budget", 64000), max_iterations=args.get("max_iterations", 120))
+                if not isinstance(spawned, str):
+                    return manager.format_results_for_auto_focus({spawned.id: spawned})
+                status = manager.get_status(spawned)
+                return (f"🚀 Sub-Agent gestartet: {spawned}\n"
+                        f"  Output: {status['output_dir']}\n"
+                        f"  Context (read-only, also while it runs): {manager.context_path(spawned)}/summary.md, "
+                        f"{manager.context_path(spawned)}/history.jsonl\n"
+                        f"  Next: wait_for('{spawned}') waits for the result, "
+                        f"sub_agents_status('{spawned}') shows progress")
+
+            if name == "wait_for":
+                return manager.format_results_for_auto_focus(await manager.wait_for(
+                    sub_agent_ids=args.get("sub_agent_ids", []), timeout=args.get("timeout", 300)))
+
+            if name == "resume_sub_agent":
+                result = await manager.resume(
+                    sub_id, args.get("additional_iterations", 10), args.get("additional_budget", 3000),
+                    args.get("context"), args.get("wait", True))
+                return manager.format_results_for_auto_focus({sub_id: result})
+
+            if sub_id:
+                status = manager.get_status(sub_id)
+                if status is None:
+                    return f"❌ Kein Sub-Agent mit ID '{sub_id}' gefunden."
+                return "\n".join([f"📊 Status für Sub-Agent [{sub_id}]:",
+                                  *(f"  - {k}: {v}" for k, v in status.items())])
+            lines = ["📊 Übersicht aller Sub-Agents:"]
+            for category, subs in manager.get_all_status().items():
+                lines.append(f"\n--- {category.upper()} ---")
+                lines += [f"  • [{sid}] Status: {d['status']} | Tokens: {d['tokens_used']}/{d['token_budget']}"
+                          + (f"\n    ↳ Aktuell: {d['narrator_msg']}" if d["narrator_msg"] else "")
+                          for sid, d in subs.items()] or ["  (Keine)"]
+            return "\n".join(lines)
+        except (ValueError, RuntimeError) as e:
+            return f"ERROR {name}: {e}"
 
     def _classify_tool_calls(
         self, tool_calls: list, dict_mode: bool = False,
@@ -3926,7 +4062,7 @@ BEISPIELE:
                 break
             elif (
                 f_name in ("spawn_sub_agent", "wait_for", "resume_sub_agent")
-                and self._sub_agent_manager
+                and self._sub_managers
             ):
                 sub_agent_tcs.append(tc)
             elif f_name == "think":
@@ -4022,7 +4158,7 @@ BEISPIELE:
             #      Narrator (fuzzy_preselect über classify_guide im global VFS).
             if run_id and vfs is not None:
                 _obs = getattr(self.agent, "obs", None)
-                run_record = _obs.get_run(run_id) if _obs and hasattr(_obs, "get_run") else None
+                run_record = _obs.get_run(run_id, prompts=False) if _obs and hasattr(_obs, "get_run") else None
                 if run_record is not None:
                     if self._run_aggregator is None:
                         from toolboxv2.mods.isaa.base.dreamer.run_aggregator import RunAggregator
@@ -4193,7 +4329,7 @@ BEISPIELE:
             # Context Budget Management: Szenario A/B/C
             managed_msg = self._manage_context_budget(ctx, f_name, str(result), f_id)
             ctx.working_history.append(managed_msg)
-            ctx.tools_dict.append({"name": f_name, "args": f_args, "result": result})
+            ctx.note_tool(f_name, f_args, result)
             if f_name in ["think", "load_tools", "list_tools", "task_guid"]:
                 ctx.max_iterations += 1
         try:
@@ -4387,150 +4523,8 @@ BEISPIELE:
 
 
         # === SUB-AGENT TOOLS ===
-        elif f_name == "spawn_sub_agent":
-            if self.is_sub_agent:
-                result = (
-                    "ERROR: Sub-agents cannot spawn other sub-agents! Max depth is 1."
-                )
-            elif not self._sub_agent_manager:
-                result = "ERROR: SubAgentManager not initialized."
-            else:
-                try:
-                    task = f_args.get("task", "")
-                    output_dir = f_args.get("output_dir", f"task_{uuid.uuid4().hex[:6]}")
-                    wait = f_args.get("wait", True)
-                    budget = f_args.get("budget", 64000)
-                    max_iterations = f_args.get("max_iterations", 120)
-
-                    spawn_result = await self._sub_agent_manager.spawn(
-                        task=task, output_dir=output_dir, wait=wait, budget=budget, max_iterations=max_iterations
-                    )
-
-                    if wait:
-                        # spawn_result is SubAgentResult
-                        sub_result: SubAgentResult = spawn_result
-                        if sub_result.success:
-                            result = (
-                                f"✅ Sub-Agent completed successfully.\n"
-                                f"Output: {sub_result.output_dir}\n"
-                                f"Files: {', '.join(sub_result.files_written)}\n"
-                                f"Result: {sub_result.result if sub_result.result else 'result in files'}\n"
-                            )
-                        else:
-                            result = (
-                                f"❌ Sub-Agent failed: {sub_result.error}\n"
-                                f"Status: {sub_result.status.value}\n"
-                                f"Output dir: {sub_result.output_dir}\n"
-                            )
-                        # Inject into AutoFocus
-                        focus_text = (
-                            self._sub_agent_manager.format_results_for_auto_focus(
-                                {sub_result.id: sub_result}
-                            )
-                        )
-                        result += focus_text
-                        result += (
-                            f"\nℹ️ Details jederzeit via sub_agents_status('{sub_result.id}')."
-                        )
-                    else:
-                        # spawn_result is sub_agent_id string
-                        result = (
-                            f"🚀 Sub-Agent gestartet: {spawn_result}\n"
-                            f"Output dir: /sub/{output_dir}\n"
-                            f"Nutze sub_agents_status('{spawn_result}') um den Live-Status einzusehen, "
-                            f"und wait_for('{spawn_result}') um auf das Ergebnis zu warten."
-                        )
-
-                except Exception as e:
-                    result = f"ERROR spawning sub-agent: {str(e)}"
-
-        elif f_name == "wait_for":
-            if not self._sub_agent_manager:
-                result = "ERROR: SubAgentManager not initialized."
-            else:
-                try:
-                    sub_agent_ids = f_args.get("sub_agent_ids", [])
-                    timeout = f_args.get("timeout", 300)
-
-                    results = await self._sub_agent_manager.wait_for(
-                        sub_agent_ids=sub_agent_ids, timeout=timeout
-                    )
-
-                    # Format results
-                    result_lines = ["Sub-Agent Ergebnisse:"]
-                    for sub_id, sub_result in results.items():
-                        status = "✅" if sub_result.success else "❌"
-                        result_lines.append(
-                            f"\n{status} [{sub_id}]:\n"
-                            f"  Status: {sub_result.status.value}\n"
-                            f"  Output: {sub_result.output_dir}\n"
-                            f"  Files: {', '.join(sub_result.files_written[:5])}"
-                        )
-                        if sub_result.error:
-                            result_lines.append(f"  Error: {sub_result.error}")
-
-                    result = "\n".join(result_lines)
-
-                    # Inject into AutoFocus
-                    focus_text = self._sub_agent_manager.format_results_for_auto_focus(
-                        results
-                    )
-                    result += focus_text
-
-                except Exception as e:
-                    result = f"ERROR waiting for sub-agents: {str(e)}"
-
-        elif f_name == "resume_sub_agent":
-            # Bugfix: this branch was missing — resume_sub_agent fell through to
-            # the dynamic-tool catch-all (arun_function) and returned
-            # "Tool war noch nicht geladen" although the handler exists.
-            result = await self._tool_resume_sub_agent(
-                sub_agent_id=f_args.get("sub_agent_id", ""),
-                additional_iterations=f_args.get("additional_iterations", 10),
-                additional_budget=f_args.get("additional_budget", 3000),
-                wait=f_args.get("wait", True),
-                context=f_args.get("context"),
-            )
-
-        elif f_name == "sub_agents_status":
-            if not self._sub_agent_manager:
-                result = "ERROR: SubAgentManager not initialized."
-
-            else:
-                sub_agent_id = f_args.get("sub_agent_id", f_args.get("id", f_args.get("agent")))
-
-                if sub_agent_id:
-                    status_data = self._sub_agent_manager.get_status(sub_agent_id)
-
-                    if status_data:
-                        lines = [f"📊 Status für Sub-Agent [{sub_agent_id}]:"]
-
-                        for k, v in status_data.items():
-                            lines.append(f"  - {k}: {v}")
-
-                        result = "\n".join(lines)
-
-                    else:
-                        result = f"❌ Kein Sub-Agent mit ID '{sub_agent_id}' gefunden."
-
-                else:
-                    all_status = self._sub_agent_manager.get_all_status()
-                    lines = ["📊 Übersicht aller Sub-Agents:"]
-
-                    for category in ["running", "completed"]:
-                        lines.append(f"\n--- {category.upper()} ---")
-
-                        if not all_status[category]:
-                            lines.append("  (Keine)")
-
-                        for sid, data in all_status[category].items():
-                            t_used = data.get('tokens_used', 0)
-                            t_budget = data.get('token_budget', 'N/A')
-                            status_val = data.get('status', 'unknown')
-                            n_msg = data.get('narrator_msg', '')
-                            n_str = f"\n    ↳ Aktuell: {n_msg}" if n_msg else ""
-                            lines.append(f"  • [{sid}] Status: {status_val} | Tokens: {t_used}/{t_budget}{n_str}")
-                    result = "\n".join(lines)
+        elif f_name in ("spawn_sub_agent", "wait_for", "resume_sub_agent", "sub_agents_status"):
+            result = await self._sub_agent_tool(ctx, f_name, f_args)
 
         # === VFS & DYNAMIC TOOLS ===
         elif f_name:
@@ -4564,7 +4558,7 @@ BEISPIELE:
                 if f_name == "vfs_shell":
                     f_name = f_name+f_args.get("command", " _").split(" ")[0]
                     f_name = f_name.strip()
-                ctx.tools_dict.append({"name": f_name, "args": f_args, "result": result})
+                ctx.note_tool(f_name, f_args, result)
             if f_name in ["think", "load_tools", "list_tools", "task_guid"]:
                 ctx.max_iterations += 1
         try:
@@ -4846,13 +4840,14 @@ BEISPIELE:
             return
 
         all_tools = self.agent.tool_manager.get_all()
+        matched = self.skills_manager.match_skills(query, max_results=2)
 
         # Batch: vermeide wiederholte isinstance-Checks
         for tool in all_tools:
             name = tool.name
             desc = tool.description or ""
             ctx.tool_relevance_cache[name] = self.skills_manager.score_tool_relevance(
-                query=query, tool_name=name, tool_description=desc
+                query=query, tool_name=name, tool_description=desc, matched_skills=matched
             )
 
             raw_cat = tool.category
@@ -6111,7 +6106,7 @@ BEISPIELE:
                 "- Before final_answer read checklist.md and findings.md; every `- [ ]` is done or listed in open.md with a reason.",
                 "",
                 "- Sub-Agent Management: spawn_sub_agent, wait_for, resume_sub_agent",
-                "  → If a sub-agent hits max_iterations but made progress, resume it with more iterations",
+                "  → If a sub-agent stops with max_iterations, paused or failed, resume_sub_agent continues exactly there",
                 "",
                 "TASK GUIDES (task_guid tool):",
                 "- At the START of complex tasks: call task_guid(action='get', query='<short task description>').",
@@ -6282,7 +6277,7 @@ BEISPIELE:
         if session is None:
             return ""
         try:
-            raw = session.build_vfs_context(exclude={VFS_GUIDE_PATH})
+            raw = session.build_vfs_context(exclude={VFS_GUIDE_PATH}, max_chars=cap)
         except Exception as e:
             self.live.log(f"vfs state not delivered: {e}", logging.DEBUG)
             return ""
@@ -6703,14 +6698,9 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
         self.live.enter(AgentPhase.ERROR, f"Cancelled [{execution_id}]")
 
         # Clean up sub-agents if any
-        if self._sub_agent_manager:
-            for sub_id in list(self._sub_agent_manager._sub_agents.keys()):
-                try:
-                    state = self._sub_agent_manager._sub_agents[sub_id]
-                    if state._task and not state._task.done():
-                        state._task.cancel()
-                except Exception:
-                    pass
+        manager = self._sub_managers.get(ctx.session_id)
+        if manager:
+            manager.cancel_all()
 
         return True
 

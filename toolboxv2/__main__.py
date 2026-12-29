@@ -76,10 +76,12 @@ if _feature_enabled("web"):
 # ── ISAA-Feature: MCP server ──────────────────────────────────────────────────
 cli_mcp_server = None
 if _feature_enabled("isaa"):
-    try:
-        from .mcp_server.__main__ import main as cli_mcp_server
-    except ImportError:
-        cli_mcp_server = lambda: None
+    def cli_mcp_server():
+        try:                            # only for `tb mcp`: loading it took half of every other tb start
+            from .mcp_server.__main__ import main
+        except ImportError:
+            return None
+        return main()
 else:
     cli_mcp_server = lambda: None
 
@@ -473,23 +475,8 @@ def _open_cli() -> int:
 
 def _help() -> int:
     """`tb help`: every command, read from the CLI itself."""
-    from toolboxv2.tb_core.localUI import commands
-    groups = {}
-    for d in commands.definitions():
-        if d["name"] and d["name"] != "!":
-            text = commands.summary(d["help"] or (d["parser"] or {}).get("help") or d["doc"])
-            group = next((g for g, names in commands.GROUPS.items() if d["name"] in names), d.get("group") or commands.OTHER)
-            groups.setdefault(group, []).append((d["name"], text))
-    from toolboxv2.tb_core.localCLI.status import tint_for
-    tint = tint_for(sys.stdout)
-    print(f"{tint('ToolBox.', 1, 36)} `tb` öffnet die CLI, `tb <befehl> -h` zeigt mehr zu einem Befehl.")
-    for group in [*commands.GROUPS, commands.OTHER]:
-        if rows := groups.get(group):
-            print(f"\n{tint(group, 1)}")
-            print("\n".join(f"  {tint(f'{name:<14}', 36)}{text[:100]}".rstrip() for name, text in rows))
-    print(f"\n{tint('Außerdem', 1)}\n  -c Mod funktion --kwargs a=1    Funktion aufrufen\n  -m ablauf                       Ablauf starten\n"
-          "  @gerät [befehl]                 auf einem anderen Gerät, über SSH\n  --help                          alle Schalter")
-    return 0
+    from toolboxv2.tb_core.localCLI import help
+    return help.main()
 
 
 def parse_kwargs(kwargs_list: List[str]) -> dict:
@@ -1450,7 +1437,8 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
         cmd = [python, "-m", "pytest", *paths,
                f"--tb-areas={','.join(areas)}", f"--tb-tiers={','.join(tiers)}"]
         if parallel:
-            cmd += ["-n", "auto", "--dist", "loadfile"]
+            spread = set(areas) <= set(getattr(ns, "SPREAD", ()) or ())
+            cmd += ["-n", "auto", "--dist", "worksteal" if spread else "loadfile"]
         # Sammelfehler bleiben rot (pytest 1), aber die uebrigen Tests laufen weiter,
         # seriell wie parallel gleich (E23).
         return cmd + ["-ra", "--color=yes", "-o", "console_output_style=count",
@@ -1699,12 +1687,16 @@ async def setup_app(ov_name=None, App=TbApp):
         with Spinner("Crating State"):
             import threading
 
+            # Noted here: this thread may outlive a_exit, and loading a mod then brings it back half unloaded.
+            versions = {name: mod["app_instance"].version for name, mod in tb_app.functions.items()
+                        if hasattr(mod.get("app_instance"), "version")}
             st = threading.Thread(
                 target=get_state_from_app,
                 args=(
                     tb_app,
                     os.getenv("TOOLBOXV2_REMOTE_BASE", "https://simplecore.app"),
                     "https://github.com/MarkinHaus/ToolBoxV2/tree/master/toolboxv2/",
+                    versions,
                 ),
                 daemon=True,
             )
@@ -2527,11 +2519,8 @@ def main_runner():
                     continue_flag = True
 
         if unknown_runner:
-            import difflib
-            near = difflib.get_close_matches(unknown_runner, runner_keys, 3, 0.5)
-            from toolboxv2.tb_core.localCLI.status import tint_for
-            print(tint_for(sys.stderr)(f"Den Befehl {unknown_runner!r} gibt es nicht.", 31)
-                  + (f" Ähnlich: {', '.join(near)}." if near else "") + " Alle: tb help", file=sys.stderr)
+            from toolboxv2.tb_core.localCLI import help
+            print(help.unknown(unknown_runner, runner_keys), file=sys.stderr)
             os._exit(1)
 
         try:

@@ -41,7 +41,7 @@ _BUCKETS = [
 _SKIP_TAG = "[skipNextCleaning]"
 
 
-def clean_messages(messages: list[dict]) -> list[dict]:
+def clean_messages(messages: list[dict], done: dict | None = None) -> list[dict]:
     """
     Clean a list of chat messages. Scans for [skipNextCleaning] in
     assistant content — if found, the next message is passed through
@@ -49,8 +49,12 @@ def clean_messages(messages: list[dict]) -> list[dict]:
 
     Usage in ExecutionEngine:
         messages = clean_messages(ctx.working_history)
+
+    done: memory of the caller between calls on a growing history. Messages that were already
+    clean last time and are still the same object with the same content are passed on as they are.
     """
     out = []
+    known, clean = dict(done or ()), {}
     skip_next = False
 
     for msg in messages:
@@ -70,8 +74,20 @@ def clean_messages(messages: list[dict]) -> list[dict]:
             continue
 
         # Normal: clean this message
-        out.append(clean_context(msg))
+        calls = msg.get("tool_calls")
+        before = known.get(id(msg))
+        if before and before[0] is msg and before[1] is content and before[2] is calls:
+            clean[id(msg)] = before
+            out.append(msg)
+            continue
+        new = clean_context(msg)
+        if done is not None and new == msg:
+            clean[id(new)] = (new, new.get("content", ""), new.get("tool_calls"))
+        out.append(new)
 
+    if done is not None:
+        done.clear()
+        done.update(clean)
     return out
 
 

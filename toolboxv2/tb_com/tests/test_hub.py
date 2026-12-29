@@ -12,7 +12,7 @@ class HubTest(ComCase):
     def test_exactly_one_hub(self):
         ps = self.spawn(self.home(), "a", "b", "c")
         self.assertEqual([p("com.is_hub") for p in ps], [True, False, False])
-        self.assertEqual({p("com.status()['pid']") for p in ps}, {ps[0].p.pid})
+        self.assertEqual({p("com.status()['pid']") for p in ps}, {ps[0].pid})
 
     def test_everybody_hears_everybody_also_the_hub(self):
         """F1: was ein beliebiger Prozess sendet, kommt auch im Vermittler-Prozess an."""

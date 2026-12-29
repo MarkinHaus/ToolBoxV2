@@ -199,5 +199,5 @@ def test_root_serves_the_ui_without_an_account():
     """localUI E4: locally no sign-in; linking the device is offered in the settings (/account)."""
     status, html = _root(first_run=False)
     assert status == 200
-    assert "ToolBoxV2 Installer" not in html and "Link account" not in html
+    assert "ToolBoxV2 Installer" not in html and 'data-page="account"' not in html
     assert "/localui/" in html

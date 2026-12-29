@@ -80,6 +80,8 @@ class Tool:
 | Ergänzt in Sprint 4 | `Goto` (Filter und Prüfung sind Seiten, so bleibt das Werkzeug ohne Zustand), `Command` (Aktionen, die als Auftrag laufen), `values` (Formular mit heutigem Wert; daran erkennt „ändern“ auch eine fremde Änderung), `{id}` in `confirm` |
 | Rechte | `admin` und `confirm` prüft der Adapter vor `run`, nicht das Werkzeug und nicht nur die Anzeige |
 
+**Texte:** `title` und `group` mit `N_("…")`, alles andere mit `T("… {0}", wert)` aus `tb_core/lang`, dazu die englische Zeile in `en.json`.
+
 ## 3. Anbinden
 
 Eine Datei in `tb_core/cliAdapter/tools/`, darin `TOOL = …`. Der Dateiname ist der Befehl: `tools/data.py` → `tb data`.

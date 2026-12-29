@@ -82,6 +82,7 @@ def _get_nested(data: Dict[str, Any], dotted: str, default: Any = None) -> Any:
 # =============================================================================
 
 def register_wizard_routes(app) -> None:
+    from toolboxv2.tb_core.lang import LANGUAGES, language
     from toolboxv2.tb_web.request import ParsedRequest
 
     def _json(request: ParsedRequest) -> Dict[str, Any]:
@@ -92,13 +93,10 @@ def register_wizard_routes(app) -> None:
         err = _ensure_local(request)
         if err is not None:
             return err
-        sess = _load_session()
-        draft = sess.get("draft") or _manifest_data()
-        profile = _current_profile(draft, sess)
         from toolboxv2.utils.system.profile import onboarding_state
         inst = onboarding_state()  # same source as CLI: manifest app.profile
-        return {"first_run": inst["first_run"], "installed": inst["installed"],
-                "profile": profile or inst["profile"],
+        return {"language": language(), "first_run": inst["first_run"], "installed": inst["installed"],
+                "profile": inst["profile"],
                 "needs_account": inst.get("needs_account", False),
                 "account": inst.get("account")}
 
@@ -115,9 +113,13 @@ def register_wizard_routes(app) -> None:
             profile = normalize_profile(data.get("profile"))
         except ValueError:
             return 400, {"error": f"unknown profile '{data.get('profile')}'"}
+        if str(data.get("language", "de")) not in LANGUAGES:
+            return 400, {"error": f"unknown language '{data['language']}'"}
         sess = _load_session()
-        draft = sess.get("draft") or _manifest_data()
+        draft = _manifest_data()    # never an older draft: it would undo what was changed in the manifest since
         sess["profile"] = profile
+        if "language" in data:
+            _set_nested(draft, "app.language", data["language"])
         _set_nested(draft, "app.profile", profile)
         for k, v in PROFILE_DEFAULTS.get(profile, {}).items():
             _set_nested(draft, k, v)
@@ -160,12 +162,11 @@ def register_wizard_routes(app) -> None:
 
         # first-run state = manifest app.profile (onboarding_state), nothing else
         profile = _current_profile(draft, sess)
-        _save_session({"draft": draft, "env": {}, "profile": profile})
+        _save_session({"draft": {}, "env": {}, "profile": None})    # from here on the manifest decides
         return {"ok": True, "manifest": str(manifest_path),
                 "env_saved": bool(env_out), "generated": generated,
                 "skipped": skipped,
                 "profile": profile, "first_run": False}
-    # --- Account link (WP1 K3) ------------------------------------------------
     # --- Account link (WP1 K3) ------------------------------------------------
     @app.get("/api/account/status", auth=False)
     def account_status(request: ParsedRequest):

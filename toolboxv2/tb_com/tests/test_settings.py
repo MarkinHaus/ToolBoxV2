@@ -32,7 +32,7 @@ class SettingsTest(ComCase):
         b, = self.spawn(self.home("hb"), "b")
         self.pair(a, b)
         import yaml
-        raw = yaml.safe_load((h / "tb-manifest.yaml").read_text())
+        raw = yaml.safe_load((h / "tb-manifest.yaml").read_text(encoding="utf-8"))
         self.assertEqual((raw["mods"], raw["com"]["queue"], len(raw["com"]["nodes"])),
                          ({"installed": {"X": "1"}}, 77, 1))
 

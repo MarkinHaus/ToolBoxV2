@@ -790,6 +790,8 @@ class AgentModelData(BaseModel):
     # Execution engine selector: "v3" (default ExecutionEngine) or "page"
     # (bounded page+tail PageExecutionEngine drop-in, see Agent/page/compat_v3.py).
     engine: str = "v3"
+    # Engine of the sub-agents: "v3" (default) or "page"; ISAA_SUB_AGENT_ENGINE wins
+    sub_agent_engine: str | None = None
     temperature: float = 0.7
     max_tokens: int = 2048
     max_input_tokens: int = 32768

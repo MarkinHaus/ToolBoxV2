@@ -66,6 +66,7 @@ toolboxv2 = [
 
     # ── localUI ──
     "tb_core/localUI/static/*",
+    "tb_core/lang/*.json",
 
     # ── tb_web: Aussehen der FastTB-Seiten ──
     "tb_web/tbjs/dist/tbjs.css",

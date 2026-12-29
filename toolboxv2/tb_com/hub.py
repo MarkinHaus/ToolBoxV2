@@ -5,7 +5,6 @@ It keeps no messages: subscriptions, functions and links are re-announced after 
 """
 from __future__ import annotations
 
-import errno
 import ipaddress
 import json
 import os
@@ -172,7 +171,7 @@ class Conn:
         except zmq.Again:
             return False
         except zmq.ZMQError as e:
-            if e.errno != errno.EHOSTUNREACH:
+            if e.errno != zmq.EHOSTUNREACH:         # errno.EHOSTUNREACH is another number on Windows
                 raise
             self.gone = True
             return False
@@ -298,6 +297,8 @@ class Hub(threading.Thread):
                     self._tick()
                 if self.adv_dirty:
                     self._advertise()
+        except Exception:
+            _LOG.exception("tb_com: the hub failed, a new one takes over")
         finally:
             self._shutdown()
 
@@ -314,6 +315,8 @@ class Hub(threading.Thread):
 
     def _drain_link(self, sock, conn, nid, way) -> None:
         for _ in range(200):
+            if sock.closed:                         # a message before this one ended the link
+                return
             try:
                 frames = sock.recv_multipart(zmq.NOBLOCK, copy=False)
             except zmq.Again:
@@ -720,19 +723,23 @@ class Hub(threading.Thread):
             self.join(5)
 
     def _shutdown(self) -> None:
-        for lk in [*self.linkers.values(), *([self.relay_wait] if self.relay_wait else [])]:
-            lk.stop()
-        for r in self.remotes.values():
-            for conn in r.links:
-                conn.put({"k": "bye"})
-        self.state.save()
-        for conn, _, _ in self.links.values():
-            hang_up(conn.sock, conn.monitor, 200)
-        self.front.close(200)
-        self.pipe.close(200)
-        self.door.stop()
-        self.waker.close()
-        if self.stopping.is_set():
-            write_private(self.port_file, f"{self.port} down")
-        self.ctx.term()
+        """Every step happens even if another one fails: a dead hub that still holds the lock or the
+        port would block this TB_HOME for good."""
+        def say_bye():
+            for r in self.remotes.values():
+                for conn in r.links:
+                    conn.put({"k": "bye"})
+
+        def port_file():
+            if self.stopping.is_set():
+                write_private(self.port_file, f"{self.port} down")
+        workers = [*self.linkers.values(), *([self.relay_wait] if self.relay_wait else [])]
+        for step in (*(w.stop for w in workers), say_bye, self.state.save,
+                     *(lambda c=c: hang_up(c.sock, c.monitor, 200) for c, _, _ in self.links.values()),
+                     lambda: self.front.close(200), lambda: self.pipe.close(200),
+                     self.door.stop, self.waker.close, port_file, self.ctx.term):
+            try:
+                step()
+            except Exception:
+                _LOG.exception("tb_com: closing the hub")
         self.on_exit(self)

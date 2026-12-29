@@ -111,6 +111,10 @@ class AppConfig(BaseModel):
         default=None,
         description="User profile — set during first-run. None = first-run not completed."
     )
+    language: Literal["de", "en"] = Field(
+        default="de",
+        description="Language of the local web interface and the CLI: de or en"
+    )
 
 
 class AutostartConfig(BaseModel):

@@ -25,6 +25,7 @@ def generate_viewer(
     agent_name: str = "unknown",
     output: str = "obs_viewer.html",
 ) -> str:
+    from toolboxv2.mods.isaa.base.Agent.observability import expand_steps, iter_steps
     run_data = []
     interrupted_data = []
 
@@ -45,7 +46,9 @@ def generate_viewer(
                 run_path = os.path.join(obs_dir, f"run_{run_id}.json")
                 if os.path.exists(run_path):
                     with open(run_path, "r", encoding="utf-8") as f:
-                        run_data.append(json.load(f))
+                        run = json.load(f)
+                    run["steps"] = list(expand_steps(run.get("steps", [])))
+                    run_data.append(run)
 
         if os.path.isdir(obs_dir):
             for fname in os.listdir(obs_dir):
@@ -54,15 +57,7 @@ def generate_viewer(
                     if any(r.get("run_id") == rid for r in run_data):
                         continue
                     live_path = os.path.join(obs_dir, fname)
-                    steps = []
-                    with open(live_path, "r", encoding="utf-8") as f:
-                        for line in f:
-                            line = line.strip()
-                            if line:
-                                try:
-                                    steps.append(json.loads(line))
-                                except json.JSONDecodeError:
-                                    continue
+                    steps = list(iter_steps(live_path))
                     if steps:
                         interrupted_data.append({
                             "run_id": rid, "steps": steps, "status": "interrupted",

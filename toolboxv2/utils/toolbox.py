@@ -216,6 +216,7 @@ class App(AppType, metaclass=Singleton):
 
         self.logger.info("Logger initialized", extra={"event": "SYSTEM_STARTUP"})
         self.functions = {}
+        self._unloaded = {}
         self.modules = {}
 
         self.interface_type = ToolBoxInterfaces.native
@@ -409,6 +410,7 @@ class App(AppType, metaclass=Singleton):
                 else:
                     modular_file_object = mfo
                 self.modules[mod_name] = modular_file_object
+                self._bring_back_functions(mod_name, reloaded=mfo)
             except ModuleNotFoundError as e:
                 self.logger.error(Style.RED(f"module {loc + mod_name} not found is type sensitive {e}"))
                 self.print(Style.RED(f"module {loc + mod_name} not found is type sensitive {e}"))
@@ -1169,8 +1171,22 @@ class App(AppType, metaclass=Singleton):
 
     def _delete_module(self, mod_name: str):
         """Delete a module from the functions registry."""
-        self.functions[mod_name] = {}
-        del self.functions[mod_name]
+        kept = {k: (v, sys.modules.get(getattr(v.get("func"), "__module__", None)))
+                for k, v in self.functions.pop(mod_name, {}).items() if isinstance(v, dict)}
+        if kept:
+            self._unloaded[mod_name] = kept
+
+    def _bring_back_functions(self, mod_name: str, reloaded=None):
+        """Python runs an imported file only once, so its decorators do not register a second time after unloading.
+        Files that were dropped from sys.modules or are `reloaded` register on their own."""
+        for name, (data, origin) in self._unloaded.pop(mod_name, {}).items():
+            if origin is not None and origin is not reloaded and sys.modules.get(origin.__name__) is origin:
+                self.functions.setdefault(mod_name, {}).setdefault(name, data)
+                for hook in ("on_start", "on_exit"):
+                    if data.get({"on_start": "initial", "on_exit": "exit_f"}[hook]):
+                        names = self.functions[mod_name].setdefault(hook, [])
+                        if name not in names:
+                            names.append(name)
 
     def _get_exit_function(self, mod_name: str, f, spec: str, index: int = 0):
         """

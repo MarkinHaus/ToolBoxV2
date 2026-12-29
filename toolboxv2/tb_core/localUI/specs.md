@@ -104,7 +104,7 @@ Kein `pyproject.toml`: localUI ist Teil von `tb_core`, nicht ein eigener Baustei
 | Start | Eingaben des Ablaufs: Name, Typ, Vorgabe |
 | Funktion | `Mod.funktion`, Parameter (auch isaa) |
 | Flow | Name, Parameter |
-| Wert | Name, Wert |
+| Wert | Name, Wert; die Felder kommen von den folgenden Funktionen (§4c) |
 | Web-Anfrage (`request`) | Methode, Pfad, Query, Formular, Inhalt, Header, alles freiwillig. Quelle für das Feld `request` einer Funktion |
 | Text | Vorlage mit `{name}` |
 | Wenn / Sonst | Vergleich: gleich, ungleich, größer, kleiner, enthält, leer |
@@ -142,6 +142,37 @@ Die Tools stehen in `localUI/flow_tools.py` und werden wie `jobs/job_tools.py` b
 | isaa fehlt oder kein Modell eingerichtet | einfacher Modus: Zeile erscheint nicht. Profi-Einstellungen: Grund und nächster Schritt |
 | Abgeschaltet (E22) | Platzhalter heißt nur „Suchen“. Einträge des Pakets, die zu isaa gehören oder es im Text nennen, fehlen im Katalog. `/ask` lehnt ab, isaa wird nicht geladen |
 | Eigene Abläufe mit isaa-Block, isaa aus | bleiben in der Sammlung und laufen weiter; im Raster heißt der Block „Abgeschaltete Funktion“ |
+
+## 4c. Der Block „Wert“ kennt die Klassen
+
+`shapes.py` liest aus dem Quelltext (nur `ast`, es läuft nichts), was ein Parameter annimmt, und legt es als `shape` an den Parameter.
+
+| Erkannt | Eingabe |
+|---|---|
+| Pydantic `BaseModel`, `dataclass`, `TypedDict`, `NamedTuple`, eigene Klasse mit `__init__`, auch geerbt oder aus einer anderen Datei | Feld für Feld, verschachtelt |
+| `Enum`, `Literal` | Auswahl |
+| `list[…]`, `dict[str, …]` | Einträge hinzufügen und entfernen |
+| `Optional`, Union mit anderen Typen | Feld darf fehlen, andere Werte bleiben erlaubt (`open`) |
+| unbekannt | wie bisher Text oder JSON |
+
+- Ein Wert-Block bietet unter „Passend für die nächsten Schritte“ an, was die folgenden Funktionen brauchen, und verbindet sich dabei.
+- Eine Funktion legt sich ihren Wert-Block selbst an („… anlegen“).
+- Gespeichert wird JSON. Erst beim Aufruf baut `shapes.build()` im Runner das echte Objekt.
+- Fehlt ein Feld oder passt es nicht, nennt der Fehler das Feld und steht am Wert-Block.
+
+## 4d. Sprache
+
+Manifest `app.language`: `de` (Vorgabe) oder `en`. Beschrieben in [`lang/README.md`](../lang/README.md). Umstellen: Einstellungen › Sprache,
+`tb manifest set app.language en` oder F8 im Terminal.
+
+`/account` wird vom Server übersetzt. `/setup` steckt auch in der Desktop-App und trägt beide Sprachen selbst:
+
+| `/setup` | im Browser, vom Core | in der Desktop-App, ohne Core |
+|---|---|---|
+| Schritte | Willkommen mit Sprache, Profil, Speichern, Fertig | zusätzlich Ordner; statt Speichern läuft der Installer |
+| Sprache vorab | erster Start: Browser, sonst Manifest | System |
+| Sprache speichern | `POST /api/wizard/profile {profile, language}` | `language` in `tb-install.yaml`, der Installer ruft `tb manifest set app.language` |
+| Fehler | Grund steht da, „Zurück“ versucht es noch einmal; „Fertig“ erscheint nur, wenn gespeichert wurde | ebenso |
 
 ## 5. API (alle Routen nur Loopback, Schreiben nur per POST)
 

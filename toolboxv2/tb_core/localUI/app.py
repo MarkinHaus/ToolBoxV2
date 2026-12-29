@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import re
 import signal
 import socket
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 from toolboxv2.tb_web import FastTB
 from toolboxv2.tb_web.request import ParsedRequest
 
+from ..lang import T, language, page, texts
 from . import catalog as C
 from . import commands, focus, hub, vault, webrequest
 from .local_only import _ensure_local
@@ -53,13 +55,14 @@ def _mount(item):
         r = tray_api._cmd_mount_app(module="toolboxv2.mods." + item["module"], attr=item["attr"],
                                     prefix=item["name"].replace(".", "-"), source="app:" + item["name"])
     if not r.get("merged"):
-        raise Problem(400, "Die App startet nicht: " + str(r.get("error") or f"belegte Adressen {r.get('conflicts')}"))
+        raise Problem(400, T("Die App startet nicht: ") + str(
+            r.get("error") or T("belegte Adressen {0}", r.get("conflicts"))))
     return r["prefix"]
 
 
 def create_app(prefix="main", tb_app=None):
     """(FastTB-App, Service). Zeitplaene laufen, solange der Service offen ist."""
-    app, svc = FastTB(title="ToolBox lokal", app_instance=tb_app), Service(prefix, schedule=True)
+    app, svc = FastTB(title=T("ToolBox lokal"), app_instance=tb_app), Service(prefix, schedule=True)
     app.hot_reload = app.inject_style = False
     app.require_device_account = False
     app.serving_port = None
@@ -79,9 +82,9 @@ def create_app(prefix="main", tb_app=None):
                     if method == "GET":
                         return await fn({k: v[0] for k, v in request.query_params.items()}, **who)
                     if not (request.content_type or "").startswith("application/json"):
-                        raise Problem(415, "Nur JSON")
+                        raise Problem(415, T("Nur JSON"))
                     if not isinstance(request.json_data, dict):
-                        raise Problem(400, "JSON-Objekt erwartet")
+                        raise Problem(400, T("JSON-Objekt erwartet"))
                     return await fn(request.json_data, **who)
                 except Problem as e:
                     return e.status, {"error": str(e)}
@@ -96,7 +99,13 @@ def create_app(prefix="main", tb_app=None):
             return blocked
         if onboarding_state().get("first_run", True):
             return 302, {"Location": "/setup"}, b""
-        return 200, dict(PAGE_HEADERS), (STATIC / "index.html").read_bytes()
+        return 200, dict(PAGE_HEADERS), page(STATIC / "index.html").encode()
+
+    @app.get("/lang.js")
+    async def lang_js(request: ParsedRequest):
+        """The texts of static/*.js in the language of the manifest."""
+        body = f"export const LANG = {json.dumps(language())}, TEXTS = {json.dumps(texts('web'), ensure_ascii=False)};\n"
+        return 200, {"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"}, body.encode()
 
     @app.get("/favicon.ico")
     async def icon(request: ParsedRequest):
@@ -105,12 +114,12 @@ def create_app(prefix="main", tb_app=None):
 
     @app.get("/setup")
     async def setup(request: ParsedRequest):
-        page = _setup_page()
+        file = _setup_page()
         if blocked := _ensure_local(request):
             return blocked
-        if page is None:
-            return 404, {"error": "Einrichtungsseite fehlt. Im Terminal geht es mit `tb`."}
-        return 200, {"Content-Type": "text/html; charset=utf-8"}, page.read_bytes()
+        if file is None:
+            return 404, {"error": T("Einrichtungsseite fehlt. Im Terminal geht es mit `tb`.")}
+        return 200, {"Content-Type": "text/html; charset=utf-8"}, file.read_bytes()
 
     @app.get("/account")
     async def account(request: ParsedRequest):
@@ -235,7 +244,7 @@ def create_app(prefix="main", tb_app=None):
         shown = [{**{k: e[k] for k in ("id", "group", "help", "doc", "fields", "free", "danger", "admin")},
                   "feature": e["feature"] and {"name": e["feature"], "on": bool(feats.get(e["feature"], {}).get("enabled"))}}
                  for e in rows if on or e["feature"] != "isaa" and "isaa" not in (e["help"] + e["doc"]).lower()]
-        return {"entries": shown, "groups": [*commands.GROUPS, commands.OTHER, commands.DANGER_ZONE], "admin": admin}
+        return {"entries": shown, "groups": [*map(T, [*commands.GROUPS, commands.OTHER, commands.DANGER_ZONE])], "admin": admin}
 
     @route("POST", "cli/check")
     async def cli_check(d, session=None):
@@ -264,7 +273,7 @@ def create_app(prefix="main", tb_app=None):
     async def unmount(d):
         from . import tray_api
         if not tray_api._cmd_unmount_app(str(d.get("source") or "")).get("unmounted"):
-            raise Problem(404, "Diese App läuft nicht")
+            raise Problem(404, T("Diese App läuft nicht"))
         return {"ok": True}
 
     @route("GET", "incidents")
@@ -304,12 +313,16 @@ def create_app(prefix="main", tb_app=None):
     async def settings(q, session=None):
         return await later(hub.settings, svc, session)
 
+    @route("POST", "language")
+    async def set_language(d):
+        return {"language": await later(hub.set_language, d.get("language"))}
+
     @route("POST", "profile")
     async def profile(d):
         return {"profile": await later(hub.set_profile, d.get("profile"))}
 
     async def only_post(request: ParsedRequest):
-        return 405, {"error": "Nur per POST"}
+        return 405, {"error": T("Nur per POST")}
     for path in [p for p, methods in seen.items() if "GET" not in methods]:
         app.get("/api/local/" + path, name=path + " GET")(only_post)
 
@@ -365,8 +378,8 @@ def outdated_note(port):
     except (OSError, ValueError):
         return None
     pid = _pid_on(port) if old else None
-    return (f"Auf Port {port} läuft noch ein älterer Stand{f' (PID {pid})' if pid else ''}. "
-            "Beende ihn und starte `tb local-ui` neu.") if old else None
+    return T("Auf Port {0} läuft noch ein älterer Stand{1}. Beende ihn und starte `tb local-ui` neu.", port,
+             f" (PID {pid})" if pid else "") if old else None
 
 
 def free_port(wanted):
@@ -380,7 +393,7 @@ def free_port(wanted):
                 return port
             except OSError:
                 continue
-    raise OSError(f"Kein freier Port ab {wanted}")
+    raise OSError(T("Kein freier Port ab {0}", wanted))
 
 
 def build(prefix="main", tb_app=None):
@@ -432,7 +445,7 @@ def serve(tb_app=None, port=None, browser=True):
     use = app.serving_port = server.effective_port
     publish_endpoint(HOST, use)
     if use != wanted:
-        print(f"Port {wanted} ist belegt.", flush=True)
+        print(T("Port {0} ist belegt.", wanted), flush=True)
     threading.Thread(target=show, args=(f"http://{HOST}:{use}",), daemon=True).start()
     until_end(app, svc, server)
     return 0
@@ -440,8 +453,8 @@ def serve(tb_app=None, port=None, browser=True):
 
 def main(argv=None):
     from toolboxv2 import get_app
-    p = argparse.ArgumentParser(prog="tb local-ui", description="Lokale Oberfläche im Browser öffnen")
-    p.add_argument("--port", type=int, help="Wunschport (Vorgabe: 8467)")
-    p.add_argument("--no-browser", action="store_true", help="nur starten, Browser nicht öffnen")
+    p = argparse.ArgumentParser(prog="tb local-ui", description=T("Lokale Oberfläche im Browser öffnen"))
+    p.add_argument("--port", type=int, help=T("Wunschport (Vorgabe: 8467)"))
+    p.add_argument("--no-browser", action="store_true", help=T("nur starten, Browser nicht öffnen"))
     a = p.parse_args(argv)
     return serve(get_app("localUI"), a.port, not a.no_browser)

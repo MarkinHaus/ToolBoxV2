@@ -2,6 +2,7 @@
 import copy
 import secrets
 import time
+from ..lang import T
 
 RUNS, VERSIONS, MAX_VALUE = 200, 10, 256_000
 DEFAULT = {"view": "simple", "collection": [], "dismissed": [], "settings": {"isaa": True, "agent": "self", "style": "glass", "theme": "system",
@@ -35,7 +36,7 @@ class Store:
                       and v in CHOICES.get(k, (v,)) for k, v in x.items()),
                   }.get(k)
             if ok is None or not ok():
-                raise ValueError(f"{k}: ungültiger Wert" if ok else f"{k!r} gibt es nicht")
+                raise ValueError(T("{0}: ungültiger Wert", k) if ok else T("{0!r} gibt es nicht", k))
 
         def apply(old):
             s = {**(old or {}), **change}
@@ -63,7 +64,7 @@ class Store:
     def save_run(self, run):
         value = (run.get("output") or {}).get("value")
         if len(str(value)) > MAX_VALUE:
-            run = {**run, "output": {"type": "text", "value": str(value)[:MAX_VALUE] + "\n… gekürzt"}}
+            run = {**run, "output": {"type": "text", "value": str(value)[:MAX_VALUE] + T("\n… gekürzt")}}
         self.ns.set_json("run/" + run["id"], run)
         for key in sorted(self.ns.list("run/"))[:-RUNS]:
             self.ns.delete(key)

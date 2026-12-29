@@ -162,10 +162,8 @@ class LiveObsHub:
                 # Active runs: with parallel sub-agents there can be several.
                 # Expose the top-level run as active_run (back-compat) and the
                 # full set as active_runs so the UI can nest sub-agents.
-                _actives = obs.active_runs()
-                _top = next((r for r in _actives if not r.parent_run_id), None)
-                active = _top.to_dict() if _top else None
-                active_all = [r.to_dict() for r in _actives]
+                active_all = obs.active_run_dicts()
+                active = next((r for r in active_all if not r["parent_run_id"]), None)
             except Exception as e:
                 logger.warning(f"[LiveObsHub] snapshot {name} failed: {e}")
                 runs, interrupted, active, active_all = [], [], None, []
@@ -304,22 +302,13 @@ class LiveObsHub:
             return 0
 
     def _read_jsonl_from(self, path: str, from_line: int) -> list[dict]:
-        out: list[dict] = []
+        from itertools import islice
+
+        from toolboxv2.mods.isaa.base.Agent.observability import iter_steps
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                for i, raw in enumerate(f):
-                    if i < from_line:
-                        continue
-                    raw = raw.strip()
-                    if not raw:
-                        continue
-                    try:
-                        out.append(json.loads(raw))
-                    except json.JSONDecodeError:
-                        continue
+            return list(islice(iter_steps(path), from_line, None))
         except OSError:
-            pass
-        return out
+            return []
 
     async def _scan_once(self) -> None:
         """One scan pass — diff disk against in-memory scan_state, broadcast deltas."""

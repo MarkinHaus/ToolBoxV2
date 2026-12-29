@@ -89,14 +89,14 @@ class Share:
 
     def _send_package(self, to: str, since) -> None:
         from toolboxv2.tb_data import SinceTooOld
-        buf, seq = io.BytesIO(), self.store.status()["seq"]     # before the export: never too far
+        buf = io.BytesIO()
         try:
             info = self.store.export(buf, namespaces=[self.ns], since=since)
         except SinceTooOld:
             info = self.store.export(buf, namespaces=[self.ns])
         if since is not None and info.count == 0:
             return
-        head = json.dumps({"key": info.package_key, "seq": seq, "device": self.store.device_id})
+        head = json.dumps({"key": info.package_key, "seq": info.until_seq, "device": self.store.device_id})
         try:
             self.com.send_stream(to, self.name, io.BytesIO(head.encode() + b"\n" + buf.getvalue()))
         except ComError as e:
@@ -107,10 +107,11 @@ class Share:
             return
         src = io.BufferedReader(stream, 1 << 20)
         head = json.loads(src.readline())
+        key = f"{head['device']}/{self.ns}"
         with self._pull:
-            self.store.import_(src, head["key"])
+            if head["seq"] > int(self._marks.get(key) or -1):
+                self.store.import_(src, head["key"])    # twice would turn our newer value into a conflict
             src.read()                                  # tar padding, so that the checksum counts
-            key = f"{head['device']}/{self.ns}"
             self._marks.update(key, lambda old: str(max(int(old or 0), head["seq"])).encode())
 
 

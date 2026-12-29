@@ -10,13 +10,16 @@ import shlex
 import sys
 import threading
 import time
+from pathlib import Path
 
+from ..lang import N_, T
 from ..cliAdapter import Action, Page, Row, Tool, ToolError, guard, load, names
-from . import devices, foreground, jobs, status
+from . import devices, foreground, jobs, ssh_names, status
 from .output import Output
 from .pages import LOG, Clear, Confirm, Foreground, Form, Home, Local, Open, Place, Screen
 
-KINDS = {"function": "Funktion", "flow": "Ablauf", "mod": "Mod", "app": "App", "command": "Befehl", "tool": "Werkzeug",
+KINDS = {"function": N_("Funktion"), "flow": N_("Ablauf"), "mod": "Mod", "app": "App", "command": N_("Befehl"),
+         "tool": N_("Werkzeug"),
          "cli": "CLI"}
 SHARED = ("function", "flow", "mod", "app")         # kinds localUI knows too: their pins are in its collection
 USUAL = ("status", "services status", "workers status", "logs", "manifest")
@@ -65,7 +68,7 @@ def run_command(argv, env=None):
     if guard.terminal_only(argv):
         return _whole(argv, env)
     jobs.start(list(argv), env=env)
-    return f"gestartet: {jobs.short(shlex.join(argv))}. F3 zeigt die Ausgabe"
+    return T("gestartet: {0}. F3 zeigt die Ausgabe", jobs.short(shlex.join(argv)))
 
 
 class Person:
@@ -92,7 +95,7 @@ class Person:
         return Page("" if "isaa" in page.title.lower() else page.title, page.columns,
                     tuple(r for r in page.rows if r not in hidden),
                     page.text and "\n".join(x for x in page.text.split("\n") if "isaa" not in x.lower()),
-                    "" if "isaa" in page.note.lower().replace("„isaa“", "") else page.note,
+                    "" if "isaa" in page.note.lower().replace(T("„isaa“"), "") else page.note,
                     page.total and page.total - len(hidden))
 
     def admin(self):
@@ -143,7 +146,7 @@ def _tool_hits():
             yield _entry("tool", name, desc=str(e))
             continue
         if type(tool).page is not Tool.page:
-            yield _entry("tool", name, desc=tool.title)
+            yield _entry("tool", name, desc=T(tool.title))
 
 
 def _command_hits():
@@ -175,8 +178,8 @@ class Start(Local):
 
     def __init__(self, person):
         self.me, self.ready, self.problem = person, threading.Event(), ""
-        fixed = [_entry("cli", CLEAR[0], desc="Bildschirm leeren: Log, Meldungen, fertige Aufträge "
-                                                         f"(auch {CLEAR[1]} oder Strg+L)")]
+        fixed = [_entry("cli", CLEAR[0], desc=T(
+            "Bildschirm leeren: Log, Meldungen, fertige Aufträge (auch {0} oder Strg+L)", CLEAR[1]))]
         # The rest is loaded later: the first picture must not wait.
         self.catalog = [*fixed, *(_entry("tool", n) for n in names())]
         self.gone = set()                   # finished jobs that `clear` took off this page; F3 keeps them
@@ -195,7 +198,7 @@ class Start(Local):
                 with lock:
                     self.catalog = self.catalog + got
             except Exception as e:
-                self.problem = f"Nicht alles lässt sich lesen: {e}"
+                self.problem = T("Nicht alles lässt sich lesen: {0}", e)
         other = threading.Thread(target=part, args=(_catalog_hits,), daemon=True)
         other.start()
         part(_command_hits)
@@ -215,9 +218,9 @@ class Start(Local):
         s = self.state
         run, told = s["services"]["running"], s["services"]["expected"]
         return [("head", f"ToolBox {s['version']}"),
-                ("", f" · {s['device']} · {(s['profile'] or 'kein Profil').title()}" + (" · SSH" if s["remote"] else "")),
-                ("ok", " · Admin" if self.is_admin else ""), ("", "   Dienste "),
-                ("warn" if run < told else "ok" if told else "dim", f"{run}/{told}"), ("", " · Fehler 24 h: "),
+                ("", f" · {s['device']} · {(s['profile'] or T('kein Profil')).title()}" + (" · SSH" if s["remote"] else "")),
+                ("ok", " · Admin" if self.is_admin else ""), ("", T("   Dienste ")),
+                ("warn" if run < told else "ok" if told else "dim", f"{run}/{told}"), ("", T(" · Fehler 24 h: ")),
                 ("error" if s["errors"] else "ok", str(s["errors"]))]
 
     def paint(self, row):
@@ -227,18 +230,18 @@ class Start(Local):
         self.gone |= {j["id"] for j in jobs.all() if j["status"] != "running"}
 
     def keys(self):
-        return ["Enter starten", "Tab Details", "+ anheften", "F2 Dienste", "F3 Aufträge", "F4 Fehler", "F5 Geräte",
-                "F6 Terminal", *(["F7 Browser"] if desktop() else []), "F8 Werkzeuge"]
+        return [T("Enter starten"), "Tab Details", T("+ anheften"), T("F2 Dienste"), T("F3 Aufträge"), T("F4 Fehler"),
+                T("F5 Geräte"), "F6 Terminal", *(["F7 Browser"] if desktop() else []), T("F8 Werkzeuge")]
 
     def below(self):
         rows = [j for j in self.jobs if j["id"] not in self.gone and (self.isaa_on or "isaa" not in j["line"].lower())]
         if not rows:
             return []
-        out = [("", ""), ("title", "Aufträge")]
+        out = [("", ""), ("title", T("Aufträge"))]
         wide = min(34, max(len(jobs.short(j["line"])) for j in rows))
         for j in rows:
             mark, style = MARKS[j["status"]]
-            last = "wollte eine Eingabe: F6 führt den Befehl im Terminal aus" if j["asked"] else j["last"]
+            last = T("wollte eine Eingabe: F6 führt den Befehl im Terminal aus") if j["asked"] else j["last"]
             out.append((style if j["status"] != "ok" else "",
                         f"  {mark} {jobs.short(j['line'])[:wide]:<{wide}}  {jobs.state(j):<13} {last}"))
         return out
@@ -257,7 +260,7 @@ class Start(Local):
         if query.startswith("!"):
             from ..localUI import vault
             folder = vault.current()
-            return Page("ToolBox", note=f"Enter schreibt den Gedanken in den Vault: {folder}" if folder else NO_VAULT)
+            return Page("ToolBox", note=T("Enter schreibt den Gedanken in den Vault: {0}", folder) if folder else T(NO_VAULT))
         pins = self.me.pins()
         own = {(c["kind"], c["name"]) for c in pins}
         found, note = self._hits(query, pins), self.problem
@@ -265,11 +268,11 @@ class Start(Local):
             pool = {e["name"].lower(): e for e in self.catalog if self.isaa_on or "isaa" not in str(e).lower()}
             near = difflib.get_close_matches(_bare(query).lower(), pool, 5, 0.5)
             found = [pool[n] for n in near]
-            note = f"Nichts gefunden zu „{query.strip()}“." + (" Ähnlich:" if near else "")
+            note = T("Nichts gefunden zu „{0}“.", query.strip()) + (T(" Ähnlich:") if near else "")
         if query and not self.ready.is_set():
-            note = "Befehle und Funktionen werden noch gelesen …"
+            note = T("Befehle und Funktionen werden noch gelesen …")
         rows = tuple(Row(f"{e['kind']}:{e['name']}", (("★ " if (e["kind"], e["name"]) in own else "") + e["title"],
-                                                     KINDS[e["kind"]], e["desc"] or (e["name"] if e["title"] != e["name"]
+                                                     T(KINDS[e["kind"]]), e["desc"] or (e["name"] if e["title"] != e["name"]
                                                                                     else "")))
                      for e in found[:limit])
         return Page("ToolBox", rows=rows, note=note, total=len(found))
@@ -295,12 +298,12 @@ class Start(Local):
 
     def _find(self, row_id):
         if row_id is None:
-            raise ToolError("Tippe zuerst, was du suchst")
+            raise ToolError(T("Tippe zuerst, was du suchst"))
         kind, _, name = row_id.partition(":")
         self.ready.wait(60)
         item = next((e for e in self.catalog if (e["kind"], e["name"]) == (kind, name)), None)
         if item is None:
-            raise ToolError(f"{name!r} gibt es hier nicht (mehr)")
+            raise ToolError(T("{0!r} gibt es hier nicht (mehr)", name))
         return item
 
     def pin(self, row_id):
@@ -316,10 +319,10 @@ class Start(Local):
         if text.strip() and not (chosen and row_id):
             self.ready.wait(60)
             if not self._hits(text, self.me.pins()):        # only similar names are on the screen: never start one unasked
-                raise ToolError(f"Den Befehl „{_bare(text)}“ gibt es nicht."
-                                + (" Einen ähnlichen wählst du mit ↓ und Enter" if row_id else ""))
+                raise ToolError(T("Den Befehl „{0}“ gibt es nicht.", _bare(text))
+                                + (T(" Einen ähnlichen wählst du mit ↓ und Enter") if row_id else ""))
             if row_id is None:
-                return Home(text, "Jetzt gelesen. Enter startet den markierten Treffer")
+                return Home(text, T("Jetzt gelesen. Enter startet den markierten Treffer"))
         e = self._find(row_id)
         if e["kind"] == "cli":
             return Clear()
@@ -337,14 +340,14 @@ class Start(Local):
     def _thought(text):
         from ..localUI import vault
         if vault.current() is None:
-            raise ToolError(NO_VAULT)
-        return Home("", f"Im Vault notiert: {vault.dump(text.strip())}")
+            raise ToolError(T(NO_VAULT))
+        return Home("", T("Im Vault notiert: {0}", vault.dump(text.strip())))
 
     def _command(self, e, whole, all):
         entry = e["entry"]
         fields = [f for f in entry["fields"] if f["key"] not in e["values"]]
         if entry["free"]:
-            fields = [{"dest": "extra", "label": "Argumente", "kind": "text", "help": "wie in der Befehlszeile"}]
+            fields = [{"dest": "extra", "label": T("Argumente"), "kind": "text", "help": T("wie in der Befehlszeile")}]
 
         def request(values):
             if entry["free"]:
@@ -372,9 +375,9 @@ class Start(Local):
             """Everything commands.resolve() decides about, before a field is asked."""
             argv, shown, info = commands.resolve(request(values), self.me.admin())
             if info["feature"]:
-                raise ToolError(f"Das Feature {info['feature']} ist aus. Einschalten: tb manifest enable {info['feature']}")
+                raise ToolError(T("Das Feature {0} ist aus. Einschalten: tb manifest enable {0}", info["feature"]))
             if not info["allowed"]:
-                raise ToolError("Dafür brauchst du Admin-Rechte. Anmelden: tb login")
+                raise ToolError(T("Dafür brauchst du Admin-Rechte. Anmelden: tb login"))
             return argv, shown, info
 
         def run(values, typed=None):
@@ -389,7 +392,7 @@ class Start(Local):
             return ""
         missing = [f for f in fields if f.get("required")]
         if e["kind"] == "command" and e["entry"]["admin"] and not self.me.admin():
-            raise ToolError("Dafür brauchst du Admin-Rechte. Anmelden: tb login")
+            raise ToolError(T("Dafür brauchst du Admin-Rechte. Anmelden: tb login"))
         if not missing and not all:
             try:
                 return run({})
@@ -398,7 +401,7 @@ class Start(Local):
         return Form(e["title"], tuple(fields), {}, run, all=all, hint=doc if all else e["desc"])
 
 
-NO_VAULT = "Noch kein Vault-Ordner. Wähle ihn mit: tb manifest set paths.vault_dir <Ordner>"
+NO_VAULT = N_("Noch kein Vault-Ordner. Wähle ihn mit: tb manifest set paths.vault_dir <Ordner>")
 
 
 def _bare(text):
@@ -430,7 +433,7 @@ def open_browser(item=None):
 
     from ..localUI.app import HOST, is_localui
     if not desktop():
-        raise ToolError("Hier ist kein Desktop: Der Browser lässt sich nicht öffnen")
+        raise ToolError(T("Hier ist kein Desktop: Der Browser lässt sich nicht öffnen"))
     port = local_ui_port()
     if not is_localui(port):
         _start_local_ui()
@@ -439,7 +442,7 @@ def open_browser(item=None):
             if is_localui(port):
                 break
         else:
-            raise ToolError("Die Oberfläche antwortet nicht. `tb local-ui` zeigt den Grund")
+            raise ToolError(T("Die Oberfläche antwortet nicht. `tb local-ui` zeigt den Grund"))
     url = f"http://{HOST}:{port}"
     if item:
         req = urllib.request.Request(url + "/api/local/run", method="POST", headers={"Content-Type": "application/json"},
@@ -450,13 +453,13 @@ def open_browser(item=None):
         except urllib.error.HTTPError as e:
             raise ToolError(json.load(e)["error"]) from None
     webbrowser.open(url)
-    return f"Geöffnet: {url}"
+    return T("Geöffnet: {0}", url)
 
 
 # ---------------------------------------------------------------- F2 services
 
 class Services(Local):
-    title, live = "Dienste", 2.0
+    title, live = N_("Dienste"), 2.0
 
     def __init__(self):
         from toolboxv2.utils.clis.service_manager import ServiceManager
@@ -481,16 +484,19 @@ class Services(Local):
         found = [s for s in sorted(self.rows.values(), key=lambda s: s["name"])
                  if all(w in f"{s['name']} {s['description']}".lower() for w in words)]
         if self.wanted:
-            notes.append(f"Manifest nennt für den Autostart auch: {', '.join(self.wanted)}. m übernimmt sie")
+            notes.append(T("Manifest nennt für den Autostart auch: {0}. m übernimmt sie", ', '.join(self.wanted)))
         for n in sorted(self.started):
             if not self.rows.get(n, {}).get("running"):
-                notes.append(f"{n} hat sich beendet: " + (self.mgr.last_output(n, 3) or "ohne Ausgabe"))
-        rows = tuple(Row(s["name"], (s["name"], "läuft" if s["running"] else "steht", "Auto" if s["auto_start"] else "",
+                notes.append(T("{0} hat sich beendet: ", n) + (self.mgr.last_output(n, 3) or T("ohne Ausgabe")))
+        rows = tuple(Row(s["name"], (s["name"], T("läuft") if s["running"] else T("steht"),
+                                     "Auto" if s["auto_start"] else "",
                                      s["description"]), "ok" if s["running"] else "") for s in found[:limit])
-        return Page("Dienste", ("Dienst", "Zustand", "Start", "Beschreibung"), rows, note="\n".join(notes), total=len(found))
+        return Page(T("Dienste"), (T("Dienst"), T("Zustand"), "Start", T("Beschreibung")), rows, note="\n".join(notes),
+                    total=len(found))
 
     def keys(self):
-        return ["Enter starten/stoppen", *(f"{a.key} {a.label}" for a in self.actions(())), "/ suchen", "Esc zurück"]
+        return [T("Enter starten/stoppen"), *(f"{a.key} {a.label}" for a in self.actions(())), T("/ suchen"),
+                T("Esc zurück")]
 
     def enter(self, path, name, whole=False, all=False):
         if name is None:
@@ -498,16 +504,16 @@ class Services(Local):
         if self.rows[name]["running"]:
             self.started.discard(name)
             if not self.mgr.stop_service(name):
-                _log_error(f"Dienst {name} lässt sich nicht stoppen")
-                raise ToolError(f"{name} lässt sich nicht stoppen")
-            return f"{name} gestoppt"
+                _log_error(T("Dienst {0} lässt sich nicht stoppen", name))
+                raise ToolError(T("{0} lässt sich nicht stoppen", name))
+            return T("{0} gestoppt", name)
         r = self.mgr.start_service(name)
         if r.success:
             threading.Thread(target=self._watch, args=(name, r.pid), daemon=True).start()
         else:
             self._ended(name, r.error or "")
         self.started.add(name)              # looked at again by every page(): a late end is told as well
-        return f"{name} startet (Prozess {r.pid})" if r.success else ""
+        return T("{0} startet (Prozess {1})", name, r.pid) if r.success else ""
 
     def _watch(self, name, pid):
         """Lives as long as the CLI, not as the page: a later end belongs in F4 as well."""
@@ -522,55 +528,56 @@ class Services(Local):
     @staticmethod
     def _ended(name, out):
         lines = [x for x in out.split("\n") if x.strip() and not x.startswith("── Start ")]
-        _log_error(f"Dienst {name} hat sich beendet: {lines[-1].strip() if lines else 'ohne Ausgabe'}\n" + "\n".join(lines))
+        last = lines[-1].strip() if lines else T("ohne Ausgabe")
+        _log_error(T("Dienst {0} hat sich beendet: {1}\n", name, last) + "\n".join(lines))
 
     def _auto(self, path, name):
         on = not self.rows[name]["auto_start"]
         self.mgr.configure_service(name, auto_start=on)
-        return f"{name}: Autostart {'an' if on else 'aus'}"
+        return T("{0}: Autostart {1}", name, T("an") if on else T("aus"))
 
     def _new(self, path, _, name, command, auto=False):
         if not re.fullmatch(r"\w[\w.-]*", name.strip()):
-            raise ToolError("Name: Buchstaben, Ziffern, Punkt, - und _")
+            raise ToolError(T("Name: Buchstaben, Ziffern, Punkt, - und _"))
         if name.strip() in self.mgr.get_all_status():
-            raise ToolError(f"{name.strip()!r} gibt es schon")
+            raise ToolError(T("{0!r} gibt es schon", name.strip()))
         try:
             args = shlex.split(command.removeprefix("tb "))
         except ValueError:
-            raise ToolError("Befehl: ein Anführungszeichen fehlt") from None
+            raise ToolError(T("Befehl: ein Anführungszeichen fehlt")) from None
         self.mgr.configure_service(name.strip(), args=args, custom=True, auto_start=auto, description=f"tb {shlex.join(args)}")
-        return f"{name.strip()} angelegt. Enter startet ihn"
+        return T("{0} angelegt. Enter startet ihn", name.strip())
 
     def _take(self, path, _):
         names = self.wanted
         for n in names:
             self.mgr.configure_service(n, auto_start=True)
-        return f"Autostart an: {', '.join(names)}. Gestartet wird jetzt nichts"
+        return T("Autostart an: {0}. Gestartet wird jetzt nichts", ', '.join(names))
 
     def actions(self, path):
         return (Action("a", "Autostart", self._auto),
-                Action("n", "eigener Dienst", self._new, (
+                Action("n", T("eigener Dienst"), self._new, (
                     {"dest": "name", "label": "Name", "required": True},
-                    {"dest": "command", "label": "Befehl nach tb", "required": True, "help": "z. B. -m mein_ablauf"},
-                    {"dest": "auto", "label": "Autostart", "kind": "bool", "help": "beim Start des Rechners"}), needs_row=False),
-                *([Action("m", "Liste des Manifests übernehmen", self._take, needs_row=False)] if self.wanted else []))
+                    {"dest": "command", "label": T("Befehl nach tb"), "required": True, "help": T("z. B. -m mein_ablauf")},
+                    {"dest": "auto", "label": "Autostart", "kind": "bool", "help": T("beim Start des Rechners")}), needs_row=False),
+                *([Action("m", T("Liste des Manifests übernehmen"), self._take, needs_row=False)] if self.wanted else []))
 
 
 # ---------------------------------------------------------------- F3 jobs, F4 errors
 
 class Jobs(Local):
-    title, live = "Aufträge", 1.0
+    title, live = N_("Aufträge"), 1.0
 
     def page(self, path, query, limit):
         if path:
             j = jobs.get(path[0])
             if j is None:
-                raise ToolError("Diesen Auftrag gibt es nicht mehr")
-            return Page(f"Aufträge · {jobs.short(j['line'])}", text=jobs.output(j["id"]) or "Noch keine Ausgabe",
+                raise ToolError(T("Diesen Auftrag gibt es nicht mehr"))
+            return Page(T("Aufträge · {0}", jobs.short(j['line'])), text=jobs.output(j["id"]) or T("Noch keine Ausgabe"),
                         note=f"{j['line']} · {jobs.state(j)}")
         words = query.lower().split()
         found = [j for j in jobs.all() if all(w in j["line"].lower() for w in words)]
-        return Page("Aufträge", ("Befehl", "Zustand", "Start", "Letzte Ausgabe"), tuple(
+        return Page(T("Aufträge"), (T("Befehl"), T("Zustand"), "Start", T("Letzte Ausgabe")), tuple(
             Row(j["id"], (jobs.short(j["line"]), jobs.state(j), time.strftime("%d.%m. %H:%M", time.localtime(j["started"])),
                           j["last"]), MARKS[j["status"]][1], True) for j in found[:limit]), total=len(found))
 
@@ -580,12 +587,12 @@ class Jobs(Local):
     def actions(self, path):
         def stop(p, row):
             jobs.stop(p[0] if p else row)
-            return "wird gestoppt"
-        return (Action("x", "stoppen", stop, needs_row=not path),)
+            return T("wird gestoppt")
+        return (Action("x", T("stoppen"), stop, needs_row=not path),)
 
 
 class Errors(Local):
-    title, live = "Fehler", 3.0
+    title, live = N_("Fehler"), 3.0
 
     def page(self, path, query, limit):
         from ..localUI import hub
@@ -593,15 +600,16 @@ class Errors(Local):
         if path:
             e = next((e for e in rows if e["id"] == path[0]), None)
             if e is None:
-                raise ToolError("Dieser Fehler ist älter als 24 Stunden")
-            return Page("Fehler", text=e["detail"], note=f"{e['count']}× · zuletzt {e['ts']} · {e['logger']}")
+                raise ToolError(T("Dieser Fehler ist älter als 24 Stunden"))
+            return Page(T("Fehler"), text=e["detail"], note=T("{0}× · zuletzt {1} · {2}", e["count"], e["ts"],
+                                                                    e["logger"]))
         found = [e for e in rows if all(w in f"{e['text']} {e['logger']}".lower() for w in query.lower().split())]
-        return Page("Fehler", ("Zeit (UTC)", "Mal", "Meldung"), tuple(
+        return Page(T("Fehler"), (T("Zeit (UTC)"), T("Mal"), T("Meldung")), tuple(
             Row(e["id"], (str(e["ts"])[5:16].replace("T", " "), str(e["count"]), e["text"]), "error", True)
-            for e in found[:limit]), note="" if rows else "Keine Fehler in den letzten 24 Stunden", total=len(found))
+            for e in found[:limit]), note="" if rows else T("Keine Fehler in den letzten 24 Stunden"), total=len(found))
 
     def actions(self, path):
-        return (Action("l", "im Log ansehen", lambda p, r: Open(load("logs"), ("filter", "cat=error")), needs_row=False),)
+        return (Action("l", T("im Log ansehen"), lambda p, r: Open(load("logs"), ("filter", "cat=error")), needs_row=False),)
 
 
 # ---------------------------------------------------------------- F5 devices
@@ -618,21 +626,21 @@ class Log(Local):
         if path:
             e = next((e for e in rows if e.id == path[0]), None)
             if e is None:
-                raise ToolError("Dieser Eintrag ist nicht mehr da")
-            return Page(LOG, text="\n".join((e.text, *e.more)), note=f"{e.at} {e.level}")
+                raise ToolError(T("Dieser Eintrag ist nicht mehr da"))
+            return Page(T(LOG), text="\n".join((e.text, *e.more)), note=f"{e.at} {e.level}")
         words = query.lower().split()
         found = [e for e in reversed(rows) if all(w in f"{e.level} {e.text}".lower() for w in words)]
-        return Page(LOG, ("Zeit", "Stufe", "Meldung"), tuple(
+        return Page(T(LOG), (T("Zeit"), T("Stufe"), T("Meldung")), tuple(
             Row(e.id, (e.at, e.level, e.text), e.style if e.style != "dim" else "", True) for e in found[:limit]),
             total=len(found))
 
     def actions(self, path):
-        return (Action("c", "leeren", lambda p, r: Clear(), needs_row=False),
-                Action("l", "alle Logs", lambda p, r: Open(load("logs")), needs_row=False))
+        return (Action("c", T("leeren"), lambda p, r: Clear(), needs_row=False),
+                Action("l", T("alle Logs"), lambda p, r: Open(load("logs")), needs_row=False))
 
 
 class Devices(Local):
-    title, live = "Geräte", 1.0
+    title, live = N_("Geräte"), 1.0
 
     def __init__(self):
         self.states = {}
@@ -640,33 +648,37 @@ class Devices(Local):
     def _ask(self, d):
         key = tuple(d.items())
         if key not in self.states:
-            self.states[key] = ("", "wird gefragt …")
+            self.states[key] = ("", T("wird gefragt …"))
             threading.Thread(target=lambda: self.states.update({key: devices.ask(d)}), daemon=True).start()
         return self.states[key]
 
     def page(self, path, query, limit):
-        found = [d for d in devices.all() if all(w in f"{d['name']} {d['target']}".lower() for w in query.lower().split())]
-        rows = []
-        for d in found[:limit]:
-            state, text = self._ask(d)
-            rows.append(Row(d["name"], (d["name"], f"{d['target']}:{d['port']}", text), state))
-        return Page("Geräte", ("Name", "Adresse", "Zustand"), tuple(rows), total=len(found),
-                    note="" if rows else "Kein Gerät. n trägt eines ein; angemeldet wird mit deinem SSH-Schlüssel")
+        saved, rows = devices.all(), []
+        found = [d for d in [*saved, *ssh_names.found(saved)]
+                 if all(w in f"{d['name']} {d['target']} {d.get('shown', '')}".lower() for w in query.lower().split())]
+        for d in found[:limit]:         # a server that is only offered is not contacted
+            state, text = ("off", T("aus {0} · Enter übernimmt", d["file"].replace(str(Path.home()), "~"))) if "file" in d \
+                else self._ask(d)
+            rows.append(Row(d["name"], (d["name"], devices.address(d), text), state))
+        return Page(T("Geräte"), ("Name", T("Adresse"), T("Zustand")), tuple(rows), total=len(found),
+                    note="" if rows else T("Kein Gerät. n trägt eines ein; angemeldet wird mit deinem SSH-Schlüssel"))
 
     def keys(self):
-        return ["Enter verbinden", *(f"{a.key} {a.label}" for a in self.actions(())), "/ suchen", "Esc zurück"]
+        return [T("Enter verbinden oder übernehmen"), *(f"{a.key} {a.label}" for a in self.actions(())), T("/ suchen"), T("Esc zurück")]
 
     @staticmethod
     def _get(name):
-        d = next((d for d in devices.all() if d["name"] == name), None)
+        d = devices.find(name)
         if d is None:
-            raise ToolError(f"Das Gerät {name!r} gibt es nicht (mehr)")
+            raise ToolError(T("Das Gerät {0!r} gibt es nicht (mehr)", name))
         return d
 
     def enter(self, path, name, whole=False, all=False):
         if name is None:
             return None
         d = self._get(name)
+        if "file" in d:
+            return self._save(path, None, d["name"], d["target"], str(d["port"]), d["tb"])
         self.states.clear()
         return Foreground(lambda: devices.connect(d, []), hold=False)
 
@@ -675,32 +687,34 @@ class Devices(Local):
             devices.save(name.strip(), target.strip(), port.strip() or 22, tb.strip() or "tb", old)
         except ValueError as e:
             raise ToolError(str(e)) from None
-        return f"{name.strip()} gespeichert"
+        return T("{0} gespeichert", name.strip())
 
     def _delete(self, path, name):
         d = self._get(name)
+        if "file" in d:
+            raise ToolError(T("Das ist nur ein Vorschlag aus {0}, dort wird nichts geändert", d["file"]))
         devices.remove(name)
-        return f"Gelöscht, die Adresse war {d['target']}:{d['port']}"
+        return T("Gelöscht, die Adresse war {0}", devices.address(d))
 
     def _again(self, path, row):
         self.states.clear()
 
     def actions(self, path):
-        fields = ({"dest": "name", "label": "Name", "required": True, "help": "kleine Buchstaben, Ziffern, - und _"},
-                  {"dest": "target", "label": "Adresse", "required": True, "help": "nutzer@adresse"},
-                  {"dest": "port", "label": "Port", "default": "22"},
-                  {"dest": "tb", "label": "Pfad zu tb", "default": "tb", "help": "auf dem Gerät"})
-        return (Action("n", "neu", lambda p, r, **v: self._save(p, None, **{"port": "22", "tb": "tb", **v}), fields,
+        fields = ({"dest": "name", "label": "Name", "required": True, "help": T("kleine Buchstaben, Ziffern, - und _")},
+                  {"dest": "target", "label": T("Adresse"), "required": True, "help": T("nutzer@adresse oder ein Name, den ssh kennt")},
+                  {"dest": "port", "label": "Port", "default": "22", "help": T("22: ssh entscheidet")},
+                  {"dest": "tb", "label": T("Pfad zu tb"), "default": "tb", "help": T("auf dem Gerät")})
+        return (Action("n", T("neu"), lambda p, r, **v: self._save(p, None, **{"port": "22", "tb": "tb", **v}), fields,
                        needs_row=False),
-                Action("e", "ändern", lambda p, r, **v: self._save(p, r, **v), fields,
-                       values=lambda p, r: {k: str(v) for k, v in self._get(r).items()}),
-                Action("d", "löschen", self._delete), Action("r", "neu abfragen", self._again, needs_row=False))
+                Action("e", T("ändern"), lambda p, r, **v: self._save(p, r, **v), fields,
+                       values=lambda p, r: {k: str(v) for k, v in self._get(r).items() if k in devices.FIELDS}),
+                Action("d", T("löschen"), self._delete), Action("r", T("neu abfragen"), self._again, needs_row=False))
 
 
 # ---------------------------------------------------------------- F8 tools
 
 class Tools(Local):
-    title, live = "Werkzeuge", 2.0
+    title, live = N_("Werkzeuge"), 2.0
 
     def __init__(self):
         self.auto = None
@@ -716,17 +730,17 @@ class Tools(Local):
             try:
                 t = load(name)
                 native = type(t).page is not Tool.page
-                rows.append(Row(name, (name, "nativ" if native else "angebunden", t.title), "ok"))
+                rows.append(Row(name, (name, T("nativ") if native else T("angebunden"), T(t.title)), "ok"))
             except ToolError as e:
-                rows.append(Row(name, (name, "defekt", str(e)), "error"))
+                rows.append(Row(name, (name, T("defekt"), str(e)), "error"))
         if self.auto is None:
             self.auto = {}
             threading.Thread(target=self._automatic, daemon=True).start()
         have = {r.id for r in rows}
-        rows += [Row(n, (n, "automatisch", text)) for n, text in sorted(self.auto.items()) if n not in have]
+        rows += [Row(n, (n, T("automatisch"), text)) for n, text in sorted(self.auto.items()) if n not in have]
         rows = [r for r in rows if all(w in " ".join(r.cells).lower() for w in query.lower().split())]
-        return Page("Werkzeuge", ("Name", "Stufe", "Beschreibung"), tuple(rows[:limit]), total=len(rows),
-                    note="" if self.auto else "weitere Befehle werden gelesen …")
+        return Page(T("Werkzeuge"), ("Name", T("Stufe"), T("Beschreibung")), tuple(rows[:limit]), total=len(rows),
+                    note="" if self.auto else T("weitere Befehle werden gelesen …"))
 
     def enter(self, path, name, whole=False, all=False):
         if name is None:

@@ -23,6 +23,7 @@ app:
   environment: development  # development | production | staging | tauri
   debug: false
   log_level: INFO
+  language: de  # de | en - local web interface and CLI
 
 # =============================================================================
 # Autostart Configuration (System Boot)

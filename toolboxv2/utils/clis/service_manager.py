@@ -119,7 +119,7 @@ class ServiceRegistry:
         ))
         self.register(ServiceDefinition(
             name="mcp",
-            description="MCP Server für AI Agents",
+            description="MCP Server for AI Agents",
             category="extension",
             module="toolboxv2.utils.clis.mcp_server",
             entry_point="cli_mcp_server",

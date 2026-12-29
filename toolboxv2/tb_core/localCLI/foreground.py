@@ -12,6 +12,7 @@ import time
 
 from toolboxv2.utils.system.terminal import TerminalPopen
 
+from ..lang import T
 from ..cliAdapter import ToolError
 
 TIMES, WITHIN = 3, 2.0
@@ -41,14 +42,14 @@ class _Presses:
 
 def run(argv, env, name):
     """argv starts with a Python that runs CTTY first. -> exit code; ToolError when the person ended it."""
-    print(f"── {name} · {TIMES}× Strg+C beendet und führt zurück ins Menü ──", flush=True)
+    print(T("── {0} · {1}× Strg+C beendet und führt zurück ins Menü ──", name, TIMES), flush=True)
     if not (_windows if sys.platform == "win32" else _posix)(p := _Started(argv, env)):
         code = Code(p.code)
         code.early = p.early
         return code
     sys.stdout.write(_RESET)
     sys.stdout.flush()
-    raise ToolError(f"{name} abgebrochen")
+    raise ToolError(T("{0} abgebrochen", name))
 
 
 class _Started:
