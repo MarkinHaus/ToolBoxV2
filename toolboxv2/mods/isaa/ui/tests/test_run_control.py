@@ -538,6 +538,34 @@ class WebSocketOps(Base):
         self.assertEqual(["erste"], [f["text"] for f in self.frames("user_msg")])
         self.assertEqual(["DABEI\n\n[Attached: /up.txt]"], [f["text"] for f in self.frames("steering")])
 
+    async def test_a_new_page_gets_everything_its_widgets_need(self):
+        """The page builds its widgets from the stored chat; templates may come from another chat of the agent."""
+        from toolboxv2.mods.isaa.ui.app import ChatWSHandler
+        from toolboxv2.mods.isaa.ui.stream_bridge import _ui_templates_dir
+        ws = ChatWSHandler()
+        ws.attach(self.bridge, self.store)
+        folder = _ui_templates_dir(self.store, self.name)
+        folder.mkdir(parents=True)
+        (folder / "karte.json").write_text('{"template_id": "karte", "name": "Karte", "adapter": "form"}', encoding="utf-8")
+        self.store.append(self.chat, {"type": "widget_create", "widget_id": "w1", "template": "karte", "props": {}})
+
+        async def page(conn_id):
+            got = []
+
+            async def send(frame):
+                got.append(frame)
+            ctx = SimpleNamespace(conn_id=conn_id, send=send)
+            await ws.on_message({"op": "hello", "chat_id": self.chat}, ctx)
+            return ctx, got
+
+        ctx, got = await page("first")
+        self.assertEqual(["karte"], [f["template_id"] for f in got if f["type"] == "template_register"])
+        self.assertEqual("resync_done", got[-1]["type"])
+        await ws.on_message({"op": "widget_action", "widget_id": "w1", "action": "closed", "payload": {}}, ctx)
+        _, got = await page("after a reload")
+        self.assertEqual([("widget_create", None), ("widget_event", "closed")],
+                         [(f["type"], f.get("action")) for f in got if f.get("widget_id") == "w1"])
+
     async def test_the_first_page_starts_the_jobs_once_on_the_loop_of_the_chats(self):
         started = []
 

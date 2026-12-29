@@ -121,6 +121,10 @@
     syncRun();
     let data;
     try { data = await get('/api/welcome'); } catch (_) { data = { greeting: 'Willkommen', time_interval: '' }; }
+    // Pre-create default agent state
+    Store.agents = (data.agents || []).map(name => ({ name }));
+    Store.defaultAgent = data.default_agent || 'self';
+    if (document.querySelector('.isaa-body').dataset.view !== 'welcome') return;  // another view was opened meanwhile
     const logo = document.getElementById('tpl-logo').content.cloneNode(true);
     view.innerHTML = '';
     const wrap = document.createElement('div');
@@ -131,10 +135,6 @@
       <div class="greeting-sub">${escape(data.time_interval || '')}</div>
     `);
     view.appendChild(wrap);
-
-    // Pre-create default agent state
-    Store.agents = (data.agents || []).map(name => ({ name }));
-    Store.defaultAgent = data.default_agent || 'self';
   }
 
   // ============================================================================
@@ -142,6 +142,10 @@
   // ============================================================================
 
   function renderChat() {
+    if (window.ISAA.Widgets.isOpen()) {  // the user or a new widget opened them; only the button or another chat leaves
+      syncRun();
+      return;
+    }
     const view = document.getElementById('view');
     document.querySelector('.isaa-body').dataset.view = 'chat';
     let container = view.querySelector('.chat-container');
@@ -151,7 +155,7 @@
       Chat.bindEvents(container);
       // Track user intent: at bottom → follow the stream; scrolled up → hands off.
       view.addEventListener('scroll', () => {
-        if (_progScroll) return;
+        if (_progScroll || document.querySelector('.isaa-body').dataset.view !== 'chat') return;
         Store.autoFollow = isViewAtBottom(view);
         Store.setScroll(view.scrollTop);
         updateScrollBadge();
@@ -501,15 +505,13 @@
           return;
         }
         // Widget frames: route to Widgets module (task 18-23)
-        if (window.ISAA.Widgets && window.ISAA.Widgets.handleFrame(f)) {
-          Store.pushFrame(f);
+        if (window.ISAA.Widgets.handleFrame(f)) {
+          if (f.seq) Store.pushFrame(f);
           return;
         }
         if (f.type === 'resumed') _resumeSent = false;
         Store.pushFrame(f);
-        // Don't rebuild the chat view while in widget mode — it would wipe the grid.
-        if (document.querySelector('.isaa-body').dataset.view !== 'widgets') scheduleRender();
-        else syncRun();
+        scheduleRender();
         if (['user_msg', 'steering', 'resumed', 'error', 'done', 'max_iterations', 'paused', 'cancelled'].includes(f.type)) {
           refreshLive();
         }
@@ -520,14 +522,22 @@
     // Fix 1: switch to chat view (and play the slide animation) only once the
     // chat actually has messages — a freshly created/empty chat stays on Welcome
     // until the first message is sent from the text input.
+    const shown = await window.ISAA.Widgets.restoreMode();
+    if (turn !== _opening) return;
+    if (!shown) await showView();
+    // A stopped run can only be offered for resume by a built agent.
+    _resumeSent = false;
+    refreshLive(!!Store.stoppedAt());
+  }
+
+  /** The view under the widgets: the chat, or Welcome while it is empty. */
+  async function showView() {
     if (Store.frames.length || Store.isRunning) {
+      Store.pendingScrollRestore = true;
       renderChat();
     } else {
       await renderWelcome();
     }
-    // A stopped run can only be offered for resume by a built agent.
-    _resumeSent = false;
-    refreshLive(!!Store.stoppedAt());
   }
 
   // ============================================================================
@@ -916,7 +926,7 @@
   }
 
   window.ISAA = window.ISAA || {};
-  window.ISAA.App = { init, newChat, openChat, rerender: renderChat, refreshLive };
+  window.ISAA.App = { init, newChat, openChat, rerender: renderChat, showView, refreshLive };
 
   document.addEventListener('DOMContentLoaded', init);
 })();

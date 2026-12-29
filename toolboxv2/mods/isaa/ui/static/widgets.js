@@ -23,6 +23,9 @@
   'use strict';
 
   const Store = window.ISAA.Store;
+  window.ISAA.texts({
+    'Widgets lassen sich nicht anzeigen: {0}': 'Widgets cannot be shown: {0}',
+  });
   const CDN = {
     gridstackJs: 'https://cdn.jsdelivr.net/npm/gridstack@10.3.1/dist/gridstack-all.js',
     gridstackCss: 'https://cdn.jsdelivr.net/npm/gridstack@10.3.1/dist/gridstack.min.css',
@@ -40,7 +43,7 @@
       s.src = url;
       s.async = true;
       s.onload = () => resolve();
-      s.onerror = () => reject(new Error('Failed to load ' + url));
+      s.onerror = () => { loadedScripts.delete(url); s.remove(); reject(new Error('Failed to load ' + url)); };
       document.head.appendChild(s);
     });
     loadedScripts.set(url, p);
@@ -107,24 +110,30 @@
     },
 
     form: (root, props, api) => {
-      const fields = props.fields || [];
-      const submitLabel = props.submit_label || 'Submit';
-      let html = '<form class="widget-form" style="display:flex;flex-direction:column;gap:8px">';
-      for (const f of fields) {
-        html += `<label style="font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-label)">${escape(f.label || f.name)}</label>`;
-        if (f.type === 'textarea') {
-          html += `<textarea name="${escape(f.name)}" rows="3">${escape(f.default || '')}</textarea>`;
-        } else {
-          html += `<input name="${escape(f.name)}" type="${escape(f.type || 'text')}" value="${escape(f.default || '')}">`;
+      const draft = api.draft() || {};
+      const nameOf = (f) => String(f.name || f.id || f.label || '');
+      const control = (f) => {
+        const name = escape(nameOf(f));
+        const value = String(draft[nameOf(f)] ?? f.default ?? '');
+        if (f.type === 'textarea') return `<textarea name="${name}" rows="3">${escape(value)}</textarea>`;
+        if (f.type === 'select') {
+          // an option is a text or {value, label}
+          const options = (f.options || []).map(o => (o && typeof o === 'object') ? o : { value: o, label: o });
+          return `<select name="${name}"><option value="">–</option>${options.map(o => {
+            const v = String(o.value ?? o.label);
+            return `<option value="${escape(v)}" ${v === value ? 'selected' : ''}>${escape(o.label ?? o.value)}</option>`;
+          }).join('')}</select>`;
         }
-      }
-      html += `<button class="btn-primary" type="submit">${escape(submitLabel)}</button></form>`;
-      root.innerHTML = html;
+        return `<input name="${name}" type="${escape(f.type || 'text')}" value="${escape(value)}">`;
+      };
+      root.innerHTML = '<form class="widget-form" style="display:flex;flex-direction:column;gap:8px">'
+        + (props.fields || []).map(f => `<label style="font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-label)">${escape(f.label || nameOf(f))}</label>${control(f)}`).join('')
+        + `<button class="btn-primary" type="submit">${escape(props.submit_label || 'Submit')}</button></form>`;
+      const values = () => Object.fromEntries([...root.querySelectorAll('input, textarea, select')].map(i => [i.name, i.value]));
+      root.querySelector('form').addEventListener('input', () => api.saveDraft(values()));
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
-        const data = {};
-        root.querySelectorAll('input, textarea, select').forEach(inp => { data[inp.name] = inp.value; });
-        api.emit('submit', data);
+        api.emit('submit', values());
       });
     },
 
@@ -226,17 +235,37 @@
   // WIDGET HOST (task 18)
   // ============================================================================
 
+  // `specs` is what this chat has, shown or not. The stored chat decides which widgets of the agent exist;
+  // the browser adds what only it knows: position, half-filled forms, widgets the user opened himself.
+  // `widgets` are the ones in the grid; it lives only while the widget view is shown.
+  const specs = new Map();    // widget_id -> { template, props, pin, geom, draft, local }
   let grid = null;
-  const widgets = new Map(); // widget_id -> { template, props, el }
+  let opening = null;         // promise while gridstack loads
+  const widgets = new Map();  // widget_id -> { template, props, el, api }
   const templateSpecs = new Map(); // template_id -> { name, adapter, schema, render_js } (custom only)
 
-  async function ensureGrid() {
-    if (grid) return grid;
-    loadCss(CDN.gridstackCss);
-    await loadScript(CDN.gridstackJs);
-    const view = document.getElementById('view');
-    view.innerHTML = '<div class="grid-stack" id="widget-grid"></div>';
-    document.querySelector('.isaa-body').dataset.view = 'widgets';
+  const body = document.querySelector('.isaa-body');
+  const isOpen = () => !!grid;
+
+  /** Show the grid with all widgets of the chat. False: it could not be shown, or the chat changed meanwhile. */
+  async function openGrid() {
+    if (grid) return true;
+    if (!opening) opening = buildGrid().finally(() => { opening = null; });
+    return opening;
+  }
+
+  async function buildGrid() {
+    const chat = Store.activeChatId;
+    try {
+      loadCss(CDN.gridstackCss);
+      await loadScript(CDN.gridstackJs);
+    } catch (e) {
+      _toast(T`Widgets lassen sich nicht anzeigen: ${e.message}`, 'error');
+      return false;
+    }
+    if (chat !== Store.activeChatId) return false;
+    document.getElementById('view').innerHTML = '<div class="grid-stack" id="widget-grid"></div>';
+    body.dataset.view = 'widgets';
     grid = window.GridStack.init({
       column: 12,
       cellHeight: 70,
@@ -247,159 +276,221 @@
       disableDrag: false,
       handle: '.widget-header', // drag by header → doesn't conflict with body scroll
     }, '#widget-grid');
-    // Responsive: 1 column under 768px
-    if (window.innerWidth <= 767) {
-      try { grid.column(1); } catch (_) {}
-    }
-    window.addEventListener('resize', () => {
-      if (!grid) return;
-      try { grid.column(window.innerWidth <= 767 ? 1 : 12); } catch (_) {}
-    });
-    grid.on('change', saveLayout);   // persist geometry on drag/resize
-    await restoreLayout();           // bring back persisted widgets for this chat
-    return grid;
+    fitColumns();
+    for (const id of specs.keys()) mount(id);
+    grid.on('change', saveLayout);   // geometry after drag/resize
+    saveLayout();
+    return true;
   }
+
+  // Responsive: 1 column under 768px
+  function fitColumns() {
+    if (grid) grid.column(window.innerWidth <= 767 ? 1 : 12);
+  }
+  window.addEventListener('resize', fitColumns);
+
+  /** Take the grid down; what the chat has stays in `specs`. */
+  function dropGrid() {
+    if (!grid) return;
+    rememberGeometry();
+    const old = grid;
+    grid = null;
+    widgets.clear();
+    controllerBody = null;
+    old.offAll();
+    old.destroy(false);
+  }
+
   // ============================================================================
-  // PERSISTENCE — widget set + geometry per chat (survives mode switch + reload)
+  // PERSISTENCE — per chat in the browser, on top of the stored chat
   // ============================================================================
 
-  let _restoring = false;
+  const _layoutKey = () => 'isaa.widgets.' + (Store.activeChatId || '_');
+  const _modeKey = () => 'isaa.widgets_open.' + (Store.activeChatId || '_');
 
-  function _layoutKey() {
-    return 'isaa.widgets.' + (Store.activeChatId || '_');
+  function lsSet(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { console.warn('[widget] not saved in the browser:', e.message); }
+  }
+
+  let ctlGeom = null;
+
+  function rememberGeometry() {
+    if (!grid || grid.getColumn() !== 12) return;  // the single column of a phone is no layout of its own
+    for (const [id, w] of widgets) {
+      const n = w.el.gridstackNode;
+      if (!n) continue;
+      const geom = { x: n.x, y: n.y, w: n.w, h: n.h };
+      if (id === CONTROLLER_ID) ctlGeom = geom;
+      else if (specs.has(id)) specs.get(id).geom = geom;
+    }
   }
 
   function saveLayout() {
-    const out = [];
-    let hasCtl = false;
-    for (const [id, w] of widgets) {
-      const n = w.el.gridstackNode || {};
-      out.push({
-        widgetId: id,
-        template: w.template,
-        props: id === CONTROLLER_ID ? null : w.props,  // controller body is rebuilt; only geometry matters
-        pin: w.pin || null,
-        x: n.x, y: n.y, w: n.w, h: n.h,
-      });
-      if (id === CONTROLLER_ID) hasCtl = true;
-    }
-    // Controller not mounted yet (e.g. save fires during restore) → keep its prior
-    // geometry so it doesn't snap to 0,0 and shove the user layout.
-    if (!hasCtl) {
-      const prev = loadLayout().find(s => s && s.widgetId === CONTROLLER_ID);
-      if (prev) out.push(prev);
-    }
-    try { localStorage.setItem(_layoutKey(), JSON.stringify(out)); } catch (_) {}
+    rememberGeometry();
+    const out = [...specs].map(([id, sp]) => ({
+      widgetId: id, local: sp.local, draft: sp.draft, ...sp.geom,
+      ...(sp.local ? { template: sp.template, props: sp.props, pin: sp.pin } : {}),
+    }));
+    if (ctlGeom) out.push({ widgetId: CONTROLLER_ID, ...ctlGeom });
+    lsSet(_layoutKey(), JSON.stringify(out));
   }
 
   function loadLayout() {
     try {
-      const raw = localStorage.getItem(_layoutKey());
-      return raw ? JSON.parse(raw) : [];
+      return (JSON.parse(localStorage.getItem(_layoutKey())) || []).filter(s => s && s.widgetId);
     } catch (_) { return []; }
   }
 
-  async function restoreLayout() {
-    const saved = loadLayout();
-    if (!saved.length) return;
-    _restoring = true;
-    try {
-      for (const s of saved) {
-        if (!s || !s.widgetId || s.widgetId === CONTROLLER_ID) continue;
-        await createWidget(s.widgetId, s.template, s.props || {}, s.pin || null,
-          { x: s.x, y: s.y, w: s.w, h: s.h });
-      }
-    } finally {
-      _restoring = false;
-    }
-    saveLayout();
+  function saveMode() {
+    lsSet(_modeKey(), !grid ? '' : widgets.has(CONTROLLER_ID) ? 'controller' : 'widgets');
   }
 
-  async function createWidget(widgetId, template, props, pin, geom) {
-    await ensureGrid();
-    if (widgets.has(widgetId)) return;  // guard against duplicate (restore/live)
-    const adapter = adapters[template];
-    if (!adapter) {
-      console.warn('[widget] unknown adapter:', template);
-      return;
+  /** Read the widgets of the chat again from its frames and from the browser. */
+  function loadChat() {
+    specs.clear();
+    ctlGeom = null;
+    const known = new Set();
+    for (const f of Store.frames) {
+      const id = f.widget_id, sp = specs.get(id);
+      if (f.type === 'widget_create') {
+        known.add(id);
+        specs.set(id, { template: f.template, props: { ...f.props }, pin: f.pin || null, local: false });
+      } else if (f.type === 'widget_update' && sp) Object.assign(sp.props, f.props_patch);
+      else if (closes(f)) specs.delete(id);
+      else if (f.type === 'template_register') handleFrame(f);
     }
-    const g = geom || pin;
-    const w = (g && g.w) || 4;
-    const h = (g && g.h) || 3;
-    const x = (g && g.x !== undefined && g.x !== null) ? g.x : 0;
-    const y = (g && g.y !== undefined && g.y !== null) ? g.y : 0;
-    const noResize = pin ? 'gs-no-resize="true"' : '';  // only an agent pin locks
-    const noMove = pin ? 'gs-no-move="true"' : '';
-    const html = `<div class="grid-stack-item" gs-w="${w}" gs-h="${h}" gs-x="${x}" gs-y="${y}" ${noResize} ${noMove} data-widget-id="${escape(widgetId)}">
+    for (const s of loadLayout()) {
+      const geom = s.w ? { x: s.x, y: s.y, w: s.w, h: s.h } : null;
+      if (s.widgetId === CONTROLLER_ID) { ctlGeom = geom; continue; }
+      if (specs.has(s.widgetId)) Object.assign(specs.get(s.widgetId), { geom, draft: s.draft });
+      else if (s.local !== false && s.template && !known.has(s.widgetId)) {
+        specs.set(s.widgetId, { template: s.template, props: s.props || {}, pin: s.pin || null, geom, draft: s.draft, local: true });
+      }
+    }
+    if (!grid) return;     // else a rollback while the widgets are shown
+    for (const id of [...widgets.keys()]) if (id !== CONTROLLER_ID) unmount(id);
+    for (const id of specs.keys()) mount(id);
+  }
+
+  Store.on('chat:changed', () => { dropGrid(); loadChat(); });
+  Store.on('frames:reset', loadChat);
+
+  /** After a reload: show the widgets again if they were shown. False: show the chat. */
+  async function restoreMode() {
+    const mode = localStorage.getItem(_modeKey());
+    if (!mode || (mode === 'widgets' && !specs.size) || !await openGrid()) return false;
+    if (mode === 'controller') createControllerWidget();
+    return true;
+  }
+
+  // ============================================================================
+  // WIDGETS
+  // ============================================================================
+
+  const closes = (f) => f.type === 'widget_close' || (f.type === 'widget_event' && f.action === 'closed');
+
+  function addCard(id, title, geom, pin, closable) {
+    const g = geom || pin || {};
+    const lock = pin ? 'gs-no-resize="true" gs-no-move="true"' : '';  // only an agent pin locks
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = `<div class="grid-stack-item" gs-w="${g.w || 4}" gs-h="${g.h || 3}" gs-x="${g.x ?? 0}" gs-y="${g.y ?? 0}" ${lock} data-widget-id="${escape(id)}">
       <div class="grid-stack-item-content widget-card">
         <div class="widget-header">
-          <span class="widget-title">${escape(template)}</span>
-          <button class="widget-close" data-action="close">×</button>
+          <span class="widget-title">${escape(title)}</span>
+          ${closable ? '<button class="widget-close" data-action="close">×</button>' : ''}
         </div>
         <div class="widget-body"></div>
       </div>
     </div>`;
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = html;
     const el = wrapper.firstElementChild;
     grid.addWidget(el);
-    const body = el.querySelector('.widget-body');
-    const api = {
-      emit: (name, payload) => {
-        if (window.ISAA.WS) window.ISAA.WS.send({ op: 'widget_action', widget_id: widgetId, action: name, payload });
-      },
-      set_var: (scope, key, value) => {
-        if (window.ISAA.WS) window.ISAA.WS.send({ op: 'widget_action', widget_id: widgetId, action: 'set_var', payload: { scope, key, value } });
-      },
-    };
-    try {
-      await adapter(body, props, api, widgetId);
-    } catch (e) {
-      body.innerHTML = `<pre style="color:var(--error)">${escape(e.message)}</pre>`;
-    }
-    el.querySelector('[data-action="close"]').addEventListener('click', () => closeWidget(widgetId));
-    widgets.set(widgetId, { template, props, el, api, pin: pin || null });
-    if (controllerBody) renderControllerBody();
-    if (!_restoring) saveLayout();
+    return el;
   }
 
-  function closeWidget(widgetId) {
-    const w = widgets.get(widgetId);
-    if (!w) return;
-    if (grid) grid.removeWidget(w.el);
-    widgets.delete(widgetId);
+  /** Put a widget of this chat into the grid. Without its template it waits: registerTemplate calls again. */
+  function mount(id) {
+    const sp = specs.get(id);
+    if (!grid || !sp || widgets.has(id)) return;
+    if (!adapters[sp.template]) {
+      console.warn('[widget] unknown adapter:', sp.template);
+      return;
+    }
+    const send = (action, payload) => window.ISAA.WS.send({ op: 'widget_action', widget_id: id, action, payload });
+    const api = {
+      emit: send,
+      set_var: (scope, key, value) => send('set_var', { scope, key, value }),
+      draft: () => sp.draft,
+      saveDraft: (values) => { sp.draft = values; saveLayout(); },
+    };
+    const el = addCard(id, sp.props.title || sp.template, sp.geom, sp.pin, true);
+    el.querySelector('[data-action="close"]').addEventListener('click', () => closeWidget(id, true));
+    widgets.set(id, { template: sp.template, props: sp.props, el, api });
+    paint(id);
     if (controllerBody) renderControllerBody();
-    if (!_restoring) saveLayout();
-    if (widgets.size === 0) exitWidgetMode();
+  }
+
+  async function paint(id) {
+    const w = widgets.get(id);
+    const root = w.el.querySelector('.widget-body');
+    root.innerHTML = '';
+    try { await adapters[w.template](root, w.props, w.api, id); }
+    catch (e) { root.innerHTML = `<pre style="color:var(--error)">${escape(e.message)}</pre>`; }
+  }
+
+  function unmount(id) {
+    const w = widgets.get(id);
+    if (!w) return;
+    widgets.delete(id);
+    grid.removeWidget(w.el);
+    if (controllerBody) renderControllerBody();
+  }
+
+  /** A new widget, of the agent (`local` false) or of the user, and the view that shows it. */
+  async function createWidget(widgetId, template, props, pin, local = true) {
+    if (!specs.has(widgetId)) specs.set(widgetId, { template, props: { ...props }, pin: pin || null, local });
+    if (await openGrid()) mount(widgetId);
+    saveLayout();
+    saveMode();
+  }
+
+  function closeWidget(widgetId, byUser) {
+    const sp = specs.get(widgetId);
+    if (!sp) return;
+    // The stored chat has to know it, or the widget would be back after a reload.
+    if (byUser && !sp.local) window.ISAA.WS.sendWhenReady({ op: 'widget_action', widget_id: widgetId, action: 'closed', payload: {} });
+    unmount(widgetId);
+    specs.delete(widgetId);
+    saveLayout();
+    if (grid && widgets.size === 0) exitWidgetMode();
   }
 
   function updateWidget(widgetId, propsPatch) {
-    const w = widgets.get(widgetId);
-    if (!w) return;
-    Object.assign(w.props, propsPatch);
-    const body = w.el.querySelector('.widget-body');
-    body.innerHTML = '';
-    adapters[w.template](body, w.props, w.api, widgetId);
+    const sp = specs.get(widgetId);
+    if (!sp) return;
+    Object.assign(sp.props, propsPatch);
+    if (sp.local) saveLayout();
+    if (!widgets.has(widgetId)) return;
+    widgets.get(widgetId).el.querySelector('.widget-title').textContent = sp.props.title || sp.template;
+    paint(widgetId);
   }
 
   function exitWidgetMode() {
     saveLayout();
-    grid = null;
-    widgets.clear();
-    controllerBody = null;
-    document.querySelector('.isaa-body').dataset.view = Store.activeChatId ? 'chat' : 'welcome';
-    if (window.ISAA.App && window.ISAA.App.rerender) window.ISAA.App.rerender();
+    dropGrid();
+    saveMode();
+    body.dataset.view = Store.activeChatId ? 'chat' : 'welcome';
+    window.ISAA.App.showView();
   }
 
   /** Manual switch between chat and widget mode (bottom-right button). */
   async function toggleMode() {
-    if (document.querySelector('.isaa-body').dataset.view === 'widgets') {
-      exitWidgetMode();
-    } else {
-      await ensureGrid();
-      await createControllerWidget()
-    }
+    if (opening) return;     // it is on its way
+    if (grid) { exitWidgetMode(); return; }
+    if (!await openGrid()) return;
+    createControllerWidget();
+    saveMode();
   }
+
   // ============================================================================
   // CONTROLLER WIDGET (manual open/close + template import/export)
   // ============================================================================
@@ -469,11 +560,11 @@
     const lbl = 'font-size:9px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-label);margin-bottom:4px';
     const opts = Object.keys(adapters).filter(k => k !== 'html')
       .map(k => `<option value="${escape(k)}">${escape(k)}</option>`).join('');
-    const active = [...widgets.keys()].filter(id => id !== CONTROLLER_ID);
+    const active = [...specs.keys()];
     seedVarCache();
     const activeHtml = active.length
       ? active.map(id => {
-          const w = widgets.get(id);
+          const w = specs.get(id);
           return `<li style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:2px 0">
             <span style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(w.template)} · ${escape(id)}</span>
             <button class="ctl-close-one" data-id="${escape(id)}" style="background:none;border:none;color:var(--error,#ff6b6b);cursor:pointer;font-size:14px">×</button>
@@ -526,7 +617,7 @@
       createWidget(genId(), tpl, props);
     });
     controllerBody.querySelectorAll('.ctl-close-one').forEach(b => {
-      b.addEventListener('click', () => closeWidget(b.dataset.id));
+      b.addEventListener('click', () => closeWidget(b.dataset.id, true));
     });
     controllerBody.querySelectorAll('.ctl-reset-state').forEach(b => {
       b.addEventListener('click', () => resetStorageKey(b.dataset.key));
@@ -539,24 +630,9 @@
     });
   }
 
-  async function createControllerWidget() {
-    const savedCtl = loadLayout().find(s => s && s.widgetId === CONTROLLER_ID);
-    await ensureGrid();
-    if (widgets.has(CONTROLLER_ID)) return;
-    const cw = (savedCtl && savedCtl.w) || 3;
-    const ch = (savedCtl && savedCtl.h) || 6;
-    const cx = (savedCtl && savedCtl.x != null) ? savedCtl.x : 0;
-    const cy = (savedCtl && savedCtl.y != null) ? savedCtl.y : 0;
-    const html = `<div class="grid-stack-item" gs-w="${cw}" gs-h="${ch}" gs-x="${cx}" gs-y="${cy}" data-widget-id="${CONTROLLER_ID}">
-      <div class="grid-stack-item-content widget-card">
-        <div class="widget-header"><span class="widget-title">Controller</span></div>
-        <div class="widget-body" style="overflow:auto"></div>
-      </div>
-    </div>`;
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = html;
-    const el = wrapper.firstElementChild;
-    grid.addWidget(el);
+  function createControllerWidget() {
+    if (!grid || widgets.has(CONTROLLER_ID)) return;
+    const el = addCard(CONTROLLER_ID, 'Controller', ctlGeom || { x: 0, y: 0, w: 3, h: 6 }, null, false);
     controllerBody = el.querySelector('.widget-body');
     widgets.set(CONTROLLER_ID, { template: 'controller', props: {}, el, api: null });
     renderControllerBody();
@@ -587,14 +663,14 @@
 
   function handleFrame(frame) {
     if (frame.type === 'widget_create') {
-      createWidget(frame.widget_id, frame.template, frame.props || {}, frame.pin);
+      createWidget(frame.widget_id, frame.template, frame.props || {}, frame.pin, false);
       return true;
     }
     if (frame.type === 'widget_update') {
       updateWidget(frame.widget_id, frame.props_patch || {});
       return true;
     }
-    if (frame.type === 'widget_close') {
+    if (closes(frame)) {
       closeWidget(frame.widget_id);
       return true;
     }
@@ -643,6 +719,7 @@
       render_js: renderJs || null,
     });
     if (controllerBody) renderControllerBody();
+    for (const id of specs.keys()) mount(id);   // widgets that waited for it
   }
 
   // Iframe→parent action bridge
@@ -659,7 +736,9 @@
   });
 
   window.ISAA = window.ISAA || {};
-  window.ISAA.Widgets = { handleFrame, createWidget, closeWidget, updateWidget, exitWidgetMode, toggleMode };
+  window.ISAA.Widgets = { handleFrame, createWidget, closeWidget, updateWidget, exitWidgetMode, toggleMode, restoreMode, isOpen };
+
+  loadChat();   // widgets the user opened before any chat
 
   const _tg = document.getElementById('widget-toggle');
   if (_tg) _tg.addEventListener('click', toggleMode);

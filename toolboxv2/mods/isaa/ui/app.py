@@ -20,7 +20,7 @@ from toolboxv2.tb_web import FastTB
 from toolboxv2.tb_web.uploads import get_upload_manager
 
 from .chat_store import ChatStore
-from .stream_bridge import StreamBridge, BridgeBroadcaster
+from .stream_bridge import StreamBridge, BridgeBroadcaster, _load_agent_templates
 from .routes import chats as chats_routes
 from .routes import vfs as vfs_routes
 from .routes import agents as agents_routes
@@ -187,6 +187,10 @@ class ChatWSHandler:
             if self._connections.get(ctx.conn_id) != chat_id:
                 return
             self._channels.setdefault(chat_id, set()).add(ctx.conn_id)
+            # Widgets of this chat may need templates the agent defined in another one.
+            meta = self.store.get_meta(chat_id)
+            for template in _load_agent_templates(self.store, meta.agent) if meta else ():
+                await ctx.send(template)
             await ctx.send({
                 "type": "resync_done",
                 "is_running": self.bridge.is_running(chat_id) if self.bridge else False,
