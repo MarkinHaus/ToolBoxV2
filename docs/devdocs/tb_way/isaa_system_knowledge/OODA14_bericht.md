@@ -36,5 +36,9 @@ Nebenbei: Links in Antworten öffnen jetzt einen neuen Tab, statt den Chat zu er
 | Echter Server, echter Prüfprozess: einhängen, ersetzen, Anfragen während des Wechsels, Neustart, anderer Prozess, Zugriff aus dem Netz | 12 Tests grün |
 | Der Weg vom ersten Wort bis zum Link mit den Werkzeugen und dem Code aus dem Leitfaden | grün |
 | Browser gegen die echte Isaa-UI: veröffentlichen, öffnen, Fehler, entfernen, Handy | 11 von 11 |
+| Gegenproben: 8 eingebaute Fehler | alle 8 rot. Einer blieb zuerst grün, der Test dafür ist ergänzt |
+| Übrige localUI-Tests mit und ohne Patch | dieselben Ergebnisse, neu rot: 0 |
+
+Schon vorher rot: `test_docker_build::test_all_feature_build_args_declared` und 2 Tests in `test_language_ui`. 11 Browser-Tests (`test_isaa_ui`, `test_language_ui`) starten hier nicht, weil Playwright für Python fehlt.
 
 Gemeldet, nicht geändert: Ohne die gebaute Datei `tb_web/tbjs/dist/tbjs.css` startet kein FastTB-Server. Sie fehlt in einem frischen Checkout, bis das Frontend gebaut ist.

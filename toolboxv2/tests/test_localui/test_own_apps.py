@@ -176,6 +176,11 @@ class Echo:
         self.assertEqual(("running", True), tuple((i["state"], "ZeroDivision" in i["error"]) for i in own_apps.listing())[0])
         self.assertIn("own:v", {m["source"] for m in app.list_mounted()})
 
+        # loads, but its page fails: only the check sees that
+        self.write("v", "from toolboxv2.tb_web import FastTB\napp = FastTB('V')\napp.get('/')(lambda: 1 / 0)\n")
+        self.assertFalse(own_apps.publish("v")["ok"])
+        self.assertIn("zwei!", self.get("/apps/v/")[1])
+
     def test_requests_during_a_change_are_all_answered(self):
         app = self.ui()
         self.write("busy", PAGE % "da")
