@@ -203,10 +203,10 @@ class Session:
                     self.end()
                     while self.side.keys(0.5):
                         pass                        # further Ctrl+C must not end the menu as well
-                elif not left:
-                    self.early = bool(re.search(rb"[\r\n]", self.side.unread()))
             finally:
                 self._back()
+            if not left and not self.aborted:       # an Enter that came too late for it answers "Enter zurück zum Menü"
+                self.early = bool(re.search(rb"[\r\n]", self.side.unread()))
         if not left:
             self.side.close()
         return left
@@ -290,9 +290,13 @@ class _PosixSide:
             data = data[os.write(1, data):]
 
     def unread(self):
-        """Keys it did not read any more."""
+        """Keys it did not read any more. From here on Enter is the end of a line, as our own input() needs it."""
         import termios
         import tty
+        mode = termios.tcgetattr(0)
+        mode[0] |= termios.ICRNL
+        termios.tcsetattr(0, termios.TCSANOW, mode)
+        self.waiting += self.keys(0) or b""
         try:
             os.set_blocking(self.sub, False)
             tty.setraw(self.sub, termios.TCSANOW)   # the default would throw the keys away
