@@ -273,3 +273,5 @@ Beim Schreiben der Tests musste entschieden werden, was die Specs offen ließen:
 | Wechsel vom Relay auf direkt | Der alte Weg bleibt noch `dead_s` offen, damit begonnene Ströme zu Ende gehen |
 | `share` mit mehreren Nodes | Jeder teilt mit jedem direkt. Marken je Gerät **und** Namensraum in `tb_com.share` (tb_data führt sie nur je Gerät) |
 | `share` und Paket-Schlüssel | gehen im selben Strom an vertraute Nodes; der ist zwischen den Nodes verschlüsselt |
+| `share` und große Pakete | Der Sender legt Pakete über 4 MiB in eine Datei neben dem Speicher (`blobs/*.tmp`, verschlüsselt wie der Speicher selbst) statt in den RAM. Der Paket-Schlüssel bleibt im RAM. Grenze wie in §15: Zuwachs ≤ 64 MiB je Prozess. Die Platte braucht kurz den Platz des Pakets |
+| Start von `share` | Jede Seite fragt nach Neuem **und** meldet den eigenen Bestand. Die Reihenfolge, in der die Nodes teilen, ist damit egal |

@@ -61,7 +61,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 
 **Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md) · [tb_com Phase 7 (Validierung mit isaa)](prompts/tb_com_phase7_validierung.md) · [tb_data Phase 5 (Tests)](prompts/tb_data_phase5_tests.md) · [tb_data Phase 6 (Implementierung)](prompts/tb_data_phase6_impl.md) · [tb_data Phase 9 (Umstellung)](prompts/tb_data_phase9_umstellung.md). Sie werden in eine neue Session kopiert.
 
-**tb_core:** [Bereitschaft und Vorschlag für den Schnitt](tb_core/00_bereitschaft.md)
+**tb_core:** [OODA 1 Analyse](../../../toolboxv2/tb_core/OODA1_analyse.md) (wartet auf Antworten) · [Bereitschaft und Vorschlag für den Schnitt](tb_core/00_bereitschaft.md)
 
 **CloudM-Umbau:** vorgemerkte Aufgaben aus tb_data (C1–C6, dazu Messwerte) in [`tb_data/specs.md` §19.3](../../../toolboxv2/tb_data/specs.md)
 

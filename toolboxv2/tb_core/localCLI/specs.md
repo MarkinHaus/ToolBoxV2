@@ -64,6 +64,10 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | F4 Fehler | letzte 24 Stunden, gleiche zusammengefasst, auch Fehlstart und Absturz eines Dienstes aus F2 (überwacht, solange die CLI offen ist), Enter zeigt den vollen Text und führt weiter ins Log |
 | F5 Geräte | §4 |
 | F6 Terminal | der markierte Befehl bekommt das ganze Terminal, danach kommt das Menü zurück |
+| F6 oder Alt+6 in der Anwendung | zurück ins Menü, **die Anwendung läuft weiter**. Oben steht „● … läuft · F6“. Dieselbe Taste führt wieder hinein, das Bild wird neu gezeichnet; bei einfachen Programmen stehen die letzten Zeilen da. Umschalt+F6 kommt als F6 bei der Anwendung an. Ist sie inzwischen fertig, steht das oben, F6 zeigt ihr Ende |
+| Zweite Anwendung | Immer nur eine. „… läuft noch und muss zuerst geschlossen werden“: schließen und neue starten, zurück zur laufenden, oder Esc |
+| CLI beenden, während eine läuft | „… läuft noch. Sicher beenden?“: zurück zur Anwendung (erste Wahl) oder Anwendung schließen und CLI beenden. Wird das Fenster geschlossen, endet sie mit |
+| Grenzen | Sie lebt so lange wie die CLI. Eine SSH-Verbindung aus F5 lässt sich nicht verlassen. Unter Windows braucht es `pywinpty` (Abhängigkeit nur dort); fehlt es, bleibt nur 3× Strg+C, und die CLI sagt das |
 | Zurück aus dem Terminal | Oben steht sofort, was läuft und wie man zurückkommt. Ein Strg+C bekommt der Befehl selbst. **Drei innerhalb von 2 s beenden ihn immer**, auch wenn er hängt oder Strg+C abfängt; danach steht das Menü wieder da. Beendet wird nur seine eigene Sitzung, gestartete Dienste laufen weiter. Unter Windows zählt die Taste nur, solange das Fenster vorn ist |
 | F7 Browser | öffnet localUI, nur auf dem Desktop |
 | F8 Werkzeuge | alle Werkzeuge mit ihrer Stufe (automatisch, angebunden, nativ); Enter öffnet die native Seite oder die Befehle des Werkzeugs |
