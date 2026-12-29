@@ -8,6 +8,22 @@
 
   window.ISAA.texts({
     'laden…': 'loading…',
+    'Eigene Web-Apps. Der Agent baut sie, hier laufen sie ohne eigenen Port und nur auf diesem Rechner.':
+      'Own web apps. The agent builds them, they run here without a port of their own and only on this machine.',
+    'Noch keine Apps. Frag den Agenten zum Beispiel: „Bau mir eine App für meine Notizen.“':
+      'No apps yet. Ask the agent, for example: "Build me an app for my notes."',
+    'Dieser Server bietet keine eigenen Apps an. Starte die Oberfläche neu.':
+      'This server does not offer own apps. Restart the UI.',
+    'läuft': 'running',
+    'wird geprüft…': 'being checked…',
+    'Fehler': 'error',
+    'nicht veröffentlicht': 'not published',
+    'Öffnen': 'Open',
+    'Neu laden': 'Reload',
+    'Veröffentlichen': 'Publish',
+    'Entfernen': 'Remove',
+    '„{0}“ aus der Oberfläche entfernen? Die Dateien bleiben erhalten.': 'Remove "{0}" from the UI? Its files stay.',
+    'Die laufende Fassung ist die alte.': 'The running version is the old one.',
     'Systemwissen der ToolBox': 'ToolBox system knowledge',
     'Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.':
       'The agent knows docs, mods and flows and can build new ones. Switched off, this costs no tokens.',
@@ -727,6 +743,58 @@ const src = modal.querySelector('#m-text').value;
     load();
   }
 
+  // ============================================================================
+  // APPS: own FastTB apps in this UI (tb_core/localUI/own_apps.py)
+  // ============================================================================
+
+  let _appsTimer = null;
+
+  async function renderApps(panel) {
+    clearTimeout(_appsTimer);
+    panel.innerHTML = `<h3 class="sb-panel-title">Apps</h3>
+      <p class="app-hint">${escape(T`Eigene Web-Apps. Der Agent baut sie, hier laufen sie ohne eigenen Port und nur auf diesem Rechner.`)}</p>
+      <div id="app-list"><em>${escape(T`laden…`)}</em></div>`;
+    const list = panel.querySelector('#app-list');
+    const STATES = { running: T`läuft`, checking: T`wird geprüft…`, failed: T`Fehler`, off: T`nicht veröffentlicht` };
+
+    const load = async () => {
+      let apps;
+      try { ({ apps } = await get('/api/apps')); }
+      catch (e) {
+        list.innerHTML = `<em>${escape(e.message.startsWith('404')
+          ? T`Dieser Server bietet keine eigenen Apps an. Starte die Oberfläche neu.` : T`Fehler: ${e.message}`)}</em>`;
+        return;
+      }
+      if (!list.isConnected) return;
+      list.innerHTML = apps.length ? apps.map(a => `
+        <div class="app-row" data-name="${escape(a.name)}">
+          <div class="app-head"><span class="app-title">${escape(a.title)}</span>
+            <span class="app-state" data-state="${escape(a.state)}">${escape(STATES[a.state] || a.state)}</span></div>
+          <code class="app-path">${escape(a.path)}</code>
+          ${a.error ? `<pre class="app-error">${a.state === 'running' ? escape(T`Die laufende Fassung ist die alte.`) + '\n' : ''}${escape(a.error)}</pre>` : ''}
+          <div class="app-buttons">
+            ${a.state === 'running' ? `<a class="btn-secondary" href="${escape(a.path)}" target="_blank" rel="noopener">${escape(T`Öffnen`)}</a>` : ''}
+            <button class="btn-secondary" data-do="publish" ${a.state === 'checking' ? 'disabled' : ''}>${escape(a.published ? T`Neu laden` : T`Veröffentlichen`)}</button>
+            ${a.published ? `<button class="btn-secondary" data-do="unpublish">${escape(T`Entfernen`)}</button>` : ''}
+          </div>
+        </div>`).join('')
+        : `<em>${escape(T`Noch keine Apps. Frag den Agenten zum Beispiel: „Bau mir eine App für meine Notizen.“`)}</em>`;
+      list.querySelectorAll('[data-do]').forEach(b => b.addEventListener('click', async () => {
+        const a = apps.find(x => x.name === b.closest('.app-row').dataset.name);
+        if (b.dataset.do === 'unpublish' && !await window.ISAA.UI.confirm(
+          T`„${a.title}“ aus der Oberfläche entfernen? Die Dateien bleiben erhalten.`, { danger: true, okLabel: T`Entfernen` })) return;
+        b.disabled = true;
+        try { await post(`/api/apps/${encodeURIComponent(a.name)}/${b.dataset.do}`); }
+        catch (e) { window.ISAA.UI.toast(T`Fehler: ${e.message}`, 'error'); }
+        load();
+      }));
+      clearTimeout(_appsTimer);
+      // a check runs, or the agent publishes something while the list is open
+      _appsTimer = setTimeout(() => { if (list.isConnected) load(); }, apps.some(a => a.state === 'checking') ? 700 : 5000);
+    };
+    await load();
+  }
+
   // delete helper (del is shadowed inside renderTools scope by param name)
   async function del2(path) {
     const r = await fetch(path, { method: 'DELETE', credentials: 'same-origin' });
@@ -950,6 +1018,7 @@ const src = modal.querySelector('#m-text').value;
     else if (name === 'agent') renderAgent(panel);
     else if (name === 'skills') renderSkills(panel);
     else if (name === 'tools') renderTools(panel);
+    else if (name === 'apps') renderApps(panel);
     else if (name === 'settings') renderSettings(panel);
   }
 
@@ -1051,6 +1120,7 @@ const src = modal.querySelector('#m-text').value;
     else if (name === 'agent') renderAgent(panel);
     else if (name === 'skills') renderSkills(panel);
     else if (name === 'tools') renderTools(panel);
+    else if (name === 'apps') renderApps(panel);
     else if (name === 'settings') renderSettings(panel);
   }
 

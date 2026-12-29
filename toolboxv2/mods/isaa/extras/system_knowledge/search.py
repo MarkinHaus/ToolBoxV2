@@ -162,7 +162,10 @@ KINDS = {"function": "fn", "mod": "mod", "flow": "flow", "app": "app"}
 
 def catalog() -> list:
     from toolboxv2.tb_core.localUI import catalog as C
-    return C.load()["items"]
+    from toolboxv2.tb_core.localUI import own_apps
+    own = [{"kind": "app", "name": i["name"], "title": f"{i['title']} (own app, {i['path']})", "desc": i["error"] or "",
+            "path": str(own_apps.folder() / i["name"] / "app.py")} for i in own_apps.listing()]
+    return [*own, *C.load()["items"]]
 
 
 def signature(item: dict) -> str:

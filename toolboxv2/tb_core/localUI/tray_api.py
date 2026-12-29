@@ -375,6 +375,9 @@ def reload_from_src(module_path: str, attr: str = "app",
 def _cmd_unmount_app(source: str, **_) -> dict:
     if _owner_app is None:
         return {"unmounted": False, "error": "no owner app"}
+    if source.startswith("own:"):
+        from . import own_apps
+        return {"unmounted": own_apps.unpublish(source[4:]), "source": source}
     ok = _owner_app.unmount_app(source)
     if ok and source.startswith("app:"):
         _save_mounted_apps([n for n in load_mounted_apps() if n != source[4:]])

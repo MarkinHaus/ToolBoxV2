@@ -34,7 +34,9 @@ def _feature_files():
 def apps(app, isaa=True):
     """Every app of feature.yaml plus whatever else is mounted, with its address and state."""
     from toolboxv2.utils.system.user_apps import _entries
-    mounted = {m["source"]: m["prefix"] for m in app.list_mounted()}
+    listed = app.list_mounted()
+    mounted = {m["source"]: m["prefix"] for m in listed}
+    titles = {m["source"]: m["title"] for m in listed if m["source"].startswith("own:")}
     out = []
     for f in _feature_files():
         installed = (f.parent / ".installed").exists()
@@ -46,7 +48,7 @@ def apps(app, isaa=True):
                         "can_mount": bool(a["mount"]) and installed, "yaml": f.parent.name})
             mounted.pop(source, None)
     for source, prefix in mounted.items():
-        out.append({"name": source.removeprefix("app:"), "title": source.removeprefix("app:"), "desc": "",
+        out.append({"name": source.removeprefix("app:"), "title": titles.get(source) or source.removeprefix("app:"), "desc": "",
                     "feature": None, "path": "/" + str(prefix).strip("/"), "source": source, "running": True,
                     "installed": True, "can_mount": False, "yaml": None})
     return out if isaa else [a for a in out if a["feature"] != "isaa" and "isaa" not in a["name"].lower()]

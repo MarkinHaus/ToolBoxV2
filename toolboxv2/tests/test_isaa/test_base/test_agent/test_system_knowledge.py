@@ -249,6 +249,36 @@ class V3(Runs, unittest.IsolatedAsyncioTestCase):
             self.assertIn("return Result.ok(data=a + b)", self.file.read_text(encoding="utf-8"), answers)
         self.assertIn("add returned: 3", str(answers))
 
+    async def test_a_web_app_from_the_first_word_to_the_link(self):
+        from toolboxv2.tb_core.localUI import own_apps
+        from toolboxv2.tb_web import FastTB
+        self.agent.set_system_knowledge(True)
+        code = re.search(r"```python\n(.+?)```", sk.guide("app"), re.S)[1]
+        said = lambda: "\n".join(str(m.get("content")) for m in self.router.now)      # noqa: E731
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"TB_HOME": home}):
+            ui = FastTB("UI")
+            with patch.object(own_apps, "_owner", None):
+                own_apps.attach(ui)
+
+                async def mount():
+                    folder = re.search(r"vfs_mount\('(.+?)', '(.+?)'\)", said())
+                    return tc("vfs_mount", local_path=folder[1], vfs_path=folder[2])
+
+                async def write():
+                    return tc("vfs_shell", reason="code", command=f"write /know_notes/app.py <<'EOF'\n{code}\nEOF")
+                answers = await self.play([tc("create_app", name="know_notes", title="Notes"), mount, write,
+                                           tc("publish_app", name="know_notes"), fin("ok")], [],
+                                          query="bau mir eine web-app für meine notizen")
+                self.assertIn('"create_app"', self.seen()[0][1], "the guide brings its tools")
+                self.assertTrue(ui.resolve_route("/apps/know_notes/api/notes/monday", "POST"), answers)
+                self.assertIn("/apps/know_notes/", str(answers))
+                (own_apps.folder() / "know_notes" / "app.py").write_text("1 / 0", encoding="utf-8")
+                self.assertIn("ZeroDivisionError", await tools.publish_app("know_notes"))
+                self.assertIn("app:know_notes", await tools.tb_search("notes", "app"))
+                self.assertIn("1 / 0", await tools.tb_read("app:know_notes"))
+                self.assertIn("files stay", await tools.unpublish_app("know_notes"))
+                self.assertIsNone(ui.resolve_route("/apps/know_notes/", "GET"))
+
     async def test_the_line_is_not_for_sub_agents(self):
         self.agent.set_system_knowledge(True)
         for engine in ("v3", "page"):
@@ -287,7 +317,8 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         token = current_sub.set("sub_1")
         try:
             for name, args in (("create_mod", ("SubMod",)), ("check_mod", ("SubMod",)),
-                               ("create_flow", ("sub_flow", "Sub", [])), ("edit_flow", ("sub_flow", []))):
+                               ("create_flow", ("sub_flow", "Sub", [])), ("edit_flow", ("sub_flow", [])),
+                               ("create_app", ("sub_app",)), ("publish_app", ("sub_app",)), ("unpublish_app", ("sub_app",))):
                 self.assertIn("sub-agent can only look up", await funcs[name](*args), name)
             self.assertIn("create_mod", funcs["tb_guide"]("mod"))
             self.assertTrue(await funcs["tb_search"]("manifest", "docs"))

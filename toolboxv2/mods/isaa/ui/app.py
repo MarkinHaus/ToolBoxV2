@@ -449,7 +449,10 @@ def __getattr__(name: str):
 
 
 def main(host: str = "127.0.0.1", port: int = 8765) -> None:
-    build_app().serve(host=host, port=port)
+    from toolboxv2.tb_core.localUI import own_apps
+    app = build_app()
+    own_apps.attach(app)
+    app.serve(host=host, port=port)
 
 
 if __name__ == "__main__":

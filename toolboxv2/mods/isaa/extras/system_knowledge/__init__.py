@@ -11,10 +11,10 @@ from pathlib import Path
 
 DEFAULT_ON = ("self",)
 
-_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods and flows for it. First {}; "
+_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods, flows and apps for it. First {}; "
          "tb_search and tb_read find the rest. Never guess ToolBox names.")
-LINE = _LINE.format("load_tools(['tb_guide','tb_search','tb_read']), then tb_guide('mod'|'flow'|'system'|'tb_way')")
-PAGE_LINE = _LINE.format('tool("tb_guide", {"topic": "mod"|"flow"|"system"|"tb_way"})')  # this engine has no load_tools
+LINE = _LINE.format("load_tools(['tb_guide','tb_search','tb_read']), then tb_guide('mod'|'flow'|'app'|'system'|'tb_way')")
+PAGE_LINE = _LINE.format('tool("tb_guide", {"topic": "mod"|"flow"|"app"|"system"|"tb_way"})')  # this engine has no load_tools
 
 
 def effective(name: str, choice: bool | None) -> bool:
@@ -83,7 +83,7 @@ def store(path, choice: bool | None) -> bool:
 # ------------------------------------------------------------------ guides
 
 GUIDES = Path(__file__).parent / "guides"
-TOPICS = ("mod", "flow", "system", "tb_way")
+TOPICS = ("mod", "flow", "app", "system", "tb_way")
 _TRIGGERS = {
     "mod": (["tb_guide", "create_mod", "check_mod", "tb_search", "vfs_mount"],
             ["create a mod", "create mod", "new mod", "build a mod", "write a mod", "toolbox module", "toolbox mod",
@@ -93,6 +93,9 @@ _TRIGGERS = {
              ["create a flow", "create flow", "new flow", "build a flow", "toolbox flow", "flow erstellen",
               "flow bauen", "flow anlegen", "neuen flow", "einen flow", "ablauf erstellen", "ablauf bauen",
               "ablauf anlegen", "neuen ablauf", "einen ablauf"]),
+    "app": (["tb_guide", "create_app", "publish_app", "vfs_mount"],
+            ["create an app", "create app", "new app", "build an app", "web app", "webapp", "fasttb",
+             "app erstellen", "app bauen", "app anlegen", "neue app", "eine app", "eigene app", "web-app", "web-oberfläche", "weboberfläche"]),
     "system": (["tb_guide", "tb_search", "tb_read"],
                ["toolboxv2", "tb_home", "tb-manifest", "tb_manifest", "toolbox system", "toolbox aufgebaut",
                 "toolbox architecture", "how does the toolbox", "wie funktioniert die toolbox", "tb command",

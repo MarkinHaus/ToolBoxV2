@@ -297,6 +297,9 @@ class FastTBHandler:
 
         Also serves static files from mounted directories.
         """
+        mounted = self._app.mount_of(request.path)
+        if mounted.get("local_only") and not is_localhost(request.environ or {}):
+            return error_response("Only from this machine", 403, "Forbidden")
         match = self._app.resolve_route(request.path, request.method)
         if self._needs_login(request, match):
             # Browser -> login page with the way back; everything else -> JSON 401
@@ -317,7 +320,10 @@ class FastTBHandler:
         if result is None and request.method.upper() == "GET":
             static_path = self._app.resolve_static(request.path)
             if static_path is not None:
-                return self._serve_static_file(static_path)
+                status, headers, body = self._serve_static_file(static_path)
+                if mounted.get("contained"):
+                    headers["Cache-Control"] = "no-cache"   # the next version has the same address
+                return status, headers, body
 
         if result is None:
             return error_response("Not Found", 404, "NotFound")

@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from toolboxv2.tb_core.localUI import flow_tools
+from toolboxv2.tb_core.localUI import flow_tools, own_apps
 from toolboxv2.tb_core.localUI.service import Files, Problem
 
 from . import TOPICS, guide, search
@@ -106,6 +106,40 @@ async def check_mod(name: str, function: str = "", args: str = "") -> str:
     return "\n".join(lines)
 
 
+async def create_app(name: str, title: str = "") -> str:
+    try:
+        path = await asyncio.to_thread(own_apps.create, name, title)
+    except Problem as e:
+        return f"Error: {e}"
+    return (f"Created {path} with app.py and static/index.html. To edit it: vfs_mount({str(path)!r}, '/{name}'), then "
+            f"write the files under /{name}/ with vfs_shell. Then call publish_app({name!r}).")
+
+
+async def publish_app(name: str) -> str:
+    try:
+        r = await asyncio.to_thread(own_apps.publish, name)
+    except Problem as e:
+        return f"Error: {e}"
+    if not r["ok"]:
+        return "\n".join([f"NOT PUBLISHED: {name}. A version that ran before keeps running.",
+                          *(f"- {e}" for e in r["errors"])])
+    lines = [f"OK: {name}, checked pages: {', '.join(r['pages'])}", *(f"- hint: {w}" for w in r["warnings"])]
+    if r["url"]:
+        lines.append(f"Give the user this link: [{r['title']}]({r['path']}) (full address: {r['url']})")
+    else:
+        lines.append(f"No UI is running now. When it starts, the app is at {r['path']}")
+    return "\n".join(lines)
+
+
+async def unpublish_app(name: str) -> str:
+    try:
+        was = await asyncio.to_thread(own_apps.unpublish, name)
+    except (Problem, OSError) as e:
+        return f"Error: {e}"
+    return (f"{name} is out of the UI. Its files stay in {own_apps.folder() / name}." if was
+            else f"{name} was not published.")
+
+
 def _main_only(func):
     """Sub-agents look things up; what is created or changed is the main agent's to decide."""
     @functools.wraps(func)
@@ -132,6 +166,12 @@ def get_tools() -> tuple:
         (_main_only(check_mod), "check_mod",
          "Load a mod in a process of its own and report errors and functions; with function and args (JSON object) "
          "also call that function"),
+        (_main_only(create_app), "create_app",
+         "Create a small web app (FastTB) of the user in TB_HOME/apps. name: small letters, digits, _. Never overwrites"),
+        (_main_only(publish_app), "publish_app",
+         "Check a web app of TB_HOME/apps in a process of its own and mount it in the running UI at /apps/<name>/; "
+         "call it again after every change. Returns errors or the link for the user"),
+        (_main_only(unpublish_app), "unpublish_app", "Take a web app out of the UI; its files stay"),
     ]
     flows = [(_main_only(f) if name in _CREATES else f, name, desc, cat)
              for f, name, desc, cat in flow_tools.get_tools()]

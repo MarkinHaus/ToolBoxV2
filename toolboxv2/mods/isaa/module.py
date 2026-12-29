@@ -4139,6 +4139,8 @@ async def serve_app(self, app=None, host: str = DEFAULT_HOST, port: int = DEFAUL
     # If ISAA ends up the owner, let OBS join it.
     from toolboxv2.tb_core.localUI.tray_api import register_collective_commands
     register_collective_commands(isaa_app)
+    from toolboxv2.tb_core.localUI import own_apps
+    own_apps.attach(isaa_app)
 
     self.print(f"[ISAA UI] serving on http://{host}:{port}")
     from toolboxv2.mods.isaa.extras.live_obs_server import app, start_disk_scanner
