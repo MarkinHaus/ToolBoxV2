@@ -1189,67 +1189,6 @@ button.rf-item:hover .rf-agent { text-decoration: underline; }
 [data-theme="light"] .step-l2 pre { color: var(--text-main, #0a1a1f); }
 
 /* ============================================================================
-   WIDGETS / GRIDSTACK — tasks 18–23
-   ============================================================================ */
-
-.grid-stack {
-  background: transparent;
-  min-height: 200px;
-}
-.widget-card {
-  background: var(--glass-bg, rgba(255,255,255,0.02));
-  backdrop-filter: blur(var(--glass-blur, 12px));
-  border: 1px solid var(--glass-border, rgba(255,255,255,0.05));
-  border-radius: var(--radius-lg, 12px);
-  box-shadow: var(--highlight-inset, inset 0 1px 0 rgba(255,255,255,0.05)), var(--shadow-micro, 0 2px 4px rgba(0,0,0,0.5));
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.widget-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2, 8px) var(--space-3, 12px);
-  border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08));
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-xs, 9px);
-  text-transform: uppercase;
-  letter-spacing: 1.5px;
-  color: var(--text-label, rgba(255,255,255,0.4));
-}
-.widget-close {
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-full, 9999px);
-  background: transparent;
-  border: none;
-  color: var(--text-muted, rgba(255,255,255,0.5));
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-}
-.widget-close:hover { background: var(--surface-hover, rgba(255,255,255,0.05)); color: var(--error, #ff4757); }
-.widget-body {
-  flex: 1 1 auto;
-  overflow: auto;
-  padding: var(--space-3, 12px);
-  font-size: var(--text-sm, 11px);
-  color: var(--text-main, rgba(255,255,255,0.85));
-}
-.widget-body iframe { display: block; width: 100%; height: 100%; }
-.widget-form input, .widget-form textarea, .widget-form select {
-  width: 100%;
-  background: var(--input-bg, rgba(0,0,0,0.3));
-  border: 1px solid var(--input-border, rgba(255,255,255,0.08));
-  border-radius: var(--radius-md, 6px);
-  color: var(--text-main, rgba(255,255,255,0.85));
-  padding: 6px 10px;
-  font-size: 11px;
-}
-
-/* ============================================================================
    QUICK SWITCHER — task 27
    ============================================================================ */
 

@@ -333,6 +333,8 @@ def build_app(tb_app=None) -> FastTB:
     # Static mount: relative to this file
     static_dir = Path(__file__).parent / "static"
     app.mount_static("/static", str(static_dir))
+    from toolboxv2.tb_core.localUI.app import STATIC as local_ui_static
+    app.mount_static("/plex", str(local_ui_static))     # IBM Plex for the widgets (widget.css)
 
     ctx = {
         "isaa": isaa,

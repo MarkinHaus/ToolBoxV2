@@ -83,9 +83,11 @@
       await loadScript(CDN.vegaEmbed);
       const spec = props.spec || {};
       try {
-        await window.vegaEmbed(root, spec, { actions: false, theme: 'dark' });
+        const box = root.appendChild(document.createElement('div'));   // without the padding: "container" measures it
+        box.style.width = '100%';
+        await window.vegaEmbed(box, spec, { actions: false, config: chartLook(root) });
       } catch (e) {
-        root.innerHTML = `<pre style="color:var(--error)">${escape(e.message)}</pre>`;
+        root.innerHTML = `<pre class="bad">${escape(e.message)}</pre>`;
       }
     },
 
@@ -96,20 +98,9 @@
     },
 
     table: (root, props) => {
-      const cols = props.columns || [];
-      const rows = props.rows || [];
-      const tpl = cols.map(() => 'auto').join(' ');
-      let html = `<div class="grid-table" style="display:grid;grid-template-columns:${tpl};gap:4px">`;
-      html += '<div class="grid-row grid-header" style="display:contents">';
-      for (const c of cols) html += `<div class="grid-cell" style="font-family:var(--font-mono, monospace);font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--text-label);border-bottom:1px solid var(--border-subtle, rgba(255,255,255,0.08));padding:4px 8px">${escape(c)}</div>`;
-      html += '</div>';
-      for (const r of rows) {
-        html += '<div class="grid-row" style="display:contents">';
-        for (const v of r) html += `<div class="grid-cell" style="padding:4px 8px;font-size:11px">${escape(v)}</div>`;
-        html += '</div>';
-      }
-      html += '</div>';
-      root.innerHTML = html;
+      const row = (cells, tag) => `<tr>${cells.map(v => `<${tag}>${escape(v)}</${tag}>`).join('')}</tr>`;
+      root.innerHTML = `<div class="wide"><table><thead>${row(props.columns || [], 'th')}</thead>`
+        + `<tbody>${(props.rows || []).map(r => row(r, 'td')).join('')}</tbody></table></div>`;
     },
 
     form: (root, props, api) => {
@@ -129,8 +120,9 @@
         }
         return `<input name="${name}" type="${escape(f.type || 'text')}" value="${escape(value)}">`;
       };
-      root.innerHTML = '<form class="widget-form" style="display:flex;flex-direction:column;gap:8px">'
-        + (props.fields || []).map(f => `<label style="font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-label)">${escape(f.label || nameOf(f))}</label>${control(f)}`).join('')
+      const text = (f) => escape(f.label || nameOf(f));
+      root.innerHTML = '<form class="widget-form fields">'
+        + (props.fields || []).map(f => `<label>${f.type === 'checkbox' ? control(f) + text(f) : text(f) + control(f)}</label>`).join('')
         + `<button class="btn-primary" type="submit">${escape(props.submit_label || 'Submit')}</button></form>`;
       const values = () => Object.fromEntries([...root.querySelectorAll('input, textarea, select')].map(i => [i.name, i.value]));
       const button = root.querySelector('button[type=submit]');
@@ -163,12 +155,8 @@
       const safeProps = JSON.stringify(initialProps).replace(/<\//g, '<\\/');
       const safeWid = JSON.stringify(widgetId);
       const iframe = document.createElement('iframe');
-      iframe.style.cssText = 'width:100%;height:100%;border:none;background:transparent';
       iframe.sandbox = 'allow-scripts';
-      const html = `<!DOCTYPE html><html><head><style>
-        body { margin: 0; padding: 8px; font-family: system-ui, sans-serif; background: transparent; color: rgba(255,255,255,0.85); }
-        * { box-sizing: border-box; }
-      </style></head><body><div id="root"></div>
+      const html = `<!DOCTYPE html><html><head>${standardLook(widgetId)}</head><body><div id="root"></div>
       <script>
         const api = {
           emit: (name, payload) => parent.postMessage({ __isaa: true, widgetId: ${safeWid}, action: name, payload }, '*'),
@@ -190,7 +178,7 @@
             if (out instanceof Node) __root.appendChild(out);
           }
         } catch (e) {
-          document.body.innerHTML = '<pre style="color:#ff6b6b">' + (e.message || e) + '</pre>';
+          document.body.innerHTML = '<pre class="bad">' + (e.message || e) + '</pre>';
         }
       </script></body></html>`;
       iframe.srcdoc = html;
@@ -238,12 +226,88 @@
         });
       })();<\/script>`;
       const iframe = document.createElement('iframe');
-      iframe.style.cssText = 'width:100%;height:100%;border:none;background:#fff';
       iframe.sandbox = 'allow-scripts';
-      iframe.srcdoc = injectBoot(props.html || '', boot);
+      // A page that styles itself, in whatever way, keeps its look on white; one without gets the standard.
+      const own = /style|bgcolor|<font|<script[^>]+src=/i.test(props.html || '');
+      iframe.className = own ? 'own-look' : '';
+      iframe.srcdoc = injectBoot(props.html || '', own ? boot : standardLook(widgetId) + boot);
       root.appendChild(iframe);
     },
   };
+
+  // ============================================================================
+  // LOOK — widget.css, also inside the sandboxed pages and the charts
+  // ============================================================================
+
+  const theme = () => document.documentElement.dataset.theme || 'dark';
+
+  // The page of an HTML widget has no origin: it may not load the fonts, so it gets them inside the text.
+  let lookCss = '';
+  async function loadLook() {
+    if (lookCss) return;
+    const load = async (url) => {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`${url}: ${r.status}`);
+      return r;
+    };
+    let css = await (await load('/static/widget.css')).text();
+    for (const [whole, url] of [...css.matchAll(/url\((\/plex\/[^)]+)\)/g)]) {
+      const blob = await (await load(url)).blob();
+      const data = await new Promise((done, failed) => {
+        const reader = new FileReader();
+        reader.onload = () => done(reader.result);
+        reader.onerror = () => failed(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      css = css.replace(whole, `url(${data})`);
+    }
+    lookCss = css;
+  }
+
+  /** For the head of a sandboxed page: the look, the theme of the UI also when it changes, its height once. */
+  function standardLook(widgetId) {
+    return `<style>${lookCss}</style><script>(function(){
+      var html = document.documentElement;
+      html.classList.add('widget-body');
+      html.dataset.theme = ${JSON.stringify(theme())};
+      addEventListener('message', function(e){ if (e.source === parent && e.data && e.data.__isaa_theme) html.dataset.theme = e.data.__isaa_theme; });
+      addEventListener('load', function(){ parent.postMessage({ __isaa: true, widgetId: ${JSON.stringify(widgetId)}, kind: 'height', value: document.body.scrollHeight + 28 }, '*'); });
+    })();<\/script>`;
+  }
+
+  /** Vega config with the colours of the card; what the spec sets itself wins. */
+  function chartLook(root) {
+    const css = getComputedStyle(root);
+    const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const color = (name) => {     // vega does not read every notation of CSS
+      c.clearRect(0, 0, 1, 1);
+      c.fillStyle = css.getPropertyValue(name);
+      c.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data;
+      return `rgba(${r},${g},${b},${(a / 255).toFixed(3)})`;
+    };
+    const font = css.getPropertyValue('--font-sans').trim();
+    const [text, soft, edge] = ['--text-main', '--soft', '--edge'].map(color);
+    const series = css.getPropertyValue('--series').split(',').map(s => s.trim());
+    const labels = { labelColor: soft, titleColor: soft, labelFont: font, titleFont: font, labelFontSize: 13, titleFontSize: 13, titleFontWeight: 500 };
+    return {
+      background: 'transparent', font, padding: 2,
+      view: { stroke: 'transparent' },
+      axis: { ...labels, gridColor: edge, gridOpacity: 0.5, domainColor: edge, tickColor: edge },
+      legend: labels, header: labels,
+      title: { color: text, subtitleColor: soft, font, subtitleFont: font, fontSize: 15, subtitleFontSize: 13, fontWeight: 600, anchor: 'start' },
+      mark: { color: series[0] }, text: { color: text }, rule: { color: soft },
+      range: { category: series },
+    };
+  }
+
+  new MutationObserver(() => {
+    for (const [id, w] of widgets) {
+      if (w.template === 'vega') paint(id);
+      const frame = w.el.querySelector('iframe');
+      if (frame) frame.contentWindow.postMessage({ __isaa_theme: theme() }, '*');
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   // ============================================================================
   // WIDGET HOST (task 18)
@@ -272,7 +336,8 @@
     const chat = Store.activeChatId;
     try {
       loadCss(CDN.gridstackCss);
-      await loadScript(CDN.gridstackJs);
+      await Promise.all([loadScript(CDN.gridstackJs),
+        loadLook().catch(e => console.warn('[widget] HTML widgets without the standard look:', e.message))]);
     } catch (e) {
       _toast(T`Widgets lassen sich nicht anzeigen: ${e.message}`, 'error');
       return false;
@@ -406,6 +471,8 @@
 
   const submits = (f) => f.type === 'widget_event' && f.action === 'submit';
 
+  const nameOfWidget = (sp) => String(sp.props.title || sp.template);
+
   function addCard(id, title, geom, pin, closable) {
     const g = geom || pin || {};
     const lock = pin ? 'gs-no-resize="true" gs-no-move="true"' : '';  // only an agent pin locks
@@ -442,11 +509,24 @@
       draft: () => sp.draft,
       saveDraft: (values) => { sp.draft = values; saveLayout(); },
     };
-    const el = addCard(id, sp.props.title || sp.template, sp.geom, sp.pin, true);
+    const el = addCard(id, nameOfWidget(sp), sp.geom, sp.pin, true);
     el.querySelector('[data-action="close"]').addEventListener('click', () => closeWidget(id, true));
-    widgets.set(id, { template: sp.template, props: sp.props, el, api });
-    paint(id);
+    // A widget without a size yet gets the height of its content.
+    const w = { template: sp.template, props: sp.props, el, api, fit: !sp.geom && !sp.pin };
+    widgets.set(id, w);
+    paint(id).then(() => {
+      const root = el.querySelector('.widget-body');
+      if (!root.querySelector('iframe')) fitHeight(id, root.scrollHeight);    // a page tells its height itself
+    });
     if (controllerBody) renderControllerBody();
+  }
+
+  function fitHeight(id, px) {
+    const w = widgets.get(id);
+    if (!grid || !w || !w.fit || !(px > 0)) return;
+    w.fit = false;
+    const rows = Math.ceil((px + w.el.querySelector('.widget-header').offsetHeight + 2 * grid.opts.margin + 2) / grid.getCellHeight());
+    if (rows > 3) grid.update(w.el, { h: Math.min(rows, 8) });
   }
 
   async function paint(id) {
@@ -454,7 +534,7 @@
     const root = w.el.querySelector('.widget-body');
     root.innerHTML = '';
     try { await adapters[w.template](root, w.props, w.api, id); }
-    catch (e) { root.innerHTML = `<pre style="color:var(--error)">${escape(e.message)}</pre>`; }
+    catch (e) { root.innerHTML = `<pre class="bad">${escape(e.message)}</pre>`; }
   }
 
   function unmount(id) {
@@ -490,7 +570,8 @@
     Object.assign(sp.props, propsPatch);
     if (sp.local) saveLayout();
     if (!widgets.has(widgetId)) return;
-    widgets.get(widgetId).el.querySelector('.widget-title').textContent = sp.props.title || sp.template;
+    widgets.get(widgetId).el.querySelector('.widget-title').textContent = nameOfWidget(sp);
+    if (controllerBody) renderControllerBody();
     paint(widgetId);
   }
 
@@ -577,53 +658,41 @@
     if (!controllerBody) return;
     const prevTpl = (controllerBody.querySelector('.ctl-tpl') || {}).value;
     const prevProps = (controllerBody.querySelector('.ctl-props') || {}).value;
-    const lbl = 'font-size:9px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-label);margin-bottom:4px';
     const opts = Object.keys(adapters).filter(k => k !== 'html')
       .map(k => `<option value="${escape(k)}">${escape(k)}</option>`).join('');
     const active = [...specs.keys()];
     seedVarCache();
-    const activeHtml = active.length
-      ? active.map(id => {
-          const w = specs.get(id);
-          return `<li style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:2px 0">
-            <span style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(w.template)} · ${escape(id)}</span>
-            <button class="ctl-close-one" data-id="${escape(id)}" style="background:none;border:none;color:var(--error,#ff6b6b);cursor:pointer;font-size:14px">×</button>
-          </li>`;
-        }).join('')
-      : '<li style="font-size:11px;opacity:.6">keine</li>';
+    const none = '<li class="soft">keine</li>';
+    const activeHtml = active.map(id => {
+      const sp = specs.get(id), name = nameOfWidget(sp);
+      return `<li data-of="${escape(id)}" title="${escape(name)} (${escape(id)})">
+        <span>${escape(name)}</span>${name === sp.template ? '' : `<small>${escape(sp.template)}</small>`}
+        <button class="ctl-close-one quiet" data-id="${escape(id)}">×</button>
+      </li>`;
+    }).join('') || none;
+    const stateHtml = Object.keys(varCache.agent).filter(k => k.indexOf('storage:') === 0 && varCache.agent[k] != null)
+      .map(k => `<li>
+        <span>${escape(k.slice(8))}</span>
+        <button class="ctl-reset-state quiet" data-key="${escape(k)}" title="Reset">⟲</button>
+      </li>`).join('') || none;
+    for (const w of widgets.values()) w.el.classList.remove('pointed');
     controllerBody.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:10px;font-family:system-ui,sans-serif">
-        <div>
-          <div style="${lbl}">Open widget</div>
-          <select class="ctl-tpl" style="width:100%;margin-bottom:4px">${opts}</select>
-          <textarea class="ctl-props" rows="3" spellcheck="false" style="width:100%;font-family:var(--font-mono,monospace);font-size:11px" placeholder='{"md":"# hi"}'>{}</textarea>
-          <button class="ctl-create btn-primary" style="margin-top:4px;width:100%">Create</button>
-        </div>
-        <div>
-          <div style="${lbl}">Active</div>
-          <ul class="ctl-active" style="list-style:none;padding:0;margin:0">${activeHtml}</ul>
-        </div>
-        <div>
-          <div style="${lbl}">Templates</div>
-          <div style="display:flex;gap:4px">
-            <label class="btn-secondary" style="flex:1;text-align:center;cursor:pointer;margin:0">Import<input type="file" accept="application/json,.json" class="ctl-import" hidden></label>
-            <button class="ctl-export btn-secondary" style="flex:1">Export</button>
+      <div class="widget-ctl">
+        <section>
+          <h3>Open widget</h3>
+          <select class="ctl-tpl">${opts}</select>
+          <textarea class="ctl-props" rows="3" spellcheck="false" placeholder='{"md":"# hi"}'>{}</textarea>
+          <button class="ctl-create btn-primary">Create</button>
+        </section>
+        <section><h3>Active</h3><ul class="ctl-active">${activeHtml}</ul></section>
+        <section>
+          <h3>Templates</h3>
+          <div class="row">
+            <label class="btn-secondary">Import<input type="file" accept="application/json,.json" class="ctl-import" hidden></label>
+            <button class="ctl-export btn-secondary">Export</button>
           </div>
-        </div>
-        <div>
-          <div style="${lbl}">Page-State (storage:)</div>
-          <ul class="ctl-state" style="list-style:none;padding:0;margin:0">${
-            (() => {
-              const keys = Object.keys(varCache.agent).filter(k => k.indexOf('storage:') === 0 && varCache.agent[k] != null);
-              return keys.length
-                ? keys.map(k => `<li style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:2px 0">
-                    <span style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(k.slice(8))}</span>
-                    <button class="ctl-reset-state" data-key="${escape(k)}" title="Reset" style="background:none;border:none;color:var(--error,#ff6b6b);cursor:pointer;font-size:13px">⟲</button>
-                  </li>`).join('')
-                : '<li style="font-size:11px;opacity:.6">keine</li>';
-            })()
-          }</ul>
-        </div>
+        </section>
+        <section><h3>Page-State (storage:)</h3><ul class="ctl-state">${stateHtml}</ul></section>
       </div>`;
     const selEl = controllerBody.querySelector('.ctl-tpl');
     if (prevTpl && [...selEl.options].some(o => o.value === prevTpl)) selEl.value = prevTpl;
@@ -639,6 +708,11 @@
     controllerBody.querySelectorAll('.ctl-close-one').forEach(b => {
       b.addEventListener('click', () => closeWidget(b.dataset.id, true));
     });
+    controllerBody.querySelectorAll('[data-of]').forEach(li => {   // which card is it? also with two of one name
+      const mark = (on) => { const w = widgets.get(li.dataset.of); if (w) w.el.classList.toggle('pointed', on); };
+      li.addEventListener('mouseenter', () => mark(true));
+      li.addEventListener('mouseleave', () => mark(false));
+    });
     controllerBody.querySelectorAll('.ctl-reset-state').forEach(b => {
       b.addEventListener('click', () => resetStorageKey(b.dataset.key));
     });
@@ -652,7 +726,7 @@
 
   function createControllerWidget() {
     if (!grid || widgets.has(CONTROLLER_ID)) return;
-    const el = addCard(CONTROLLER_ID, 'Controller', ctlGeom || { x: 0, y: 0, w: 3, h: 6 }, null, false);
+    const el = addCard(CONTROLLER_ID, 'Controller', ctlGeom || { x: 0, y: 0, w: 3, h: 8 }, null, false);
     controllerBody = el.querySelector('.widget-body');
     widgets.set(CONTROLLER_ID, { template: 'controller', props: {}, el, api: null });
     renderControllerBody();
@@ -752,7 +826,8 @@
   window.addEventListener('message', (e) => {
     const d = e.data;
     if (!d || !d.__isaa || !d.widgetId) return;
-    if (d.kind === 'set_var') {
+    if (d.kind === 'height') fitHeight(d.widgetId, Number(d.value));
+    else if (d.kind === 'set_var') {
       const scope = d.scope === 'global' ? 'global' : 'agent';
       varCache[scope][d.key] = d.value;   // optimistic → suppresses self-echo reload
       if (window.ISAA.WS) window.ISAA.WS.send({ op: 'widget_action', widget_id: d.widgetId, action: 'set_var', payload: { scope, key: d.key, value: d.value } });

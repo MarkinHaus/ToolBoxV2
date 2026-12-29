@@ -1,0 +1,147 @@
+/* The look of every widget: the card in the grid and, inlined by widgets.js, the page inside an HTML widget.
+   Values and elements are those of tb_core/localUI/static/app.css (tokens of tbjs); tests/test_widget_style.py compares them.
+   Rules for content sit in :where(), so a class, an own <style> or an inline style of a widget always wins. */
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 100 700; font-display: swap; src: url(/plex/ibm-plex-sans.woff2) format('woff2') }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url(/plex/ibm-plex-mono.woff2) format('woff2') }
+
+.widget-card, html.widget-body {
+  --text-main: rgba(255, 255, 255, 0.85);
+  --radius-md: 6px;
+  --radius-lg: 12px;
+  --border-width: 1px;
+  --highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-micro: 0 2px 4px rgba(0, 0, 0, 0.5);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --input-bg: rgba(0, 0, 0, 0.3);
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Consolas, monospace;
+  --ease-default: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-fast: 150ms;
+  --soft: rgba(255, 255, 255, 0.62);
+  --accent: oklch(74% 0.12 230);
+  --fill: oklch(52% 0.17 230);
+  --bad: oklch(74% 0.15 25);
+  --good: oklch(74% 0.14 150);
+  --amber: oklch(78% 0.13 80);
+  --violet: oklch(76% 0.12 305);
+  --pane: #0e0e16;
+  --edge: color-mix(in srgb, var(--soft) 28%, transparent);
+  --lift: rgba(255, 255, 255, 0.045);
+  /* chart series, in this order; not --good/--bad, which mean a state */
+  --series: #338ced, #e76624, #00a888, #d28e05, #e24d8b, #0aac23, #9887ef, #eb6263;
+  color-scheme: dark;
+}
+[data-theme="light"] .widget-card, html.widget-body[data-theme="light"] {
+  --text-main: #0a1a1f;
+  --highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --shadow-micro: 0 2px 8px rgba(50, 100, 120, 0.15);
+  --border-subtle: rgba(100, 150, 170, 0.2);
+  --input-bg: rgba(255, 255, 255, 0.85);
+  --soft: #3f5057;
+  --accent: oklch(41% 0.15 230);
+  --fill: oklch(48% 0.18 230);
+  --bad: oklch(45% 0.19 25);
+  --good: oklch(42% 0.12 150);
+  --amber: oklch(43% 0.1 70);
+  --violet: oklch(43% 0.17 305);
+  --pane: #e6f1f5;
+  --edge: rgba(70, 115, 135, 0.5);
+  --lift: rgba(255, 255, 255, 0.5);
+  --series: #257de0, #f47230, #00b894, #f2a600, #ee7fac, #008a17, #6a4ce2, #ec4647;
+  color-scheme: light;
+}
+
+/* The card. No height: gridstack sets the distance between cards by its inset. */
+.grid-stack { background: transparent; min-height: 200px }
+.widget-card {
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--pane); color: var(--text-main);
+  border: var(--border-width) solid var(--edge); border-radius: var(--radius-lg);
+  box-shadow: var(--highlight-inset), var(--shadow-micro);
+}
+.pointed > .widget-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
+.widget-header { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 8px 7px 16px; border-bottom: 1px solid var(--border-subtle); cursor: grab }
+.widget-header:active { cursor: grabbing }
+.widget-title { flex: 1; min-width: 0; font: 600 15px/1.35 var(--font-sans); color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.widget-close { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--soft); font: 20px/1 var(--font-sans); cursor: pointer }
+.widget-close:hover { background: var(--lift); color: var(--text-main) }
+.widget-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.widget-card > .widget-body { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin }
+.widget-card > .widget-body:has(> iframe) { padding: 0; overflow: hidden }
+.widget-body > iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent }
+.widget-body > iframe.own-look { background: #fff; color-scheme: light }
+
+/* The content, the same in a card and in the page of an HTML widget */
+.widget-body { padding: 14px 16px; font: 15px/1.5 var(--font-sans); color: var(--text-main); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased }
+html.widget-body { background: transparent; scrollbar-width: thin }
+html.widget-body > body { margin: 0 }
+:where(.widget-body, .widget-body *) { box-sizing: border-box }
+:where(.widget-body) :where(h1, h2, h3, h4, h5, h6) { margin: 18px 0 6px; line-height: 1.3; font-weight: 600; text-wrap: balance }
+:where(.widget-body) :where(h1) { font-size: 22px; letter-spacing: -.02em }
+:where(.widget-body) :where(h2) { font-size: 17px }
+:where(.widget-body) :where(h3, h4, h5, h6) { font-size: 15px }
+:where(.widget-body) :where(p, ul, ol, dl, blockquote, pre, table, figure) { margin: 0 0 12px }
+:where(.widget-body) :where(ul, ol) { padding-left: 22px }
+:where(.widget-body) :where(li) { margin: 3px 0 }
+:where(.widget-body) :where(a) { color: var(--accent) }
+:where(.widget-body) :where(small, .soft, figcaption) { color: var(--soft); font-size: 14px }
+:where(.widget-body) :where(blockquote) { padding: 2px 0 2px 12px; border-left: 3px solid var(--accent); color: var(--soft) }
+:where(.widget-body) :where(hr) { border: 0; border-top: 1px solid var(--border-subtle); margin: 14px 0 }
+:where(.widget-body) :where(img, video, svg, canvas) { max-width: 100% }
+:where(.widget-body) :where(code, pre, .mono) { font-family: var(--font-mono); font-size: 13.5px }
+:where(.widget-body) :where(code) { padding: 1px 5px; border-radius: 4px; background: var(--input-bg); border: 1px solid var(--border-subtle) }
+:where(.widget-body) :where(pre) { padding: 10px 14px; line-height: 21px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--input-bg); overflow: auto; tab-size: 4; overflow-wrap: normal }
+:where(.widget-body) :where(pre code) { padding: 0; border: 0; background: none }
+:where(.widget-body) :where(pre.bad, .bad) { color: var(--bad) }
+:where(.widget-body) :where(.good) { color: var(--good) }
+:where(.widget-body) :where(.wide) { overflow-x: auto; max-width: 100% }
+:where(.widget-body) :where(table) { border-collapse: collapse; min-width: 100%; font-size: 14px }
+:where(.widget-body) :where(th, td) { text-align: left; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--border-subtle); vertical-align: top; font-variant-numeric: tabular-nums }
+:where(.widget-body) :where(.wide th, .wide td) { overflow-wrap: normal }
+:where(.widget-body) :where(th) { color: var(--soft); font-weight: 500 }
+
+:where(.widget-body) :where(button, input, select, textarea) { font: inherit; color: inherit; min-height: 38px; padding: 6px 12px; border: var(--border-width) solid var(--edge); border-radius: var(--radius-md) }
+:where(.widget-body) :where(input, select, textarea) { width: 100%; background-color: var(--input-bg) }
+:where(.widget-body) :where(textarea) { min-height: 76px; resize: vertical }
+:where(.widget-body) :where(select option) { background: var(--pane) }
+:where(.widget-body) :where(input, textarea)::placeholder { color: var(--soft); opacity: 1 }
+:where(.widget-body) :where(input[type=checkbox], input[type=radio]) { width: 18px; min-height: 18px; margin: 0; flex: none; accent-color: var(--fill); vertical-align: middle }
+:where(.widget-body) :where(input[type=range]) { padding: 0; accent-color: var(--fill) }
+:where(.widget-body) :where(input[type=color]) { width: 56px; padding: 3px }
+:where(.widget-body) :where(label) { display: block; font-size: 14px; color: var(--soft) }
+:where(.widget-body) :where(label > input, label > select, label > textarea) { margin-top: 4px; font-size: 15px; color: var(--text-main) }
+:where(.widget-body) :where(label:has(> input[type=checkbox]), label:has(> input[type=radio])) { display: flex; align-items: center; gap: 10px; min-height: 38px; color: var(--text-main) }
+:where(.widget-body) :where(label > input[type=checkbox], label > input[type=radio]) { margin: 0 }
+:where(.widget-body) :where(button, .btn-secondary) { cursor: pointer; background: var(--lift); box-shadow: var(--highlight-inset); transition: border-color var(--duration-fast) var(--ease-default) }
+:where(.widget-body) :where(button, .btn-secondary):hover { border-color: var(--accent) }
+:where(.widget-body) :where(.main, .btn-primary, button[type=submit]) { background: var(--fill); border-color: transparent; color: #fff; font-weight: 500 }
+:where(.widget-body) :where(.main, .btn-primary, button[type=submit]):hover { border-color: var(--text-main) }
+:where(.widget-body) :where(button.quiet) { background: none; border-color: transparent; box-shadow: none; color: var(--soft); padding-inline: 8px }
+:where(.widget-body) :where(button):disabled { cursor: default; opacity: .5 }
+:where(.widget-body) :where(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+
+:where(.widget-body) :where(.row) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+:where(.widget-body) :where(.fields) { display: grid; gap: 12px }
+:where(.widget-body) :where(.card) { padding: 14px 16px; border: var(--border-width) solid var(--edge); border-radius: var(--radius-lg); background: var(--lift); box-shadow: var(--highlight-inset) }
+:where(.widget-body) :where(.pill) { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border: 1px solid var(--edge); border-radius: 999px; font-size: 13px; white-space: nowrap }
+:where(.widget-body) :where(.pill)::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
+.widget-body > :first-child, html.widget-body > body > :first-child, html.widget-body > body > #root > :first-child { margin-top: 0 }
+.widget-body > :last-child { margin-bottom: 0 }
+
+/* Forms and the controller, inside the ISAA page: isaa.css has its own .btn-primary/.btn-secondary */
+.widget-card .btn-primary, .widget-card .btn-secondary { min-height: 38px; padding: 6px 12px; font: 500 15px/1.5 var(--font-sans); border-radius: var(--radius-md); border: var(--border-width) solid var(--edge) }
+.widget-card .btn-primary { background: var(--fill); border-color: transparent; color: #fff }
+.widget-card .btn-primary:hover { background: var(--fill); border-color: var(--text-main); filter: none }
+.widget-card .btn-secondary { flex: 1; text-align: center; background: var(--lift); color: var(--text-main) }
+.widget-card .btn-secondary:hover { background: var(--lift); border-color: var(--accent) }
+.widget-ctl { display: grid; gap: 18px }
+.widget-ctl section { display: grid; gap: 8px; min-width: 0 }
+.widget-ctl h3 { margin: 0; font-size: 14px; color: var(--soft) }
+.widget-ctl ul { list-style: none; margin: 0; padding: 0 }
+.widget-ctl li { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; min-height: 32px; font-size: 14px }
+.widget-ctl li > small { flex: none; margin-left: auto; font-size: 13px }
+.widget-ctl li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.widget-ctl li > button { flex: none; width: 30px; min-height: 30px; padding: 0; font-size: 17px; line-height: 1 }
+.widget-ctl li > button:hover { color: var(--bad) }
+.widget-ctl .ctl-props { font-family: var(--font-mono); font-size: 13.5px }
+@media (max-width: 767px) { .isaa-body[data-view="widgets"] .isaa-view { padding-top: 60px } }   /* below the button for the activity */

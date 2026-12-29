@@ -938,6 +938,9 @@ def _register_ui_tools(agent, bridge: "StreamBridge", store) -> None:
 
         adapter: one of 'markdown', 'vega', 'code', 'table', 'form', 'html'.
                  For 'html', render_js must be provided (runs in a sandboxed iframe).
+                 Plain elements (h2, p, table, label > input, button, button.main, .card, .row, .pill) already have
+                 the look of the UI in dark and light: write no CSS for them. Other colours only as
+                 var(--text-main), --soft, --accent, --good, --bad, --amber, --edge, --lift.
         schema:  JSON-schema describing the props the template accepts.
         """
         chat_id = _calling_chat(agent, bridge, store)
@@ -982,7 +985,8 @@ def _register_ui_tools(agent, bridge: "StreamBridge", store) -> None:
          "Keys prefixed 'storage:' are html-doc widget state (JSON string, scope='agent'); "
          "json.loads the returned value before using it."),
         (define_template, "define_template",
-         "Register a custom widget template. Returns template_id."),
+         "Register a custom widget template. Returns template_id. HTML in it already has the look of the UI, "
+         "dark and light: use plain elements and var(--accent), var(--soft), var(--good), var(--bad), no fixed colours."),
     ]:
         try:
             agent.add_tool(fn, name=name, description=desc, category=["ui"])
