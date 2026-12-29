@@ -1,6 +1,6 @@
 # OODA 1: Analyse tb_core (Umzug von `toolbox.py`)
 
-Lesezeit: 6 Minuten. Stand 2026-12-29, nichts am Code geändert. Alle Funde sind mit echtem Lauf belegt (Linux, Python 3.12). **Gate: deine Antworten auf §6.**
+Lesezeit: 6 Minuten. Stand 2026-12-29, `master` `cdff914` (mit `tb_web`), am Kern nichts geändert. Alle Funde sind mit echtem Lauf belegt (Linux, Python 3.12). **Gate: deine Antworten auf §6.**
 
 ## 1. Auftrag
 
@@ -11,7 +11,7 @@ Lesezeit: 6 Minuten. Stand 2026-12-29, nichts am Code geändert. Alle Funde sind
 | Datei | Zeilen | Inhalt |
 |---|---|---|
 | `utils/toolbox.py` | 2 734 | eine Klasse `App`, 83 Methoden |
-| `utils/system/types.py` | 3 421 | `Result`, Request-Typen und `AppType`: 1 470 Zeilen, meist Doppel von `App`, dazu Testläufer, Messwerte, OpenAPI |
+| `utils/system/types.py` | 3 424 | `Result`, Request-Typen und `AppType`: 1 470 Zeilen, meist Doppel von `App`, dazu Testläufer, Messwerte, OpenAPI |
 | `utils/system/main_tool.py`, `getting_and_closing_app.py` | 326 | `MainTool`, `get_app`, Beenden |
 | `toolboxv2/__init__.py` | über 460 | lädt alles sofort |
 
@@ -24,14 +24,14 @@ Lesezeit: 6 Minuten. Stand 2026-12-29, nichts am Code geändert. Alle Funde sind
 | Web | 6 | 164 |
 | Rest: Start, Ausgabe, Name, Flows | 14 | 287 |
 
-## 3. Was die Aufrufer wirklich nutzen (692 Dateien ohne Tests)
+## 3. Was die Aufrufer wirklich nutzen (697 Dateien ohne Tests)
 
 | Genutzt | Dateien |
 |---|---|
-| `get_app` | 170 |
+| `get_app` | 165 |
 | `app.tb` / `export` | 59 / 5, zusammen rund 400 Dekoratoren |
-| `get_mod` / `run_any` / `a_run_any` | 51 / 27 / 25 |
-| `data_dir` / `logger` / `id` / `print` | 38 / 33 / 21 / 17 |
+| `get_mod` / `run_any` / `a_run_any` | 50 / 24 / 23 |
+| `data_dir` / `logger` / `id` / `print` | 37 / 31 / 22 / 17 |
 | `run_bg_task_advanced` / `run_bg_task` | 8 / 2 |
 | `config_fh` | 8 |
 
@@ -68,16 +68,16 @@ Wer diese Namen behält, muss keinen Mod ändern. Von den 25 Optionen des Dekora
 | # | Frage | Empfehlung |
 |---|---|---|
 | Q1 | **Schnitt:** eine große Klasse oder kleine Teile? | Teile `types`, `registry`, `loader`, `runner`, `tasks`, `app`. `App` bleibt als dünne Hülle mit denselben Namen |
-| Q2 | **Alte Importe** (`toolboxv2.utils.toolbox`, `utils.system.types`)? | bleiben als Weiterleitung. Mods stellen wir nach und nach um, nicht jetzt 170 Dateien |
+| Q2 | **Alte Importe** (`toolboxv2.utils.toolbox`, `utils.system.types`)? | bleiben als Weiterleitung. Mods stellen wir nach und nach um, nicht jetzt 165 Dateien |
 | Q3 | **`toolboxv2/__init__.py`** lazy machen? | ja, als erster Schritt. Alle Namen bleiben, geladen wird bei Benutzung |
 | Q4 | **Fehler aus `run_any` (K5, K6, K7)?** | Rückgabe `None` bleibt, dazu immer eine laute ERROR-Zeile. `debug` ändert nur die Ausgabe. `get_mod` wirft `ValueError` |
 | Q5 | **Schleife (K1–K3):** eine je App im eigenen Thread, alle Hintergrundaufgaben dort? | ja. Eine blockierende Aufgabe nutzt weiter `run_bg_task_advanced` mit eigenem Thread |
 | Q6 | **Synchrone Funktionen (K10)** automatisch in Threads? | nein, das träfe Mods, die nicht dafür gebaut sind. Neue Option `thread=True` am Dekorator |
 | Q7 | **Bausteine in der App:** `app.data`, `app.com`, `app.manifest`, `app.logger`? | ja, geladen bei erster Benutzung. `config_fh` bleibt bis zum CloudM-Umbau |
-| Q8 | **Web** (`ws_send`, `ws_broadcast`, `run_http`, `web_context`)? | bleibt vorerst in `utils` und wird angehängt, später `tb_web` |
+| Q8 | **Web in `App`?** `tb_web` hängt `ws_send` und `ws_broadcast` schon selbst an die App | Platzhalter und alte Rust-Brücke löschen. `web_context` nach `tb_web`, `run_http` bleibt vorerst in `utils`. Der Kern importiert `tb_web` nie, nur localUI darf es |
 | Q9 | **Doku-System, Testläufer, Messwerte, OpenAPI** aus `App` und `AppType`? | bleiben in `utils`, die App lädt sie bei Benutzung |
 | Q10 | **Code ohne Aufrufer** (§3) und `mods_dev`? | löschen, vorher Suche über `getattr` |
-| Q11 | **Daemon und Proxy** (`utils/daemon`, `utils/proxy`)? | nicht umziehen, `tb_com` Phase 8 ersetzt sie |
+| Q11 | **Daemon und Proxy** (`utils/daemon`, `utils/proxy`)? | nicht umziehen, `tb_com` ersetzt sie in einem eigenen Schritt |
 | Q12 | **`print_ok`, `Style`, `Spinner`** im Kern? | nein. Der Kern schreibt über `tb_logger` und eine Ausgabe-Funktion, die `utils` einsetzt |
 
 ## 7. Vorgeschlagene Reihenfolge

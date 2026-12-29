@@ -8,7 +8,7 @@ Lesezeit: 4 Minuten. Stand `master` `6a5f940`, gemessen im Container (Linux, 4 K
 
 | Ziel | tb_data | tb_com |
 |---|---|---|
-| ersetzt die alten Bausteine | ja, in Betrieb | gebaut, **noch nicht angeschlossen** (Phase 8 offen, 14 Dateien nutzen den alten Bus) |
+| ersetzt die alten Bausteine | ja, in Betrieb | gebaut, **noch nicht angeschlossen** (Stand `6a5f940`; seit `cdff914` nutzt es `tb_web`, der alte Bus ist gelöscht) |
 | verschlüsselt, ohne Klartext auf Platte bzw. Leitung | ja | ja |
 | teilen und abgleichen | Export/Import | `share`, funktioniert mit tb_data zusammen |
 | nur `tb_manifest` und `tb_logger` darunter | ja | ja, dazu tb_data in `share.py` |
@@ -47,7 +47,8 @@ Lesezeit: 4 Minuten. Stand `master` `6a5f940`, gemessen im Container (Linux, 4 K
 | Paket | Stand |
 |---|---|
 | `tb_manifest`, `tb_logger`, `tb_data`, `tb_com` | sauber, auch bei Importen innerhalb von Funktionen |
-| `tb_core` (localUI, localCLI, cliAdapter) | 36 verschiedene Importe aus `utils`, `mods` und Co. Sie stehen als Restliste im Test und dürfen nur weniger werden |
+| `tb_web` | sauber, liegt unter `tb_core` |
+| `tb_core` (localUI, localCLI, cliAdapter) | 31 verschiedene Importe aus `utils`, `mods` und Co. (vor `tb_web` 36). Sie stehen als Restliste im Test und dürfen nur weniger werden |
 
 Wächter: `tests/test_core/test_tb_import_rule.py`.
 
