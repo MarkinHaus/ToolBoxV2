@@ -8,6 +8,12 @@
 
   window.ISAA.texts({
     'laden…': 'loading…',
+    'Systemwissen der ToolBox': 'ToolBox system knowledge',
+    'Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.':
+      'The agent knows docs, mods and flows and can build new ones. Switched off, this costs no tokens.',
+    'Standard ({0})': 'Default ({0})',
+    'An': 'On',
+    'Aus': 'Off',
     'Fehler: {0}': 'Error: {0}',
     'Engine der Sub-Agents': 'Engine of the sub-agents',
     'Womit neue Sub-Agents arbeiten. Eine Einstellung am Agenten selbst geht vor.':
@@ -446,6 +452,14 @@ const src = modal.querySelector('#m-text').value;
           <select id="f-persona-sel">${pOpts.join('')}</select>
           <input id="f-persona" value="${escape(curPersona)}" placeholder="custom persona…" style="margin-top:4px">
         </div>
+        <div><label for="f-know">${escape(T`Systemwissen der ToolBox`)}</label>
+          <p class="es-help">${escape(T`Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.`)}</p>
+          <select id="f-know">
+            <option value="">${escape(T`Standard (${cfg.system_knowledge_default ? T`an` : T`aus`})`)}</option>
+            <option value="on" ${cfg.system_knowledge === true ? 'selected' : ''}>${escape(T`An`)}</option>
+            <option value="off" ${cfg.system_knowledge === false ? 'selected' : ''}>${escape(T`Aus`)}</option>
+          </select>
+        </div>
         <details class="cfg-advanced">
           <summary>Advanced</summary>
           <div><label>Max Tokens Output</label><input id="f-mto" type="number" value="${cfg.max_tokens_output ?? 2048}"></div>
@@ -497,6 +511,7 @@ const src = modal.querySelector('#m-text').value;
           vfs_max_window_lines: int('#f-vfs', 250),
           use_fast_response: chk('#f-fast-resp'),
           stream: chk('#f-stream'),
+          system_knowledge: { on: true, off: false }[fieldsHost.querySelector('#f-know').value] ?? null,
           verbose_logging: chk('#f-verbose'),
           obs: {
             enabled: chk('#f-obs-en'),

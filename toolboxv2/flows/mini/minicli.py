@@ -941,6 +941,8 @@ class BeastCLI:
                     with_dangerous_shell=True,
                 )
                 builder.with_stream(True)
+                if builder.config.system_knowledge is None:  # an admin needs it; a choice of the user stays
+                    builder.with_system_knowledge(True)
 
                 # Import and register toolbox_admin tools
                 from toolboxv2.flows.mini.toolbox_admin import (

@@ -2096,6 +2096,7 @@ class Tools(MainTool):
         # agent_instance.
 
         self.config[instance_key] = agent_instance
+        agent_instance._save_system_knowledge = lambda choice: self._store_system_knowledge(agent_name, choice)
         try:
             self._restore_packed_tools(agent_name, agent_instance)
             _task = asyncio.create_task(self._auto_pack(agent_name, agent_instance))
@@ -2111,6 +2112,25 @@ class Tools(MainTool):
 
         self.print(f"Built and cached FlowAgent instance: {agent_name}")
         return agent_instance
+
+    def set_system_knowledge(self, agent_name: str, enabled: bool | None) -> bool:
+        """Switch for any agent, built or not (extras/system_knowledge). Returns what is in effect."""
+        from toolboxv2.mods.isaa.extras.system_knowledge import effective, valid
+        instance = self.config.get(f"agent-instance-{agent_name}")
+        if instance is not None:
+            return instance.set_system_knowledge(enabled)
+        self._store_system_knowledge(agent_name, valid(enabled))
+        return effective(agent_name, enabled)
+
+    def _store_system_knowledge(self, agent_name: str, choice: bool | None) -> None:
+        """Every place the next build reads from: waiting builder, configuration in memory, agent.json."""
+        from toolboxv2.mods.isaa.extras.system_knowledge import store
+        builder = row_agent_builder_sto.get(agent_name)
+        if builder is not None:
+            builder.config.system_knowledge = choice
+        if agent_name in self.agent_data:
+            self.agent_data[agent_name]["system_knowledge"] = choice
+        store(Path(f"{get_app().data_dir}/Agents/{agent_name}/agent.json"), choice)
 
     async def delete_agent(self, agent_name: str) -> bool:
         """

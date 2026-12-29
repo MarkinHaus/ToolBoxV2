@@ -1,5 +1,10 @@
 {
  "python": {
+  "Agent {0!r} gibt es nicht": "There is no agent {0!r}",
+  "Systemwissen: on, off oder default": "System knowledge: on, off or default",
+  "Systemwissen von {0}: {1}": "System knowledge of {0}: {1}",
+  "Systemwissen von {0}: {1}, ab dem nächsten Lauf": "System knowledge of {0}: {1}, from the next run on",
+  "{0} (Standard)": "{0} (default)",
   "Auf Port {0} läuft noch ein älterer Stand{1}. Beende ihn und starte `tb local-ui` neu.": "An older version is still running on port {0}{1}. Stop it and start `tb local-ui` again.",
   "Kein freier Port ab {0}": "No free port from {0} on",
   "Lokale Oberfläche im Browser öffnen": "Open the local interface in the browser",

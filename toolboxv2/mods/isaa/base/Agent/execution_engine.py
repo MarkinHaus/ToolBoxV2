@@ -3584,6 +3584,9 @@ BEISPIELE:
         ):
             ctx.context_config = self.agent.amd.context_config
 
+        if not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras import system_knowledge
+            system_knowledge.sync(self.agent)  # before this run counts as running
         self._active_executions[ctx.run_id] = ctx
         self._session_last_run[session_id] = ctx.run_id
         ctx.session_id = session_id
@@ -3872,6 +3875,9 @@ BEISPIELE:
             return_exceptions=False,
         )
         ctx.matched_skills = matched_skills_result
+        if not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras.system_knowledge import guides_for
+            ctx.matched_skills = guides_for(self.agent, query) + ctx.matched_skills
 
         self._preload_skill_tools(ctx, query)
 
@@ -6211,6 +6217,12 @@ BEISPIELE:
         if guide:
             static_parts.append("\n" + guide)
 
+        if not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras.system_knowledge import prompt_line
+            line = prompt_line(self.agent)
+            if line:
+                static_parts.append("\n" + line)
+
         # Agent-Weltmodell: letzter statischer Teil. Aendert sich selten; steht es hier statt
         # oben (in system_message), entwertet eine Aenderung nur diesen Rest des Cache-Praefixes.
         from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
@@ -6840,9 +6852,10 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
         """
         # 1. Resolve matched_skills from IDs
         if hasattr(ctx, '_cold_skill_ids') and ctx._cold_skill_ids:
+            from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
             resolved = []
             for sid in ctx._cold_skill_ids:
-                skill = self.skills_manager.skills.get(sid)
+                skill = self.skills_manager.skills.get(sid) or guide_by_id(self.agent, sid)
                 if skill:
                     resolved.append(skill)
             ctx.matched_skills = resolved

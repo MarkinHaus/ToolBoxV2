@@ -4170,7 +4170,7 @@ class Tool:
 @export(mod_name=Name, version=version, initial=True)
 async def initialize(app: App) -> Result:
     """Initialize service core"""
-    core = {MODULE_NAME}Core(app)
+    core = Tool(app)
     app.{MODULE_NAME_LOWER}_core = core
     app.print(f"{Name} service initialized")
     return Result.ok(info="Service ready")

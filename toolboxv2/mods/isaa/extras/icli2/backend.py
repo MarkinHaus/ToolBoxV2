@@ -442,8 +442,11 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
             return await self._set_agent_value(key, value, cast=float, lo=0.0, hi=1.0)
         if key == "heavy_hitter_min_tokens":
             return await self._set_agent_value(key, value, cast=int, lo=1)
+        if key == "system_knowledge":
+            from ..system_knowledge.commands import switch
+            return {"text": switch(self.isaa, self.agent, value)}
         if key != "max_iterations":
-            raise ValueError("Einstellbar: max_iterations, fast_llm_model, "
+            raise ValueError("Einstellbar: max_iterations, system_knowledge, fast_llm_model, "
                              "complex_llm_model, immediate_offload_ratio, "
                              "heavy_hitter_min_tokens  (Beispiel: /set max_iterations 50)")
         if not value.isdigit() or not 1 <= int(value) <= 10000:

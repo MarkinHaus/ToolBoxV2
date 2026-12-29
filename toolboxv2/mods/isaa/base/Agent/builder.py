@@ -506,6 +506,9 @@ class AgentConfig(BaseModel):
     # write_code/patch_code tools (LSP-diagnostiziert) — default off, self-agent on
     enable_code: bool = False
 
+    # Knows the ToolBox and builds mods and flows. None = nobody chose: on for "self", off for all others
+    system_knowledge: Optional[bool] = None
+
     # Rule config path
     rule_config_path: Optional[str] = None
 
@@ -730,6 +733,14 @@ class FlowAgentBuilder:
 
         Default off; ISAA enables it for the self agent."""
         self.config.enable_code = enabled
+        return self
+
+    def with_system_knowledge(self, enabled: Optional[bool] = True) -> "FlowAgentBuilder":
+        """The agent knows the ToolBox and builds mods and flows (extras/system_knowledge).
+
+        True or False always wins; None (default) means on for "self" only. A built agent changes it with
+        ``agent.set_system_knowledge(...)``."""
+        self.config.system_knowledge = enabled
         return self
 
     # =========================================================================
@@ -1456,6 +1467,7 @@ class FlowAgentBuilder:
                     obs_config=self.config.obs,
                     web_config=self.config.web_config,
                     enable_jobs=self.config.enable_jobs,
+                    system_knowledge=self.config.system_knowledge,
                 )
                 # Select the execution engine (v3 default | page drop-in).
                 amd.engine = getattr(self.config, "engine", "v3")
@@ -1482,10 +1494,9 @@ class FlowAgentBuilder:
                 if self.config.enable_jobs:
                     self._init_job_tools(agent)
 
-                # Step 5.7: Ablaeufe der localUI anlegen und aendern (localUI specs §4a)
-                from toolboxv2.tb_core.localUI.flow_tools import get_tools as get_flow_tools
-                for tool_func, tool_name, tool_desc, tool_category in get_flow_tools():
-                    agent.add_tool(tool_func, name=tool_name, description=tool_desc, category=tool_category)
+                # Step 5.7: ToolBox knowledge with the tools for mods and flows, if this agent has it
+                from toolboxv2.mods.isaa.extras import system_knowledge
+                system_knowledge.sync(agent)
 
                 # Step 6: Add custom tools
                 tools_added = 0

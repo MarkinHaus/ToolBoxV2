@@ -3191,6 +3191,23 @@ class FlowAgent:
         """Remove a tool."""
         self.tool_manager.un_register(name)
 
+    @property
+    def system_knowledge(self) -> bool:
+        """Does this agent know the ToolBox and build mods and flows? (extras/system_knowledge)"""
+        from toolboxv2.mods.isaa.extras.system_knowledge import effective
+        return effective(self.amd.name, self.amd.system_knowledge)
+
+    def set_system_knowledge(self, enabled: bool | None) -> bool:
+        """Switch it on or off, or back to the default with None. Counts from the next run on and is saved with the
+        agent. Returns what is in effect."""
+        from toolboxv2.mods.isaa.extras import system_knowledge
+        self.amd.system_knowledge = system_knowledge.valid(enabled)
+        save = getattr(self, "_save_system_knowledge", None)  # set by the isaa module
+        if save is not None:
+            save(enabled)
+        system_knowledge.sync(self)
+        return self.system_knowledge
+
     def add_tools(self, tools: list[dict]):
         """Register multiple tools."""
         for tool in tools:
