@@ -45,7 +45,6 @@ CERTBOT_WEBROOT="/var/lib/letsencrypt/webroot"
 DOMAIN=""
 EMAIL=""
 HTTP_PORT=8000
-WS_PORT=8100
 SKIP_CERTBOT=false
 DRY_RUN=false
 
@@ -57,7 +56,7 @@ while [[ $# -gt 0 ]]; do
         --domain)   DOMAIN="$2"; shift 2 ;;
         --email)    EMAIL="$2";  shift 2 ;;
         --http-port) HTTP_PORT="$2"; shift 2 ;;
-        --ws-port)   WS_PORT="$2"; shift 2 ;;
+        --ws-port)   log_warn "--ws-port gibt es nicht mehr: HTTP und WS teilen sich --http-port"; shift 2 ;;
         --skip-certbot) SKIP_CERTBOT=true; shift ;;
         --dry-run)  DRY_RUN=true; shift ;;
         *) log_warn "Unbekanntes Argument: $1"; shift ;;
@@ -83,7 +82,6 @@ fi
 log_info "Domain:    $DOMAIN"
 log_info "Email:     $EMAIL"
 log_info "HTTP-Port: $HTTP_PORT"
-log_info "WS-Port:   $WS_PORT"
 log_info "TB-User:   $TB_USER"
 log_info "TB-Home:   $TB_HOME"
 echo ""

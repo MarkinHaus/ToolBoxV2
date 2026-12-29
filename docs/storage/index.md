@@ -77,5 +77,5 @@ BlobStorage caches blobs locally. When remote servers are unreachable:
 ## Related
 
 - [Auth / MinIO Policy](../mods/CloudM/auth.md) — per-user MinIO credentials
-- [Manifest Config](../runtime/config.md) — `database.*` keys
+- [Web Runtime](../runtime/index.md)
 - [CloudM FolderSync](../mods/CloudM/folder_sync.md) — encrypted folder sync (deprecated)

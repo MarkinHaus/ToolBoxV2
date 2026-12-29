@@ -18,7 +18,7 @@ minu/
 ├── core.py           # Kern-Framework (Components, State, Views)
 ├── flows.py          # Hilfsfunktionen für Flow-basierte UI
 ├── examples.py       # Beispiel-Implementierungen
-../tbjs/src/ui/components/Minu/MinuRenderer.js # TBJS Frontend-Renderer
+../../tb_web/tbjs/src/ui/components/Minu/MinuRenderer.js # TBJS Frontend-Renderer
 ```
 
 ## 🚀 Schnellstart

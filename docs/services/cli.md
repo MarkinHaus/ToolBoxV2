@@ -43,16 +43,13 @@ Default: `homelab`.
 | `tb status` | System-Health-Check |
 | `tb user` | User-Management |
 | `tb login` / `tb logout` | CloudM-Authentifizierung |
-| `tb session` | Session-Verwaltung |
 | `tb build` | Build & Packaging |
 | `tb gui` | Desktop/Web GUI starten |
 | `tb browser` | Browser-Client starten |
 | `tb venv` | Virtual Environment verwalten |
 | `tb mcp` | MCP-Server starten |
 | `tb access` | Zugriffsrechte verwalten |
-| `tb broker` | ZeroMQ Event Broker |
-| `tb http_worker` | HTTP Worker direkt starten |
-| `tb ws_worker` | WebSocket Worker direkt starten |
+| `tb http_worker` | Einen Web-Worker (HTTP, WS, SSE) direkt starten |
 
 ## Häufige Befehle
 
@@ -100,4 +97,4 @@ tb manifest set <key> <v>  # Wert setzen (synct .env automatisch)
 tb manifest validate       # Schema-Validierung
 ```
 
-Siehe auch: [Runtime Config](../runtime/config.md), [Worker System](../runtime/index.md)
+Siehe auch: [Runtime Config](../runtime/index.md), [Worker System](../runtime/index.md)

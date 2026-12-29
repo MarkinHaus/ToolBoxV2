@@ -384,7 +384,7 @@ class DaemonUtil:
 
                 # Best-effort tray report
                 if _tc is None:
-                    from ..workers.fast.tray_api import TrayClient
+                    from toolboxv2.tb_core.localUI.tray_api import TrayClient
                     _tc = TrayClient("daemon-health", label="Health Monitor")
                 _tc.report(running=True, pid=os.getpid(), metric=f"{running}/{total} services")
 

@@ -398,7 +398,7 @@ class IcliWebClient:
     # ── Task broadcast hook ──────────────────────────────────────────────
     def _install_task_hook(self):
         try:
-            from toolboxv2.utils.workers import get_registry
+            from toolboxv2.utils.system.interface_registry import get_registry
             reg = get_registry()
             original = reg.publish_sync
 

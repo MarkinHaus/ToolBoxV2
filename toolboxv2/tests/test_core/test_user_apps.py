@@ -69,7 +69,7 @@ class _Owner:
 
 class TestStartApp(unittest.TestCase):
     def setUp(self):
-        from toolboxv2.utils.workers.fast import tray_api
+        from toolboxv2.tb_core.localUI import tray_api
         self.tray = tray_api
         root = Path(tempfile.mkdtemp(prefix="tb_apps_"))
         _feature(root, "isaa", [ISAA, {"name": "cli_only"}])

@@ -135,7 +135,7 @@ class RunTest(CLICase):
 
     def test_command_with_a_secret_is_never_a_job(self):
         t = self.open()
-        self.search(t, "session generate-secret", "session generate-secret")
+        self.search(t, "user rotate-minio", "user rotate-minio")
         t.press(ENTER)
         t.settle(3, 30)
         self.assertEqual([], self.jobs())

@@ -18,10 +18,10 @@ Run: python -m unittest test_fast_tb -v
 import json
 import unittest
 
-from toolboxv2.utils.workers.fast_tb import FastTB, _path_to_regex, Route, WSRoute
-from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-from toolboxv2.utils.workers.server_worker import ParsedRequest
-from toolboxv2.utils.workers.session import SessionData
+from toolboxv2.tb_web.fasttb import FastTB, _path_to_regex, Route, WSRoute
+from toolboxv2.tb_web.fasttb_handler import FastTBHandler
+from toolboxv2.tb_web.request import ParsedRequest
+from toolboxv2.tb_web.session import SessionData
 
 
 # =============================================================================
@@ -50,6 +50,7 @@ def make_request(
         form_data=form_data,
         json_data=json_data,
         session=session,
+        environ={"REMOTE_ADDR": "127.0.0.1", "HTTP_HOST": "127.0.0.1"},  # this machine: no login needed
     )
 
 
@@ -878,7 +879,7 @@ class TestHandlerTimeout(unittest.TestCase):
     def test_log_and_response_name_request_and_limit(self):
         import asyncio
         from unittest.mock import patch
-        from toolboxv2.utils.workers import fast_tb_handler as fh
+        from toolboxv2.tb_web import fasttb_handler as fh
         app = FastTB()
 
         @app.get("/slow")

@@ -68,6 +68,9 @@ toolboxv2 = [
     "tb_core/localUI/static/*",
     "tb_core/lang/*.json",
 
+    # ── tb_web: Aussehen der FastTB-Seiten ──
+    "tb_web/tbjs/dist/tbjs.css",
+
     # ── Welcome (mini) ──
     "mods/welcome.py",
 
@@ -106,12 +109,13 @@ exclude = [
     "toolboxv2.tb_core.localCLI.tests*",
     "toolboxv2.tb_core.cliAdapter.tests*",
     "toolboxv2.tb_com.tests*",
+    "toolboxv2.tb_web.tests*",
     "toolboxv2.tb_data.tests*",  # Fixtures enthalten ein bösartiges pickle (P5 F4)
 
     # ── Exclude external projects ──
     "toolboxv2.simple-core*",
     "toolboxv2.tb_browser*",
-    "toolboxv2.tbjs*",
+    "toolboxv2.tb_web.tbjs*",
     "toolboxv2.tcm*",
     "toolboxv2.web*",  # Nur dist/ behalten via package_data
 
@@ -174,7 +178,6 @@ cli = [
 web = [
     "websockets>=15.0.1",
     "webauthn>=2.5.1",
-    "waitress>=3.0.2",
 ]
 
 desktop = [
@@ -252,6 +255,7 @@ members = [
     "toolboxv2/tb_logger",
     "toolboxv2/tb_data",
     "toolboxv2/tb_com",
+    "toolboxv2/tb_web",
 ]
 
 

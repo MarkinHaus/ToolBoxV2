@@ -13,8 +13,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 import uuid
+from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -95,7 +97,10 @@ class StreamBridge:
         self.store = chat_store
         self.broadcast = broadcaster.send
         self._running: dict[str, RunningStream] = {}
-        self._agent_locks: dict[str, asyncio.Lock] = {}
+        self._builds: dict[str, Future] = {}
+        self._builds_lock = threading.Lock()
+        self._taking: set[str] = set()
+        self._loop: asyncio.AbstractEventLoop | None = None  # the chats run here
         self._tasks: set[asyncio.Task] = set()
 
     def is_running(self, chat_id: str) -> bool:
@@ -112,9 +117,22 @@ class StreamBridge:
 
     async def agent(self, name: str):
         """The agent instance. One build per name: two chats starting at once on an agent
-        that is not built yet would otherwise get two instances with separate sessions."""
-        async with self._agent_locks.setdefault(name, asyncio.Lock()):
+        that is not built yet would otherwise get two instances with separate sessions.
+        No asyncio lock: REST handlers and chats ask from different loops."""
+        while True:
+            with self._builds_lock:
+                other = self._builds.get(name)
+                if other is None:
+                    mine = self._builds[name] = Future()
+            if other is None:
+                break
+            await asyncio.shield(asyncio.wrap_future(other))
+        try:
             return await self.isaa.get_agent(name)
+        finally:
+            with self._builds_lock:
+                del self._builds[name]
+            mine.set_result(None)
 
     async def start(
         self,
@@ -127,6 +145,7 @@ class StreamBridge:
         """Start a new stream for this chat. Returns False if one is already running."""
         if self.is_running(chat_id):
             return False
+        self._loop = asyncio.get_running_loop()
         rs = RunningStream(chat_id=chat_id, agent_name=agent_name, started_at=time.time(),
                            loop=asyncio.get_running_loop())
         user_frame = {"type": "user_msg", "text": text, "attachments": attachments or [], "agent": agent_name}
@@ -137,6 +156,40 @@ class StreamBridge:
         rs.task = asyncio.create_task(self._run(rs, text, attachments or [], user_frame))
         self._running[chat_id] = rs
         return True
+
+    async def to_background(self, chat_id: str):
+        """Hand the running answer of this chat to a background worker. -> its run"""
+        from toolboxv2.mods.isaa.agent_run import hand_over
+        rs = self._running.get(chat_id)
+        if rs is None or rs.agent is None or not rs.run_id:
+            raise KeyError("nothing is running in this chat")
+
+        async def ended() -> str:
+            await asyncio.wait({rs.task})
+            return rs.status
+        return await self._on_loop(hand_over(rs.agent, rs.run_id, chat_id, ended()), rs.loop)
+
+    async def take_back(self, run) -> None:
+        """A paused background run goes on in this process, with the next message of its chat."""
+        from toolboxv2.mods.isaa.agent_run import take_back
+        with self._builds_lock:
+            if run.id in self._taking:
+                raise RuntimeError(f"run {run.id} is being taken back already")
+            self._taking.add(run.id)
+
+        async def go():
+            await take_back(await self.agent(run.args["agent"]), run)
+        try:
+            await self._on_loop(go(), self._loop)
+        finally:
+            self._taking.discard(run.id)
+
+    @staticmethod
+    async def _on_loop(coro, loop):
+        """REST handlers run on other loops than the chats and their agents."""
+        if loop is None or loop is asyncio.get_running_loop() or not loop.is_running():
+            return await coro
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(coro, loop))
 
     async def run_and_wait(self, chat_id: str, agent_name: str, text: str, source: str = "") -> RunningStream:
         """Start a run as soon as the chat is free and return it when it has ended."""

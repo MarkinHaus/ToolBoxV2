@@ -130,7 +130,7 @@ class PublishedInstallDirTest(unittest.TestCase):
         import json
         from toolboxv2.tb_manifest import paths
         import toolboxv2.tb_manifest as tm
-        from toolboxv2.utils.workers.fast import endpoint
+        from toolboxv2.tb_web import endpoint
         saved = os.environ.get("TB_HOME")
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / "local_ui.json"

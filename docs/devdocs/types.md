@@ -131,6 +131,6 @@ Nahezu **alles** — AppType ist die Wurzel des gesamten Dispatch-Systems. Resul
 ## Related
 
 - [FileHandlerV2](file_handler.md) — Storage-Backbone
-- [Session Management](../runtime/session.md) — Nutzt `types.py` SessionData
+- [Web Runtime](../runtime/index.md)
 - [All Functions Enums](all_functions_enums.md) — Dispatch-Mechanismus
 - [ISAA Overview](../mods/isaa/index.md) — Nutzt AppType für Agent-Building

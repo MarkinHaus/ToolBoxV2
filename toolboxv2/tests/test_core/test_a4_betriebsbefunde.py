@@ -116,7 +116,7 @@ class TestA4Row2_MultipartUploadWorks(unittest.TestCase):
             "CONTENT_LENGTH": str(len(payload)),
             "wsgi.input": io.BytesIO(payload),
         }
-        from toolboxv2.utils.workers.server_worker import parse_request
+        from toolboxv2.tb_web.request import parse_request
         req = parse_request(environ)
         self.assertIn(
             "file", req.files,
@@ -169,7 +169,7 @@ class TestA4Row2_WheelHasMultipart(unittest.TestCase):
         self.assertEqual(r.returncode, 0, f"pip install failed:\n{r.stderr[-800:]}")
 
         r = run([str(vpy), "-I", "-c",
-                 "import toolboxv2.utils.workers.server_worker as w;"
+                 "import toolboxv2.tb_web.request as w;"
                  "print('MULTIPART_AVAILABLE', w.MULTIPART_AVAILABLE)"],
                 work / "fremd", 300)
         self.assertIn("MULTIPART_AVAILABLE True", r.stdout,

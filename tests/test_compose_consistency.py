@@ -1,7 +1,7 @@
 """Compose-Stack Konsistenz: Ports + Health-Endpoints +WS-Referenzen.
 
-Port-Kanon (Port-Guide): Live-UI 8467, WS 8468, Manager 9010.
-Bricht, wenn Compose vom Kanon abweicht (z.B. WS 8001 statt 8468).
+Port-Kanon: Live-UI 8467, Web-Worker 8000 (HTTP und WS), Manager 9010.
+Bricht, wenn Compose vom Kanon abweicht (z.B. eigener WS-Port).
 """
 import re
 from pathlib import Path
@@ -23,12 +23,13 @@ def test_worker_healthcheck_target():
     assert "localhost:8000/health" in s, "tb-worker healthcheck muss /health auf 8000 treffen"
 
 
-def test_nginx_ws_upstream_matches_canon():
-    """nginx WS-upstream muss auf den kanonischen WS-Port zeigen (8468)."""
+def test_nginx_ws_goes_to_the_web_worker():
+    """HTTP und WS laufen auf einem Port: /ws geht an dieselben Worker, der alte WS-Port ist weg."""
     s = NGINX.read_text(encoding="utf-8")
-    m = re.search(r"upstream tb_ws\s*\{(.+?)\}", s, re.S)
-    assert m, "upstream tb_ws fehlt"
-    assert "8001" not in m.group(1), f"WS-upstream auf altem Port 8001: {m.group(1)}"
+    ws_block = re.search(r"location /ws \{.*?\}", s, re.S).group(0)
+    assert "proxy_pass http://tb_workers;" in ws_block, ws_block
+    for f in (NGINX, COMPOSE):
+        assert "8468" not in f.read_text(encoding="utf-8"), f
 
 
 def test_nginx_ws_location_uses_upgrade():

@@ -13,7 +13,7 @@ Wiring:
     register_agent_obs(my_flow_agent)        # for each agent
 
 Standalone:
-    uvicorn toolboxv2.mods.isaa.extras.live_obs_server:wsgi_app --port 8000
+    tb workers debug --app toolboxv2.mods.isaa.extras.live_obs_server:app
 
 HTTPWorker:
     worker.run(fast_tb_app=app)
@@ -31,8 +31,7 @@ from typing import Any, TypeVar
 
 from toolboxv2 import get_logger, get_app
 from toolboxv2.mods.isaa.extras.obs_viewer import _TEMPLATE as _VIEWER_TEMPLATE
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
+from toolboxv2.tb_web import FastTB
 
 
 ObservabilityLayer = TypeVar('ObservabilityLayer')
@@ -52,7 +51,7 @@ _VIEWER_CSS = _css_m.group(1) if _css_m else ""
 
 class LiveObsHub:
     _instance: "LiveObsHub | None" = None
-    CHANNEL = "/ws/openLive"
+    CHANNEL = "/ws/live_obs"
 
     def __init__(self):
         self._registered: dict[str, ObservabilityLayer] = {}
@@ -230,8 +229,7 @@ class LiveObsHub:
 
     def _ensure_scanner(self) -> None:
         """Start the periodic disk-scan in a dedicated background thread.
-        Thread-based so it works under both ASGI (uvicorn) and WSGI (waitress)
-        and survives WS-handler lifecycle boundaries.
+        A thread, so it survives WS-handler lifecycle boundaries.
         """
         if not self._scan_roots:
             return
@@ -479,7 +477,7 @@ def start_disk_scanner(*roots: str, interval: float = 2.0) -> None:
 # =============================================================================
 
 
-@app.websocket("/ws/openLive")
+@app.websocket("/ws/live_obs")
 class LiveHandler:
     async def on_connect(self, conn_id, session):
         hub = LiveObsHub.get()
@@ -1317,8 +1315,7 @@ let reconnectDelay=500;
 
 function wsConnect(){
   const proto=location.protocol==='https:'?'wss:':'ws:';
-  const wsPort=window.__TB_WS_PORT__ || '8468';
-  const url=proto+'//'+location.hostname+(wsPort?':'+wsPort:'')+'/ws/openLive';
+  const url=proto+'//'+location.host+'/ws/live_obs';
   ws=new WebSocket(url);
   ws.onopen=()=>{
     const el=document.getElementById('conn-st');
@@ -1525,7 +1522,7 @@ async def main(host="127.0.0.1", port=7100, wit_static=True):
     for r in app.list_routes():
         print(f"  {r['method'].ljust(6)} {r['path']}")
     print("\nStandalone:")
-    print("  uvicorn toolboxv2.mods.isaa.extras.live_obs_server:wsgi_app --port 8000")
+    print("  tb workers debug --app toolboxv2.mods.isaa.extras.live_obs_server:app")
     print("\nWire agents (live push):")
     print("  from toolboxv2.mods.isaa.extras.live_obs_server import register_agent_obs")
     print("  register_agent_obs(my_flow_agent)")
@@ -1539,4 +1536,4 @@ async def main(host="127.0.0.1", port=7100, wit_static=True):
     await app.serve_async(host=host, port=port, blocking=False, module_path="toolboxv2.mods.isaa.extras.live_obs_server")
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

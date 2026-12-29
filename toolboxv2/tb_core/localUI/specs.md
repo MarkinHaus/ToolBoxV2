@@ -22,7 +22,7 @@ Grundlage: `OODA1_analyse.md`. Diese Datei ist die Source of Truth. §12 (Format
 | E14 | Tipps kommen aus festen lokalen Regeln. Höchstens einer sichtbar, eine Zeile, nie als Popup; einmal weggeklickt kommt er nicht wieder | Auftrag |
 | E15 | Ansehen führt nie Code aus: Mods und Flows werden per `ast` gelesen. Geladen wird erst beim Ausführen (F2, F4) | A3 |
 | E16 | Ausgeführt wird in **einem** eigenen Kindprozess (`runner`). Absturz, Hänger oder `pip install` eines Mods treffen die UI nicht | F2 |
-| E17 | Stil: tbjs „Glass“ aus `tbjs/src/styles/tbjs-main.css`, mit denselben Token-Namen und -Werten, dunkel (Vorgabe) und hell „Water Machine“. Ein Test vergleicht die Tokens mit der Quelle, außer den Abweichungen in §2a | Owner, Runde 3 |
+| E17 | Stil: tbjs „Glass“ aus `tb_web/tbjs/src/styles/tbjs-main.css`, mit denselben Token-Namen und -Werten, dunkel (Vorgabe) und hell „Water Machine“. Ein Test vergleicht die Tokens mit der Quelle, außer den Abweichungen in §2a | Owner, Runde 3 |
 | E18 | Eigener Code kommt in einen Mod **oder einen Flow**. Im Profi-Modus legt „Neu“ beides an und öffnet den Quelltext zum Bearbeiten. Nur Dateien unter `TB_HOME`; Syntaxfehler werden gemeldet, nicht gespeichert | Owner W3 |
 | E19 | Das Terminal-Menü (`tb` ohne Argument) wird neu gebaut und zieht nach `tb_core/localCLI/` um, siehe §2b. Es nutzt Katalog, Sammlung und Runner von localUI: Was du im Browser sammelst, steht auch im Terminal | Owner W2 |
 | E20 | isaa bekommt Tools, um Abläufe anzulegen und zu ändern (§4a). Sie nutzen dasselbe Blockmodell und dieselbe Prüfung wie das Raster | Owner, Runde 4 |

@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 960" font-family="IBM Plex Sans, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Karte tb_web: lokal und Server"><defs>
+<marker id="aneu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7a8594"/></marker>
+<marker id="acom" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6d3fc0"/></marker>
+<marker id="adat" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1d7a4a"/></marker>
+<marker id="aweb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2563eb"/></marker>
+<marker id="abg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c2560c"/></marker>
+</defs><rect width="1240" height="960" fill="#fbfcfd"/>
+<text x="24" y="38" font-size="24" font-weight="700" text-anchor="start" fill="#17202b">tb_web: ein Worker, zwei Umgebungen</text>
+<rect x="20" y="60" width="370" height="630" rx="12" fill="#f1f4f7"/>
+<text x="38" y="90" font-size="19" font-weight="700" text-anchor="start" fill="#17202b">1  Lokal</text>
+<text x="38" y="111" font-size="13.5" font-weight="400" text-anchor="start" fill="#4a5665">localhost oder kleines internes Netz</text>
+<rect x="40" y="130" width="330" height="50" rx="8" fill="#ffffff" stroke="#7a8594" stroke-width="1.5"/>
+<text x="54" y="155" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">Browser oder Desktop-Fenster</text>
+<line x1="205" y1="180" x2="205" y2="214" stroke="#7a8594" stroke-width="2" marker-end="url(#aneu)"/>
+<rect x="40" y="218" width="330" height="292" rx="10" fill="#ffffff" stroke="#7a8594" stroke-dasharray="5 4"/>
+<text x="54" y="241" font-size="13.5" font-weight="600" text-anchor="start" fill="#4a5665">ein Prozess, kein nginx</text>
+<rect x="56" y="254" width="298" height="62" rx="8" fill="#ffffff" stroke="#7a8594" stroke-width="1.5"/>
+<text x="70" y="279" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">FastTB-App</text>
+<text x="70" y="301" font-size="13.5" font-weight="400" text-anchor="start" fill="#4a5665">localUI · isaa UI · eigene Mini-App</text>
+<rect x="56" y="328" width="298" height="62" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="70" y="353" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">Web-Worker</text>
+<text x="70" y="375" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">HTTP + WS + SSE auf einem Port</text>
+<rect x="56" y="402" width="298" height="92" rx="8" fill="#fde8d0" stroke="#c2560c" stroke-width="1.5"/>
+<text x="70" y="427" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">Hintergrund</text>
+<text x="70" y="449" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">läuft im selben Prozess mit;</text>
+<text x="70" y="468" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">bei Bedarf als eigener bg-Worker</text>
+<line x1="130" y1="510" x2="130" y2="574" stroke="#6d3fc0" stroke-width="2" marker-end="url(#acom)" marker-start="url(#acom)"/>
+<line x1="290" y1="510" x2="290" y2="574" stroke="#1d7a4a" stroke-width="2" marker-end="url(#adat)" marker-start="url(#adat)"/>
+<rect x="40" y="578" width="180" height="62" rx="8" fill="#e6dcfb" stroke="#6d3fc0" stroke-width="1.5"/>
+<text x="54" y="603" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">tb_com</text>
+<text x="54" y="625" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Aufgaben, Kanäle</text>
+<rect x="230" y="578" width="140" height="62" rx="8" fill="#d6f0e0" stroke="#1d7a4a" stroke-width="1.5"/>
+<text x="244" y="603" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">tb_data</text>
+<text x="244" y="625" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Zustand</text>
+<text x="38" y="670" font-size="13.5" font-weight="400" text-anchor="start" fill="#4a5665">Ziel: starten und sofort debuggen</text>
+<rect x="410" y="60" width="810" height="630" rx="12" fill="#f1f4f7"/>
+<text x="428" y="90" font-size="19" font-weight="700" text-anchor="start" fill="#17202b">2  Server</text>
+<text x="428" y="111" font-size="13.5" font-weight="400" text-anchor="start" fill="#4a5665">viele Nutzer: toolbox/web oder einzelne Projekte</text>
+<rect x="430" y="130" width="200" height="62" rx="8" fill="#ffffff" stroke="#7a8594" stroke-width="1.5"/>
+<text x="444" y="155" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">Browser</text>
+<text x="444" y="177" font-size="13.5" font-weight="400" text-anchor="start" fill="#4a5665">Seite mit tbjs</text>
+<line x1="630" y1="161" x2="686" y2="161" stroke="#7a8594" stroke-width="2" marker-end="url(#aneu)"/>
+<rect x="690" y="130" width="510" height="62" rx="8" fill="#ffffff" stroke="#7a8594" stroke-width="1.5"/>
+<text x="704" y="155" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">nginx</text>
+<text x="704" y="177" font-size="13.5" font-weight="400" text-anchor="start" fill="#4a5665">TLS · dist und tbjs direkt ausliefern · Anfragen bremsen · verteilen</text>
+<line x1="800" y1="192" x2="800" y2="232" stroke="#7a8594" stroke-width="2" marker-end="url(#aneu)"/>
+<rect x="442" y="238" width="756" height="126" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+<rect x="436" y="244" width="756" height="126" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+<rect x="430" y="250" width="756" height="126" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="444" y="275" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">Typ 1: Web-Worker, direkt antworten</text>
+<text x="444" y="297" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">HTTP + WS + SSE auf einem Port · Anmeldung · Rechte · FastTB-Routen</text>
+<text x="444" y="316" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">App aus get_app, von außen hineingereicht</text>
+<text x="444" y="335" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">schnell und kurz: Zustand laden, antworten, fertig</text>
+<text x="444" y="354" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Langes gibt er ab</text>
+<line x1="560" y1="376" x2="560" y2="424" stroke="#6d3fc0" stroke-width="2" marker-end="url(#acom)" marker-start="url(#acom)"/>
+<text x="570" y="404" font-size="12.5" font-weight="400" text-anchor="start" fill="#4a5665">Aufgabe hin, Fortschritt zurück</text>
+<line x1="1030" y1="376" x2="1030" y2="424" stroke="#1d7a4a" stroke-width="2" marker-end="url(#adat)" marker-start="url(#adat)"/>
+<text x="1040" y="404" font-size="12.5" font-weight="400" text-anchor="start" fill="#4a5665">Zustand</text>
+<rect x="430" y="428" width="480" height="76" rx="8" fill="#e6dcfb" stroke="#6d3fc0" stroke-width="1.5"/>
+<text x="444" y="453" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">tb_com</text>
+<text x="444" y="475" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Aufträge · Fortschritt · Rundruf an alle Web-Worker</text>
+<text x="444" y="494" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Änderungen melden</text>
+<rect x="930" y="428" width="270" height="76" rx="8" fill="#d6f0e0" stroke="#1d7a4a" stroke-width="1.5"/>
+<text x="944" y="453" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">tb_data</text>
+<text x="944" y="475" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Zustand je Anfrage · Laufliste</text>
+<text x="944" y="494" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Zwischenstände · Ergebnisse</text>
+<line x1="560" y1="556" x2="560" y2="508" stroke="#6d3fc0" stroke-width="2" marker-end="url(#acom)" marker-start="url(#acom)"/>
+<line x1="1030" y1="556" x2="1030" y2="508" stroke="#1d7a4a" stroke-width="2" marker-end="url(#adat)" marker-start="url(#adat)"/>
+<rect x="442" y="562" width="756" height="92" rx="8" fill="#fde8d0" stroke="#c2560c"/>
+<rect x="436" y="568" width="756" height="92" rx="8" fill="#fde8d0" stroke="#c2560c"/>
+<rect x="430" y="574" width="756" height="92" rx="8" fill="#fde8d0" stroke="#c2560c" stroke-width="1.5"/>
+<text x="444" y="599" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">Typ 2: bg-Worker, lange arbeiten</text>
+<text x="444" y="621" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Agentenläufe · Berichte · Dienste, die 24/7 laufen</text>
+<text x="444" y="640" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">eigene Anzahl, wächst und schrumpft unabhängig von Typ 1</text>
+<text x="24" y="730" font-size="19" font-weight="700" text-anchor="start" fill="#17202b">Langen Lauf abgeben und wieder holen</text>
+<rect x="24" y="750" width="222" height="112" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="38" y="775" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">1 Abgeben</text>
+<text x="38" y="797" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Web-Worker legt den Lauf an,</text>
+<text x="38" y="816" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Browser bekommt sofort</text>
+<text x="38" y="835" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">eine Lauf-Nummer</text>
+<line x1="246" y1="806" x2="265" y2="806" stroke="#7a8594" stroke-width="2" marker-end="url(#aneu)"/>
+<rect x="266" y="750" width="222" height="112" rx="8" fill="#fde8d0" stroke="#c2560c" stroke-width="1.5"/>
+<text x="280" y="775" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">2 Übernehmen</text>
+<text x="280" y="797" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">freier bg-Worker holt ihn</text>
+<text x="280" y="816" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">sich aus der Laufliste</text>
+<line x1="488" y1="806" x2="507" y2="806" stroke="#7a8594" stroke-width="2" marker-end="url(#aneu)"/>
+<rect x="508" y="750" width="222" height="112" rx="8" fill="#e6dcfb" stroke="#6d3fc0" stroke-width="1.5"/>
+<text x="522" y="775" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">3 Zusehen</text>
+<text x="522" y="797" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Fortschritt über tb_com,</text>
+<text x="522" y="816" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">jeder Web-Worker kann ihn</text>
+<text x="522" y="835" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">an den Browser geben</text>
+<line x1="730" y1="806" x2="749" y2="806" stroke="#7a8594" stroke-width="2" marker-end="url(#aneu)"/>
+<rect x="750" y="750" width="222" height="112" rx="8" fill="#d6f0e0" stroke="#1d7a4a" stroke-width="1.5"/>
+<text x="764" y="775" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">4 Sichern</text>
+<text x="764" y="797" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">Zwischenstand und Ergebnis</text>
+<text x="764" y="816" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">liegen in tb_data</text>
+<line x1="972" y1="806" x2="991" y2="806" stroke="#7a8594" stroke-width="2" marker-end="url(#aneu)"/>
+<rect x="992" y="750" width="222" height="112" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="1006" y="775" font-size="16" font-weight="700" text-anchor="start" fill="#17202b">5 Wieder holen</text>
+<text x="1006" y="797" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">mit der Lauf-Nummer, auch</text>
+<text x="1006" y="816" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">nach Neuladen, Absturz oder</text>
+<text x="1006" y="835" font-size="13.5" font-weight="400" text-anchor="start" fill="#17202b">am anderen Gerät</text>
+<text x="24" y="900" font-size="14.5" font-weight="400" text-anchor="start" fill="#17202b">Schon laufender Agent: pausieren, Zwischenstand nach tb_data, ein bg-Worker setzt fort. Zurückholen geht genauso.</text>
+<text x="24" y="928" font-size="14.5" font-weight="600" text-anchor="start" fill="#17202b">FastTB ist in beiden Umgebungen dasselbe. Nur der Start unterscheidet sich.</text>
+</svg>

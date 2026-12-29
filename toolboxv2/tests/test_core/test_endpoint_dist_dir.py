@@ -4,7 +4,7 @@ from unittest import mock
 
 sys.path.insert(0, r"C:\Users\Markin\Workspace\ISAABOX\Toolboxv2")
 
-from toolboxv2.utils.workers.fast import endpoint
+from toolboxv2.tb_web import endpoint
 
 
 class TestDistDirManifestBase(unittest.TestCase):

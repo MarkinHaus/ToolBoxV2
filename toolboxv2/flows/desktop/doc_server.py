@@ -28,9 +28,8 @@ from typing import Optional
 from urllib.parse import unquote
 
 from toolboxv2 import get_app, get_logger, tb_root_dir, Spinner, profile_code
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-from toolboxv2.utils.workers.server_worker import ParsedRequest
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.request import ParsedRequest
 from toolboxv2.utils.extras.mkdocs import DocsSystem
 
 NAME = "doc_server"
@@ -3148,22 +3147,8 @@ async def run(app, args):
         logger.info("Index loaded from cache — scheduling background refresh")
         app.run_bg_task_advanced(_bg_refresh)
 
-    # ── Start WSGI server ──
-    handler = FastTBHandler(web_app)
-    wsgi_app = handler.as_wsgi_app()
-
     pp = f"Doc Server -> http://{host if host != '0.0.0.0' else '127.0.0.1'}:{port}"
     print(pp)
     logger.info(pp)
     web_app.auth = True
-    web_app.serve(host=host, port=port, enable_ws=True)
-    # Register WS handlers if any
-    # ws_handlers = web_app.get_websocket_handlers()
-    # from waitress.server import create_server
-    # server = create_server(wsgi_app, host=host, port=port)
-    # logger.info("Press Ctrl+C to stop")
-    # try:
-    #     server.run()
-    # except KeyboardInterrupt:
-    #     logger.info("Shutting down doc server...")
-    #     server.close()
+    web_app.serve(host=host, port=port)

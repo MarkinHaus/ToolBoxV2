@@ -36,7 +36,7 @@ def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, t
     """
     root = tmp_path
     pkg = root / "toolboxv2"
-    for sub in (pkg, pkg / "web", pkg / "tbjs"):
+    for sub in (pkg, pkg / "web", pkg / "tb_web" / "tbjs"):
         sub.mkdir(parents=True)
         (sub / "package.json").write_text("{}")
 
@@ -52,7 +52,7 @@ def test_frontend_build_baut_im_paketroot_und_installiert_subpakete(tauri_cli, t
 
     installs = {cwd for cmd, cwd in calls if cmd[:2] == ["npm", "install"]}
     builds = [(cmd, cwd) for cmd, cwd in calls if cmd[:2] == ["npm", "run"]]
-    assert installs == {pkg, pkg / "web", pkg / "tbjs"}
+    assert installs == {pkg, pkg / "web", pkg / "tb_web" / "tbjs"}
     assert builds == [(["npm", "run", "build"], pkg)]
 
 
@@ -78,19 +78,12 @@ def test_serve_local_ui_mountet_tray_api(tmp_path):
     import subprocess
     import sys
     code = """
-import threading, urllib.request, waitress
+import os, urllib.request, webbrowser
 from toolboxv2 import init_onboarding
-real = waitress.create_server
-def create(*a, **k):
-    server = real(*a, **k)
-    def ask():
-        url = f"http://127.0.0.1:{server.effective_port}/tray/state"
-        print("STATUS", urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=20).status, flush=True)
-        import os; os._exit(0)
-    threading.Thread(target=ask).start()
-    return server
-waitress.create_server = create
-import webbrowser; webbrowser.open = lambda url: True
+def ask(url):
+    print("STATUS", urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url + "/tray/state", timeout=20).status, flush=True)
+    os._exit(0)
+webbrowser.open = ask
 init_onboarding._serve_local_ui(48467)
 """
     env = {**os.environ, "TB_HOME": str(tmp_path), "PYTHONPATH": os.getcwd()}
