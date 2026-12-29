@@ -55,7 +55,7 @@ Wächter: `tests/test_core/test_tb_import_rule.py`.
 
 ## 5. Vorschlag für den Schnitt (Grundlage für OODA 1, nicht entschieden)
 
-`toolbox.py`: 2 734 Zeilen, eine Klasse `App`. 178 Dateien nutzen ein `.run(…)` (auch fremde), 67 `.tb`, 56 `get_mod`, 29 `run_any`, 190 Dateien `get_app`.
+`toolbox.py`: 2 734 Zeilen, eine Klasse `App`. Zahlen zu den Aufrufern und die belegten Fehler: [OODA 1](../../../../toolboxv2/tb_core/OODA1_analyse.md).
 
 | Schritt | Inhalt |
 |---|---|
