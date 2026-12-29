@@ -13,6 +13,7 @@ Features:
 """
 
 import os
+import re
 import sys
 import json
 import time
@@ -88,15 +89,6 @@ class ServiceRegistry:
             default_args=["start"],
         ))
         self.register(ServiceDefinition(
-            name="db",
-            description="tb_data store explorer",
-            category="core",
-            module="toolboxv2.utils.clis.db_cli_manager",
-            entry_point="cli_db_runner",
-            is_async=True,
-            runner_key="db"
-        ))
-        self.register(ServiceDefinition(
             name="icli",
             description="ISAA Host CLI — startup ritual + daily jobs (service mode)",
             category="extension",
@@ -105,33 +97,8 @@ class ServiceRegistry:
             is_async=True,
             default_args=["--startup"],
         ))
-        #self.register(ServiceDefinition(
-        #    name="user",
-        #    description="Interaktives User Dashboard",
-        #    category="core",
-        #    module="toolboxv2.utils.clis.user_dashboard",
-        #    entry_point="interactive_user_dashboard",
-        #    is_async=True,
-        #    runner_key="user"
-        #))
-        #self.register(ServiceDefinition(
-        #    name="run",
-        #    description="TB Language Build/Run/Compile",
-        #    category="core",
-        #    module="toolboxv2.utils.clis.tb_lang_cli",
-        #    entry_point="cli_tbx_main",
-        #    runner_key="run"
-        #))
 
         # Infrastructure Services
-        # self.register(ServiceDefinition(
-        #     name="session",
-        #     description="Session-Management für Workers",
-        #     category="infrastructure",
-        #     module="toolboxv2.utils.workers",
-        #     entry_point="cli_session",
-        #     runner_key="session"
-        # ))
         self.register(ServiceDefinition(
             name="broker",
             description="Event-Management (ZMQ)",
@@ -168,7 +135,7 @@ class ServiceRegistry:
         ))
         self.register(ServiceDefinition(
             name="mcp",
-            description="MCP Server für AI Agents",
+            description="MCP Server for AI Agents",
             category="extension",
             module="toolboxv2.utils.clis.mcp_server",
             entry_point="cli_mcp_server",
@@ -247,6 +214,42 @@ class ServiceManager:
         with open(self.config_path, "w") as f:
             json.dump(config, f, indent=2)
 
+    # ── output of a service: info_dir/services/<name>.log ──
+
+    LOG_MAX = 5 * 1024 * 1024
+    STOPPED = "── Gestoppt ──"
+
+    def log_path(self, name: str) -> Path:
+        """Names are free text for own services: anything but word characters becomes _."""
+        return self.pids_dir.parent / "services" / (re.sub(r"[^\w.-]", "_", name) + ".log")
+
+    def _start_log(self, name: str) -> Path:
+        path = self.log_path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "ab") as f:
+            f.write(f"── Start {time.strftime('%d.%m.%Y %H:%M:%S')} ──\n".encode())
+        return path
+
+    def last_output(self, name: str, lines: int = 5) -> str:
+        """Last lines the service wrote. A line of its own marks every start."""
+        try:
+            with open(self.log_path(name), "rb") as f:
+                f.seek(max(0, f.seek(0, os.SEEK_END) - 8192))
+                text = f.read().decode("utf-8", "replace")
+        except OSError:
+            return ""
+        rows = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text).splitlines()
+        return "\n".join([x.rstrip() for x in rows if x.strip() and not re.match(r"[\u2800-\u28ff] .*\|", x)][-lines:])   # no spinner
+
+    def _trim_logs(self) -> None:
+        for path in (self.pids_dir.parent / "services").glob("*.log"):
+            try:
+                if path.stat().st_size > self.LOG_MAX:
+                    with open(path, "r+b") as f:
+                        f.truncate(0)
+            except OSError:
+                continue                                    # locked by the service on Windows
+
     def get_auto_start_services(self) -> List[str]:
         """Liste aller Services mit auto_start=True"""
         config = self.load_config()
@@ -281,7 +284,16 @@ class ServiceManager:
                 except Exception:
                     running = False
             else:
-                # Unix: kill -0 check (doesn't actually kill)
+                # Unix: kill -0 check (doesn't actually kill). A child that ended is collected first,
+                # otherwise it stays a zombie and looks alive.
+                try:
+                    if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                        raise ProcessLookupError(pid)
+                except ChildProcessError:
+                    pass
+                except ProcessLookupError:
+                    pid_file.unlink(missing_ok=True)
+                    return False, None
                 try:
                     os.kill(pid, 0)
                     running = True
@@ -339,7 +351,6 @@ class ServiceManager:
 
         runner = svc_def.runner_key if svc_def else name
         is_custom = runner == "custom" or cfg.get("custom", False)
-        print(cfg)
 
         from platform import system
         if system() == "Windows":
@@ -381,15 +392,11 @@ class ServiceManager:
             kwargs = {"creationflags": creation_flags}
         else:
             # Unix: nohup-style detach
-            kwargs = {
-                "start_new_session": True,
-                "stdout": subprocess.DEVNULL,
-                "stderr": subprocess.DEVNULL,
-            }
+            kwargs = {"start_new_session": True}
 
         try:
-            print(cmd)
-            process = subprocess.Popen(cmd, **kwargs)
+            with open(self._start_log(name), "ab") as log:   # append: what is written stays whole after a trim
+                process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **kwargs)
             pid = process.pid
 
             # Write PID file
@@ -406,7 +413,7 @@ class ServiceManager:
                 name=name,
                 success=running,
                 pid=pid if running else None,
-                error=None if running else "Process exited immediately"
+                error=None if running else "Process exited immediately\n" + self.last_output(name)
             )
 
         except Exception as e:
@@ -423,6 +430,11 @@ class ServiceManager:
         if not running or pid is None:
             return True  # Already stopped
 
+        try:
+            with open(self.log_path(name), "ab") as f:      # tells a wanted end from a crash, for every process
+                f.write((self.STOPPED + "\n").encode())
+        except OSError:
+            pass
         try:
             if IS_WINDOWS:
                 # Windows: graceful taskkill sends WM_CLOSE, which detached
@@ -473,6 +485,7 @@ class ServiceManager:
 
     def get_all_status(self, include_registry: bool = True) -> Dict[str, dict]:
         """Status aller bekannten Services (inkl. Registry)"""
+        self._trim_logs()
         config = self.load_config()
         status = {}
 
@@ -488,7 +501,7 @@ class ServiceManager:
                 "auto_start": cfg.get("auto_start", False),
                 "auto_restart": cfg.get("auto_restart", False),
                 "category": svc_def.category if svc_def else "custom",
-                "description": svc_def.description if svc_def else "",
+                "description": svc_def.description if svc_def else cfg.get("description", ""),
                 "registered": svc_def is not None,
             }
 

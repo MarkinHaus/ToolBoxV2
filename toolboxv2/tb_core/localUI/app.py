@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import re
 import socket
 import sys
 import threading
@@ -13,6 +14,7 @@ from toolboxv2.utils.workers.fast.live_proxy import _ensure_local
 from toolboxv2.utils.workers.fast_tb import FastTB
 from toolboxv2.utils.workers.server_worker import ParsedRequest
 
+from ..lang import T, language, page, texts
 from . import catalog as C
 from . import commands, focus, hub, vault, webrequest
 from .problem import Problem
@@ -54,9 +56,10 @@ def _mount(item):
         r = tray_api._cmd_mount_app(module="toolboxv2.mods." + item["module"], attr=item["attr"],
                                     prefix=item["name"].replace(".", "-"), source="app:" + item["name"])
     if not r.get("merged"):
-        raise Problem(400, "Die App startet nicht: " + str(r.get("error") or f"belegte Adressen {r.get('conflicts')}"))
+        raise Problem(400, T("Die App startet nicht: ") + str(
+            r.get("error") or T("belegte Adressen {0}", r.get("conflicts"))))
     if r.get("ws_error"):
-        raise Problem(500, "Die App ist da, aber ohne Live-Verbindung: " + r["ws_error"])
+        raise Problem(500, T("Die App ist da, aber ohne Live-Verbindung: ") + r["ws_error"])
     return r["prefix"]
 
 
@@ -75,13 +78,13 @@ def _ensure_ws(app):
         end = time.monotonic() + 10
         while not up():
             if time.monotonic() > end:
-                raise RuntimeError(f"Der WebSocket-Server startet nicht (Port {config.ws_worker.port})")
+                raise RuntimeError(T("Der WebSocket-Server startet nicht (Port {0})", config.ws_worker.port))
             time.sleep(0.1)
 
 
 def create_app(prefix="main"):
     """(FastTB-App, Service). Zeitplaene laufen, solange der Service offen ist."""
-    app, svc = FastTB(title="ToolBox lokal"), Service(prefix, schedule=True)
+    app, svc = FastTB(title=T("ToolBox lokal")), Service(prefix, schedule=True)
     app.hot_reload = app.inject_style = False
     app.require_device_account = False
     app.serving_port = None
@@ -102,9 +105,9 @@ def create_app(prefix="main"):
                     if method == "GET":
                         return await fn({k: v[0] for k, v in request.query_params.items()}, **who)
                     if not (request.content_type or "").startswith("application/json"):
-                        raise Problem(415, "Nur JSON")
+                        raise Problem(415, T("Nur JSON"))
                     if not isinstance(request.json_data, dict):
-                        raise Problem(400, "JSON-Objekt erwartet")
+                        raise Problem(400, T("JSON-Objekt erwartet"))
                     return await fn(request.json_data, **who)
                 except Problem as e:
                     return e.status, {"error": str(e)}
@@ -114,12 +117,18 @@ def create_app(prefix="main"):
 
     @app.get("/")
     async def index(request: ParsedRequest):
-        from toolboxv2.utils.clis.first_run import onboarding_state
+        from toolboxv2.utils.system.profile import onboarding_state
         if blocked := _ensure_local(request):
             return blocked
         if onboarding_state().get("first_run", True):
             return 302, {"Location": "/setup"}, b""
-        return 200, dict(PAGE_HEADERS), (STATIC / "index.html").read_bytes()
+        return 200, dict(PAGE_HEADERS), page(STATIC / "index.html").encode()
+
+    @app.get("/lang.js")
+    async def lang_js(request: ParsedRequest):
+        """The texts of static/*.js in the language of the manifest."""
+        body = f"export const LANG = {json.dumps(language())}, TEXTS = {json.dumps(texts('web'), ensure_ascii=False)};\n"
+        return 200, {"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"}, body.encode()
 
     @app.get("/favicon.ico")
     async def icon(request: ParsedRequest):
@@ -128,12 +137,12 @@ def create_app(prefix="main"):
 
     @app.get("/setup")
     async def setup(request: ParsedRequest):
-        page = _setup_page()
+        file = _setup_page()
         if blocked := _ensure_local(request):
             return blocked
-        if page is None:
-            return 404, {"error": "Einrichtungsseite fehlt. Im Terminal geht es mit `tb`."}
-        return 200, {"Content-Type": "text/html; charset=utf-8"}, page.read_bytes()
+        if file is None:
+            return 404, {"error": T("Einrichtungsseite fehlt. Im Terminal geht es mit `tb`.")}
+        return 200, {"Content-Type": "text/html; charset=utf-8"}, file.read_bytes()
 
     @app.get("/account")
     async def account(request: ParsedRequest):
@@ -258,7 +267,7 @@ def create_app(prefix="main"):
         shown = [{**{k: e[k] for k in ("id", "group", "help", "doc", "fields", "free", "danger", "admin")},
                   "feature": e["feature"] and {"name": e["feature"], "on": bool(feats.get(e["feature"], {}).get("enabled"))}}
                  for e in rows if on or e["feature"] != "isaa" and "isaa" not in (e["help"] + e["doc"]).lower()]
-        return {"entries": shown, "groups": [*commands.GROUPS, commands.OTHER, commands.DANGER_ZONE], "admin": admin}
+        return {"entries": shown, "groups": [*map(T, [*commands.GROUPS, commands.OTHER, commands.DANGER_ZONE])], "admin": admin}
 
     @route("POST", "cli/check")
     async def cli_check(d, session=None):
@@ -287,7 +296,7 @@ def create_app(prefix="main"):
     async def unmount(d):
         from toolboxv2.utils.workers.fast import tray_api
         if not tray_api._cmd_unmount_app(str(d.get("source") or "")).get("unmounted"):
-            raise Problem(404, "Diese App läuft nicht")
+            raise Problem(404, T("Diese App läuft nicht"))
         return {"ok": True}
 
     @route("GET", "incidents")
@@ -296,7 +305,7 @@ def create_app(prefix="main"):
 
     @route("GET", "heartbeat")
     async def heartbeat(q):
-        return await later(hub.heartbeat, svc, app.serving_port)
+        return {**await later(hub.heartbeat, svc, app.serving_port), "outdated": await later(hub.outdated)}
 
     @route("GET", "compass")
     async def compass(q):
@@ -327,12 +336,16 @@ def create_app(prefix="main"):
     async def settings(q, session=None):
         return await later(hub.settings, svc, session)
 
+    @route("POST", "language")
+    async def set_language(d):
+        return {"language": await later(hub.set_language, d.get("language"))}
+
     @route("POST", "profile")
     async def profile(d):
         return {"profile": await later(hub.set_profile, d.get("profile"))}
 
     async def only_post(request: ParsedRequest):
-        return 405, {"error": "Nur per POST"}
+        return 405, {"error": T("Nur per POST")}
     for path in [p for p, methods in seen.items() if "GET" not in methods]:
         app.get("/api/local/" + path, name=path + " GET")(only_post)
 
@@ -371,6 +384,27 @@ def is_localui(port):
         return False
 
 
+def _pid_on(port):
+    import psutil
+    try:
+        return next((c.pid for c in psutil.net_connections("tcp") if c.status == psutil.CONN_LISTEN and c.laddr.port == port), None)
+    except psutil.Error:  # macOS only tells the owner of the machine
+        return None
+
+
+def outdated_note(port):
+    """Text when the running server is older than the installed files, else None."""
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                f"http://{HOST}:{port}/api/local/heartbeat", timeout=20) as r:
+            old = json.load(r).get("outdated", True)  # servers from before this check do not say anything
+    except (OSError, ValueError):
+        return None
+    pid = _pid_on(port) if old else None
+    return T("Auf Port {0} läuft noch ein älterer Stand{1}. Beende ihn und starte `tb local-ui` neu.", port,
+             f" (PID {pid})" if pid else "") if old else None
+
+
 def free_port(wanted):
     """Der Wunschport oder der naechste freie. Ein fremdes Programm dort bleibt unberuehrt."""
     for port in range(wanted, min(wanted + 100, 65536)):
@@ -382,7 +416,7 @@ def free_port(wanted):
                 return port
             except OSError:
                 continue
-    raise OSError(f"Kein freier Port ab {wanted}")
+    raise OSError(T("Kein freier Port ab {0}", wanted))
 
 
 def make_wsgi(prefix="main", tb_app=None):
@@ -406,12 +440,14 @@ def serve(tb_app=None, port=None, browser=True):
             import webbrowser
             webbrowser.open(url)
     if is_localui(wanted):
+        if note := outdated_note(wanted):
+            print(note, file=sys.stderr, flush=True)
         show(f"http://{HOST}:{wanted}")
         return 0
     try:
         import waitress
     except ImportError:
-        print('localUI braucht einen Webserver: pip install "toolboxv2[web]"', file=sys.stderr)
+        print(T("localUI braucht einen Webserver: pip install \"toolboxv2[web]\""), file=sys.stderr)
         return 1
     wsgi, svc = make_wsgi(tb_app.prefix if tb_app else "main", tb_app)
     try:
@@ -421,7 +457,7 @@ def serve(tb_app=None, port=None, browser=True):
         publish_endpoint(HOST, use)
         svc.app.serving_port = use
         if use != wanted:
-            print(f"Port {wanted} ist belegt.", flush=True)
+            print(T("Port {0} ist belegt.", wanted), flush=True)
         threading.Thread(target=show, args=(f"http://{HOST}:{use}",), daemon=True).start()
         server.run()
     except KeyboardInterrupt:
@@ -433,8 +469,8 @@ def serve(tb_app=None, port=None, browser=True):
 
 def main(argv=None):
     from toolboxv2 import get_app
-    p = argparse.ArgumentParser(prog="tb local-ui", description="Lokale Oberfläche im Browser öffnen")
-    p.add_argument("--port", type=int, help="Wunschport (Vorgabe: 8467)")
-    p.add_argument("--no-browser", action="store_true", help="nur starten, Browser nicht öffnen")
+    p = argparse.ArgumentParser(prog="tb local-ui", description=T("Lokale Oberfläche im Browser öffnen"))
+    p.add_argument("--port", type=int, help=T("Wunschport (Vorgabe: 8467)"))
+    p.add_argument("--no-browser", action="store_true", help=T("nur starten, Browser nicht öffnen"))
     a = p.parse_args(argv)
     return serve(get_app("localUI"), a.port, not a.no_browser)

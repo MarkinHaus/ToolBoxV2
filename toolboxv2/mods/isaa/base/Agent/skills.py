@@ -756,7 +756,7 @@ class Skill:
                 continue
             # no substring hit on ids (job_36dfb589): a digit or "_" right after the
             # trigger blocks the match; plural/compound words (jobs, jobadd) still match
-            if re.search(r"(?<![a-z0-9_])" + re.escape(t) + r"(?![0-9_])", query_lower):
+            if t in query_lower and re.search(r"(?<![a-z0-9_])" + re.escape(t) + r"(?![0-9_])", query_lower):
                 return True
         return False
 
@@ -1092,9 +1092,9 @@ class SkillsManager:
                 ],
                 instruction="""Für parallelisierbare Aufgaben:
         1. Identifiziere UNABHÄNGIGE Teilaufgaben (die nicht aufeinander warten)
-        2. Für jede Teilaufgabe: spawn_sub_agent(task=..., output_dir=/sub/[name], wait=False)
+        2. Für jede Teilaufgabe: spawn_sub_agent(task=..., output_dir=/global/sub/[name], wait=False)
         3. Wenn alle gestartet: wait_for([alle_ids])
-        4. Lese Ergebnisse aus /sub/[name]/result.md
+        4. Lese Ergebnisse aus /global/sub/[name]/result.md
         5. Kombiniere/Vergleiche die Ergebnisse
         6. WICHTIG: Sub-Agents können NUR in ihren output_dir schreiben
         7. WICHTIG: Gib Sub-Agents klare, spezifische Tasks - sie können NICHT zurückfragen""",
@@ -1664,11 +1664,13 @@ class SkillsManager:
         self,
         query: str,
         tool_name: str,
-        tool_description: str
+        tool_description: str,
+        matched_skills: List[Skill] | None = None,
     ) -> float:
         """
         Calculate keyword-based relevance score for a tool.
         Called once at query start, results cached in ExecutionEngine.
+        matched_skills: match_skills(query, max_results=2), if the caller scores many tools.
         """
         query_words = set(query.lower().split())
         desc_words = set(tool_description.lower().split())
@@ -1691,7 +1693,8 @@ class SkillsManager:
             score += 0.3 * min(1.0, query_desc_overlap / max(1, len(desc_words) / 3))
 
         # Bonus wenn Tool in matched Skills vorkommt
-        matched_skills = self.match_skills(query, max_results=2)
+        if matched_skills is None:
+            matched_skills = self.match_skills(query, max_results=2)
         for skill in matched_skills:
             if tool_name in skill.tools_used:
                 score += 0.3

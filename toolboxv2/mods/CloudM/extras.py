@@ -53,13 +53,22 @@ def add_ui(app: App, name: str, title: str, path: str, description: str, auth: b
 
 @export(mod_name=Name, api=True, version=version)
 def openui(app: App=None):
-    """Get all registered UIs"""
+    """Get all registered UIs. `login`: the API asks a guest to sign in before it opens."""
     if app is None:
         app = get_app("openui")
 
-    x = app.config_fh.get_file_handler("CloudM::UI", "{}")
-    uis = json.loads(x)
-    return [uis[name] for name in uis]
+    from toolboxv2.utils.workers.config import load_config
+    from toolboxv2.utils.workers.server_worker import AccessController
+    access = AccessController(load_config())
+    uis = json.loads(app.config_fh.get_file_handler("CloudM::UI", "{}"))
+    # "/" is the start page itself; older versions registered it as an app
+    return [{**ui, "login": _needs_login(access, ui["path"])} for ui in uis.values() if ui["path"] != "/"]
+
+
+def _needs_login(access, path: str) -> bool:
+    """The rule of the API worker for this path, for a caller who is not signed in."""
+    parts = path.split("?")[0].strip("/").split("/")
+    return len(parts) > 2 and parts[0] == "api" and not access.check_access(parts[1], parts[2], 0)[0]
 
 
 @export(mod_name=Name, api=True, version=version)

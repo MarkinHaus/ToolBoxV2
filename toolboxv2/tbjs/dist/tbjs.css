@@ -267,6 +267,61 @@
 }
 
 
+/* --- PAGE TOKENS ---
+   Names the pages under web/ use. They were dropped with v3.0; here they follow the v3
+   tokens. On [data-theme] too, because var() resolves where the token is declared. */
+:root,
+[data-theme] {
+  --text-primary:   var(--text-main);
+  --text-secondary: var(--text-label);
+  --text-inverse:   var(--bg-base);
+
+  --border-default: var(--border-subtle);
+  --border-strong:  var(--border-active);
+
+  --interactive:       var(--color-primary-500);
+  --interactive-hover: var(--color-primary-600);
+  --interactive-muted: var(--surface-badge);
+
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-error:   var(--error);
+  --color-info:    var(--info);
+
+  --highlight-subtle: var(--highlight-inset);
+  --highlight-strong: var(--highlight-inset);
+
+  --shadow-xs:  var(--shadow-micro);
+  --shadow-sm:  var(--shadow-micro);
+  --shadow-md:  0 4px 6px -1px oklch(0% 0 0 / 0.1), 0 2px 4px -2px oklch(0% 0 0 / 0.1);
+  --shadow-lg:  0 10px 15px -3px oklch(0% 0 0 / 0.1), 0 4px 6px -4px oklch(0% 0 0 / 0.1);
+  --shadow-2xl: 0 25px 50px -12px oklch(0% 0 0 / 0.25);
+  --shadow-primary: 0 4px 14px 0 color-mix(in oklch, var(--primary) 35%, transparent);
+  --glass-shadow:   var(--shadow-lg);
+
+  --text-lg:  clamp(1.125rem, 1rem + 0.5vw, 1.25rem);
+  --text-xl:  clamp(1.25rem, 1.1rem + 0.625vw, 1.5rem);
+  --text-2xl: clamp(1.5rem, 1.25rem + 1vw, 2rem);
+  --text-3xl: clamp(2rem, 1.5rem + 1.5vw, 2.5rem);
+  --text-4xl: clamp(2.5rem, 2rem + 2vw, 3.5rem);
+
+  --weight-medium:   500;
+  --weight-semibold: 600;
+  --weight-bold:     700;
+
+  --leading-snug:    1.375;
+  --leading-normal:  1.6;
+  --leading-relaxed: 1.75;
+  --tracking-tight:  -0.025em;
+  --tracking-wide:   0.025em;
+
+  --duration-slow: 400ms;
+}
+
+/* A class with its own `display` must not show a hidden element. */
+[hidden] { display: none !important; }
+
+
 /* ==========================================================================
    2. FONT IMPORTS - IBM Plex Dual System + Material Icons
    ========================================================================== */

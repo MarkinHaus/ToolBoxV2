@@ -1,4 +1,4 @@
-"""User-facing app registry — single source for CLI (local_cli) and web (mainContent.html).
+"""User-facing app registry — single source for CLI (tb_core/localCLI) and web (mainContent.html).
 
 Apps are declared per feature in ``features/<name>/feature.yaml``::
 

@@ -111,8 +111,11 @@ def test_workers_network_blockiert_den_tray_thread_nicht(fallback_tray, monkeypa
     calls = []
     monkeypatch.setattr(fallback_tray.subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
     monkeypatch.setattr(fallback_tray.os, "system", lambda *a: pytest.fail("os.system blockiert"))
+    # A terminal the user can see comes first, then the command as separate arguments.
+    monkeypatch.setattr(fallback_tray.sys, "platform", "linux")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}" if name == "xterm" else None)
     fallback_tray.open_workers_network(None, None)
-    assert calls and calls[0][:2] == [sys.executable, "-m"]
+    assert calls == [["/usr/bin/xterm", "-e", sys.executable, "-m", "toolboxv2", "workers", "live"]]
 
 
 def test_icon_liegt_im_paket(fallback_tray):

@@ -18,6 +18,8 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import functools
+import inspect
 import json
 import logging
 import mimetypes
@@ -1002,6 +1004,14 @@ a:hover {{ text-decoration: underline; }}
 # ============================================================================
 
 
+@functools.lru_cache(maxsize=1)
+def _inner_parameters() -> frozenset:
+    """Named parameters of App.a_run_any: they steer the call and are not arguments of the function."""
+    from toolboxv2 import App
+    return frozenset(n for n, p in inspect.signature(App.a_run_any).parameters.items()
+                     if p.kind is p.POSITIONAL_OR_KEYWORD and n != "self")
+
+
 class ToolBoxHandler:
     """Handler for ToolBoxV2 module calls with access control."""
 
@@ -1023,6 +1033,18 @@ class ToolBoxHandler:
         if len(parts) == 1:
             return parts[0], None
         return parts[0], parts[1]
+
+    async def _is_exported(self, module_name: str, function_name: str) -> bool:
+        """Is this function marked api=True? Loads the module first, as a_run_function does."""
+        if function_name not in self.app.functions.get(module_name, {}):
+            try:
+                mod = self.app.get_mod(module_name)
+            except ValueError:      # no such module
+                return False
+            if hasattr(mod, "async_initialized") and not mod.async_initialized:
+                await mod
+        data = self.app.functions.get(module_name, {}).get(function_name)
+        return isinstance(data, dict) and data.get("api") is True
 
     async def handle_api_call(
         self,
@@ -1066,6 +1088,14 @@ class ToolBoxHandler:
         # NEU: Files als kwargs übergeben (UploadedFile Objekte)
         if request.files:
             kwargs["files"] = request.files
+
+        # a_run_any has parameters of its own (args_, ...); a caller could drop the request with them.
+        if inner := sorted(kwargs.keys() & _inner_parameters()):
+            return error_response(f"Reserved parameter: {inner[0]}", 400, "BadRequest")
+
+        # Only functions exported with api=True are reachable from outside.
+        if not await self._is_exported(module_name, function_name):
+            return error_response(f"Not found: {module_name}.{function_name}", 404, "NotFound")
 
         # Add request context - convert to RequestData object for modules
         request_dict = request.to_toolbox_request()

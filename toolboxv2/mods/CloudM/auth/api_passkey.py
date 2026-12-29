@@ -11,6 +11,7 @@ import secrets
 from toolboxv2 import App, Result, get_app, get_logger
 from toolboxv2.utils.system.types import ApiResult
 
+from .caller import signed_in_user_id
 from .config import get_passkey_config
 from .models import Passkey, UserData
 from .state import _store_challenge, _validate_and_consume_challenge
@@ -20,14 +21,6 @@ from .jwt_tokens import _generate_tokens
 Name = "CloudM.Auth"
 version = "2.0.0"
 export = get_app(f"{Name}.Export").tb
-
-
-def _signed_in_user_id(request) -> str:
-    """User id of the validated session behind this request, else ''."""
-    session = getattr(request, "session", None)
-    if session is None or not session.validated or session.anonymous:
-        return ""
-    return session.user_id or ""
 
 
 def _config_for(request) -> dict:
@@ -60,7 +53,7 @@ async def passkey_register_start(
     if data:
         user_id = user_id or data.get("user_id")
         username = username or data.get("username")
-    own_id = _signed_in_user_id(request)
+    own_id = signed_in_user_id(request)
     if user_id and user_id != own_id:
         return Result.default_user_error("A passkey can only be added to the signed-in account", exec_code=403)
     user = await _load_user(app, own_id) if own_id else None

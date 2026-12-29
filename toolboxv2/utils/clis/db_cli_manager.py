@@ -26,7 +26,11 @@ async def cli_db_runner():
     """Entry point of `tb db [status]`."""
     action = sys.argv[1] if len(sys.argv) > 1 else ""
     if not action:
-        await interactive_db_shell()
+        try:
+            await interactive_db_shell()
+        except EOFError:                    # nobody can answer; piped answers still work
+            print("tb db braucht ein Terminal. Ohne: tb db status oder tb data", file=sys.stderr)
+            raise SystemExit(1) from None
     elif action in ("status", "info"):
         _print_status()
     else:

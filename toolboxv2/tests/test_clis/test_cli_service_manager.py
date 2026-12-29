@@ -74,7 +74,7 @@ class TestServiceRegistry(unittest.TestCase):
 
         # Core services
         self.assertIsNotNone(registry.get("workers"))
-        self.assertIsNotNone(registry.get("db"))
+        self.assertIsNone(registry.get("db"))
 
         # Infrastructure services
         self.assertIsNotNone(registry.get("broker"))
@@ -103,7 +103,7 @@ class TestServiceRegistry(unittest.TestCase):
         names = registry.list_names()
 
         self.assertIn("workers", names)
-        self.assertIn("db", names)
+        self.assertNotIn("db", names)
         self.assertIn("mcp", names)
 
 
@@ -317,7 +317,7 @@ class TestServiceManagerStatus(unittest.TestCase):
 
         # Sollte Registry-Services enthalten
         self.assertIn("workers", status)
-        self.assertIn("db", status)
+        self.assertNotIn("db", status)
         self.assertIn("mcp", status)
 
     def test_get_service_info(self):

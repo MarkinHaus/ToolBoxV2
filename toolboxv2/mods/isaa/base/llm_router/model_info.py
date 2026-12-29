@@ -1,6 +1,8 @@
 """Static model info — replaces litellm.get_model_info()."""
 from __future__ import annotations
 
+from functools import lru_cache
+
 MODEL_INFO: dict[str, dict] = {
     # -------------------------------------------------
     # Groq & Cerebras (Hardware-beschleunigte Backends)
@@ -108,6 +110,7 @@ def _normalize(s: str) -> str:
     return s.lower().replace(".", "-").replace("_", "-").replace(":", "-")
 
 
+@lru_cache(maxsize=256)          # je Stream-Chunk gefragt; MODEL_INFO aendert sich zur Laufzeit nicht
 def _lookup(model: str) -> dict:
     """
     Sucht das passende Modell-Limit.

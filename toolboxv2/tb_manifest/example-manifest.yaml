@@ -23,6 +23,7 @@ app:
   environment: development  # development | production | staging | tauri
   debug: false
   log_level: INFO
+  language: de  # de | en - local web interface and CLI
 
 # =============================================================================
 # Autostart Configuration (System Boot)
@@ -68,6 +69,19 @@ database:              # tb_data store (old mode/local/redis/minio: tb data migr
   tombstone_days: 30
   notify_poll_ms: 250
   busy_timeout_s: 30
+
+# =============================================================================
+# tb_com: talk to other ToolBox processes and machines (toolboxv2/tb_com/README.MD)
+# =============================================================================
+com:
+  listen: local        # lan = other machines in your network may connect (paired nodes only)
+  port: 0              # 0 = any free port
+  relay: ""            # host:port of your own relay (tb com relay)
+  dead_s: 10
+  max_message: 1048576
+  queue: 1000
+  allow: {run: [], channel: [], stream: []}   # rights of newly paired nodes
+  nodes: {}            # written by: tb com invite / join / allow / block
 
 # =============================================================================
 # Services Configuration

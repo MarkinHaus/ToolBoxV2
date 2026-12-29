@@ -23,6 +23,7 @@ import asyncio
 import gc
 import hashlib
 import json
+import os
 import threading
 import time
 from typing import TYPE_CHECKING, Any
@@ -82,6 +83,8 @@ _AGENT_BACKFILL_LOCK = __import__("asyncio").Lock()
 AGENT_YIELD = threading.Event()
 AGENT_YIELD.set()  # default: no agent running, backfill may proceed
 _AGENT_BACKFILL_DONE: set[str] = set()
+# (space, source, hash) being embedded right now: sessions starting together index a file once
+_INDEXING: set[tuple[str, str, str]] = set()
 
 
 class _IndexProgressHub:
@@ -413,19 +416,18 @@ class VFSMemoryIndexer:
             await self._index_path(p, session_scoped=True)
 
     def save_index(self):
-        """Persist FAISS vectors for all VFSIndex spaces to disk.
+        """Write the FAISS index files of the VFSIndex spaces that changed since the last call.
 
-        Critical: without this call, FAISS vectors live in RAM only and are
-        lost on every process restart. The SQLite entries survive (WAL flush),
-        but vector search returns nothing → recall degrades to BM25-only.
-        """
+        A copy only: the vectors are in SQLite and HybridMemoryStore rebuilds from there."""
         for sp in (self.space, self.agent_space, GLOBAL_INDEX_SPACE):
             store = self._store(sp)
             if store is None:
                 continue
             try:
-                if store._faiss.index.ntotal > 0:
+                changes = store._changes
+                if store._faiss.index.ntotal > 0 and getattr(store, "_saved_changes", 0) != changes:
                     store.save()
+                    store._saved_changes = changes
             except Exception as e:
                 logger.debug(f"[VFSMemoryIndexer] save_index {sp}: {e}")
 
@@ -490,6 +492,15 @@ class VFSMemoryIndexer:
             return ""
         size = getattr(f, "size_bytes", 0) or 0
         mtime = getattr(f, "local_mtime", None)
+        # The session that wrote a /global file knows it by other numbers (characters, time before
+        # the write) than all others: only the file itself gives everyone the same hash.
+        local = getattr(f, "local_path", None) if path.startswith(GLOBAL_PREFIX) else None
+        if local and not getattr(f, "is_dirty", False):
+            try:
+                st = os.stat(local)
+                size, mtime = st.st_size, st.st_mtime
+            except OSError:
+                pass                       # gone from disk: the numbers of the VFS remain
         stamp = mtime if mtime is not None else (getattr(f, "updated_at", "") or "")
         vfs_hash = getattr(f, "_content_hash", None) or ""
         sig = f"{path}|{size}|{stamp}|{vfs_hash}"
@@ -529,12 +540,26 @@ class VFSMemoryIndexer:
             return
         if self._hashes.get(path) == h:
             return  # unchanged (decided from metadata, nothing was read)
-        content = self._get_content(path)
-        if not content or not content.strip():
-            return
         space = self._space_for(path, session_scoped)
         source = f"vfs:{path}"
         store = self._store(space)
+        if store is not None and space in (GLOBAL_INDEX_SPACE, self.agent_space) and \
+                _global_hash_current(store, source, h):
+            self._hashes[path] = h
+            return  # another session already indexed this exact content
+        job = (space, source, h)
+        if job in _INDEXING:
+            return  # another session is at it
+        _INDEXING.add(job)
+        try:
+            await self._embed_path(path, h, space, source, store)
+        finally:
+            _INDEXING.discard(job)
+
+    async def _embed_path(self, path: str, h: str, space: str, source: str, store):
+        content = self._get_content(path)
+        if not content or not content.strip():
+            return
         # One-time clean transition (legacy content-sha1 -> metadata hash):
         # if a hash was stored but differs from the new meta hash, verify ONCE
         # against the real content. If the content is unchanged (its sha1 equals
@@ -550,10 +575,6 @@ class VFSMemoryIndexer:
                 return  # same content, hash migrated, no re-embed
             # else: content genuinely changed -> fall through to normal re-index
         if store is not None:
-            if space in (GLOBAL_INDEX_SPACE, self.agent_space) and \
-                    _global_hash_current(store, source, h):
-                self._hashes[path] = h
-                return  # another session already indexed this exact content
             try:
                 store.invalidate_by_source(source)
             except Exception:
@@ -606,7 +627,7 @@ class VFSMemoryIndexer:
                 except Exception:
                     out.setdefault(path, "")
         except Exception as e:
-            logger.debug(f"[VFSMemoryIndexer] hash preload failed: {e}")
+            logger.warning(f"[VFSMemoryIndexer] hash preload failed, files are indexed again: {e}")
         return out
 
     async def backfill(self, show_progress: bool = True, progress_cb=None):
@@ -641,9 +662,16 @@ class VFSMemoryIndexer:
         bar = _ProgressReporter(
             "Indexing VFS into memory", total,
             cb=progress_cb, enabled=show_progress)
-        done = 0
+        done = embedded = 0
         try:
             for path in todo:
+                h = self._meta_hash(path)
+                if h and self._hashes.get(path) == h:      # already indexed: nothing to wait for
+                    done += 1
+                    if done % 200 == 0:
+                        bar.update(done, path)
+                        await asyncio.sleep(0)
+                    continue
                 # Yield to active agent runs (see AGENT_YIELD) WITHOUT blocking
                 # the event loop: poll cooperatively with await asyncio.sleep.
                 # A blocking threading.Event.wait here froze the whole loop
@@ -655,11 +683,9 @@ class VFSMemoryIndexer:
                 await self._index_path(path)  # agent-scoped (session_scoped=False)
                 done += 1
                 bar.update(done, path)
-                if done % 50 == 0:
-                    self.save_index()
+                embedded += 1
+                if embedded % 50 == 0:
                     gc.collect()
-            # final save after backfill complete
-            self.save_index()
         finally:
             bar.close(f"VFS indexed: {done}/{total} files")
         logger.info(
@@ -689,8 +715,8 @@ def _global_hash_current(store, source: str, h: str) -> bool:
             custom = json.loads(row["meta_custom"] or "{}")
             if custom.get("content_hash") == h:
                 return True
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[VFSMemoryIndexer] hash check failed, {source} is indexed again: {e}")
     return False
 
 
@@ -746,7 +772,10 @@ async def index_global_memory(memory, only_new: bool = True,
                     if content.strip():
                         h = hashlib.sha1(content.encode("utf-8", "replace")).hexdigest()
                         source = f"vfs:{vpath}"
-                        if only_new and store is not None and _global_hash_current(store, source, h):
+                        st = fp.stat()          # what VFSMemoryIndexer._meta_hash stores for this file
+                        meta_h = hashlib.sha1(f"{vpath}|{st.st_size}|{st.st_mtime}|".encode("utf-8", "replace")).hexdigest()
+                        if only_new and store is not None and (_global_hash_current(store, source, meta_h)
+                                                               or _global_hash_current(store, source, h)):
                             stats["skipped_unchanged"] += 1
                         else:
                             if store is not None:

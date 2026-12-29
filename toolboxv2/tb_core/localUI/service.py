@@ -15,10 +15,11 @@ from pathlib import Path
 from toolboxv2.tb_logger import get_logger
 from toolboxv2.tb_manifest._fileio import atomic_write_text
 
+from ..lang import N_, T
 from . import blocks as B
 from . import catalog as C
 from . import functions as F
-from . import tips, triggers as T
+from . import commands, tips, triggers
 from .commands import Commands
 from .outbox import Outbox
 from .problem import Problem
@@ -28,25 +29,25 @@ TIMEOUT, GRACE = 300, 3
 MASK = "•••"
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 _RESERVED = {"con", "prn", "aux", "nul", *(f"{d}{i}" for d in ("com", "lpt") for i in range(1, 10))}  # Windows
-FLOW_CODE = '''"""{title}"""
+FLOW_CODE = N_('''"""{title}"""
 NAME = "{name}"
 
 
 async def run(app, args_sto=None, wer: str = "Welt", **kwargs):
     # Rückgabe: Text, Zahl, Liste oder HTML. Parameter erscheinen als Formular.
     return f"Hallo {{wer}}"
-'''
+''')
 
 
 def check_name(name):
     if not isinstance(name, str) or not _NAME.fullmatch(name) or keyword.iskeyword(name) or name.lower() in _RESERVED:
-        raise Problem(400, "Name: Buchstaben, Ziffern und _, höchstens 64 Zeichen, nicht mit einer Ziffer beginnend")
+        raise Problem(400, T("Name: Buchstaben, Ziffern und _, höchstens 64 Zeichen, nicht mit einer Ziffer beginnend"))
     return name
 
 
 def check_timeout(seconds):
     if seconds is not None and (type(seconds) not in (int, float) or not 0 < seconds <= 86400):
-        raise Problem(400, "Zeitgrenze: 1 bis 86400 Sekunden")
+        raise Problem(400, T("Zeitgrenze: 1 bis 86400 Sekunden"))
     return seconds
 
 
@@ -71,7 +72,7 @@ class Files:
         self.store = Store(store_id(prefix))
 
     def isaa_on(self):
-        return self.store.state()["settings"]["isaa"]
+        return self.store.state()["settings"]["isaa"] and commands.isaa_feature()
 
     def catalog(self):
         """Fuer die Anzeige: ohne isaa, wenn es aus ist (E22)."""
@@ -84,7 +85,7 @@ class Files:
     def item(self, kind, name):
         i = C.find(C.load(), kind, name) if isinstance(kind, str) and isinstance(name, str) else None
         if i is None:
-            raise Problem(404, f"{name!r} gibt es nicht")
+            raise Problem(404, T("{0!r} gibt es nicht", name))
         return i
 
     def _taken(self, kind, name):
@@ -98,7 +99,7 @@ class Files:
         folder = home_dirs()[kind == "flow"]
         path = folder / f"{name}.py"
         if self._taken(kind, name) or path.exists() or (folder / name).exists():
-            raise Problem(409, f"{name!r} gibt es schon")
+            raise Problem(409, T("{0!r} gibt es schon", name))
         return path
 
     def new_flow(self, name, code, title="", copy=None):
@@ -108,14 +109,14 @@ class Files:
             text = B.render_flow(name, old["blocks"], title, desc=old.get("desc", ""), timeout=old.get("timeout"))
             atomic_write_text(path, text)
             return path
-        text = FLOW_CODE.format(name=name, title=title or name) if code else B.render_flow(name, [], title)
+        text = T(FLOW_CODE).format(name=name, title=title or name) if code else B.render_flow(name, [], title)
         atomic_write_text(path, text)
         return path
 
     async def new_mod(self, name, template, description):
         path = self._new_path("mod", name)
         if template not in {t["name"] for t in C.templates()}:
-            raise Problem(400, f"Vorlage {template!r} gibt es nicht")
+            raise Problem(400, T("Vorlage {0!r} gibt es nicht", template))
         from toolboxv2 import get_app
         from toolboxv2.mods.CloudM.ModManager import create_module_from_blueprint
         r = await create_module_from_blueprint(app=get_app("localUI"), module_name=name, module_type=template,
@@ -128,14 +129,14 @@ class Files:
     def _own_flow(self, name, item=None):
         i = item or self.item("flow", name)
         if not (i["editable"] and i.get("blocks")):
-            raise Problem(403, f"{name!r} wurde nicht hier erstellt und bleibt unverändert")
+            raise Problem(403, T("{0!r} wurde nicht hier erstellt und bleibt unverändert", name))
         return i
 
     def get_flow(self, name, item=None):
         i = item or self.item("flow", name)
         own = B.read_flow(Path(i["path"]).read_text(encoding="utf-8-sig"))
         if own is None:
-            raise Problem(400, f"{name!r} besteht aus Code, nicht aus Blöcken")
+            raise Problem(400, T("{0!r} besteht aus Code, nicht aus Blöcken", name))
         return own
 
     def flow_details(self, name):
@@ -152,7 +153,7 @@ class Files:
             kept = self.get_flow(name, old)
             desc, timeout = kept.get("desc") if desc is None else desc, timeout or kept.get("timeout")
         elif create is False:
-            raise Problem(404, f"{name!r} gibt es nicht")
+            raise Problem(404, T("{0!r} gibt es nicht", name))
         else:
             path = self._new_path("flow", name)
         errors = B.validate(blocks, name=name,
@@ -179,7 +180,7 @@ class Files:
         i = self._own_flow(name)
         text = self.store.pop_version(name)
         if text is None:
-            raise Problem(404, "Es gibt keine ältere Fassung")
+            raise Problem(404, T("Es gibt keine ältere Fassung"))
         atomic_write_text(Path(i["path"]), text)
 
     def delete_flow(self, name):
@@ -195,12 +196,12 @@ class Files:
 
     def _source_path(self, i, file):
         if not i["path"]:
-            raise Problem(404, "Dazu gibt es keinen Quelltext")
+            raise Problem(404, T("Dazu gibt es keinen Quelltext"))
         if not file:
             return Path(i["path"])
         path = C.files(i).get(file) if i["kind"] == "mod" else None  # only names from the list, never a path
         if path is None:
-            raise Problem(404, f"{file!r} gehört nicht zu {i['name']!r}")
+            raise Problem(404, T("{0!r} gehört nicht zu {1!r}", file, i['name']))
         return path
 
     def source(self, kind, name, file=None):
@@ -214,10 +215,10 @@ class Files:
         cat = C.load()
         old = C.find(cat, "mod", mod) if isinstance(mod, str) else None
         if old and not old["editable"]:
-            raise Problem(403, f"{mod!r} gehört zum Paket und ist nur lesbar")
+            raise Problem(403, T("{0!r} gehört zum Paket und ist nur lesbar", mod))
         path = Path(old["path"]) if old else self._new_path("mod", mod)
         if C.find(cat, "function", f"{mod}.{name}"):
-            raise Problem(409, f"{mod}.{name} gibt es schon")
+            raise Problem(409, T("{0}.{1} gibt es schon", mod, name))
         before = path.read_text(encoding="utf-8-sig") if old else F.new_mod(mod)
         try:
             text = F.add_function(before, mod, name, str(desc or ""), params, code)
@@ -231,9 +232,9 @@ class Files:
     def save_source(self, kind, name, text, file=None):
         i = self.item(kind, name)
         if not i["editable"]:
-            raise Problem(403, f"{name!r} gehört zum Paket und ist nur lesbar")
+            raise Problem(403, T("{0!r} gehört zum Paket und ist nur lesbar", name))
         if not isinstance(text, str):
-            raise Problem(400, "Text fehlt")
+            raise Problem(400, T("Text fehlt"))
         try:
             C.parse(text)
         except ValueError as e:
@@ -261,7 +262,7 @@ class Service(Files):
             seen = self.store.seen()
             for t in self.store.triggers():
                 since = datetime.fromisoformat(max(seen or t["since"], t["since"]))
-                self.missed[t["id"]] = T.missed(t, since, now())
+                self.missed[t["id"]] = triggers.missed(t, since, now())
         self._ticker = threading.Thread(target=self._tick, daemon=True, name="localui-tick")
         self._ticker.start()
 
@@ -275,7 +276,7 @@ class Service(Files):
             _try_lock(self._lockfile)
             return True
         except OSError:
-            get_logger().warning("localUI: Zeitpläne laufen schon in einem anderen Fenster")
+            get_logger().warning(T("localUI: Zeitpläne laufen schon in einem anderen Fenster"))
             return False
 
     # ------------------------------------------------------------ Laeufe
@@ -287,7 +288,7 @@ class Service(Files):
         else:
             item = self.item(kind, name)
             if kind not in ("function", "flow"):
-                raise Problem(400, "Nur Funktionen und Abläufe lassen sich ausführen")
+                raise Problem(400, T("Nur Funktionen und Abläufe lassen sich ausführen"))
             if not item["callable"]:
                 raise Problem(400, item["reason"])
             try:
@@ -303,7 +304,7 @@ class Service(Files):
              "_secrets": [str(args[k]) for k in secret if len(str(args.get(k) or "")) > 3]}
         with self.lock:
             if self.closed.is_set():
-                raise Problem(400, "localUI wird gerade beendet")
+                raise Problem(400, T("localUI wird gerade beendet"))
             self.live[r["id"]] = r
             self._send({"cmd": "run", "run_id": r["id"], "item": item, "args": args, "who": who})
             r["_proc"] = self.proc
@@ -317,9 +318,9 @@ class Service(Files):
         try:
             r = done.get(timeout=timeout + 2 * GRACE)
         except queue.Empty:
-            raise Problem(504, "Keine Antwort vom Ablauf") from None
+            raise Problem(504, T("Keine Antwort vom Ablauf")) from None
         if r["status"] != "ok":
-            raise Problem(400, r["error"] or "Der Ablauf ist fehlgeschlagen")
+            raise Problem(400, r["error"] or T("Der Ablauf ist fehlgeschlagen"))
         return r["output"]["value"]
 
     def stop(self, run_id):
@@ -328,8 +329,8 @@ class Service(Files):
         with self.lock:
             r = self.live.get(run_id)
             if r is None:
-                raise Problem(404, "Dieser Lauf ist schon beendet")
-            self._abort(r, "stopped", "Gestoppt")
+                raise Problem(404, T("Dieser Lauf ist schon beendet"))
+            self._abort(r, "stopped", T("Gestoppt"))
 
     def runs(self):
         with self.lock:
@@ -351,7 +352,7 @@ class Service(Files):
     def run_of(self, run_id):
         r = next((r for r in self.runs() if r["id"] == run_id), None)
         if r is None:
-            raise Problem(404, "Diesen Lauf gibt es nicht mehr")
+            raise Problem(404, T("Diesen Lauf gibt es nicht mehr"))
         return r
 
     @staticmethod
@@ -384,7 +385,7 @@ class Service(Files):
         self._emit({"type": "result" if status == "ok" else "error", "run_id": r["id"], "status": status,
                     "output": output, "error": error, "block": block, "steps": r["steps"]})
         if self.schedule and r["kind"] == "flow" and not self.closed.is_set():
-            for t in T.followers(self.store.triggers(), r["name"], status, r["_depth"]):
+            for t in triggers.followers(self.store.triggers(), r["name"], status, r["_depth"]):
                 self._fire(t, "after", r["_depth"] + 1)
 
     # ------------------------------------------------------------ Kindprozess
@@ -452,9 +453,9 @@ class Service(Files):
             if r["_end"]:
                 self._finish(r, r["_end"][0], error=r["_end"][1])
             elif planned or self.closed.is_set():
-                self._finish(r, "stopped", error="Mit abgebrochen, weil ein anderer Lauf hing")
+                self._finish(r, "stopped", error=T("Mit abgebrochen, weil ein anderer Lauf hing"))
             else:
-                self._finish(r, "error", error=f"Der Prozess ist abgestürzt (Exit-Code {code}).\n{tail}".strip())
+                self._finish(r, "error", error=T("Der Prozess ist abgestürzt (Exit-Code {0}).\n{1}", code, tail).strip())
 
     def subscribe(self, fn):
         self.listeners.append(fn)
@@ -482,7 +483,7 @@ class Service(Files):
                 with self.lock:
                     for r in list(self.live.values()):
                         if r["_end"] is None and t - r.get("_t0", t) > r["_limit"]:
-                            self._abort(r, "error", f"Zeitgrenze von {r['_limit']:g} s überschritten")
+                            self._abort(r, "error", T("Zeitgrenze von {0:g} s überschritten", r['_limit']))
                         elif r["_end"] and t > r["_end"][2] and self.proc:
                             self.proc.kill()
                 if self.schedule:
@@ -495,12 +496,12 @@ class Service(Files):
 
     def _due(self, at):
         for t in self.store.triggers():
-            due = T.next_run(t, self.base.setdefault(t["id"], at))
+            due = triggers.next_run(t, self.base.setdefault(t["id"], at))
             if due is None or due > at:
                 continue
             self.base[t["id"]] = at
             if (at - due).total_seconds() > 90:  # Rechner schlief: anzeigen, nicht nachholen (E13)
-                self.missed[t["id"]] = self.missed.get(t["id"], 0) + 1 + T.missed(t, due, at)
+                self.missed[t["id"]] = self.missed.get(t["id"], 0) + 1 + triggers.missed(t, due, at)
             elif not any(r["name"] == t["flow"] and r["trigger"] == "schedule" for r in list(self.live.values())):
                 self._fire(t, "schedule")
 
@@ -516,7 +517,7 @@ class Service(Files):
     def triggers(self):
         at, out = now(), []
         for t in self.store.triggers():
-            due = T.next_run(t, self.base.get(t["id"], at)) if self.schedule else None
+            due = triggers.next_run(t, self.base.get(t["id"], at)) if self.schedule else None
             out.append({**t, "next": due.isoformat(timespec="seconds") if due else None,
                         "missed": self.missed.get(t["id"], 0)})
         return out
@@ -524,13 +525,13 @@ class Service(Files):
     def trigger(self, action, data):
         if action == "set":
             t = {k: data[k] for k in ("flow", "type", "minutes", "time", "days", "after", "on") if k in data}
-            if msg := T.validate(t):
+            if msg := triggers.validate(t):
                 raise Problem(400, msg)
             for name in [t["flow"], *([t["after"]] if t["type"] == "after" else [])]:
                 self.item("flow", name)
             item = self.item("flow", t["flow"])
             if need := [p["name"] for p in item["params"] if p["required"]]:
-                raise Problem(400, f"Der Ablauf braucht {need[0]!r}. Gib der Eingabe eine Vorgabe, dann geht es von allein")
+                raise Problem(400, T("Der Ablauf braucht {0!r}. Gib der Eingabe eine Vorgabe, dann geht es von allein", need[0]))
             if not item["callable"]:
                 raise Problem(400, item["reason"])
             t.update(id=new_id(), paused=False, since=now().isoformat())
@@ -539,9 +540,9 @@ class Service(Files):
             return t["id"]
         tid = data.get("id")
         if action not in ("pause", "resume", "delete"):
-            raise Problem(400, f"{action!r} gibt es nicht")
+            raise Problem(400, T("{0!r} gibt es nicht", action))
         if not any(t["id"] == tid for t in self.store.triggers()):
-            raise Problem(404, "Diesen Auslöser gibt es nicht")
+            raise Problem(404, T("Diesen Auslöser gibt es nicht"))
         if action == "delete":
             self.store.change_triggers(lambda ts: [t for t in ts if t["id"] != tid])
         else:
@@ -555,7 +556,7 @@ class Service(Files):
 
     def state(self):
         s = self.store.state()
-        on = s["settings"]["isaa"]
+        on = s["settings"]["isaa"] = s["settings"]["isaa"] and commands.isaa_feature()
         runs = [r for r in self.runs() if r["kind"] != "ask"]
         s["tip"] = tips.pick({"collection": s["collection"], "runs": runs, "triggers": self.store.triggers(),
                               "dismissed": s.pop("dismissed"), "isaa": on and not C.isaa_problem(), "now": now()})
@@ -563,10 +564,10 @@ class Service(Files):
 
     def ask(self, text):
         s = self.store.state()["settings"]
-        if not s["isaa"]:
-            raise Problem(403, "Das ist abgeschaltet")
+        if not self.isaa_on():
+            raise Problem(403, T("Das ist abgeschaltet"))
         if not isinstance(text, str) or not text.strip():
-            raise Problem(400, "Schreib erst eine Frage")
+            raise Problem(400, T("Schreib erst eine Frage"))
         if problem := C.isaa_problem():
             raise Problem(400, problem)
         return self.run("ask", s["agent"], {"text": text.strip()}, trigger="ask")

@@ -40,7 +40,7 @@ class AccountFlowTest(unittest.TestCase):
         self.app = SimpleNamespace(data_dir=str(self.tmp), session=_FakeSession())
         self.owner = {"user_id": "usr_acc1", "username": "markin"}
 
-        import toolboxv2.utils.clis.first_run as fr
+        import toolboxv2.utils.system.profile as fr
         import toolboxv2.mods.CloudM.auth.device_account as da
         self.fr = fr
         self.da = da
@@ -137,7 +137,7 @@ class AccountFlowTest(unittest.TestCase):
 
     def test_wizard_state_endpoint_reports_account(self):
         from toolboxv2.utils.workers.fast import wizard_api
-        with mock.patch("toolboxv2.utils.clis.first_run.onboarding_state", self.fr.onboarding_state):
+        with mock.patch("toolboxv2.utils.system.profile.onboarding_state", self.fr.onboarding_state):
             routes = {}
             class _App:
                 def get(self, path, auth=False):
@@ -158,7 +158,7 @@ class AccountFlowTest(unittest.TestCase):
 
     def test_start_endpoint_rejects_unknown_method(self):
         from toolboxv2.utils.workers.fast import wizard_api
-        with mock.patch("toolboxv2.utils.clis.first_run.onboarding_state", self.fr.onboarding_state):
+        with mock.patch("toolboxv2.utils.system.profile.onboarding_state", self.fr.onboarding_state):
             routes = {}
             class _App:
                 def get(self, path, auth=False):

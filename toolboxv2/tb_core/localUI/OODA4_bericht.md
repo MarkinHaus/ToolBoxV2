@@ -63,3 +63,47 @@ In `test_menu.py` zählt `quit()` Runden statt Zeit und meldet unter Last selten
 ## Noch nicht geprüft (OODA 5)
 
 Wheel in frischer venv, Windows, Tauri, ein echtes Modell.
+
+## Leeres Feld „Jetzt dran“ (Übersicht)
+
+Die Seite kommt von der Platte, der Server behält seinen Code im Speicher. Nach einem Update lief der alte Server weiter, `tb local-ui` öffnete ihn wortlos, und der neuen Seite fehlte `chooser` in seiner Antwort.
+
+| Was | Jetzt |
+|---|---|
+| Server älter als die Dateien | Hinweis oben auf der Seite; `tb local-ui` nennt die PID (`heartbeat.outdated`) |
+| Ein Teil der Übersicht lädt nicht | Grund und „Nochmal“ stehen im Feld statt einer leeren Fläche |
+| Schmale Karten | umgebrochene Knöpfe bleiben rechts |
+
+Nachgestellt mit dem Python-Stand vor `d575db2` und der neuen Seite. Tests: `tests/test_localui/test_outdated.py`.
+
+## Block „Wert“ und Sprache
+
+| Was | Jetzt |
+|---|---|
+| Wert-Block | bietet die Felder der folgenden Funktion an, auch für `BaseModel` und eigene Klassen (specs §4c) |
+| Sprache | `app.language` im Manifest, `de` oder `en`, für Web und CLI (specs §4d) |
+
+Tests: `test_shapes.py`, `test_value_block_ui.py`, `test_language.py`, `test_language_ui.py`. Gefunden beim Übersetzen: Die Gruppen im CLI-Studio
+kamen aus zwei Listen; auf Englisch fehlten dadurch drei. Behoben.
+
+## `/setup` und `/account` in zwei Sprachen
+
+| Fund | Behoben |
+|---|---|
+| `/setup` im Browser war nie abzuschließen: Die Seite wartete auf `state.ok`, das der Server nicht schickt | ja |
+| Nach einem Fehler führte „Schließen“ trotzdem auf „Installation abgeschlossen“, in der Desktop-App auch nach einem gescheiterten Installer | ja |
+| Ein alter Entwurf überschrieb beim zweiten Einrichten, was seitdem im Manifest geändert wurde | ja |
+| Angaben ohne Prüfung (Architektur, freier Speicher, Version) und Modul-Häkchen ohne Wirkung | entfernt |
+| `/account` zeigte „Waiting for login“, bevor jemand geklickt hat | ja |
+
+Nicht geprüft: die gebaute Desktop-App und `installer.ps1` unter Windows (nur Seite, Rust-Funktion und `installer.sh`).
+
+## Block „Wert“ und Sprache
+
+| Was | Jetzt |
+|---|---|
+| Wert-Block | bietet die Felder der folgenden Funktion an, auch für `BaseModel` und eigene Klassen (specs §4c) |
+| Sprache | `app.language` im Manifest, `de` oder `en`, für Web und CLI (specs §4d) |
+
+Tests: `test_shapes.py`, `test_value_block_ui.py`, `test_language.py`, `test_language_ui.py`. Gefunden beim Übersetzen: Die Gruppen im CLI-Studio
+kamen aus zwei Listen; auf Englisch fehlten dadurch drei. Behoben.

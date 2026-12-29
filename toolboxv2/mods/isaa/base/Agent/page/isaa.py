@@ -1084,6 +1084,10 @@ def make_page_engine(
 # ================================================================== sub-agent factory
 SUB_AGENT_PROMPT = """\
 You are a focused SUB-AGENT for one specific task.
+YOUR TASK (stays valid for the whole run):
+<<<
+{task}
+>>>
 - You can ONLY write to {output_dir}/ (reads: entire VFS).
 - You CANNOT spawn sub-agents and CANNOT ask follow-up questions - work with the given information.
 - Token budget: {budget}. Step limit: {max_steps}.
@@ -1133,6 +1137,7 @@ def make_page_sub_engine(
     agent,
     *,
     output_dir: str,
+    task: str,
     max_steps: int,
     budget: int | None = None,
     allow: list[str] | None = None,
@@ -1142,7 +1147,7 @@ def make_page_sub_engine(
     Wie ``PageEngine.spawn_sub``, aber langlebig (Resume) und mit V3-kompatiblem Verhalten:
     keine Rückfragen (ask=None), Step-Limit = max_iterations, Sub-Agent-Prompt."""
     base = get_base_page_engine(agent)
-    prompt = SUB_AGENT_PROMPT.format(output_dir=output_dir.rstrip("/"), budget=budget, max_steps=max_steps)
+    prompt = SUB_AGENT_PROMPT.format(task=task, output_dir=output_dir.rstrip("/"), budget=budget, max_steps=max_steps)
     sysmsg = (getattr(getattr(agent, "amd", None), "system_message", "") or "").strip()
     sub = PageEngine(
         base.root, base.llm, tools=base.tools, kernel=base.kernel_factory,
@@ -1171,6 +1176,7 @@ async def close_page_sub_engine(sub: PageEngine) -> None:
         drop = getattr(sub.tools, "drop_session", None)
         if callable(drop):
             drop(ss.id)
+        getattr(sub.store, "_mounted", set()).discard(ss.id)
     sub.sessions.clear()
 
 

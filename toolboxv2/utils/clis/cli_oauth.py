@@ -69,7 +69,7 @@ async def cli_remote_login(method: Optional[str] = None, timeout: float = 180.0)
             or None to let the user pick on the remote page.
     Returns a remote-token payload or None.
     """
-    app = get_app("local_cli.remote_login")
+    app = get_app("localCLI.remote_login")
     base = (app.session.base or "").rstrip("/")
     if not base:
         print("[auth] no remote base configured (TOOLBOXV2_REMOTE_BASE)")

@@ -1,10 +1,11 @@
 // Hülle: Reiter, Konto, Strg+K, Herzschlag. Was ein Bereich zeigt, steht in seiner eigenen Datei.
 import { S, api, button, connect, dialog, find, guard, h, loadCatalog, loadRuns, notice, onRunEnd, openApp, redraw, refresh } from './core.js';
+import { T } from './text.js';
 
 const $ = id => document.getElementById(id);
-const TABS = [['home', 'Übersicht', './overview.js', true], ['cli', 'CLI-Studio', './studio.js', false],
-  ['flows', 'Werkstatt', './workshop.js', false], ['settings', 'Einstellungen', './settings.js', true]];
-const LEVEL = { '-1': 'Admin', 0: 'Gast', 1: 'Angemeldet', 2: 'Vertraut' };
+const TABS = [['home', T`Übersicht`, './overview.js', true], ['cli', T`CLI-Studio`, './studio.js', false],
+  ['flows', T`Werkstatt`, './workshop.js', false], ['settings', T`Einstellungen`, './settings.js', true]];
+const LEVEL = { '-1': 'Admin', 0: T`Gast`, 1: T`Angemeldet`, 2: T`Vertraut` };
 let current = '';
 
 // ------------------------------------------------------------ Reiter
@@ -49,26 +50,26 @@ export async function reload() {
 const onLocalhost = path => `${location.protocol}//localhost${location.port ? ':' + location.port : ''}${path}`;
 function drawWho() {
   const p = S.settings.person;
-  $('who').textContent = p.signed_in ? `${p.name} · ${LEVEL[p.level] ?? 'Level ' + p.level}` : 'Anmelden';
+  $('who').textContent = p.signed_in ? `${p.name} · ${LEVEL[p.level] ?? 'Level ' + p.level}` : T`Anmelden`;
   $('who').onclick = account;
 }
 export function account() {
   const p = S.settings.person, a = p.account;
-  const rows = [['Sitzung', p.signed_in ? `${p.name} (${LEVEL[p.level] ?? 'Level ' + p.level})` : 'nicht angemeldet'],
-    ['Dieses Gerät', a.linked ? `verknüpft mit ${a.username}` : 'nicht verknüpft']];
-  const d = dialog('Konto', h('div', {},
+  const rows = [[T`Sitzung`, p.signed_in ? `${p.name} (${LEVEL[p.level] ?? 'Level ' + p.level})` : T`nicht angemeldet`],
+    [T`Dieses Gerät`, a.linked ? T`verknüpft mit ${a.username}` : T`nicht verknüpft`]];
+  const d = dialog(T`Konto`, h('div', {},
     h('dl', { className: 'pairs' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-    h('p', { className: 'soft' }, 'Die ToolBox läuft auch ohne Konto. Admin-Rechte brauchst du nur für Benutzerverwaltung und Löschbefehle.'),
+    h('p', { className: 'soft' }, T`Die ToolBox läuft auch ohne Konto. Admin-Rechte brauchst du nur für Benutzerverwaltung und Löschbefehle.`),
     h('div', { className: 'row', style: 'margin-top:14px' },
-      !p.signed_in && S.state.login && h('a', { className: 'button main', href: onLocalhost('/web/assets/login.html?next=/') }, 'Anmelden oder Passkey anlegen'),
-      p.signed_in && !a.linked && S.state.login && h('a', { className: 'button', href: onLocalhost('/web/mainContent.html') }, 'Konto verwalten'),
-      !a.linked && h('a', { className: 'button', href: '/account' }, 'Gerät verknüpfen'),
-      p.signed_in && !a.linked && button('Abmelden', guard(async () => { await signOut(); d.close(); await reload(); notice('Abgemeldet.') }))),
-    !p.signed_in && !S.state.login && h('p', { className: 'bad' }, 'Die Anmeldeseite fehlt, weil die Web-Oberfläche nicht gebaut ist. „Gerät verknüpfen“ geht trotzdem.')));
+      !p.signed_in && S.state.login && h('a', { className: 'button main', href: onLocalhost('/web/assets/login.html?next=/') }, T`Anmelden oder Passkey anlegen`),
+      p.signed_in && !a.linked && S.state.login && h('a', { className: 'button', href: onLocalhost('/web/mainContent.html') }, T`Konto verwalten`),
+      !a.linked && h('a', { className: 'button', href: '/account' }, T`Gerät verknüpfen`),
+      p.signed_in && !a.linked && button(T`Abmelden`, guard(async () => { await signOut(); d.close(); await reload(); notice(T`Abgemeldet.`) }))),
+    !p.signed_in && !S.state.login && h('p', { className: 'bad' }, T`Die Anmeldeseite fehlt, weil die Web-Oberfläche nicht gebaut ist. „Gerät verknüpfen“ geht trotzdem.`)));
 }
 async function signOut() {
   const r = await fetch('/web/logoutS', { method: 'POST', redirect: 'manual' });
-  if (!r.ok && r.type !== 'opaqueredirect') throw new Error(`Abmelden ging nicht (Fehler ${r.status})`);
+  if (!r.ok && r.type !== 'opaqueredirect') throw new Error(T`Abmelden ging nicht (Fehler ${r.status})`);
   for (const k of Object.keys(localStorage)) if (/^tbjs_.*(user|session|token)/i.test(k)) localStorage.removeItem(k);
 }
 
@@ -80,13 +81,13 @@ export const forgetCommands = () => { commands = null };
 async function palette() {
   if (document.querySelector('dialog')) return;
   const [cli, hub] = S.settings.advanced ? await Promise.all([loadCommands(), api('hub')]) : [{ entries: [] }, await api('hub')];
-  const all = [...visible().map(([id, text]) => ({ kind: 'Bereich', text, run: () => go(id) })),
+  const all = [...visible().map(([id, text]) => ({ kind: T`Bereich`, text, run: () => go(id) })),
     ...hub.apps.filter(a => a.installed).map(a => ({ kind: 'App', text: `${a.title} ${a.path}`, desc: a.desc, run: () => a.running && !a.can_mount ? open(a.path) : openApp(a.name) })),
-    ...cli.entries.map(e => ({ kind: 'Befehl', text: 'tb ' + (e.id === 'tb' ? '' : e.id), desc: e.help, run: async () => (await go('cli')).pick(e.id) })),
-    ...(S.settings.advanced ? S.items.filter(i => i.kind === 'function' && i.callable).map(i => ({ kind: 'Funktion', text: i.name, desc: i.desc, run: async () => (await go('cli')).pickFunction(i.name) })) : [])];
+    ...cli.entries.map(e => ({ kind: T`Befehl`, text: 'tb ' + (e.id === 'tb' ? '' : e.id), desc: e.help, run: async () => (await go('cli')).pick(e.id) })),
+    ...(S.settings.advanced ? S.items.filter(i => i.kind === 'function' && i.callable).map(i => ({ kind: T`Funktion`, text: i.name, desc: i.desc, run: async () => (await go('cli')).pickFunction(i.name) })) : [])];
   const list = h('div', { className: 'options', role: 'listbox', id: 'hits' });
   let hits = [], at = 0;
-  const box = h('input', { type: 'search', role: 'combobox', 'aria-label': 'Überall suchen', 'aria-controls': 'hits', 'aria-expanded': 'true', autocomplete: 'off', oninput: () => { at = 0; draw() }, onkeydown: e => {
+  const box = h('input', { type: 'search', role: 'combobox', 'aria-label': T`Überall suchen`, 'aria-controls': 'hits', 'aria-expanded': 'true', autocomplete: 'off', oninput: () => { at = 0; draw() }, onkeydown: e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % (hits.length || 1); draw() }
     if (e.key === 'Enter') { e.preventDefault(); choose(hits[at]) }
   } });
@@ -98,9 +99,9 @@ async function palette() {
     list.replaceChildren(...hits.map((x, n) => h('button', { type: 'button', role: 'option', className: 'item', 'aria-selected': String(n === at), tabIndex: -1, onclick: () => choose(x) },
       h('span', {}, x.text), h('small', {}, x.kind))));
     list.children[at]?.scrollIntoView({ block: 'nearest' });
-    if (!hits.length) list.append(h('p', { className: 'empty' }, 'Nichts gefunden.'));
+    if (!hits.length) list.append(h('p', { className: 'empty' }, T`Nichts gefunden.`));
   }
-  const d = dialog('Suchen', h('div', {}, box, list));
+  const d = dialog(T`Suchen`, h('div', {}, box, list));
   draw();
   box.focus();
 }
@@ -111,23 +112,24 @@ async function beat() {
   if (document.hidden) return;
   let b;
   try { b = await api('heartbeat') } catch (e) {
-    return $('beat').replaceChildren(h('span', { className: 'pill bad' }, 'Keine Verbindung'), h('span', { className: 'soft' }, e.message));
+    return $('beat').replaceChildren(h('span', { className: 'pill bad' }, T`Keine Verbindung`), h('span', { className: 'soft' }, e.message));
   }
+  $('outdated').hidden = b.outdated === false;  // an older server does not know the field
   const n = b.services.running.length, sync = b.livesync;
   $('beat').replaceChildren(
     h('span', { className: 'pill good' }, `FastTB :${b.port ?? location.port}`),
-    h('span', { className: `pill ${n ? 'good' : ''}`, title: b.services.running.join(', ') }, `Dienste ${n}/${b.services.total}`),
-    h('span', { className: `pill ${b.scheduler.on ? 'good' : ''}` }, b.scheduler.on ? `Zeitpläne ${b.scheduler.triggers}` : 'Zeitpläne laufen in anderem Fenster'),
-    h('span', { className: `pill ${sync.running ? 'good' : ''}` }, sync.running ? `LiveSync an, ${sync.shares} Freigaben` : 'LiveSync aus'),
-    h('span', { className: 'pill' }, `Profil ${b.profile ?? '–'}`), h('span', { className: 'grow' }),
-    button(b.incidents ? `${b.incidents} Störung${b.incidents > 1 ? 'en' : ''}` : 'Keine Störungen', guard(incidents), `pill ${b.incidents ? 'bad' : 'good'}`, { id: 'incidents' }));
+    h('span', { className: `pill ${n ? 'good' : ''}`, title: b.services.running.join(', ') }, T`Dienste ${n}/${b.services.total}`),
+    h('span', { className: `pill ${b.scheduler.on ? 'good' : ''}` }, b.scheduler.on ? T`Zeitpläne ${b.scheduler.triggers}` : T`Zeitpläne laufen in anderem Fenster`),
+    h('span', { className: `pill ${sync.running ? 'good' : ''}` }, sync.running ? T`LiveSync an, ${sync.shares} Freigaben` : T`LiveSync aus`),
+    h('span', { className: 'pill' }, T`Profil ${b.profile ?? '–'}`), h('span', { className: 'grow' }),
+    button(b.incidents ? b.incidents > 1 ? T`${b.incidents} Störungen` : T`${b.incidents} Störung` : T`Keine Störungen`, guard(incidents), `pill ${b.incidents ? 'bad' : 'good'}`, { id: 'incidents' }));
 }
 async function incidents() {
   const rows = (await api('incidents')).incidents;
-  const d = dialog('Störungen', h('div', { className: 'stackless' }, rows.length ? rows.map(i => h('details', { className: 'incident' },
+  const d = dialog(T`Störungen`, h('div', { className: 'stackless' }, rows.length ? rows.map(i => h('details', { className: 'incident' },
     h('summary', {}, i.text, i.count > 1 && h('small', {}, ` ${i.count}×`)), h('small', {}, [i.source, i.ts].filter(Boolean).join(' · ')), i.detail && h('pre', {}, i.detail),
-    i.command && S.settings.advanced && button('Diagnose öffnen', guard(async () => { d.close(); (await go('cli')).pick(i.command.id, i.command.values) }))))
-    : h('p', { className: 'soft' }, 'In den letzten 24 Stunden wurde kein Fehler gemeldet.')));
+    i.command && S.settings.advanced && button(T`Diagnose öffnen`, guard(async () => { d.close(); (await go('cli')).pick(i.command.id, i.command.values) }))))
+    : h('p', { className: 'soft' }, T`In den letzten 24 Stunden wurde kein Fehler gemeldet.`)));
   d.classList.add('drawer');
 }
 
@@ -137,7 +139,7 @@ async function boot() {
   try {
     [S.state, S.settings] = await Promise.all([api('state'), api('settings'), loadCatalog()]);
   } catch (e) {
-    return $('home').replaceChildren(h('h1', {}, 'ToolBox lädt nicht'), h('p', { className: 'bad' }, e.message), button('Nochmal versuchen', () => location.reload()));
+    return $('home').replaceChildren(h('h1', {}, T`ToolBox lädt nicht`), h('p', { className: 'bad' }, e.message), button(T`Nochmal versuchen`, () => location.reload()));
   }
   const p = S.settings.prefs;  // hier gespeicherte Wahl gilt, auch wenn dieser Browser neu ist
   if (localStorage.getItem('tbjs_style_preference') !== p.style || localStorage.getItem('tbjs_theme_preference') !== p.theme) {

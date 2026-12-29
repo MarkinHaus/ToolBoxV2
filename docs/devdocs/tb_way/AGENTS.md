@@ -26,6 +26,7 @@ Nach jedem Schritt: `patches/OODA<n>_*.patch` = `git diff --binary <vorheriger S
 - Tests nur über `tb --test` ausführen: Default fast + slow, online (Live/Betrieb) nur auf Anfrage, Grenze fast/slow 2 s. Bereich wählen: `tb --test manifest`; pytest-Optionen nach `--`. Details: [`testen/konvention.md`](testen/konvention.md).
 - Während eines Testlaufs nicht committen: Der Schreibschutz prüft den Checkout.
 - Umbau nach `tb_core` oder Erweiterung dort: localUI und localCLI (später auch das MCP-Tool) im selben Auftrag nachziehen und über die Oberfläche testen. Checkliste: [`oberflaechen.md`](oberflaechen.md).
+- **Zwei Sprachen, immer (Regel 15):** Kein sichtbarer Text ohne `T(…)` und ohne englische Fassung in `tb_core/lang/en.json`, im selben Commit. Gilt für jede neue oder geänderte Oberfläche, auch in Mods. Eine Seite, die ohne Server läuft, trägt ihre Texte selbst (Vorbild `web/installer/index.html`). Anleitung: [`lang/README.md`](../../../toolboxv2/tb_core/lang/README.md).
 - Tests eines Bausteins, den die App mitstartet, im eigenen pytest-Prozess ausführen.
 
 ## Bausteine
