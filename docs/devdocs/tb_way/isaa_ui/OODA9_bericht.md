@@ -45,8 +45,9 @@ Zu jeder Prüfung gehört eine Gegenprobe gegen den alten Stand.
 | isaa-Tests im Vergleich zum Master `3d023a1` | neu rot: **0** (Gedächtnis/VFS/Session 1420 bestanden, übriges 2064, Engine-Tests 90) |
 | Schon auf dem Master rot | 11 + 172, dieselben Namen |
 | Neue Tests der UI-Routen, der Laufsteuerung und der Jobs | alle grün; auf dem alten Code rot |
-| Oberfläche im Browser | Laufsteuerung und Chat 153 von 153 |
-| Agent-Lauf im Worker (`test_agent_runs.py`) | 7 von 7 |
+| Fester Beispiellauf vorher und nachher | alle 56 Modellaufrufe zeichengleich |
+| Oberfläche im Browser | Laufsteuerung und Chat 153 von 153, Seitenleiste 151 von 151 |
+| Agent-Lauf im Worker (`test_agent_runs.py`) | 7 von 7, vor dem Zusammenführen mit dem Master |
 | Validierung durch einen eigenen Agenten am echten Server | erste Runde 14 Funde, alle behoben; zweite Runde: nichts Blockierendes |
 | Zustand abrufen bei 10.000 Sub-Agents | 37 ms und 82 KB statt 188 ms und 4,7 MB |
 
