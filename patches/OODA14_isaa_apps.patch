@@ -1,9 +1,9 @@
 diff --git a/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md b/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md
 new file mode 100644
-index 0000000..034d283
+index 0000000..fa85900
 --- /dev/null
 +++ b/docs/devdocs/tb_way/isaa_system_knowledge/OODA14_bericht.md
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,40 @@
 +# OODA 14: Eigene Web-Apps in der laufenden Oberfläche (Systemwissen, Teil 2)
 +
 +Patch: `patches/OODA14_isaa_apps.patch`. Er baut auf OODA 9 bis 13 auf. Vorgaben: `specs.md` §6.
@@ -34,8 +34,18 @@ index 0000000..034d283
 +- Die Prüfung ruft GET-Seiten wirklich auf. Eine Seite, die beim Anzeigen etwas ändert, tut das auch dabei.
 +- `@app.service` und `@app.background` einer entfernten App bleiben bis zum Neustart der Oberfläche angemeldet.
 +- `app.run_cpu` geht nur mit Funktionen aus einem Mod, nicht aus dem App-Ordner.
++
++## 3. Prüfung
++
++| Prüfung | Ergebnis |
++|---|---|
++| Echter Server, echter Prüfprozess: einhängen, ersetzen, Anfragen während des Wechsels, Neustart, anderer Prozess, Zugriff aus dem Netz | 12 Tests grün |
++| Der Weg vom ersten Wort bis zum Link mit den Werkzeugen und dem Code aus dem Leitfaden | grün |
++| Browser gegen die echte Isaa-UI: veröffentlichen, öffnen, Fehler, entfernen, Handy | 11 von 11 |
++
++Gemeldet, nicht geändert: Ohne die gebaute Datei `tb_web/tbjs/dist/tbjs.css` startet kein FastTB-Server. Sie fehlt in einem frischen Checkout, bis das Frontend gebaut ist.
 diff --git a/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py b/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
-index 46dc31c..389cb36 100644
+index 46dc31c..af2f09d 100644
 --- a/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
 +++ b/toolboxv2/mods/isaa/extras/system_knowledge/__init__.py
 @@ -11,10 +11,10 @@ from pathlib import Path
@@ -43,10 +53,11 @@ index 46dc31c..389cb36 100644
  DEFAULT_ON = ("self",)
  
 -_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods and flows for it. First {}; "
-+_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods, flows and apps for it. First {}; "
-          "tb_search and tb_read find the rest. Never guess ToolBox names.")
+-         "tb_search and tb_read find the rest. Never guess ToolBox names.")
 -LINE = _LINE.format("load_tools(['tb_guide','tb_search','tb_read']), then tb_guide('mod'|'flow'|'system'|'tb_way')")
 -PAGE_LINE = _LINE.format('tool("tb_guide", {"topic": "mod"|"flow"|"system"|"tb_way"})')  # this engine has no load_tools
++_LINE = ("TOOLBOX: You can look up ToolBoxV2 and build mods, flows, apps for it. First {}; "
++         "tb_search, tb_read find the rest. Never guess ToolBox names.")
 +LINE = _LINE.format("load_tools(['tb_guide','tb_search','tb_read']), then tb_guide('mod'|'flow'|'app'|'system'|'tb_way')")
 +PAGE_LINE = _LINE.format('tool("tb_guide", {"topic": "mod"|"flow"|"app"|"system"|"tb_way"})')  # this engine has no load_tools
  
