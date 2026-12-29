@@ -9,7 +9,7 @@ Grundlage: `OODA1_analyse.md` (B1–B15, L1–L4) und deine Antworten auf Q1–Q
 | Lohnt page → V3? | Ja. Die 5 GB sind ein Leck im Lauf-Protokoll, nicht der Preis von V3 (Gegenprobe: 2.321 → 195 MB ohne Protokoll) |
 | Ist „Protokollierung“ der Narrator? | Nein. Der Narrator hält einen Satz. Gemeint ist `observability.py`: Es merkte sich je Schritt den **kompletten Prompt**, im RAM und auf Disk |
 | Messung | gleiche Stufen und Zeitfenster wie bisher, kein längerer Lauf |
-| Standard-Engine | V3; page über `ISAA_SUB_AGENT_ENGINE=page` oder `amd.sub_agent_engine` |
+| Standard-Engine | V3; page über das Manifest (`isaa.engine.sub_agent_engine`), optional über `ISAA_SUB_AGENT_ENGINE` oder `amd.sub_agent_engine` |
 
 ## Anforderungen
 

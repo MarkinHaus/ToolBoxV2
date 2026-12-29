@@ -284,6 +284,9 @@ class GlobalVFSManager:
                 continue
             if getattr(f, "is_dirty", False):
                 continue  # Agent-Arbeit nicht überschreiben
+            if f._content is None:
+                vfs._dirty = True
+                continue  # nichts geladen, nichts zu verwerfen
             try:
                 f._content = None
                 from toolboxv2.mods.isaa.base.Agent.vfs_v2 import FileBackingType
@@ -756,16 +759,20 @@ class GlobalVFSManager:
             })
 
             # VFS-Sync: alle registrierten Instanzen updaten
+            from toolboxv2.mods.isaa.base.Agent.vfs_v2 import PathIndexDict, SharedMount
+
             vfs_path = f"{GLOBAL_VFS_PATH}/{relative_path}"
-            for vfs in self._mounted_vfs.values():
-                # Files unter dem Pfad rauswerfen
-                for p in [p for p in list(vfs.files.keys()) if p.startswith(vfs_path)]:
-                    del vfs.files[p]
-                    vfs._shadow_index.pop(p, None)
-                # Dirs rauswerfen
-                for p in [p for p in list(vfs.directories.keys())
-                          if p.startswith(vfs_path + "/") or p == vfs_path]:
-                    del vfs.directories[p]
+            below = PathIndexDict.is_below
+            for shared in SharedMount.for_folder(os.path.abspath(self.local_path)):
+                for index in (shared.files, shared.directories):
+                    for p in [p for p in list(index) if below(p, vfs_path)]:
+                        index.pop(p, None)
+            for vfs in list(self._mounted_vfs.values()):
+                files, directories = vfs._path_index()
+                for index in (files, directories):
+                    for p in [p for p, _ in index.own_items() if below(p, vfs_path)]:
+                        del index[p]
+                        vfs._shadow_index.pop(p, None)
                 vfs._dirty = True
 
             return {"success": True, "deleted": f"{GLOBAL_VFS_PATH}/{relative_path}"}

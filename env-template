@@ -129,6 +129,7 @@ ISAA_VFS_CONTEXT_MAX_CHARS=                  # Deckel VFS-Baum + Rules + offene 
 ISAA_NOTES_GATE=                             # "true" = final_answer einmal ablehnen bei offener checklist.md
 ISAA_NOTES_GATE_MIN_ITERATIONS=              # ab wie vielen Iterationen das Notiz-Gate greift
 ISAA_NOTES_GATE_MIN_TOOL_CALLS=              # alternative Schwelle, gemessen an benutzten Tools
+ISAA_SUB_AGENT_ENGINE=                       # Engine der Sub-Agents: v3 | page (leer = Manifest)
 
 # --- Sub-Agent Limits ---
 SUB_AGENT_MAX_TOKENS=512000                  # Token budget for sub-agents

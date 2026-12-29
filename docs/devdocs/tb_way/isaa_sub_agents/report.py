@@ -102,7 +102,7 @@ th{{color:var(--t2);font-weight:500;white-space:normal;vertical-align:bottom}}th
 <h1 id="raw" style="margin-top:56px">Getrennte Agenten</h1>
 <p>Jeder Agent ist eigenständig, ohne Main-Agent darüber. Alle laufen in einem Prozess.</p>
 <p><b>Ergebnis:</b> Mit realistischer LLM-Wartezeit (2–8 s) laufen auf einem Kern rund 1 000 V3-Agenten flüssig (695 MB) und 1 500 ausgelastet (976 MB). Bei 2 000 ist die Grenze erreicht: Nur 1 831 kamen in 180 s zum Arbeiten.</p>
-<p><b>Gemeinsames /global</b> bremst nicht mehr: 250 Agenten schaffen 128 statt 12 Aktionen je Sekunde.</p>
+<p><b>Gemeinsames /global</b> bremst nicht mehr: 250 Agenten schaffen 142 statt 12 Aktionen je Sekunde. Die Dateiliste liegt nur noch einmal im Speicher: 592 statt 1 102 MB.</p>
 <p><b>Mit 0,01–0,06 s Wartezeit</b> ist der Kern schon ab etwa 50 Agenten voll. Mehr Agenten laufen dann, aber jeder einzelne wird langsamer.</p>
 <div class="l">{rlegend}</div><div class="g" id="r"></div>
 <h2>Realistische LLM-Wartezeit: 2–8 s je Antwort</h2><div class="w"><table>{RE}{rerows}</table></div>

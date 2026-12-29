@@ -46,6 +46,7 @@ def _bare_indexer(paths):
     idx.memory = type("M", (), {
         "_sanitize_name": staticmethod(lambda n: n),
         "_get_or_create_store": staticmethod(lambda n: None),
+        "get": staticmethod(lambda n: []),
     })()
     bridge._AGENT_BACKFILL_DONE.discard("tagent")
     return idx

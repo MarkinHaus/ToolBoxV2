@@ -826,6 +826,12 @@ class IsaaEngineConfig(BaseModel):
         description="Adviser-Modus: default|allways|of. Env: ADVISER_MODE",
     )
 
+    # str statt Literal: ein Tippfehler soll nicht das ganze Manifest auf Defaults werfen (siehe oben)
+    sub_agent_engine: str = Field(
+        default="v3",
+        description="Engine der Sub-Agents: v3|page. Vorrang: Env ISAA_SUB_AGENT_ENGINE > Agent (amd.sub_agent_engine) > dieses Feld",
+    )
+
 
 class IsaaWebConfig(BaseModel):
     """ISAA web automation configuration."""
