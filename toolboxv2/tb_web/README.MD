@@ -1,6 +1,6 @@
 # tb_web
 
-Bringt die ToolBox in den Browser: **ein** Worker für HTTP, WS und SSE, darauf **FastTB** für eigene Apps, dazu bg-Worker für alles, was lange dauert. Source of Truth: [`specs.md`](specs.md).
+Bringt die ToolBox in den Browser: **ein** Worker für HTTP, WS und SSE, darauf **FastTB** für eigene Apps, dazu bg-Worker für alles, was lange dauert. Source of Truth: [`specs.md`](md/specs.md).
 
 ## Eine App
 
@@ -26,6 +26,12 @@ app.serve(port=8000)
 ```
 
 **Wer darf hinein?** Ohne Angabe: jeder von localhost, aus dem Netz nur angemeldete Nutzer. Öffentlich wird eine Route mit `auth=False` oder wenn der Name der Funktion mit `open` beginnt.
+
+## Eine App in einer laufenden
+
+`eltern.mount_app(app, "/apps/wetter", "wetter", contained=True, local_only=True)` hängt alles von `app` unter `/apps/wetter/` ein: Seiten, API, statische Dateien, WebSockets. Seiten brauchen dafür Adressen ohne `/` am Anfang. Ein zweiter Aufruf ersetzt die alte Fassung in einem Schritt. `local_only` antwortet nur dem eigenen Rechner. Ohne `contained` wandert wie bisher nur `/` unter den Präfix.
+
+Eigene Apps in `TB_HOME/apps/<name>/app.py` prüft und veröffentlicht `tb_core/localUI/own_apps.py`.
 
 ## Lange Aufgaben
 

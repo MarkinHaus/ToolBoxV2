@@ -53,7 +53,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 |---|---|---|
 | `tb_manifest` | `TB_HOME`, alle Zustandspfade, Manifest laden/speichern, Instanzen, Converter | [Aufbau](tb_manifest/01_aufbau.md) · [Entwickeln & Testen](tb_manifest/02_entwickeln.md) · [Verwendung](tb_manifest/03_verwendung.md) |
 | `tb_logger` | System- und Audit-Log in `TB_HOME/logs`, Anonymisierung, Senden an OpenObserve, `tb logs` | [Aufbau](tb_logger/01_aufbau.md) · [Entwickeln & Testen](tb_logger/02_entwickeln.md) · [Verwendung](tb_logger/03_verwendung.md) |
-| `tb_com` | Nachrichten, große Daten und Aufgaben zwischen TB-Prozessen, auch auf anderen Rechnern; `tb com` | [Specs](../../../toolboxv2/tb_com/specs.md) · [Verwendung](../../../toolboxv2/tb_com/README.MD) |
+| `tb_com` | Nachrichten, große Daten und Aufgaben zwischen TB-Prozessen, auch auf anderen Rechnern; `tb com` | [Specs](../../../toolboxv2/tb_com/md/specs.md) · [Verwendung](../../../toolboxv2/tb_com/README.MD) |
 | `isaa bench` | Modelle, FlowAgent, pi und hermes mit denselben Aufgaben vergleichen; Judge mit Handbewertung, Web-UI | [Specs](isaa_bench/specs.md) · [Aufbau](isaa_bench/OODA4_bericht.md) · [Bedienung](../../../toolboxv2/mods/isaa/base/bench/Readme.md) |
 | `localUI` | Lokale Oberfläche: Übersicht, CLI-Studio, Werkstatt für Abläufe und Mods | [Specs](../../../toolboxv2/tb_core/localUI/specs.md) · [Aufbau](../../../toolboxv2/tb_core/localUI/OODA1c_shell.md) · [Oberflächen-Regel](oberflaechen.md) |
 

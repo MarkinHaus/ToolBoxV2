@@ -10,6 +10,36 @@
   const WS = window.ISAA.WS;
   const Chat = window.ISAA.Chat;
 
+  window.ISAA.texts({
+    'Hinweis an den laufenden Agenten…': 'Hint for the running agent…',
+    'Startet': 'Starting',
+    'Denkt nach': 'Thinking',
+    'Schreibt': 'Writing',
+    'Tool: {0}': 'Tool: {0}',
+    'Speichert': 'Saving',
+    'Läuft': 'Running',
+    'Schritt {0}/{1}': 'Step {0}/{1}',
+    'Kontext-Füllstand': 'Context used',
+    'Laufzeit': 'Running time',
+    'pausiert nach diesem Schritt': 'pauses after this step',
+    'Hinweis wartet auf den nächsten Schritt': 'Hint waits for the next step',
+    'Pausiert bei Schritt {0}': 'Paused at step {0}',
+    'Schrittlimit erreicht ({0})': 'Step limit reached ({0})',
+    'Nach einem Fehler bei Schritt {0} angehalten': 'Stopped by an error at step {0}',
+    '{0} konnte nicht hochgeladen werden.': '{0} could not be uploaded.',
+    'Weiter': 'Continue',
+    'Fortsetzen nicht möglich: kein pausierter Lauf vorhanden.': 'Cannot continue: there is no paused run.',
+    'Meldung des Servers: {0}': 'Server notice: {0}',
+    'Zurückgesetzt.': 'Rolled back.',
+    'Dateiänderungen zurückgenommen: {0}': 'File changes undone: {0}',
+    'Dateien konnten nicht zurückgenommen werden, weil der Server neu gestartet wurde':
+      'Files could not be restored because the server was restarted',
+    'Nicht zurückgenommen: {0}': 'Not undone: {0}',
+    'Das Gedächtnis des Agenten ist wieder auf diesem Stand.': 'The agent’s memory is back to this point.',
+    'Das Gedächtnis des Agenten wurde nicht zurückgesetzt.': 'The agent’s memory was not rolled back.',
+    'Job': 'Job',
+  });
+
   async function get(p) {
     const r = await fetch(p, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(`${r.status} ${p}`);
@@ -88,8 +118,13 @@
   async function renderWelcome() {
     const view = document.getElementById('view');
     document.querySelector('.isaa-body').dataset.view = 'welcome';
+    syncRun();
     let data;
     try { data = await get('/api/welcome'); } catch (_) { data = { greeting: 'Willkommen', time_interval: '' }; }
+    // Pre-create default agent state
+    Store.agents = (data.agents || []).map(name => ({ name }));
+    Store.defaultAgent = data.default_agent || 'self';
+    if (document.querySelector('.isaa-body').dataset.view !== 'welcome') return;  // another view was opened meanwhile
     const logo = document.getElementById('tpl-logo').content.cloneNode(true);
     view.innerHTML = '';
     const wrap = document.createElement('div');
@@ -100,10 +135,6 @@
       <div class="greeting-sub">${escape(data.time_interval || '')}</div>
     `);
     view.appendChild(wrap);
-
-    // Pre-create default agent state
-    Store.agents = (data.agents || []).map(name => ({ name }));
-    Store.defaultAgent = data.default_agent || 'self';
   }
 
   // ============================================================================
@@ -111,6 +142,10 @@
   // ============================================================================
 
   function renderChat() {
+    if (window.ISAA.Widgets.isOpen()) {  // the user or a new widget opened them; only the button or another chat leaves
+      syncRun();
+      return;
+    }
     const view = document.getElementById('view');
     document.querySelector('.isaa-body').dataset.view = 'chat';
     let container = view.querySelector('.chat-container');
@@ -120,7 +155,7 @@
       Chat.bindEvents(container);
       // Track user intent: at bottom → follow the stream; scrolled up → hands off.
       view.addEventListener('scroll', () => {
-        if (_progScroll) return;
+        if (_progScroll || document.querySelector('.isaa-body').dataset.view !== 'chat') return;
         Store.autoFollow = isViewAtBottom(view);
         Store.setScroll(view.scrollTop);
         updateScrollBadge();
@@ -154,17 +189,221 @@
       // else: the user scrolled up — never touch their position mid-stream.
       updateScrollBadge();
     }
-    const cancelBtn = document.getElementById('btn-cancel');
+    syncRun();
+  }
+
+  // ============================================================================
+  // RUN CONTROL: input buttons, run bar, live poll
+  // ============================================================================
+
+  let _idleInput = null;    // placeholder and tooltip of the input when nothing runs
+  let _resumeSent = false;
+
+  function syncRun() {
+    const running = Store.isRunning;
+    const ta = document.getElementById('prompt');
     const sendBtn = document.getElementById('btn-send');
-    if (Store.isRunning) {
-      cancelBtn.hidden = false;
-      sendBtn.hidden = true;
-      document.body.classList.add('is-running');
-    } else {
-      cancelBtn.hidden = true;
-      sendBtn.hidden = false;
-      document.body.classList.remove('is-running');
+    const pauseBtn = document.getElementById('btn-pause');
+    if (!_idleInput) _idleInput = { placeholder: ta.placeholder, title: sendBtn.title };
+    document.getElementById('btn-cancel').hidden = !running;
+    pauseBtn.hidden = !running;
+    pauseBtn.disabled = Store.pausing;
+    ta.placeholder = running ? T`Hinweis an den laufenden Agenten…` : _idleInput.placeholder;
+    sendBtn.title = running ? T`Hinweis an den laufenden Agenten senden` : _idleInput.title;
+    document.body.classList.toggle('is-running', running);
+    renderRunBar();
+  }
+
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  function buildRunBar(bar) {
+    bar.innerHTML = `
+      <div class="rb-run">
+        <span class="rb-dot"></span>
+        <span class="rb-phase" role="status"></span>
+        <button type="button" class="rb-thought" aria-expanded="false"></button>
+        <span class="rb-meta">
+          <span class="rb-step"></span>
+          <span class="rb-ctx" title="${escape(T`Kontext-Füllstand`)}"><span class="rb-ctx-bar"><i></i></span><span class="rb-ctx-pct"></span></span>
+          <span class="rb-time" title="${escape(T`Laufzeit`)}"></span>
+        </span>
+      </div>
+      <div class="rb-notes"><span class="rb-pausing">${escape(T`pausiert nach diesem Schritt`)}</span><span class="rb-waiting">${escape(T`Hinweis wartet auf den nächsten Schritt`)}</span></div>
+      <div class="rb-stopped"><span class="rb-reason"></span><button type="button" class="btn-primary rb-resume">${escape(T`Weiter`)}</button></div>
+    `;
+    const thought = bar.querySelector('.rb-thought');
+    thought.addEventListener('click', () => {
+      thought.setAttribute('aria-expanded', thought.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+    });
+    bar.querySelector('.rb-resume').addEventListener('click', resume);
+  }
+
+  function phaseText(live) {
+    const words = { start: T`Startet`, thinking: T`Denkt nach`, writing: T`Schreibt`, saving: T`Speichert` };
+    if (live && live.phase === 'tool') return T`Tool: ${live.tool || '?'}`;
+    return (live && words[live.phase]) || T`Läuft`;
+  }
+
+  function duration(startedAt) {
+    if (typeof startedAt !== 'number') return '';
+    const s = Math.max(0, Math.round(Date.now() / 1000 - startedAt));
+    const mm = Math.floor(s / 60) % 60;
+    const ss = String(s % 60).padStart(2, '0');
+    return s < 3600 ? `${mm}:${ss}` : `${Math.floor(s / 3600)}:${String(mm).padStart(2, '0')}:${ss}`;
+  }
+
+  /** The live data, unless a run started or ended after it was asked for. */
+  function currentLive() {
+    return Store.liveEpoch === Store.runEpoch ? Store.live : null;
+  }
+
+  function renderRunBar() {
+    const bar = document.getElementById('run-bar');
+    const data = currentLive();
+    const resumable = !Store.isRunning && data && data.resumable;
+    if (!Store.activeChatId || (!Store.isRunning && !resumable)) {
+      bar.hidden = true;
+      return;
     }
+    if (!bar.firstElementChild) buildRunBar(bar);
+    bar.hidden = false;
+    bar.dataset.state = Store.isRunning ? 'running' : 'stopped';
+    const q = (sel) => bar.querySelector(sel);
+    q('.rb-run').hidden = !Store.isRunning;
+    q('.rb-stopped').hidden = !resumable;
+
+    const live = (Store.isRunning && data && data.live) || null;
+    setText(q('.rb-phase'), phaseText(live));
+    const thought = q('.rb-thought');
+    const text = (live && (live.thought || live.status_msg)) || '';
+    setText(thought, text);
+    if (thought.title !== text) thought.title = text;
+    thought.hidden = !text;
+    const hasStep = !!live && live.iteration != null && !!live.max_iterations;
+    setText(q('.rb-step'), hasStep ? T`Schritt ${live.iteration}/${live.max_iterations}` : '');
+    const pct = live && typeof live.context_pct === 'number' ? live.context_pct : null;
+    q('.rb-ctx').hidden = pct === null;
+    if (pct !== null) {
+      q('.rb-ctx-bar i').style.width = Math.max(0, Math.min(100, pct)) + '%';
+      q('.rb-ctx').dataset.full = pct >= 80 ? 'true' : 'false';
+      setText(q('.rb-ctx-pct'), `${pct > 0 && pct < 10 ? Math.round(pct * 10) / 10 : Math.round(pct)} %`);
+    }
+    setText(q('.rb-time'), live ? duration(live.started_at) : '');
+
+    const pausing = Store.isRunning && (Store.pausing || !!(live && live.pausing));
+    const waiting = !!(live && live.steering_waiting);
+    q('.rb-pausing').hidden = !pausing;
+    q('.rb-waiting').hidden = !waiting;
+    q('.rb-notes').hidden = !pausing && !waiting;
+
+    if (resumable) {
+      const max = data.resumable.iteration;
+      setText(q('.rb-reason'), data.resumable.reason === 'max_iterations'
+        ? T`Schrittlimit erreicht (${max})` : data.resumable.reason === 'error'
+          ? T`Nach einem Fehler bei Schritt ${max} angehalten` : T`Pausiert bei Schritt ${max}`);
+      q('.rb-resume').disabled = _resumeSent;
+    }
+  }
+
+  function tickRunTime() {
+    const el = document.querySelector('#run-bar .rb-time');
+    const data = currentLive();
+    if (el && Store.isRunning && data && data.live) setText(el, duration(data.live.started_at));
+  }
+
+  function pause() {
+    if (!WS.send({ op: 'pause' })) return;
+    Store.pausing = true;
+    syncRun();
+    refreshLive();
+  }
+
+  function resume() {
+    _resumeSent = true;
+    WS.sendWhenReady({ op: 'resume' });
+    renderRunBar();
+    refreshLive();
+  }
+
+  let _liveTimer = null;
+  let _liveBusy = false;
+  let _liveAgain = false;
+  let _liveLoad = false;
+
+  /** Ask /live now (load=true: build the agent for it). Never two requests at once. */
+  async function refreshLive(load) {
+    _liveLoad = _liveLoad || !!load;
+    clearTimeout(_liveTimer);
+    if (_liveBusy) { _liveAgain = true; return; }
+    const chatId = Store.activeChatId;
+    if (!chatId || document.hidden) return;
+    const epoch = Store.runEpoch;
+    const withLoad = _liveLoad;
+    _liveLoad = false;
+    _liveBusy = true;
+    try {
+      const r = await fetch(`/api/chats/${encodeURIComponent(chatId)}/live?load=${withLoad ? 1 : 0}`,
+        { credentials: 'same-origin', signal: AbortSignal.timeout(60000) });
+      if (!r.ok) throw new Error(`${r.status} live`);
+      const data = await r.json();
+      if (chatId === Store.activeChatId) applyLive(data, epoch);
+    } catch (e) {
+      console.warn('[live]', e);
+    } finally {
+      _liveBusy = false;
+    }
+    if (_liveAgain) {
+      _liveAgain = false;
+      refreshLive();
+      return;
+    }
+    const busy = Store.isRunning || (Store.live && (Store.live.running
+      || (Store.live.sub_agents || []).some(s => s.status === 'running' || s.status === 'pending')));
+    clearTimeout(_liveTimer);
+    _liveTimer = setTimeout(refreshLive, busy ? 1500 : 5000);
+  }
+
+  function applyLive(data, epoch) {
+    Store.live = data;
+    if (epoch === Store.runEpoch) {
+      Store.liveEpoch = epoch;
+      _resumeSent = false;
+      let running = !!data.running;
+      // A message just sent counts as running until the server has answered it.
+      if (!running && Store.frames.some(f => f._optimistic && Date.now() - f._at < 15000)) running = true;
+      // After the terminal frame the server may still be saving: that does not revive the run.
+      const phase = data.live && data.live.phase;
+      if (running && Store.ended && (!phase || phase === 'saving')) running = Store.isRunning;
+      if (data.live && data.live.pausing) Store.pausing = true;
+      if (!running) Store.pausing = false;
+      if (running !== Store.isRunning) {
+        Store.isRunning = running;
+        const view = document.querySelector('.isaa-body').dataset.view;
+        if (view === 'chat' || (view === 'welcome' && running)) renderChat();
+      }
+    }
+    syncRun();
+    Store.emit('live', data);
+  }
+
+  function noticeText(code) {
+    return code === 'not_resumable'
+      ? T`Fortsetzen nicht möglich: kein pausierter Lauf vorhanden.`
+      : T`Meldung des Servers: ${code}`;
+  }
+
+  function rollbackToast(f) {
+    const parts = [T`Zurückgesetzt.`];
+    const failed = (f.files_failed || []).map(x => (typeof x === 'string' ? x : x.path));
+    if (f.files_reverted === null) parts.push(T`Dateien konnten nicht zurückgenommen werden, weil der Server neu gestartet wurde`);
+    else if (f.files_reverted !== undefined) parts.push(T`Dateiänderungen zurückgenommen: ${f.files_reverted}`);
+    if (failed.length) parts.push(T`Nicht zurückgenommen: ${failed.join(', ')}`);
+    if (f.memory === true) parts.push(T`Das Gedächtnis des Agenten ist wieder auf diesem Stand.`);
+    if (f.memory === false) parts.push(T`Das Gedächtnis des Agenten wurde nicht zurückgesetzt.`);
+    const bad = f.files_reverted === null || failed.length || f.memory === false;
+    window.ISAA.UI.toast(parts.join(' '), bad ? 'warning' : 'success', bad ? 12000 : 6000);
   }
 
   function setWsStatus(text, color) {
@@ -206,6 +445,7 @@
       open: () => { console.log('[ws] open chat=', chatId); setWsStatus('● connected', 'var(--success)'); },
       close: () => { window.ISAA.Voice.reset(); console.log('[ws] close chat=', chatId); setWsStatus('○ disconnected, reconnecting…', 'var(--warning)'); },
       frame: (f) => {
+        if (Store.isSubFrame(f)) { Store.noteSeq(f); return; }
         // ---- System frames from the worker layer: handle, do NOT log to chat ----
         if (f.type === 'connected') {
           console.log('[ws] connected conn_id=', f.conn_id);
@@ -221,6 +461,7 @@
           if (Store.isRunning !== !!f.is_running && !Store.frames.some(x => x._optimistic)) {
             Store.isRunning = !!f.is_running;
             if (Store.frames.length) renderChat();
+            else syncRun();
           }
           return;
         }
@@ -232,10 +473,25 @@
         }
         // ---- App frames ----
         if (f.type === 'rollback_done') {
+          rollbackToast(f);
           get(`/api/chats/${chatId}`).then(m => {
+            if (Store.activeChatId !== chatId) return;
             Store.resetFrames(m.messages || []);
             renderChat();
+            refreshLive();
           });
+          return;
+        }
+        if (f.type === 'pausing') {
+          Store.pausing = true;
+          syncRun();
+          return;
+        }
+        if (f.type === 'notice') {
+          _resumeSent = false;
+          window.ISAA.UI.toast(noticeText(f.code), 'warning', 6000);
+          renderRunBar();
+          refreshLive();
           return;
         }
         if (f.type === 'error' && !f.seq) {
@@ -249,13 +505,16 @@
           return;
         }
         // Widget frames: route to Widgets module (task 18-23)
-        if (window.ISAA.Widgets && window.ISAA.Widgets.handleFrame(f)) {
-          Store.pushFrame(f);
+        if (window.ISAA.Widgets.handleFrame(f)) {
+          if (f.seq) Store.pushFrame(f);
           return;
         }
+        if (f.type === 'resumed') _resumeSent = false;
         Store.pushFrame(f);
-        // Don't rebuild the chat view while in widget mode — it would wipe the grid.
-        if (document.querySelector('.isaa-body').dataset.view !== 'widgets') scheduleRender();
+        scheduleRender();
+        if (['user_msg', 'steering', 'resumed', 'error', 'done', 'max_iterations', 'paused', 'cancelled'].includes(f.type)) {
+          refreshLive();
+        }
       },
     });
     WS.connect(chatId);
@@ -263,7 +522,18 @@
     // Fix 1: switch to chat view (and play the slide animation) only once the
     // chat actually has messages — a freshly created/empty chat stays on Welcome
     // until the first message is sent from the text input.
+    const shown = await window.ISAA.Widgets.restoreMode();
+    if (turn !== _opening) return;
+    if (!shown) await showView();
+    // A stopped run can only be offered for resume by a built agent.
+    _resumeSent = false;
+    refreshLive(!!Store.stoppedAt());
+  }
+
+  /** The view under the widgets: the chat, or Welcome while it is empty. */
+  async function showView() {
     if (Store.frames.length || Store.isRunning) {
+      Store.pendingScrollRestore = true;
       renderChat();
     } else {
       await renderWelcome();
@@ -287,14 +557,22 @@
     (async () => {
       if (!Store.activeChatId) await newChat();
       const attMapped = atts.map(a => ({ upload_id: a.upload_id, vfs_path: a.vfs_path, name: a.name }));
+      const wireAtts = attMapped.map(a => ({ upload_id: a.upload_id, vfs_path: a.vfs_path }));
+      if (Store.isRunning) {
+        // A hint for the running agent: the server's `steering` frame shows it.
+        // `steer` carries text only; `send` with attachments does the same during a run.
+        WS.sendWhenReady(wireAtts.length ? { op: 'send', text, attachments: wireAtts } : { op: 'steer', text });
+        refreshLive();
+        return;
+      }
       // Immediate feedback: optimistic user bubble + thinking state (Fix 3),
       // and switch to chat view → plays the welcome→chat animation (Fix 1).
       Store.isRunning = true;
       Store.autoFollow = true;  // sending is explicit intent to see the answer
-      Store.pushFrame({ type: 'user_msg', text, attachments: attMapped, _optimistic: true });
+      Store.pushFrame({ type: 'user_msg', text, attachments: attMapped, _optimistic: true, _at: Date.now() });
       renderChat();
       // Reliable delivery even if the socket is still connecting (first message).
-      WS.sendWhenReady({ op: 'send', text, attachments: attMapped.map(a => ({ upload_id: a.upload_id, vfs_path: a.vfs_path })) });
+      WS.sendWhenReady({ op: 'send', text, attachments: wireAtts });
     })();
   }
   function cancel() {
@@ -325,12 +603,16 @@
     fd.append('session_id', chatId);
     fd.append('file', file);
     fd.append('path', '/uploads');
-    let r;
+    let data;
     try {
-      r = await fetch('/api/vfs/upload', { method: 'POST', credentials: 'same-origin', body: fd });
-    } catch (e) { console.error('upload failed', e); return; }
-    if (!r.ok) { console.error('upload status', r.status); return; }
-    const data = await r.json();
+      const r = await fetch('/api/vfs/upload', { method: 'POST', credentials: 'same-origin', body: fd });
+      data = await r.json();
+      if (!r.ok) throw new Error(data.error || r.status);
+    } catch (e) {
+      console.error('upload failed', e);
+      window.ISAA.UI.toast(T`${file.name} konnte nicht hochgeladen werden.`, 'warning');
+      return;
+    }
     if (data.ok && data.upload_id && Store.activeChatId === chatId) {
       Store.addAttachment({ upload_id: data.upload_id, vfs_path: data.vfs_path, name: file.name });
     }
@@ -363,6 +645,16 @@
     });
     sendBtn.addEventListener('click', send);
     cancelBtn.addEventListener('click', cancel);
+    document.getElementById('btn-pause').addEventListener('click', pause);
+    // The view keeps clear of the input area, however tall it is (run bar, long text).
+    new ResizeObserver(([entry]) => {
+      const main = document.getElementById('main');
+      main.style.setProperty('--input-h', Math.ceil(entry.target.offsetHeight) + 'px');
+      const view = document.getElementById('view');
+      if (Store.autoFollow && document.querySelector('.isaa-body').dataset.view === 'chat') {
+        scrollProgrammatic(view, () => { view.scrollTop = view.scrollHeight; });
+      }
+    }).observe(document.getElementById('input-bar'));
 
     // Restore draft
     ta.value = Store.getDraft();
@@ -439,6 +731,11 @@
     bindMobileKeyboard();
     window.ISAA.Voice.bind();
     window.addEventListener('hashchange', takeDraft);
+    setInterval(tickRunTime, 1000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearTimeout(_liveTimer);
+      else refreshLive();
+    });
 
     if (await takeDraft()) return;
     if (Store.activeChatId) {
@@ -504,21 +801,26 @@
     }
     el.hidden = false;
     el.innerHTML = items.map(i => {
-      const label = i.name ? `${i.agent} · ${i.name}` : i.agent;
-      const sec = Math.max(0, Math.round(Date.now() / 1000 - i.started_at));
-      const age = !i.started_at ? '' : sec < 60 ? ` · ${sec} s` : ` · ${Math.floor(sec / 60)} min`;
+      const job = i.kind === 'job';
+      const name = i.name ? `${i.agent} · ${i.name}` : i.agent;
+      const label = job ? `${T`Job`} · ${name}` : name;
+      const started = typeof i.started_at === 'number';
+      const sec = started ? Math.max(0, Math.round(Date.now() / 1000 - i.started_at)) : 0;
+      const age = !started ? '' : sec < 60 ? ` · ${sec} s` : ` · ${Math.floor(sec / 60)} min`;
       const meta = `iter ${i.iteration || 0}${i.context_pct ? ' · ' + Math.round(i.context_pct) + '%' : ''}${age}`;
       const tooltip = i.last_thought ? `title="${escape(i.last_thought.slice(0, 400))}"` : '';
-      const open = i.chat_id && i.chat_id !== Store.activeChatId;
-      return `<${open ? 'button' : 'div'} class="rf-item" data-kind="${escape(i.kind)}" ${open ? `data-chat="${escape(i.chat_id)}"` : ''} ${tooltip}>
+      const open = !job && i.chat_id && i.chat_id !== Store.activeChatId;
+      const target = job ? 'data-jobs' : open ? `data-chat="${escape(i.chat_id)}"` : '';
+      return `<${job || open ? 'button' : 'div'} class="rf-item" data-kind="${escape(i.kind)}" ${target} ${tooltip}>
         <span class="rf-dot"></span>
         <span class="rf-agent">${escape(label)}</span>
         <span>${escape(meta)}</span>
-      </${open ? 'button' : 'div'}>`;
+      </${job || open ? 'button' : 'div'}>`;
     }).join('');
     el.onclick = (e) => {
       const chat = e.target.closest('[data-chat]');
       if (chat) openChat(chat.dataset.chat);
+      else if (e.target.closest('[data-jobs]')) window.dispatchEvent(new CustomEvent('isaa:show-jobs'));
     };
   }
 
@@ -624,7 +926,7 @@
   }
 
   window.ISAA = window.ISAA || {};
-  window.ISAA.App = { init, newChat, openChat, rerender: renderChat };
+  window.ISAA.App = { init, newChat, openChat, rerender: renderChat, showView, refreshLive };
 
   document.addEventListener('DOMContentLoaded', init);
 })();

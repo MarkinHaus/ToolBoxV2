@@ -1,6 +1,6 @@
 # tb_web — Phase 6 (Bauen): Bericht
 
-Stand 2026-12-28 · gebaut nach [`specs.md`](specs.md) · Bedienung: [`README.MD`](README.MD)
+Stand 2026-12-28 · gebaut nach [`specs.md`](specs.md) · Bedienung: [`README.MD`](../README.MD)
 
 **Ergebnis:** tb_web läuft für sich allein: ein Worker für HTTP, WS und SSE, dazu Läufe und bg-Worker. Die 135 Tests aus Phase 5 sind unverändert grün. Das bestehende System benutzt tb_web noch **nicht**, das ist Phase 8.
 

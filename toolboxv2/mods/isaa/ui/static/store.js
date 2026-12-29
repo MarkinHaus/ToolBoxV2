@@ -26,6 +26,13 @@
 
   const listeners = new Map(); // event -> Set<fn>
 
+  // Frames that end a run. `error` is not one of them: the run may go on, `done` follows.
+  const TERMINAL = ['done', 'max_iterations', 'cancelled', 'paused'];
+  const WORKING = ['status', 'iteration_start', 'content', 'reasoning', 'tool_start'];
+
+  /** Frames of a sub-agent belong to its own view, not to the chat (old chats still hold some). */
+  const isSubFrame = (f) => !!f._sub_agent_id || f.is_sub === true;
+
   const Store = {
     // session
     activeChatId: lsGet('active_chat_id', null),
@@ -39,6 +46,11 @@
     frames: [],          // all frames received from server (canonical)
     lastSeq: 0,
     isRunning: false,
+    ended: false,        // a terminal frame came and no new run since
+    pausing: false,
+    live: null,          // last answer of GET /api/chats/{id}/live
+    runEpoch: 0,         // +1 when a run starts or ends; older /live answers are out of date
+    liveEpoch: -1,
     runId: null,
     attachments: [],     // [{upload_id, vfs_path, name}]
 
@@ -75,6 +87,11 @@
       this.chatMeta = null;
       this.runId = null;
       this.isRunning = false;
+      this.ended = false;
+      this.pausing = false;
+      this.live = null;
+      this.liveEpoch = -1;
+      this.runEpoch++;
       this.attachments = [];
       this.autoFollow = true;
       this.pendingScrollRestore = true;
@@ -130,7 +147,31 @@
     },
 
     // ----- frames -----
+    isSubFrame,
+    noteSeq(frame) {
+      if (frame.seq && frame.seq > this.lastSeq) this.lastSeq = frame.seq;
+    },
+    /** What a frame says about the run of this chat. */
+    _applyRun(frame) {
+      const t = frame.type;
+      if (t === 'user_msg' || t === 'resumed') {
+        this.ended = false;
+        this.pausing = false;
+        if (t === 'resumed') this.isRunning = true;
+        this.runEpoch++;
+      } else if (TERMINAL.includes(t)) {
+        this.ended = true;
+        this.isRunning = false;
+        this.pausing = false;
+        this.runEpoch++;
+      } else if (WORKING.includes(t) && !this.ended) {
+        // after a terminal frame only post-processing follows: its status frames start nothing
+        this.isRunning = true;
+      }
+    },
     pushFrame(frame) {
+      this.noteSeq(frame);
+      if (isSubFrame(frame)) return;
       // Drop the optimistic (client-only) user_msg once the server's confirmed
       // copy (carrying a seq) arrives, to avoid a duplicate user bubble.
       if (frame.type === 'user_msg' && frame.seq) {
@@ -138,32 +179,33 @@
         if (i !== -1) this.frames.splice(i, 1);
       }
       this.frames.push(frame);
-      if (frame.seq && frame.seq > this.lastSeq) this.lastSeq = frame.seq;
-      // Side effects
-      if (frame.type === 'status' || frame.type === 'iteration_start') {
-        this.isRunning = true;
-      }
-      if (['done', 'max_iterations', 'cancelled', 'paused', 'error'].includes(frame.type)) {
-        this.isRunning = false;
-      }
+      this._applyRun(frame);
       if (frame.run_id) this.runId = frame.run_id;
       this.emit('frame', frame);
     },
     resetFrames(frames) {
-      this.frames = frames || [];
-      this.lastSeq = this.frames.reduce((m, f) => Math.max(m, f.seq || 0), 0);
+      const all = frames || [];
+      this.lastSeq = all.reduce((m, f) => Math.max(m, f.seq || 0), 0);
+      this.frames = all.filter(f => !isSubFrame(f));
       this.isRunning = false;
+      this.ended = false;
+      this.pausing = false;
       this.runId = null;
-      // Reapply running detection from tail
+      for (const f of this.frames) {
+        this._applyRun(f);
+        if (f.type === 'error') this.isRunning = false;  // stored tail: nobody is left to end it
+      }
+      this.runEpoch++;
+      this.emit('frames:reset');
+    },
+    /** 'paused' | 'max_iterations' when the stored chat ends stopped, else null. */
+    stoppedAt() {
       for (let i = this.frames.length - 1; i >= 0; i--) {
         const t = this.frames[i].type;
-        if (['done', 'max_iterations', 'cancelled', 'paused', 'error'].includes(t)) break;
-        if (t === 'status' || t === 'iteration_start' || t === 'content') {
-          this.isRunning = true;
-          break;
-        }
+        if (t === 'paused' || t === 'max_iterations') return t;
+        if (t === 'user_msg' || t === 'resumed' || t === 'cancelled') break;
       }
-      this.emit('frames:reset');
+      return null;
     },
     truncateAfter(newLastSeq) {
       this.frames = this.frames.filter(f => f.seq <= newLastSeq);

@@ -126,6 +126,7 @@ echte Zeilenumbrüche. Finale Antwort des Agenten am Ende vollständig.
 /agent stop <name>               # Tasks eines Agenten stoppen
 /agent model fast <model>        # LLM-Modell live wechseln
 /agent model complex <model>     # Komplexes Modell wechseln
+/agent knowledge on [name]       # ToolBox-Wissen an: Doku nachschlagen, Mods und Flows bauen (off, default)
 /agent checkpoint save [name]    # Zustand speichern
 /agent checkpoint load [name]    # Zustand laden
 /agent stats [name]              # Token-Verbrauch und Kosten

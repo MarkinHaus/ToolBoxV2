@@ -1035,6 +1035,8 @@ async def run(app: App, args=None):
         add_base_tools=True,
         with_dangerous_shell=True,
     ).with_stream(True).with_code(True)# .with_engine("page")
+    if builder.config.system_knowledge is None:  # an admin needs it; a choice of the user stays
+        builder.with_system_knowledge(True)
 
     # --- Register all tool groups ---
     for func, name, desc, cats in _build_toolbox_tools(isaa, app):

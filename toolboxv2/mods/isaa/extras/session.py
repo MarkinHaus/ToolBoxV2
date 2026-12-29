@@ -21,6 +21,13 @@ class ChatSession:
     def clear_history(self):
         self.history = []
 
+    def forget_since(self, ts: float) -> int:
+        """Take what was said since `ts` (epoch) out of the long-term memory of this chat. -> entries removed"""
+        gone = 0
+        for store in self.mem.get([self.space_name]):
+            gone += store.delete_since(store.space, ts)
+        return gone
+
     async def add_message(self, message, direct=True, **kwargs):
         self.history.append(message)
         role = ""

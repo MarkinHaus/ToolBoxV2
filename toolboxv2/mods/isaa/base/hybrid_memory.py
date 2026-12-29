@@ -766,6 +766,14 @@ class HybridMemoryStore:
 
         return new_id
 
+    def delete_since(self, space: str, ts: float) -> int:
+        """Soft-delete all entries of `space` written at or after `ts` (epoch). -> count"""
+        rows = self._exec("SELECT id FROM entries WHERE space = ? AND is_active = 1 AND created_at >= ?",
+                          (space, ts)).fetchall()
+        for row in rows:
+            self.delete(row[0])
+        return len(rows)
+
     def delete(self, entry_id: str, hard: bool = False):
         """
         Delete entry (soft by default, hard if specified)

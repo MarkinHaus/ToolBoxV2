@@ -159,6 +159,7 @@ paths:
   logs_dir: "./logs"
   mods_dir: "./mods"
   flows_dir: "./flows"
+  apps_dir: "./apps"
   mods_dev_dir: "./mods_dev"
   mods_storage_dir: "./mods_sto"
   dist_dir: "./dist"    # relative = below TB_HOME

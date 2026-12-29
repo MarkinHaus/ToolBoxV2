@@ -51,6 +51,7 @@ def register(app, ctx):
     async def delete_chat(chat_id: str):
         await bridge.cancel(chat_id, wait=True)  # a live run would write the chat back
         ok = store.delete(chat_id)
+        bridge.forget(chat_id)
         return {"ok": ok}
 
     @app.put("/api/chats/{chat_id}")
@@ -71,16 +72,12 @@ def register(app, ctx):
         step_id = body.get("step_id")
         if not step_id:
             return (400, {"error": "step_id required"})
-        # Cancel any running stream first.
-        await bridge.cancel(chat_id, wait=True)
-        new_last = store.truncate_after(chat_id, step_id)
-        if new_last < 0:
+        if bridge.is_rolling_back(chat_id):
+            return (409, {"error": "rollback_running"})
+        result = await bridge.rollback(chat_id, step_id)
+        if result is None:
             return (404, {"error": "step_id not found"})
-        # Drop run_id pointer — next message will start a fresh execution.
-        # Engine-side checkpoints for the dropped run are orphaned but harmless;
-        # the ObservabilityLayer cleans stale live_*.jsonl on next begin_run.
-        store.update_meta(chat_id, run_id=None)
-        return {"ok": True, "new_last_seq": new_last}
+        return {"ok": True, **result}
 
 
 def _default_agent_name(isaa) -> str:

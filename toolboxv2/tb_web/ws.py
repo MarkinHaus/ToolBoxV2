@@ -335,7 +335,8 @@ class WebSocketMessageHandler:
             if need is None:
                 # the name in the code decides, never a value the client put into a placeholder
                 need = not (local or is_open_name(route.path.rstrip("/").rpartition("/")[2]))
-            return path.strip("/"), entry, params, need and not session.is_authenticated
+            refused = need and not session.is_authenticated
+            return path.strip("/"), entry, params, refused or (not local and self.ftb.mount_of(path).get("local_only", False))
         handler_id = self._get_handler_from_path(path)
         if handler_id:
             ok, _ = self._allowed(handler_id, session)

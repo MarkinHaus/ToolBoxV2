@@ -398,7 +398,7 @@ def free_port(wanted):
 
 def build(prefix="main", tb_app=None):
     """(FastTB-App, Service) samt Tray-Schnittstelle, fuer `tb local-ui`, `tb workers` und den Desktop."""
-    from . import tray_api
+    from . import own_apps, tray_api
     from .account_sync import AccountSync
     if tb_app is None:
         from toolboxv2 import get_app
@@ -407,6 +407,7 @@ def build(prefix="main", tb_app=None):
     svc.account_sync = AccountSync(tb_app)
     tray_api.mount_tray_api(app)
     tray_api.register_collective_commands(app)
+    own_apps.attach(app)
     return app, svc
 
 
