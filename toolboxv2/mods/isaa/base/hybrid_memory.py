@@ -614,7 +614,7 @@ class HybridMemoryStore:
         if "bm25" in search_modes:
             # FTS5-Sanitizer: alle Sonderzeichen (inkl. '?'!), Keywords und
             # Mehrfach-Spaces entfernen. EINE Variable, die auch in der SQL
-            # verwendet wird (alter Zustand: safe_query fehlte '?', 
+            # verwendet wird (alter Zustand: safe_query fehlte '?',
             # safe_query_text wurde nicht benutzt -> 'syntax error near "?"').
             _fts5_unsafe = re.compile(r'[\\/.:"\'(){}\[\]^~*!@#$&|<>=,;?%-]')
             safe_query = ' '.join(_fts5_unsafe.sub(' ', query_text).split())
