@@ -26,7 +26,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
 from ..lang import N_, T
-from ..cliAdapter import Command, Goto, Page, Tool, ToolError, guard
+from ..cliAdapter import Command, Goto, Page, Row, Tool, ToolError, guard
 from ..localUI.problem import Problem
 
 LIMIT, SLOW, LOG, THAT = 300, 0.2, N_("Log dieser Sitzung"), N_("Das")
@@ -64,6 +64,11 @@ class Home:
 @dataclass(frozen=True)
 class Clear:
     """Empty the screen: log, messages, what was typed."""
+
+
+@dataclass(frozen=True)
+class Quit:
+    """End the CLI."""
 
 
 class Confirm(ToolError):
@@ -111,6 +116,23 @@ class Local(Tool):
     def enter(self, path, row_id, whole=False, all=False):
         """Enter on a row that does not open; `whole`: with the whole terminal (F6); `all`: every field (Tab)."""
         return None
+
+
+class Choice(Local):
+    """One question: options are (text, fn() -> like an action); Esc changes nothing."""
+
+    def __init__(self, title, question, *options):
+        self.title, self.question, self.options = title, question, options
+
+    def page(self, path, query, limit):
+        return Page(self.title, rows=tuple(Row(str(n), (text,)) for n, (text, _) in enumerate(self.options)),
+                    note=self.question)
+
+    def keys(self):
+        return [T("Enter auswählen"), T("Esc abbrechen")]
+
+    def enter(self, path, row_id, whole=False, all=False):
+        return self.options[int(row_id)][1]() if row_id else None
 
 
 class Place:
@@ -168,15 +190,18 @@ class Screen:
 
     veil(page): takes out what must not be named. device: shown on every page; ssh: coloured head line.
     log() -> (number of changes, entries) of output.py, already without what must not be named; wipe() empties it;
+    away() -> text about an application that has been left, for the head line; leave() -> question before the end, or None.
     paused(): context in which a command has the terminal. output: the terminal, when stdout is caught.
     """
 
     def __init__(self, start, *, run, admin, veil=lambda p: p, device="", ssh=False, tools=None, failed=lambda e: None,
-                 log=lambda: (0, ()), wipe=lambda: None, paused=contextlib.nullcontext, output=None):
+                 log=lambda: (0, ()), wipe=lambda: None, paused=contextlib.nullcontext, output=None,
+                 away=lambda: "", leave=lambda: None):
         self.stack, self.run_command, self.admin, self.veil = [Place(start)], run, admin, veil
         self.device, self.ssh, self.failed, self.form, self.reveal, self.buffers = device, ssh, failed, None, False, {}
         self.line = Buffer(multiline=False, on_text_changed=self._typed)
         self.quiet, self.log, self.wipe, self.paused, self.broken = False, log, wipe, paused, ""
+        self.away, self.leave = away, leave
         self.app = self._app(tools or {}, output)
 
     # ------------------------------------------------------------ state
@@ -314,7 +339,18 @@ class Screen:
         self.app.renderer.clear()
         self.app.invalidate()
 
+    def quit(self):
+        if isinstance(self.place.tool, Choice):
+            return self.pop()
+        if question := self.leave():
+            self.push(question)
+        else:
+            self.app.exit(result=0)
+
     def result(self, r, p):
+        if isinstance(p.tool, Choice) and p is self.place:      # answered: the page it was asked on is back
+            self.pop()
+            p = self.place
         if isinstance(r, Form):
             if p is self.place:
                 self.form = r
@@ -333,6 +369,8 @@ class Screen:
             self.say(r.message)
         elif isinstance(r, Clear):
             self.clear()
+        elif isinstance(r, Quit):
+            self.app.exit(result=0)
         elif isinstance(r, Command):
             self.do(lambda: self.run_command(r.argv, r.env))
         elif isinstance(r, Foreground):
@@ -525,16 +563,18 @@ class Screen:
 
     def _head(self):
         p, size = self.place, self.app.output.get_size()
-        text = p.tool.head() if isinstance(p.tool, Local) else ""
+        text, away = p.tool.head() if isinstance(p.tool, Local) else "", _cut(_clean(self.away()), size.columns // 2)
         if text and not isinstance(text, str):
             whole = _clean("".join(t for _, t in text))
-            if not self.ssh and get_cwidth(whole) <= size.columns:
-                return [(f"class:{s}" if s else "", _clean(t)) for s, t in text]
+            if not self.ssh and get_cwidth(whole) + get_cwidth(away) <= size.columns:
+                return [(f"class:{s}" if s else "", _clean(t)) for s, t in text] + [("class:warn", away)]
             text = whole
         if not text:
             text = " · ".join(x for x in ("ToolBox", self.device, "SSH" if self.ssh else "",
                                           p.page.title if p.page else T(p.tool.title)) if x)
-        return [("class:ssh" if self.ssh else "class:head", _pad(_clean(text), size.columns))]
+        room = size.columns - get_cwidth(away)
+        text = _cut(_clean(text), room)
+        return [("class:ssh" if self.ssh else "class:head", text), ("class:warn", away), ("", _pad("", room - get_cwidth(text)))]
 
     def _keys(self):
         p, width = self.place, self.app.output.get_size().columns - 1
@@ -695,10 +735,10 @@ class Screen:
             elif len(self.stack) > 1:
                 self.pop()
             else:
-                e.app.exit(result=0)
+                self.quit()
         kb.add("c-l")(lambda e: self.clear())
-        kb.add("c-c")(lambda e: e.app.exit(result=0))
-        kb.add("c-d")(lambda e: e.app.exit(result=0))
+        kb.add("c-c")(lambda e: self.quit())
+        kb.add("c-d")(lambda e: self.quit())
 
         @kb.add("/", filter=listing)
         def _(e):
@@ -758,12 +798,12 @@ class Screen:
 
     async def _tick(self):
         """Pages that change by themselves, and "lädt …" after a moment."""
-        logged = 0
+        logged = away = 0
         while True:
             await asyncio.sleep(0.2)
             p = self.place
-            if self.log()[0] != logged:
-                logged = self.log()[0]
+            if (self.log()[0], self.away()) != (logged, away):
+                logged, away = self.log()[0], self.away()
                 self.app.invalidate()
             if p.tool.live and not p.loading and time.monotonic() - p.at >= p.tool.live and not self.form:
                 self.load(p, fresh=False)

@@ -9,6 +9,7 @@ dependencies = [
     "requests>=2.31.0", # rewrite all to aiohttp
     "httpx>=0.28.1", # rewrite all to aiohttp
     "rich", # rewrite to prompt-toolkit
+    "pywinpty>=2.0.13; sys_platform == 'win32'", # terminal of its own for an application of the local CLI (F6)
     "aiohttp>=3.12.15",
     "aiohttp-cors>=0.8.1",
     "cryptography>=45.0.7",
