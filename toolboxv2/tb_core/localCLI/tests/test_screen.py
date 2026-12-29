@@ -60,8 +60,8 @@ class StartTest(CLICase):
     def test_first_start_asks_for_the_profile_in_german(self):
         (self.home.path / "tb-manifest.yaml").unlink()
         t = self.open(ready="1/3")
-        self.assertIn("Server", t.text())
-        self.assertNotIn("Welcome", t.text())
+        t.until("Server", 10)                           # the list is drawn line by line
+        self.assertNotIn("Welcome", t.settle())
 
 
 @NO_PTY
