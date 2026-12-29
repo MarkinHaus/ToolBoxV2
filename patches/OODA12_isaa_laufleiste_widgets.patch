@@ -1,0 +1,100 @@
+diff --git a/docs/devdocs/tb_way/isaa_ui/OODA12_bericht.md b/docs/devdocs/tb_way/isaa_ui/OODA12_bericht.md
+new file mode 100644
+index 0000000..6e7a99d
+--- /dev/null
++++ b/docs/devdocs/tb_way/isaa_ui/OODA12_bericht.md
+@@ -0,0 +1,12 @@
++# OODA 12: Laufleiste im Widget-Modus
++
++Patch: `patches/OODA12_isaa_laufleiste_widgets.patch`. Er baut auf `OODA11_isaa_widgets.patch` auf und ändert nur CSS (`isaa.css`, `activity.css`).
++
++- Läuft der Agent, steht unten dieselbe Leiste wie im Chat: Phase, Gedanke, Schritt, Kontext-Füllstand, Zeit. Nach Pause oder Schrittlimit steht dort „Weiter“.
++- Das Eingabefeld samt Pause- und Stopp-Knopf bleibt im Widget-Modus ausgeblendet. Ohne Lauf ist unten nichts zu sehen.
++- Die Widgets halten Abstand zur Leiste, auch wenn der Gedanke aufgeklappt ist.
++
++| Prüfung | Ergebnis |
++|---|---|
++| Browserprüfung bei 1440 und 390 px: sichtbar, Schritt, laufende Zeit, frei vom Widget-Knopf, Neuladen, Rückweg zum Chat | 15 von 15; ohne Patch rot |
++| Vorhandene Browserprüfungen (Widgets, Chat, Aktivität) | alle grün |
+diff --git a/toolboxv2/mods/isaa/ui/static/activity.css b/toolboxv2/mods/isaa/ui/static/activity.css
+index 14648a4..f7dc4d1 100644
+--- a/toolboxv2/mods/isaa/ui/static/activity.css
++++ b/toolboxv2/mods/isaa/ui/static/activity.css
+@@ -47,7 +47,8 @@
+   .isaa-body[data-activity="open"][data-panel-open="true"] { grid-template-columns: var(--sb-width, 280px) minmax(0, 1fr) var(--act-width); }
+   .isaa-body[data-activity="open"] .isaa-main { min-width: 0; }
+   /* the input bar stays inside the narrower column and clear of the widget button (scale 0.92) */
+-  .isaa-body[data-activity="open"][data-view="chat"] .isaa-input-bar {
++  .isaa-body[data-activity="open"][data-view="chat"] .isaa-input-bar,
++  .isaa-body[data-activity="open"][data-view="widgets"] .isaa-input-bar {
+     width: min(760px, calc((100% - 128px) * 1.087));
+     max-width: min(760px, calc((100% - 128px) * 1.087));
+   }
+diff --git a/toolboxv2/mods/isaa/ui/static/isaa.css b/toolboxv2/mods/isaa/ui/static/isaa.css
+index 9edf746..5b486e7 100644
+--- a/toolboxv2/mods/isaa/ui/static/isaa.css
++++ b/toolboxv2/mods/isaa/ui/static/isaa.css
+@@ -401,6 +401,7 @@ textarea.dlg-input { resize: vertical; min-height: 80px; }
+   padding: var(--space-6, 32px) var(--space-5, 24px) var(--space-12, 96px) var(--space-5, 24px);
+ }
+ .isaa-body[data-view="chat"] .isaa-view { padding-bottom: calc(var(--input-h, 64px) + 48px); }
++.isaa-body[data-view="widgets"] .isaa-view { padding-bottom: max(96px, calc(var(--input-h, 0px) + 48px)); }
+ 
+ /* Welcome */
+ .welcome {
+@@ -691,28 +692,22 @@ body.is-running .isa-logo,
+ }
+ /* Chat state: slide down to bottom + shrink. transformY pushes the element's
+    bottom edge to viewport_bottom minus 24px, by translating its own height. */
+-.isaa-body[data-view="chat"] .isaa-input-bar {
++.isaa-body[data-view="chat"] .isaa-input-bar,
++.isaa-body[data-view="widgets"] .isaa-input-bar {
+   transform: translate(-50%, calc(50vh - 24px - 100%)) scale(0.92);
+   width: 760px;
+   max-width: calc(100vw - 96px);
+ }
+ 
+-/* Widget mode: input-bar hält die Chat-Position, macht die Animation fertig und
+-   fadet erst DANACH aus (delay) → zuletzt unsichtbar. */
+-.isaa-body[data-view="widgets"] .isaa-input-bar {
+-  transform: translate(-50%, calc(50vh - 24px - 100%)) scale(0.92);
+-  width: 760px;
+-  max-width: calc(100vw - 96px);
++/* Widget mode: the chat position, but only the live state of the run stays. The input finishes the
++   move and fades out before it leaves the layout and the run bar takes its place. */
++.isaa-body[data-view="widgets"] .isaa-input-bar .bubble {
++  display: none;
+   opacity: 0;
+-  visibility: hidden;
+   pointer-events: none;
+-  transition:
+-    transform 500ms cubic-bezier(0.4, 0, 0.2, 1),
+-    width 500ms cubic-bezier(0.4, 0, 0.2, 1),
+-    max-width 500ms cubic-bezier(0.4, 0, 0.2, 1),
+-    opacity 250ms ease 450ms,
+-    visibility 0s linear 700ms;
++  transition: opacity 250ms ease 450ms, display 0s linear 700ms allow-discrete;
+ }
++.isaa-body[data-view="widgets"] .omni-bar { display: none; }
+ 
+ .bubble {
+   background: var(--glass-bg, rgba(255,255,255,0.02));
+@@ -1064,14 +1059,16 @@ button.rf-item:hover .rf-agent { text-decoration: underline; }
+     max-width: calc(100% - 24px);
+   }
+   /* Mobile chat: above mobile-nav and the row with status, running chats and widget button */
+-  .isaa-body[data-view="chat"] .isaa-input-bar {
++  .isaa-body[data-view="chat"] .isaa-input-bar,
++  .isaa-body[data-view="widgets"] .isaa-input-bar {
+     transform: translate(-50%, calc(50vh - 104px - env(safe-area-inset-bottom) - 100%)) scale(0.95);
+     width: calc(100% - 24px);
+     max-width: calc(100% - 24px);
+   }
+   .running-footer { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: calc(60px + env(safe-area-inset-bottom)); font-size: 9px; padding: 0 8px; height: 36px; max-width: calc(100% - 232px); overflow-x: auto; }
+   .isaa-view { padding: var(--space-3, 12px); padding-bottom: 240px; }
+-  .isaa-body[data-view="chat"] .isaa-view { padding-bottom: calc(var(--input-h, 64px) + 150px + env(safe-area-inset-bottom)); }
++  .isaa-body[data-view="chat"] .isaa-view,
++  .isaa-body[data-view="widgets"] .isaa-view { padding-bottom: calc(var(--input-h, 64px) + 150px + env(safe-area-inset-bottom)); }
+   .chat-stream { max-width: 100%; }
+   .welcome { padding-top: 10vh; }
+   .welcome .isa-logo { width: 96px; height: 96px; }
