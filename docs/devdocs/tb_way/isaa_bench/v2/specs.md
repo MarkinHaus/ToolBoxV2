@@ -1,6 +1,6 @@
 # Specs: isaa bench v2 (OODA 2)
 
-> **Wartet auf Freigabe.** Danach Source of Truth. Entscheidungen E1–E5: [`OODA1_analyse.md`](OODA1_analyse.md) §7.
+> **Vom Owner freigegeben am 2026-12-29.** Source of Truth. Entscheidungen E1–E5: [`OODA1_analyse.md`](OODA1_analyse.md) §7.
 > Ersetzt in den [alten Specs](../specs.md) §1–§4, §7 und S24. Läufe, Web-UI und Ablage gelten weiter, soweit hier nichts anderes steht.
 
 ## 1. Ablauf einer Aufgabe

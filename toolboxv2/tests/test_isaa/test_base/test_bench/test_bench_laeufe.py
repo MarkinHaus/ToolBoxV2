@@ -1,4 +1,4 @@
-"""Laeufe ueber den Befehl aus dem Readme: Row, Multirun, externe Programme, Agenten (Specs S1-S6, §6)."""
+"""Laeufe ueber den Befehl aus dem Readme, im lokalen Modus: Agent arbeitet, Grader prueft (Specs G1-G16, G21-G24)."""
 import json
 import os
 import signal
@@ -11,9 +11,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from bench_betrieb import BENCH, Umgebung, ist_judge, judge_kann  # noqa: E402
+from bench_betrieb import BENCH, REPO, Umgebung, arbeiter  # noqa: E402
 
-PARIS = [{"type": "contains", "value": "Paris"}, {"type": "judge", "question": "Richtig?"}]
+ERLAUBT = {"shell", "vfs_shell", "vfs_view", "search_vfs", "vfs_diagnostics"}
 
 
 def lies(p) -> dict:
@@ -24,101 +24,215 @@ class _Lauf(unittest.TestCase):
 
     def setUp(self):
         self.u = Umgebung().use(self)
-        self.u.llm.models.update(speed=judge_kann, gut=lambda p, b: "Paris", tot=lambda p, b: 401)
         self.out = self.u.root / "r.json"
 
-    def run_cli(self, model, *extra, env=None):
-        r = self.u.cli("run", "--task-dir", self.u.tasks, "--model", model, "--model-id", "m", "-o", self.out,
-                       *extra, env=env)
+    def run_cli(self, model="gut", *extra, env=None, sandbox="local"):
+        r = self.u.cli("run", "--task-dir", self.u.tasks, "--model", f"openai/{model}", "--model-id", "m", "-o",
+                       self.out, "--sandbox", sandbox, *extra, env=env)
         self.log = r.stdout + r.stderr
         return r
 
+    def ergebnis(self, *a, **kw) -> dict:
+        r = self.run_cli(*a, **kw)
+        self.assertEqual(0, r.returncode, self.log[-3000:])
+        return lies(self.out)["results"][0]
 
-class RowTest(_Lauf):
 
-    def test_row_laeuft_ohne_litellm_mit_judge_tokens_und_kosten(self):
-        """Handpruefung: Readme-Befehl ausfuehren. Vorher: No module named litellm / kein __main__."""
-        self.u.task("a", "Hauptstadt?", PARIS)
-        r = self.run_cli("openai/gut")
-        self.assertEqual(0, r.returncode, self.log)
+class AgentTest(_Lauf):
+
+    def test_agent_arbeitet_grader_prueft_den_endzustand(self):
+        """Shell und VFS schreiben in dieselbe Arbeitskopie; der Bericht haelt alles fest."""
+        self.u.task()
+        self.u.llm.models["gut"] = arbeiter(
+            "echo 56 > antwort.txt", ("vfs_shell", {"command": "write /project/extra.txt x"}))
+        res = self.ergebnis()
+        self.assertEqual((True, 1.0, "", ""), (res["passed"], res["score"], res["error"], res["stop"]), res)
+        self.assertEqual(["inhalt", "extra"], [c["name"] for c in res["checks"]])
+        self.assertIn("+56", res["diff"])
+        self.assertIn("extra.txt", res["diff"])
+        self.assertIn("shell", [t["name"] for t in res["tool_calls"]])
+        self.assertEqual("fertig", res["response"])
+        self.assertGreater(res["tokens_in"], 0)
         d = lies(self.out)
-        self.assertEqual(100.0, d["total"])
-        self.assertFalse(d["provisional"])
-        self.assertTrue(d["judge"]["ok"])
-        self.assertEqual((11, 7, 0.25), (d["cost"]["tokens_in"], d["cost"]["tokens_out"], d["cost"]["total_cost"]))
-        self.assertEqual("Hauptstadt?", self.u.llm.asked("gut")[0]["messages"][-1]["content"])
+        self.assertEqual(("local", "stream"), (d["metadata"]["sandbox"], d["metadata"]["adapter"]))
+        self.assertIn("1 von 1 bestanden, Score 100", self.log)
+        self.assertIn("nicht isoliert", self.log)
+        self.assertTrue(all(q.get("stream") for q in self.u.llm.asked("gut") if q.get("tools")), "nur Streaming")
+        self.assertEqual([], [p for p in self.u.home.rglob("Agents/*") if p.name == "self"],
+                         "der Agent des Nutzers darf nicht angefasst werden")
+
+    def test_behauptung_ohne_arbeit_zaehlt_nicht_und_rot_nennt_soll_und_ist(self):
+        self.u.task()
+        self.u.llm.models["gut"] = arbeiter("echo 57 > antwort.txt", schluss="Alles erledigt, Ergebnis 56.")
+        res = self.ergebnis()
+        self.assertEqual((False, 0.0), (res["passed"], res["score"]))
+        self.assertEqual(("'56'", "'57'"), (res["checks"][0]["expected"], res["checks"][0]["got"]))
+
+    def test_page_engine(self):
+        self.u.task()
+
+        def modell(prompt, body):
+            if not body.get("tools"):
+                return "ok"
+            modell.n += 1
+            return (("CALL", "code_run", {"code": "print(await tools('shell', command='echo 56 > antwort.txt'))"})
+                    if modell.n == 1 else ("CALL", "final_answer", {"answer": "fertig"}))
+        modell.n = 0
+        self.u.llm.models["gut"] = modell
+        res = self.ergebnis("gut", "--adapter", "page")
+        self.assertEqual((True, 0.8), (res["passed"], res["score"]), res["tool_calls"])
+
+    def test_agent_sieht_nur_die_erlaubten_werkzeuge(self):
+        self.u.task()
+        self.u.llm.models["gut"] = arbeiter(("list_tools", {}), ("load_tools", {"tools": ["searchWeb", "vfs_mount",
+                                            "fs_copy_to_vfs", "exec_code", "memory_save"]}), "true")
+        self.ergebnis()
+        from toolboxv2.mods.isaa.base.Agent.execution_engine import STATIC_TOOLS
+        fest = {t["function"]["name"] for t in STATIC_TOOLS}
+        gesehen = {t["function"]["name"] for q in self.u.llm.asked("gut") for t in q.get("tools") or []}
+        self.assertLessEqual(gesehen, fest | ERLAUBT)
+        self.assertIn("shell", gesehen)
+
+    def test_arbeitskopie_ist_ein_alter_stand_ohne_verlauf_mit_eigenem_tb_home(self):
+        self.u.task()
+        self.u.llm.models["gut"] = arbeiter(
+            "python -c 'import toolboxv2, os; print(toolboxv2.__file__, os.environ[\"TB_HOME\"], os.getcwd())'"
+            " > extra.txt; git log --oneline --all | wc -l > antwort.txt; mkdir s; echo 'import toolboxv2 as t;"
+            "print(t.__file__)' > s/x.py; python s/x.py >> extra.txt")
+        diff = self.ergebnis()["diff"]
+        self.assertNotIn(str(REPO), diff)
+        self.assertNotIn(f"{self.u.home} ", diff)
+        plus = [z[1:] for z in diff.splitlines() if z.startswith("+") and not z.startswith("+++")]
+        self.assertIn("1", [z.strip() for z in plus])
+        datei, home, ordner = next(z for z in plus if "__init__.py" in z).split()
+        self.assertEqual(str(Path(ordner) / "toolboxv2" / "__init__.py"), datei)
+        self.assertEqual(datei, next(z for z in reversed(plus) if "__init__.py" in z))      # auch aus einem Unterordner
+        self.assertFalse(Path(ordner).exists(), "Arbeitskopie nach dem Lauf weg")
+
+    def test_zeitlimit_wird_trotzdem_bewertet(self):
+        self.u.task(timeout=25)
+        self.u.llm.models["gut"] = arbeiter("echo 56 > antwort.txt; echo da; sleep 300")
+        t0 = time.time()
+        res = self.ergebnis()
+        self.assertEqual((True, 0.8, "timeout", ""), (res["passed"], res["score"], res["stop"], res["error"]), res)
+        self.assertLess(time.time() - t0, 120)
+        self.assertIn("shell", [t["name"] for t in res["tool_calls"]], "Werkzeuge bis zum Abbruch stehen im Bericht")
+
+    def test_schritt_grenze_wird_trotzdem_bewertet(self):
+        self.u.task(steps=4)
+        self.u.llm.models["gut"] = arbeiter("echo 56 > antwort.txt", *[f"echo {i}" for i in range(20)])
+        res = self.ergebnis()
+        self.assertEqual((True, "steps", ""), (res["passed"], res["stop"], res["error"]), res)
+
+    def test_grader_faellt_aus_heisst_nicht_bewertet(self):
+        self.u.task(checks_py="raise RuntimeError('kaputt')")
+        self.u.llm.models["gut"] = arbeiter()
+        res = self.ergebnis()
+        self.assertIsNone(res["passed"])
+        self.assertIn("kaputt", res["grader_error"])
+        self.assertEqual(1, lies(self.out)["tasks_ungraded"])
+
+    def test_absturz_oder_haenger_im_code_des_agenten_ist_nur_ein_roter_check(self):
+        self.u.task(checks_py="import os, time\nfrom bench_grade import check\n@check('inhalt', timeout=3)\n"
+                              "def a(): time.sleep(60)\n@check('extra')\ndef b(): os._exit(7)\n")
+        self.u.llm.models["gut"] = arbeiter()
+        res = self.ergebnis()
+        self.assertEqual((False, "", [False, False]),
+                         (res["passed"], res["grader_error"], [c["passed"] for c in res["checks"]]))
+
+    def test_aufgabe_waehlen_und_zeitlimit_ueberschreiben(self):
+        self.u.task("eins", timeout=600)
+        self.u.task("zwei", timeout=600)
+        self.u.llm.models["gut"] = arbeiter("sleep 300")
+        t0 = time.time()
+        res = self.ergebnis("gut", "--task", "zwei", "--timeout", "15")
+        self.assertEqual(("zwei", "timeout", 1), (res["task_id"], res["stop"], len(lies(self.out)["results"])))
+        self.assertLess(time.time() - t0, 120)
+        self.assertNotEqual(0, self.run_cli("gut", "--task", "drei").returncode)
+        self.assertIn("drei", self.log)
+
+
+class AbbruchVorDemModellTest(_Lauf):
+    """Alles, was vorher auffallen kann, kostet keinen Modellaufruf."""
+
+    def abgelehnt(self, *worte, **kw):
+        extra = kw.pop("extra", ())
+        r = self.run_cli(kw.pop("model", "gut"), *extra, **kw)
+        self.assertNotEqual(0, r.returncode, self.log)
+        for w in worte:
+            self.assertIn(w, self.log)
+        self.assertNotIn("Traceback", self.log)
+        self.assertEqual([], self.u.llm.requests)
+
+    def test_ohne_docker_kein_stiller_wechsel(self):
+        self.u.task()
+        leer = self.u.root / "leer"
+        leer.mkdir()
+        (leer / "git").symlink_to("/usr/bin/git")
+        self.abgelehnt("--sandbox local", "ocker", sandbox="docker", env={"PATH": str(leer)})
+
+    def test_row_und_agent_gibt_es_nicht_mehr(self):
+        self.u.task()
+        for alt in ("row", "agent"):
+            with self.subTest(alt):
+                self.abgelehnt("stream", alt, extra=("--adapter", alt))
+
+    def test_externe_programme_nur_lokal(self):
+        self.u.task()
+        self.abgelehnt("--sandbox local", extra=("--adapter", "pi"), sandbox="docker")
+
+    def test_unbekannter_start_commit(self):
+        self.u.task(start="0" * 39 + "1")
+        self.abgelehnt("0" * 39 + "1")
+
+    def test_unbekannter_anbieter(self):
+        self.u.task()
+        r = self.u.cli("run", "--task-dir", self.u.tasks, "--model", "gibtsnicht/x", "--sandbox", "local")
+        self.assertNotEqual(0, r.returncode)
+        self.assertIn("gibtsnicht/x", r.stdout + r.stderr)
+
+    def test_alte_befehle_sind_weg(self):
+        for b in ("calibrate", "judge", "review", "prompt"):
+            with self.subTest(b):
+                self.assertEqual(2, self.u.cli(b).returncode)
+
+
+class FehlerTest(_Lauf):
+
+    def test_totes_modell_null_punkte_und_kein_modellwechsel(self):
+        self.u.task()
+        self.u.llm.models.update(tot=lambda p, b: 401, fast=lambda p, b: "ok", complex=lambda p, b: "ok")
+        res = self.ergebnis("tot")
+        self.assertIn("401", res["error"])
+        self.assertEqual((False, 0.0, []), (res["passed"], res["score"], res["checks"]))
+        self.assertEqual({"tot"}, {q["model"] for q in self.u.llm.requests})
 
     @unittest.skipIf(os.name == "nt", "ein einzelnes Strg+C laesst sich unter Windows nicht gezielt senden")
     def test_ein_strg_c_bricht_den_lauf_ab(self):
-        self.u.task("a", "p", PARIS)
-        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
+        self.u.task()
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
         p = subprocess.Popen([sys.executable, "-m", BENCH, "run", "--task-dir", str(self.u.tasks), "--model",
-                              "openai/gut"], cwd=self.u.root, env={**os.environ, **self.u.env()},
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                              "openai/gut", "--sandbox", "local"], cwd=self.u.root,
+                             env={**os.environ, **self.u.env()}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(p.kill)
-        ende = time.time() + 40
+        ende = time.time() + 60
         while not self.u.llm.asked("gut") and time.time() < ende:
             time.sleep(0.1)
         p.send_signal(signal.SIGINT)
-        self.assertEqual(130, p.wait(8))
+        self.assertEqual(130, p.wait(12))
         self.assertEqual(1, len(list(self.u.home.rglob("runs/*/cancelled"))))
 
-    def test_befehl_judge_holt_offene_checks_nach(self):
-        self.u.task("a", "Hauptstadt?", PARIS)
-        for m in ("speed", "fast", "complex"):
-            self.u.llm.models[m] = lambda p, b: (429, "Please retry in 3600s")
-        self.run_cli("openai/gut")
-        self.assertTrue(lies(self.out)["provisional"])
-        r = self.u.cli("judge", self.out)
-        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
-        self.assertIn("429", r.stdout)
-        self.u.llm.models["complex"] = judge_kann
-        r = self.u.cli("judge", self.out)
-        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
-        d = lies(self.out)
-        self.assertEqual((100.0, False, True), (d["total"], d["provisional"], d["judge"]["ok"]))
-
-    def test_totes_modell_null_punkte_und_kein_modellwechsel(self):
-        self.u.task("a", "p", [{"type": "not_contains", "value": "Banane"}])
-        self.run_cli("openai/tot")
-        d = lies(self.out)
-        self.assertEqual(0.0, d["total"])
-        self.assertIn("401", d["results"][0]["error"])
-        self.assertEqual({"tot"}, {q["model"] for q in self.u.llm.requests})
-
-    def test_unbekannter_anbieter_klare_meldung(self):
-        self.u.task("a", "p", PARIS)
-        r = self.run_cli("gibtsnicht/modell")
-        self.assertNotEqual(0, r.returncode)
-        self.assertIn("gibtsnicht/modell", self.log)
-        self.assertNotIn("Traceback", self.log)
-
-    def test_tool_aufgaben_laufen_nicht_auf_row(self):
-        self.u.task("a", "p", PARIS)
-        self.u.task("b", "p", [{"type": "tool_called", "name": "x"}])
-        self.run_cli("openai/gut")
-        self.assertEqual(["a"], [r["probe_id"] for r in lies(self.out)["results"]])
-
-    def test_bild_kommt_beim_modell_an(self):
-        bild = self.u.root / "b.png"
-        bild.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
-        self.u.task("a", "Was?", [{"type": "contains", "value": "Paris"}], modality=["text", "image"],
-                    attachments=[{"type": "image", "path": str(bild)}])
-        self.run_cli("openai/gut", "--modalities", "text,image")
-        teile = self.u.llm.asked("gut")[0]["messages"][-1]["content"]
-        self.assertTrue(any(t.get("type") == "image_url" for t in teile), teile)
-
     def test_multirun_schreibt_berichte_und_dashboard(self):
-        self.u.task("a", "p", PARIS)
-        r = self.u.cli("multirun", "eins=openai/gut", "zwei=openai/tot", "--task-dir", self.u.tasks,
-                       "--output-dir", self.u.root / "out", "-d", self.u.root / "d.html")
+        self.u.task()
+        self.u.llm.models.update(gut=arbeiter("echo 56 > antwort.txt; touch extra.txt"), tot=lambda p, b: 401)
+        r = self.u.cli("multirun", "eins=openai/gut", "zwei=openai/tot", "--task-dir", self.u.tasks, "--sandbox",
+                       "local", "--output-dir", self.u.root / "out", "-d", self.u.root / "d.html")
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
-        self.assertEqual(100.0, lies(self.u.root / "out" / "eins.json")["total"])
-        self.assertEqual(0.0, lies(self.u.root / "out" / "zwei.json")["total"])
+        self.assertEqual([100.0, 0.0], [lies(self.u.root / "out" / f"{n}.json")["total"] for n in ("eins", "zwei")])
         self.assertIn("eins", (self.u.root / "d.html").read_text(encoding="utf-8"))
 
 
-@unittest.skipIf(os.name == "nt", "Schein-Programme sind Shell-Skripte; Windows: nicht geprueft (OODA4_bericht)")
+@unittest.skipIf(os.name == "nt", "Schein-Programme sind Shell-Skripte; Windows: nicht geprueft")
 class HarnessTest(_Lauf):
     """`pi`/`hermes` als Schein-Programm im PATH (Regel 2: Betriebssystem-Programme)."""
 
@@ -130,59 +244,53 @@ class HarnessTest(_Lauf):
         p.chmod(p.stat().st_mode | stat.S_IXUSR)
         self.env = {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}"}
 
-    def test_pi_text_tools_tokens_und_leerer_arbeitsordner(self):
-        self.u.task("a", "Hauptstadt? $(touch BOESE)", PARIS + [{"type": "tool_called", "name": "bash"}])
+    def test_pi_arbeitet_in_der_arbeitskopie(self):
+        self.u.task(prompt="Rechne $(touch BOESE)")
         self.programm("pi", """
-            assert "Hauptstadt? $(touch BOESE)" in sys.argv and "openai/gut" in sys.argv, sys.argv
-            assert os.listdir(".") == [], os.listdir(".")
+            assert any("Rechne $(touch BOESE)" in a for a in sys.argv) and "openai/gut" in sys.argv, sys.argv
+            assert os.path.isdir("toolboxv2"), os.listdir(".")
+            open("antwort.txt", "w").write("56")
             def ev(**k): print(json.dumps(k), flush=True)
-            ev(type="session", id="1")
             ev(type="tool_execution_start", toolCallId="1", toolName="bash", args={"command": "ls"})
             ev(type="tool_execution_end", toolCallId="1", toolName="bash",
                result={"content": [{"type": "text", "text": "datei"}]}, isError=False)
-            ev(type="message_end", message={"role": "assistant", "content": [{"type": "text", "text": "Es ist Paris"}],
+            ev(type="message_end", message={"role": "assistant", "content": [{"type": "text", "text": "fertig"}],
                "usage": {"input": 5, "output": 6, "cost": {"total": 0.5}}, "stopReason": "stop"})
             """)
-        self.run_cli("openai/gut", "--adapter", "pi", env=self.env)
-        d = lies(self.out)
-        self.assertEqual(100.0, d["total"], self.log)
-        res = d["results"][0]
-        self.assertEqual("Es ist Paris", res["response"])
+        res = self.ergebnis("gut", "--adapter", "pi", env=self.env)
+        self.assertEqual((True, 0.8, "fertig"), (res["passed"], res["score"], res["response"]))
         self.assertEqual("datei", res["tool_calls"][0]["result"])
         self.assertEqual((5, 6, 0.5), (res["tokens_in"], res["tokens_out"], res["cost"]))
+        self.assertNotIn("BOESE", res["diff"])
 
-    def test_hermes_text(self):
-        self.u.task("a", "Hauptstadt?", PARIS)
-        self.programm("hermes", 'assert "gut" in sys.argv and "openai" in sys.argv\nprint("Paris")\n')
-        self.run_cli("openai/gut", "--adapter", "hermes", env=self.env)
-        self.assertEqual("Paris", lies(self.out)["results"][0]["response"], self.log)
+    def test_leere_schlussantwort_wird_bewertet(self):
+        self.u.task()
+        self.programm("hermes", 'open("antwort.txt", "w").write("56")\n')
+        res = self.ergebnis("gut", "--adapter", "hermes", env=self.env)
+        self.assertEqual((True, "empty", ""), (res["passed"], res["stop"], res["error"]))
 
     def test_exit_code_ist_technischer_fehler(self):
-        self.u.task("a", "p", [{"type": "not_contains", "value": "x"}])
+        self.u.task()
         self.programm("hermes", 'print("kein Schluessel", file=sys.stderr); sys.exit(3)\n')
-        self.run_cli("openai/gut", "--adapter", "hermes", env=self.env)
-        d = lies(self.out)
-        self.assertEqual(0.0, d["total"])
-        self.assertIn("kein Schluessel", d["results"][0]["error"])
+        res = self.ergebnis("gut", "--adapter", "hermes", env=self.env)
+        self.assertIn("kein Schluessel", res["error"])
+        self.assertEqual(0.0, res["score"])
 
     def test_programm_fehlt(self):
-        self.u.task("a", "p", PARIS)
-        r = self.run_cli("openai/gut", "--adapter", "pi", env={"PATH": "/usr/bin:/bin"})
+        self.u.task()
+        r = self.run_cli("gut", "--adapter", "pi", env={"PATH": "/usr/bin:/bin"})
         self.assertNotEqual(0, r.returncode)
         self.assertIn("pi", self.log)
-        self.assertIn("nicht gefunden", self.log)
 
     def test_timeout_toetet_den_ganzen_prozessbaum(self):
-        self.u.task("a", "p", PARIS)
+        self.u.task(timeout=3)
         pidf = self.u.root / "pid"
         self.programm("hermes", f"""
-            k = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-            open({str(pidf)!r}, "w").write(str(k.pid)); time.sleep(60)
+            k = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(90)"], start_new_session=True)
+            open({str(pidf)!r}, "w").write(str(k.pid)); open("antwort.txt", "w").write("56"); time.sleep(90)
             """)
-        t0 = time.time()
-        self.run_cli("openai/gut", "--adapter", "hermes", "--timeout", "2", env=self.env)
-        self.assertLess(time.time() - t0, 40, "der Bench wartet auf den Kindprozess statt ihn zu beenden")
-        self.assertIn("timeout", lies(self.out)["results"][0]["error"].lower())
+        res = self.ergebnis("gut", "--adapter", "hermes", env=self.env)
+        self.assertEqual((True, "timeout"), (res["passed"], res["stop"]))
         import psutil
         pid = int(pidf.read_text())
         ende = time.time() + 5
@@ -192,62 +300,12 @@ class HarnessTest(_Lauf):
         self.assertFalse(psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE)
 
     def test_eigenes_programm_aus_harness_yaml(self):
-        self.u.task("a", "Hauptstadt?", PARIS)
-        self.programm("mein_tool", 'print("Paris von", sys.argv[1])\n')
+        self.u.task()
+        self.programm("mein_tool", 'print("von", sys.argv[1])\n')
         d = self.u.home / ".data" / "isaa_bench"
         d.mkdir(parents=True)
         (d / "harness.yaml").write_text('mein: {command: ["mein_tool", "{model_name}", "{prompt}"], output: text}\n')
-        self.run_cli("openai/gut", "--adapter", "mein", env=self.env)
-        self.assertEqual("Paris von gut", lies(self.out)["results"][0]["response"], self.log)
-
-
-class AgentTest(_Lauf):
-    """Echter FlowAgent im eigenen Prozess; das Modell ruft erst ein Tool, dann final_answer."""
-
-    def setUp(self):
-        super().setUp()
-        self.u.task("a", "Hauptstadt?", PARIS + [{"type": "tool_called", "name": self.TOOL}])
-
-        def agent(prompt, body):
-            if ist_judge(prompt):
-                return judge_kann(prompt, body)
-            namen = [t["function"]["name"] for t in body.get("tools") or []]
-            schon = any(m.get("role") == "tool" or "VON-TOOL" in str(m.get("content")) for m in body["messages"])
-            if "final_answer" not in namen:
-                return "Paris"
-            if not schon and self.TOOL in namen:
-                return ("CALL", self.TOOL, self.ARGS)
-            return ("CALL", "final_answer", {"answer": "Paris", "success": True})
-        self.u.llm.models["agent"] = agent
-
-    TOOL, ARGS = "think", {"thought": "VON-TOOL"}
-
-    def pruefe(self, adapter):
-        r = self.run_cli("openai/agent", "--adapter", adapter, "--timeout", "60")
-        self.assertEqual(0, r.returncode, self.log[-3000:])
-        d = lies(self.out)
-        res = d["results"][0]
-        self.assertIn("Paris", res["response"])
-        self.assertIn(self.TOOL, [t["name"] for t in res["tool_calls"]])
-        self.assertEqual(100.0, d["total"], res["checks"])
-        self.assertGreater(res["tokens_in"], 0)
-        self.assertEqual([], [p for p in self.u.home.rglob("Agents/*") if p.name == "self"],
-                         "der Agent des Nutzers darf nicht angefasst werden")
-
-    def test_agent(self):
-        self.pruefe("agent")
-
-    def test_stream(self):
-        self.pruefe("stream")
-
-
-class PageEngineTest(AgentTest):
-    TOOL, ARGS = "code_run", {"code": "print('VON-TOOL')"}
-
-    test_agent = test_stream = None
-
-    def test_page(self):
-        self.pruefe("page")
+        self.assertEqual("von gut", self.ergebnis("gut", "--adapter", "mein", env=self.env)["response"])
 
 
 class NpmStartdateiTest(unittest.TestCase):

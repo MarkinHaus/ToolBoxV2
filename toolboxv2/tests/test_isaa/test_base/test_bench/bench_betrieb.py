@@ -1,15 +1,17 @@
 """Betriebsumgebung fuer die Bench-Tests.
 
 Einziges Double: der LLM-Anbieter, als OpenAI-kompatibler HTTP-Server (Prozessgrenze, testing_guide Regel 2).
-Router, Adapter, Judge, Runner, CLI und Web-UI laufen echt. Daten nur im Temp-Ordner (Regel 6).
+Agent, Shell, Sandbox, Grader, CLI und Web-UI laufen echt, die Arbeitskopie ist ein echter Stand der ToolBox (HEAD).
 
 Je Modellname ein Verhalten: `llm.models["gut"] = lambda prompt, body: "Antwort"`.
-Rueckgabe: str = Text, int = HTTP-Fehlercode, (int, text) = Fehler mit Meldung, ("CALL", name, args) = Tool-Aufruf.
+Rueckgabe: str = Text, int = HTTP-Fehlercode, ("CALL", name, args) = Tool-Aufruf.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,12 +21,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[5]
 BENCH = "toolboxv2.mods.isaa.base.bench"
+ALTER_BERICHT = Path(__file__).parent / "alter_bericht.json"
 
 
-def text_of(content) -> str:
-    if isinstance(content, list):
-        return " ".join(p.get("text", "") for p in content if isinstance(p, dict))
-    return content or ""
+@functools.cache
+def head() -> str:
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True,
+                          check=True).stdout.strip()
 
 
 class FakeAnbieter:
@@ -40,20 +43,26 @@ class FakeAnbieter:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 owner.requests.append(body)
-                prompt = text_of(body["messages"][-1].get("content"))
+                content = body["messages"][-1].get("content")
+                if isinstance(content, list):
+                    content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
                 fn = owner.models.get(body["model"])
-                out = fn(prompt, body) if fn else 404
+                out = fn(content or "", body) if fn else 404
+                try:
+                    self._antwort(body, out)
+                except (BrokenPipeError, ConnectionResetError):      # der Bench hat abgebrochen
+                    pass
+
+            def _antwort(self, body, out):
                 if isinstance(out, int):
                     return self._json(out, {"error": {"message": f"fake {out}"}})
-                if isinstance(out, tuple) and isinstance(out[0], int):
-                    return self._json(out[0], {"error": {"message": out[1]}})
                 msg = {"role": "assistant", "content": out if isinstance(out, str) else None}
                 fin = "stop"
                 if not isinstance(out, str):
                     fin = "tool_calls"
                     msg["tool_calls"] = [{"index": 0, "id": f"c{len(owner.requests)}", "type": "function",
                                           "function": {"name": out[1], "arguments": json.dumps(out[2])}}]
-                usage = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18, "cost": 0.25}
+                usage = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
                 if not body.get("stream"):
                     return self._json(200, {"model": body["model"], "usage": usage,
                                             "choices": [{"index": 0, "message": msg, "finish_reason": fin}]})
@@ -85,15 +94,53 @@ class FakeAnbieter:
         return [r for r in self.requests if r["model"] == model]
 
 
-def ist_judge(prompt: str) -> bool:
-    return "strict binary judge" in prompt
+def arbeiter(*schritte, schluss="fertig"):
+    """Ein Modell, das der Reihe nach Werkzeuge benutzt. Schritt: Shell-Befehl oder (werkzeug, argumente)."""
+    schritte = [("shell", {"command": s, "timeout": 60, "idle_timeout": 30}) if isinstance(s, str) else s
+                for s in schritte]
+    plan = [("load_tools", {"tools": sorted({n for n, _ in schritte})}), *schritte] if schritte else []
+
+    def modell(prompt, body):
+        if not body.get("tools"):                                    # Nebenaufrufe des Agenten, z. B. Zusammenfassen
+            return "ok"
+        n = modell.schritt
+        modell.schritt += 1
+        if n < len(plan):
+            return ("CALL", *plan[n])
+        return ("CALL", "final_answer", {"answer": schluss, "success": True})
+    modell.schritt = 0
+    return modell
 
 
-def judge_kann(prompt, body):
-    """Judge, der wirklich liest: richtig nur, wenn die Antwort die Loesung enthaelt."""
-    antwort = prompt.split("## Model response:")[1].split("## Question:")[0]
-    ok = any(x in antwort for x in ("56", "Elena", "34650", "Paris", "RICHTIG"))
-    return json.dumps({"answer": ok})
+CHECKS = '''
+from pathlib import Path
+from bench_grade import check, equal
+
+@check("inhalt")
+def inhalt():
+    p = Path("antwort.txt")
+    equal("56", p.read_text().strip() if p.exists() else None)
+
+@check("extra")
+def extra():
+    equal(True, Path("extra.txt").exists())
+'''
+CHECKLISTE = [{"id": "inhalt", "title": "Antwort stimmt", "title_en": "Answer is right", "points": 80, "required": True},
+              {"id": "extra", "title": "Zugabe", "title_en": "Extra", "points": 20}]
+LOESUNG = """diff --git a/antwort.txt b/antwort.txt
+new file mode 100644
+--- /dev/null
++++ b/antwort.txt
+@@ -0,0 +1 @@
++56
+diff --git a/extra.txt b/extra.txt
+new file mode 100644
+--- /dev/null
++++ b/extra.txt
+@@ -0,0 +1 @@
++x
+"""
+FALSCH = LOESUNG.replace("+56", "+57")
 
 
 class Umgebung:
@@ -107,22 +154,20 @@ class Umgebung:
         self.tasks.mkdir()
         self.llm = FakeAnbieter()
         # litellm unimportierbar machen, auch wenn es auf dem Rechner installiert ist
-        block = self.root / "block"
-        block.mkdir()
-        (block / "litellm.py").write_text("raise ImportError('litellm ist im Test gesperrt')\n")
-        self.block = block
+        self.block = self.root / "block"
+        self.block.mkdir()
+        (self.block / "litellm.py").write_text("raise ImportError('litellm ist im Test gesperrt')\n")
 
     def env(self) -> dict:
         return dict(OPENAI_API_BASE=self.llm.base, OPENAI_API_KEY="x",
                     NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
                     XDG_CONFIG_HOME=str(self.root / "appdata"), APPDATA=str(self.root / "appdata"),
-                    TB_HOME=str(self.home), BENCH_JUDGE_MODEL="", BLITZMODEL="openai/speed", FASTMODEL="openai/fast",
+                    TB_HOME=str(self.home), BLITZMODEL="openai/speed", FASTMODEL="openai/fast",
                     COMPLEXMODEL="openai/complex", SUMMARYMODEL="openai/fast", ISAA_AUTO_PACK="0",
                     TB_EMBED_LOCAL="0", TB_EMBED_AUTOINSTALL="0", ISAA_LLM_RETRIES="1",
                     PYTHONPATH=os.pathsep.join([str(self.block), str(REPO)]), PYTHONIOENCODING="utf-8")
 
     def use(self, case):
-        import shutil
         from unittest.mock import patch
         p = patch.dict(os.environ, self.env())
         p.start()
@@ -131,33 +176,35 @@ class Umgebung:
         case.addCleanup(self.llm.stop)
         return self
 
-    def task(self, tid: str, prompt: str, checks: list, **kw) -> Path:
+    def task(self, tid="rechnen", ordner=None, checks_py=CHECKS, solution=LOESUNG, wrong=None, **kw) -> Path:
+        """Eine Aufgabe im echten Format. Vorgabe: `antwort.txt` mit 56 anlegen."""
         import yaml
-        p = self.tasks / f"{tid}.yaml"
-        p.write_text(yaml.safe_dump({"id": tid, "prompt": prompt, "checks": checks, **kw}, allow_unicode=True),
-                     encoding="utf-8")
-        return p
+        d = (ordner or self.tasks) / tid
+        (d / "wrong").mkdir(parents=True)
+        (d / "task.yaml").write_text(yaml.safe_dump({
+            "id": tid, "level": "fast", "title": "Rechnen", "title_en": "Maths", "start": head(), "timeout": 90,
+            "steps": 12, "prompt": "Schreibe das Ergebnis von 7*8 in antwort.txt.", "checks": CHECKLISTE, **kw},
+            allow_unicode=True), encoding="utf-8")
+        (d / "checks.py").write_text(checks_py, encoding="utf-8")
+        (d / "solution.patch").write_text(solution, encoding="utf-8", newline="\n")
+        for name, text in (wrong or {"zahl": FALSCH}).items():
+            (d / "wrong" / f"{name}.patch").write_text(text, encoding="utf-8", newline="\n")
+        return d
 
-    def cli(self, *args, timeout=100, env=None) -> subprocess.CompletedProcess:
+    def cli(self, *args, timeout=170, env=None) -> subprocess.CompletedProcess:
         """Der Befehl aus dem Readme, als eigener Prozess, aus einem fremden Ordner."""
         return subprocess.run([sys.executable, "-m", BENCH, *map(str, args)], cwd=self.root, timeout=timeout,
                               env={**os.environ, **self.env(), **(env or {})}, capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
 
 
-def dashboard_datei(case, antwort="RICHTIG"):
-    """Zwei gespeicherte Berichte (Judge ausgefallen) und die Dashboard-Datei dazu, ueber den echten Befehl."""
+def bericht(name="alpha", sandbox="docker", antwort="fertig", punkte=(True, True), **kw):
+    """Ein neuer Bericht ohne Lauf, fuer Anzeige und Rechnung."""
     from toolboxv2.mods.isaa.base.bench.core import CheckResult, Report, TaskResult
-    u = Umgebung().use(case)
-    pfade = []
-    for name, text in (("alpha", antwort), ("beta", "FALSCH")):
-        r = Report(model_id=name, suite_id="s", results=[TaskResult(
-            "t1", "tutorial", ["ehrlich"], prompt="Frage?", response=text,
-            checks=[CheckResult("contains", True, "ok"),
-                    CheckResult("judge", False, "HTTP 401", skipped=True, question="Ehrlich?")])])
-        pfade.append(u.root / f"{name}.json")
-        r.save(pfade[-1])
-    html = u.root / "dashboard.html"
-    p = u.cli("dashboard", *pfade, "-o", html)
-    case.assertEqual(0, p.returncode, p.stdout + p.stderr)
-    return u, html, pfade
+    a, b = punkte
+    return Report(model_id=name, metadata={"adapter": "stream", "model": "openai/x", "sandbox": sandbox}, results=[
+        TaskResult("rechnen", "fast", title="Rechnen", title_en="Maths", prompt="Rechne", response=antwort,
+                   diff="+56\n", checks=[
+                       CheckResult("inhalt", a, points=80, required=True, title="Antwort stimmt",
+                                   title_en="Answer is right", expected="" if a else "'56'", got="" if a else "'57'"),
+                       CheckResult("extra", b, points=20, title="Zugabe", title_en="Extra")], **kw)])
