@@ -1,0 +1,723 @@
+diff --git a/docs/devdocs/tb_way/isaa_ui/OODA15_bericht.md b/docs/devdocs/tb_way/isaa_ui/OODA15_bericht.md
+new file mode 100644
+index 0000000..ad8da32
+--- /dev/null
++++ b/docs/devdocs/tb_way/isaa_ui/OODA15_bericht.md
+@@ -0,0 +1,37 @@
++# OODA 15: Widgets im Standard-Design
++
++Patch: `patches/OODA15_isaa_widget_design.patch`. Er baut auf OODA 9 bis 14 auf.
++
++## 1. Ursachen
++
++| Befund | Ursache |
++|---|---|
++| Schrift 9 und 11 px, blasse Titel | Die Isaa-UI lädt den tbjs-Stil nicht (`inject_style = False`). Im Dunkeln galten überall die Notwerte |
++| HTML-Widgets: weiß auf weiß im Dunkeln, weiß auf hell im Hellen | feste weiße Schrift im Rahmen, der Rahmen kannte das Thema nicht |
++| Diagramme dunkelgrau und rechts abgeschnitten | festes Vega-Thema `dark`, Breite samt Innenabstand gemessen |
++| Karten klebten aneinander | `height: 100%` überschrieb den Abstand des Rasters |
++
++## 2. Lösung
++
++- **Ein Standard:** `static/widget.css` mit den Werten und Elementen aus `tb_core/localUI/static/app.css` und tbjs, Schrift IBM Plex. Ein Test vergleicht die Werte mit der Local-UI.
++- **Er gilt überall:** Karte, Markdown, Tabelle, Formular, Code, Diagramm, Controller und in HTML-Widgets. Ein Themenwechsel wirkt sofort.
++- **Eigenes gewinnt:** Stile eines Widgets gehen vor. Eine Seite (`htmldoc`), die sich selbst gestaltet, bleibt unverändert auf Weiß.
++- **Höhe:** Neue Widgets ohne feste Größe werden so hoch wie ihr Inhalt, höchstens 8 Zeilen. Gespeicherte und angeheftete Größen bleiben.
++- **Controller, „Active“:** zeigt den Namen aus der Kopfzeile, die Art klein daneben. Beim Zeigen auf eine Zeile wird die Karte umrandet.
++- **Der Agent weiß es:** `define_template` nennt die fertigen Elemente und Farben.
++- **Diagrammfarben:** eigene geprüfte Reihe. Die Zustandsfarben der Local-UI sind bei Rot-Grün-Schwäche nicht zu unterscheiden.
++
++## 3. Prüfung
++
++| Prüfung | Ergebnis |
++|---|---|
++| Alle Texte in 8 Widgets und Controller, dunkel, hell, Handy | kleinste Schrift 13 px (vorher 9), Kontrast überall mindestens 4,5:1 |
++| Verhalten im Browser | 23 von 23 |
++| Gegenproben: 6 eingebaute Fehler | alle rot. Einer blieb zuerst grün, die Prüfung dafür ist ergänzt |
++
++## 4. Gemeldet, nicht geändert
++
++- Ein Häkchen-Feld im Formular schickt immer denselben Wert, egal ob es angehakt ist. Die Beschreibung für den Agenten nennt diese Feldart nicht.
++- Das Markdown-Widget setzt HTML aus dem Text ungefiltert ein.
++- Alte Vorlagen mit fest eingetragener weißer Schrift bleiben im hellen Thema schlecht lesbar.
++- Der Rest der Isaa-UI (Chat, Seitenleiste, Aktivität) nutzt weiter die Notwerte und die Systemschrift.
+diff --git a/toolboxv2/mods/isaa/ui/app.py b/toolboxv2/mods/isaa/ui/app.py
+index 5b58f62..9cc6bf0 100644
+--- a/toolboxv2/mods/isaa/ui/app.py
++++ b/toolboxv2/mods/isaa/ui/app.py
+@@ -333,6 +333,8 @@ def build_app(tb_app=None) -> FastTB:
+     # Static mount: relative to this file
+     static_dir = Path(__file__).parent / "static"
+     app.mount_static("/static", str(static_dir))
++    from toolboxv2.tb_core.localUI.app import STATIC as local_ui_static
++    app.mount_static("/plex", str(local_ui_static))     # IBM Plex for the widgets (widget.css)
+ 
+     ctx = {
+         "isaa": isaa,
+diff --git a/toolboxv2/mods/isaa/ui/static/index.html b/toolboxv2/mods/isaa/ui/static/index.html
+index 3628e03..760bffa 100644
+--- a/toolboxv2/mods/isaa/ui/static/index.html
++++ b/toolboxv2/mods/isaa/ui/static/index.html
+@@ -6,6 +6,7 @@
+   <title>ISAA</title>
+ <link rel="stylesheet" href="/static/isaa.css">
+   <link rel="stylesheet" href="/static/activity.css">
++  <link rel="stylesheet" href="/static/widget.css">
+   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+diff --git a/toolboxv2/mods/isaa/ui/static/isaa.css b/toolboxv2/mods/isaa/ui/static/isaa.css
+index ddd069f..9600d3c 100644
+--- a/toolboxv2/mods/isaa/ui/static/isaa.css
++++ b/toolboxv2/mods/isaa/ui/static/isaa.css
+@@ -1188,67 +1188,6 @@ button.rf-item:hover .rf-agent { text-decoration: underline; }
+ [data-theme="light"] .bubble textarea::placeholder { color: var(--text-muted, #7a8a90); }
+ [data-theme="light"] .step-l2 pre { color: var(--text-main, #0a1a1f); }
+ 
+-/* ============================================================================
+-   WIDGETS / GRIDSTACK — tasks 18–23
+-   ============================================================================ */
+-
+-.grid-stack {
+-  background: transparent;
+-  min-height: 200px;
+-}
+-.widget-card {
+-  background: var(--glass-bg, rgba(255,255,255,0.02));
+-  backdrop-filter: blur(var(--glass-blur, 12px));
+-  border: 1px solid var(--glass-border, rgba(255,255,255,0.05));
+-  border-radius: var(--radius-lg, 12px);
+-  box-shadow: var(--highlight-inset, inset 0 1px 0 rgba(255,255,255,0.05)), var(--shadow-micro, 0 2px 4px rgba(0,0,0,0.5));
+-  height: 100%;
+-  display: flex;
+-  flex-direction: column;
+-  overflow: hidden;
+-}
+-.widget-header {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  padding: var(--space-2, 8px) var(--space-3, 12px);
+-  border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08));
+-  font-family: var(--font-mono, monospace);
+-  font-size: var(--text-xs, 9px);
+-  text-transform: uppercase;
+-  letter-spacing: 1.5px;
+-  color: var(--text-label, rgba(255,255,255,0.4));
+-}
+-.widget-close {
+-  width: 20px;
+-  height: 20px;
+-  border-radius: var(--radius-full, 9999px);
+-  background: transparent;
+-  border: none;
+-  color: var(--text-muted, rgba(255,255,255,0.5));
+-  cursor: pointer;
+-  font-size: 14px;
+-  line-height: 1;
+-}
+-.widget-close:hover { background: var(--surface-hover, rgba(255,255,255,0.05)); color: var(--error, #ff4757); }
+-.widget-body {
+-  flex: 1 1 auto;
+-  overflow: auto;
+-  padding: var(--space-3, 12px);
+-  font-size: var(--text-sm, 11px);
+-  color: var(--text-main, rgba(255,255,255,0.85));
+-}
+-.widget-body iframe { display: block; width: 100%; height: 100%; }
+-.widget-form input, .widget-form textarea, .widget-form select {
+-  width: 100%;
+-  background: var(--input-bg, rgba(0,0,0,0.3));
+-  border: 1px solid var(--input-border, rgba(255,255,255,0.08));
+-  border-radius: var(--radius-md, 6px);
+-  color: var(--text-main, rgba(255,255,255,0.85));
+-  padding: 6px 10px;
+-  font-size: 11px;
+-}
+-
+ /* ============================================================================
+    QUICK SWITCHER — task 27
+    ============================================================================ */
+diff --git a/toolboxv2/mods/isaa/ui/static/widget.css b/toolboxv2/mods/isaa/ui/static/widget.css
+new file mode 100644
+index 0000000..ed4a01c
+--- /dev/null
++++ b/toolboxv2/mods/isaa/ui/static/widget.css
+@@ -0,0 +1,147 @@
++/* The look of every widget: the card in the grid and, inlined by widgets.js, the page inside an HTML widget.
++   Values and elements are those of tb_core/localUI/static/app.css (tokens of tbjs); tests/test_widget_style.py compares them.
++   Rules for content sit in :where(), so a class, an own <style> or an inline style of a widget always wins. */
++@font-face { font-family: 'IBM Plex Sans'; font-weight: 100 700; font-display: swap; src: url(/plex/ibm-plex-sans.woff2) format('woff2') }
++@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url(/plex/ibm-plex-mono.woff2) format('woff2') }
++
++.widget-card, html.widget-body {
++  --text-main: rgba(255, 255, 255, 0.85);
++  --radius-md: 6px;
++  --radius-lg: 12px;
++  --border-width: 1px;
++  --highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.05);
++  --shadow-micro: 0 2px 4px rgba(0, 0, 0, 0.5);
++  --border-subtle: rgba(255, 255, 255, 0.08);
++  --input-bg: rgba(0, 0, 0, 0.3);
++  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
++  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Consolas, monospace;
++  --ease-default: cubic-bezier(0.4, 0, 0.2, 1);
++  --duration-fast: 150ms;
++  --soft: rgba(255, 255, 255, 0.62);
++  --accent: oklch(74% 0.12 230);
++  --fill: oklch(52% 0.17 230);
++  --bad: oklch(74% 0.15 25);
++  --good: oklch(74% 0.14 150);
++  --amber: oklch(78% 0.13 80);
++  --violet: oklch(76% 0.12 305);
++  --pane: #0e0e16;
++  --edge: color-mix(in srgb, var(--soft) 28%, transparent);
++  --lift: rgba(255, 255, 255, 0.045);
++  /* chart series, in this order; not --good/--bad, which mean a state */
++  --series: #338ced, #e76624, #00a888, #d28e05, #e24d8b, #0aac23, #9887ef, #eb6263;
++  color-scheme: dark;
++}
++[data-theme="light"] .widget-card, html.widget-body[data-theme="light"] {
++  --text-main: #0a1a1f;
++  --highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.6);
++  --shadow-micro: 0 2px 8px rgba(50, 100, 120, 0.15);
++  --border-subtle: rgba(100, 150, 170, 0.2);
++  --input-bg: rgba(255, 255, 255, 0.85);
++  --soft: #3f5057;
++  --accent: oklch(41% 0.15 230);
++  --fill: oklch(48% 0.18 230);
++  --bad: oklch(45% 0.19 25);
++  --good: oklch(42% 0.12 150);
++  --amber: oklch(43% 0.1 70);
++  --violet: oklch(43% 0.17 305);
++  --pane: #e6f1f5;
++  --edge: rgba(70, 115, 135, 0.5);
++  --lift: rgba(255, 255, 255, 0.5);
++  --series: #257de0, #f47230, #00b894, #f2a600, #ee7fac, #008a17, #6a4ce2, #ec4647;
++  color-scheme: light;
++}
++
++/* The card. No height: gridstack sets the distance between cards by its inset. */
++.grid-stack { background: transparent; min-height: 200px }
++.widget-card {
++  display: flex; flex-direction: column; overflow: hidden;
++  background: var(--pane); color: var(--text-main);
++  border: var(--border-width) solid var(--edge); border-radius: var(--radius-lg);
++  box-shadow: var(--highlight-inset), var(--shadow-micro);
++}
++.pointed > .widget-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
++.widget-header { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 8px 7px 16px; border-bottom: 1px solid var(--border-subtle); cursor: grab }
++.widget-header:active { cursor: grabbing }
++.widget-title { flex: 1; min-width: 0; font: 600 15px/1.35 var(--font-sans); color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
++.widget-close { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--soft); font: 20px/1 var(--font-sans); cursor: pointer }
++.widget-close:hover { background: var(--lift); color: var(--text-main) }
++.widget-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
++.widget-card > .widget-body { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin }
++.widget-card > .widget-body:has(> iframe) { padding: 0; overflow: hidden }
++.widget-body > iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent }
++.widget-body > iframe.own-look { background: #fff; color-scheme: light }
++
++/* The content, the same in a card and in the page of an HTML widget */
++.widget-body { padding: 14px 16px; font: 15px/1.5 var(--font-sans); color: var(--text-main); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased }
++html.widget-body { background: transparent; scrollbar-width: thin }
++html.widget-body > body { margin: 0 }
++:where(.widget-body, .widget-body *) { box-sizing: border-box }
++:where(.widget-body) :where(h1, h2, h3, h4, h5, h6) { margin: 18px 0 6px; line-height: 1.3; font-weight: 600; text-wrap: balance }
++:where(.widget-body) :where(h1) { font-size: 22px; letter-spacing: -.02em }
++:where(.widget-body) :where(h2) { font-size: 17px }
++:where(.widget-body) :where(h3, h4, h5, h6) { font-size: 15px }
++:where(.widget-body) :where(p, ul, ol, dl, blockquote, pre, table, figure) { margin: 0 0 12px }
++:where(.widget-body) :where(ul, ol) { padding-left: 22px }
++:where(.widget-body) :where(li) { margin: 3px 0 }
++:where(.widget-body) :where(a) { color: var(--accent) }
++:where(.widget-body) :where(small, .soft, figcaption) { color: var(--soft); font-size: 14px }
++:where(.widget-body) :where(blockquote) { padding: 2px 0 2px 12px; border-left: 3px solid var(--accent); color: var(--soft) }
++:where(.widget-body) :where(hr) { border: 0; border-top: 1px solid var(--border-subtle); margin: 14px 0 }
++:where(.widget-body) :where(img, video, svg, canvas) { max-width: 100% }
++:where(.widget-body) :where(code, pre, .mono) { font-family: var(--font-mono); font-size: 13.5px }
++:where(.widget-body) :where(code) { padding: 1px 5px; border-radius: 4px; background: var(--input-bg); border: 1px solid var(--border-subtle) }
++:where(.widget-body) :where(pre) { padding: 10px 14px; line-height: 21px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--input-bg); overflow: auto; tab-size: 4; overflow-wrap: normal }
++:where(.widget-body) :where(pre code) { padding: 0; border: 0; background: none }
++:where(.widget-body) :where(pre.bad, .bad) { color: var(--bad) }
++:where(.widget-body) :where(.good) { color: var(--good) }
++:where(.widget-body) :where(.wide) { overflow-x: auto; max-width: 100% }
++:where(.widget-body) :where(table) { border-collapse: collapse; min-width: 100%; font-size: 14px }
++:where(.widget-body) :where(th, td) { text-align: left; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--border-subtle); vertical-align: top; font-variant-numeric: tabular-nums }
++:where(.widget-body) :where(.wide th, .wide td) { overflow-wrap: normal }
++:where(.widget-body) :where(th) { color: var(--soft); font-weight: 500 }
++
++:where(.widget-body) :where(button, input, select, textarea) { font: inherit; color: inherit; min-height: 38px; padding: 6px 12px; border: var(--border-width) solid var(--edge); border-radius: var(--radius-md) }
++:where(.widget-body) :where(input, select, textarea) { width: 100%; background-color: var(--input-bg) }
++:where(.widget-body) :where(textarea) { min-height: 76px; resize: vertical }
++:where(.widget-body) :where(select option) { background: var(--pane) }
++:where(.widget-body) :where(input, textarea)::placeholder { color: var(--soft); opacity: 1 }
++:where(.widget-body) :where(input[type=checkbox], input[type=radio]) { width: 18px; min-height: 18px; margin: 0; flex: none; accent-color: var(--fill); vertical-align: middle }
++:where(.widget-body) :where(input[type=range]) { padding: 0; accent-color: var(--fill) }
++:where(.widget-body) :where(input[type=color]) { width: 56px; padding: 3px }
++:where(.widget-body) :where(label) { display: block; font-size: 14px; color: var(--soft) }
++:where(.widget-body) :where(label > input, label > select, label > textarea) { margin-top: 4px; font-size: 15px; color: var(--text-main) }
++:where(.widget-body) :where(label:has(> input[type=checkbox]), label:has(> input[type=radio])) { display: flex; align-items: center; gap: 10px; min-height: 38px; color: var(--text-main) }
++:where(.widget-body) :where(label > input[type=checkbox], label > input[type=radio]) { margin: 0 }
++:where(.widget-body) :where(button, .btn-secondary) { cursor: pointer; background: var(--lift); box-shadow: var(--highlight-inset); transition: border-color var(--duration-fast) var(--ease-default) }
++:where(.widget-body) :where(button, .btn-secondary):hover { border-color: var(--accent) }
++:where(.widget-body) :where(.main, .btn-primary, button[type=submit]) { background: var(--fill); border-color: transparent; color: #fff; font-weight: 500 }
++:where(.widget-body) :where(.main, .btn-primary, button[type=submit]):hover { border-color: var(--text-main) }
++:where(.widget-body) :where(button.quiet) { background: none; border-color: transparent; box-shadow: none; color: var(--soft); padding-inline: 8px }
++:where(.widget-body) :where(button):disabled { cursor: default; opacity: .5 }
++:where(.widget-body) :where(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
++
++:where(.widget-body) :where(.row) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
++:where(.widget-body) :where(.fields) { display: grid; gap: 12px }
++:where(.widget-body) :where(.card) { padding: 14px 16px; border: var(--border-width) solid var(--edge); border-radius: var(--radius-lg); background: var(--lift); box-shadow: var(--highlight-inset) }
++:where(.widget-body) :where(.pill) { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border: 1px solid var(--edge); border-radius: 999px; font-size: 13px; white-space: nowrap }
++:where(.widget-body) :where(.pill)::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
++.widget-body > :first-child, html.widget-body > body > :first-child, html.widget-body > body > #root > :first-child { margin-top: 0 }
++.widget-body > :last-child { margin-bottom: 0 }
++
++/* Forms and the controller, inside the ISAA page: isaa.css has its own .btn-primary/.btn-secondary */
++.widget-card .btn-primary, .widget-card .btn-secondary { min-height: 38px; padding: 6px 12px; font: 500 15px/1.5 var(--font-sans); border-radius: var(--radius-md); border: var(--border-width) solid var(--edge) }
++.widget-card .btn-primary { background: var(--fill); border-color: transparent; color: #fff }
++.widget-card .btn-primary:hover { background: var(--fill); border-color: var(--text-main); filter: none }
++.widget-card .btn-secondary { flex: 1; text-align: center; background: var(--lift); color: var(--text-main) }
++.widget-card .btn-secondary:hover { background: var(--lift); border-color: var(--accent) }
++.widget-ctl { display: grid; gap: 18px }
++.widget-ctl section { display: grid; gap: 8px; min-width: 0 }
++.widget-ctl h3 { margin: 0; font-size: 14px; color: var(--soft) }
++.widget-ctl ul { list-style: none; margin: 0; padding: 0 }
++.widget-ctl li { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; min-height: 32px; font-size: 14px }
++.widget-ctl li > small { flex: none; margin-left: auto; font-size: 13px }
++.widget-ctl li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
++.widget-ctl li > button { flex: none; width: 30px; min-height: 30px; padding: 0; font-size: 17px; line-height: 1 }
++.widget-ctl li > button:hover { color: var(--bad) }
++.widget-ctl .ctl-props { font-family: var(--font-mono); font-size: 13.5px }
++@media (max-width: 767px) { .isaa-body[data-view="widgets"] .isaa-view { padding-top: 60px } }   /* below the button for the activity */
+diff --git a/toolboxv2/mods/isaa/ui/static/widgets.js b/toolboxv2/mods/isaa/ui/static/widgets.js
+index fcc162e..f97413f 100644
+--- a/toolboxv2/mods/isaa/ui/static/widgets.js
++++ b/toolboxv2/mods/isaa/ui/static/widgets.js
+@@ -83,9 +83,11 @@
+       await loadScript(CDN.vegaEmbed);
+       const spec = props.spec || {};
+       try {
+-        await window.vegaEmbed(root, spec, { actions: false, theme: 'dark' });
++        const box = root.appendChild(document.createElement('div'));   // without the padding: "container" measures it
++        box.style.width = '100%';
++        await window.vegaEmbed(box, spec, { actions: false, config: chartLook(root) });
+       } catch (e) {
+-        root.innerHTML = `<pre style="color:var(--error)">${escape(e.message)}</pre>`;
++        root.innerHTML = `<pre class="bad">${escape(e.message)}</pre>`;
+       }
+     },
+ 
+@@ -96,20 +98,9 @@
+     },
+ 
+     table: (root, props) => {
+-      const cols = props.columns || [];
+-      const rows = props.rows || [];
+-      const tpl = cols.map(() => 'auto').join(' ');
+-      let html = `<div class="grid-table" style="display:grid;grid-template-columns:${tpl};gap:4px">`;
+-      html += '<div class="grid-row grid-header" style="display:contents">';
+-      for (const c of cols) html += `<div class="grid-cell" style="font-family:var(--font-mono, monospace);font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--text-label);border-bottom:1px solid var(--border-subtle, rgba(255,255,255,0.08));padding:4px 8px">${escape(c)}</div>`;
+-      html += '</div>';
+-      for (const r of rows) {
+-        html += '<div class="grid-row" style="display:contents">';
+-        for (const v of r) html += `<div class="grid-cell" style="padding:4px 8px;font-size:11px">${escape(v)}</div>`;
+-        html += '</div>';
+-      }
+-      html += '</div>';
+-      root.innerHTML = html;
++      const row = (cells, tag) => `<tr>${cells.map(v => `<${tag}>${escape(v)}</${tag}>`).join('')}</tr>`;
++      root.innerHTML = `<div class="wide"><table><thead>${row(props.columns || [], 'th')}</thead>`
++        + `<tbody>${(props.rows || []).map(r => row(r, 'td')).join('')}</tbody></table></div>`;
+     },
+ 
+     form: (root, props, api) => {
+@@ -129,8 +120,9 @@
+         }
+         return `<input name="${name}" type="${escape(f.type || 'text')}" value="${escape(value)}">`;
+       };
+-      root.innerHTML = '<form class="widget-form" style="display:flex;flex-direction:column;gap:8px">'
+-        + (props.fields || []).map(f => `<label style="font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-label)">${escape(f.label || nameOf(f))}</label>${control(f)}`).join('')
++      const text = (f) => escape(f.label || nameOf(f));
++      root.innerHTML = '<form class="widget-form fields">'
++        + (props.fields || []).map(f => `<label>${f.type === 'checkbox' ? control(f) + text(f) : text(f) + control(f)}</label>`).join('')
+         + `<button class="btn-primary" type="submit">${escape(props.submit_label || 'Submit')}</button></form>`;
+       const values = () => Object.fromEntries([...root.querySelectorAll('input, textarea, select')].map(i => [i.name, i.value]));
+       const button = root.querySelector('button[type=submit]');
+@@ -163,12 +155,8 @@
+       const safeProps = JSON.stringify(initialProps).replace(/<\//g, '<\\/');
+       const safeWid = JSON.stringify(widgetId);
+       const iframe = document.createElement('iframe');
+-      iframe.style.cssText = 'width:100%;height:100%;border:none;background:transparent';
+       iframe.sandbox = 'allow-scripts';
+-      const html = `<!DOCTYPE html><html><head><style>
+-        body { margin: 0; padding: 8px; font-family: system-ui, sans-serif; background: transparent; color: rgba(255,255,255,0.85); }
+-        * { box-sizing: border-box; }
+-      </style></head><body><div id="root"></div>
++      const html = `<!DOCTYPE html><html><head>${standardLook(widgetId)}</head><body><div id="root"></div>
+       <script>
+         const api = {
+           emit: (name, payload) => parent.postMessage({ __isaa: true, widgetId: ${safeWid}, action: name, payload }, '*'),
+@@ -190,7 +178,7 @@
+             if (out instanceof Node) __root.appendChild(out);
+           }
+         } catch (e) {
+-          document.body.innerHTML = '<pre style="color:#ff6b6b">' + (e.message || e) + '</pre>';
++          document.body.innerHTML = '<pre class="bad">' + (e.message || e) + '</pre>';
+         }
+       </script></body></html>`;
+       iframe.srcdoc = html;
+@@ -238,13 +226,89 @@
+         });
+       })();<\/script>`;
+       const iframe = document.createElement('iframe');
+-      iframe.style.cssText = 'width:100%;height:100%;border:none;background:#fff';
+       iframe.sandbox = 'allow-scripts';
+-      iframe.srcdoc = injectBoot(props.html || '', boot);
++      // A page that styles itself, in whatever way, keeps its look on white; one without gets the standard.
++      const own = /style|bgcolor|<font|<script[^>]+src=/i.test(props.html || '');
++      iframe.className = own ? 'own-look' : '';
++      iframe.srcdoc = injectBoot(props.html || '', own ? boot : standardLook(widgetId) + boot);
+       root.appendChild(iframe);
+     },
+   };
+ 
++  // ============================================================================
++  // LOOK — widget.css, also inside the sandboxed pages and the charts
++  // ============================================================================
++
++  const theme = () => document.documentElement.dataset.theme || 'dark';
++
++  // The page of an HTML widget has no origin: it may not load the fonts, so it gets them inside the text.
++  let lookCss = '';
++  async function loadLook() {
++    if (lookCss) return;
++    const load = async (url) => {
++      const r = await fetch(url);
++      if (!r.ok) throw new Error(`${url}: ${r.status}`);
++      return r;
++    };
++    let css = await (await load('/static/widget.css')).text();
++    for (const [whole, url] of [...css.matchAll(/url\((\/plex\/[^)]+)\)/g)]) {
++      const blob = await (await load(url)).blob();
++      const data = await new Promise((done, failed) => {
++        const reader = new FileReader();
++        reader.onload = () => done(reader.result);
++        reader.onerror = () => failed(reader.error);
++        reader.readAsDataURL(blob);
++      });
++      css = css.replace(whole, `url(${data})`);
++    }
++    lookCss = css;
++  }
++
++  /** For the head of a sandboxed page: the look, the theme of the UI also when it changes, its height once. */
++  function standardLook(widgetId) {
++    return `<style>${lookCss}</style><script>(function(){
++      var html = document.documentElement;
++      html.classList.add('widget-body');
++      html.dataset.theme = ${JSON.stringify(theme())};
++      addEventListener('message', function(e){ if (e.source === parent && e.data && e.data.__isaa_theme) html.dataset.theme = e.data.__isaa_theme; });
++      addEventListener('load', function(){ parent.postMessage({ __isaa: true, widgetId: ${JSON.stringify(widgetId)}, kind: 'height', value: document.body.scrollHeight + 28 }, '*'); });
++    })();<\/script>`;
++  }
++
++  /** Vega config with the colours of the card; what the spec sets itself wins. */
++  function chartLook(root) {
++    const css = getComputedStyle(root);
++    const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
++    const color = (name) => {     // vega does not read every notation of CSS
++      c.clearRect(0, 0, 1, 1);
++      c.fillStyle = css.getPropertyValue(name);
++      c.fillRect(0, 0, 1, 1);
++      const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data;
++      return `rgba(${r},${g},${b},${(a / 255).toFixed(3)})`;
++    };
++    const font = css.getPropertyValue('--font-sans').trim();
++    const [text, soft, edge] = ['--text-main', '--soft', '--edge'].map(color);
++    const series = css.getPropertyValue('--series').split(',').map(s => s.trim());
++    const labels = { labelColor: soft, titleColor: soft, labelFont: font, titleFont: font, labelFontSize: 13, titleFontSize: 13, titleFontWeight: 500 };
++    return {
++      background: 'transparent', font, padding: 2,
++      view: { stroke: 'transparent' },
++      axis: { ...labels, gridColor: edge, gridOpacity: 0.5, domainColor: edge, tickColor: edge },
++      legend: labels, header: labels,
++      title: { color: text, subtitleColor: soft, font, subtitleFont: font, fontSize: 15, subtitleFontSize: 13, fontWeight: 600, anchor: 'start' },
++      mark: { color: series[0] }, text: { color: text }, rule: { color: soft },
++      range: { category: series },
++    };
++  }
++
++  new MutationObserver(() => {
++    for (const [id, w] of widgets) {
++      if (w.template === 'vega') paint(id);
++      const frame = w.el.querySelector('iframe');
++      if (frame) frame.contentWindow.postMessage({ __isaa_theme: theme() }, '*');
++    }
++  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
++
+   // ============================================================================
+   // WIDGET HOST (task 18)
+   // ============================================================================
+@@ -272,7 +336,8 @@
+     const chat = Store.activeChatId;
+     try {
+       loadCss(CDN.gridstackCss);
+-      await loadScript(CDN.gridstackJs);
++      await Promise.all([loadScript(CDN.gridstackJs),
++        loadLook().catch(e => console.warn('[widget] HTML widgets without the standard look:', e.message))]);
+     } catch (e) {
+       _toast(T`Widgets lassen sich nicht anzeigen: ${e.message}`, 'error');
+       return false;
+@@ -406,6 +471,8 @@
+ 
+   const submits = (f) => f.type === 'widget_event' && f.action === 'submit';
+ 
++  const nameOfWidget = (sp) => String(sp.props.title || sp.template);
++
+   function addCard(id, title, geom, pin, closable) {
+     const g = geom || pin || {};
+     const lock = pin ? 'gs-no-resize="true" gs-no-move="true"' : '';  // only an agent pin locks
+@@ -442,19 +509,32 @@
+       draft: () => sp.draft,
+       saveDraft: (values) => { sp.draft = values; saveLayout(); },
+     };
+-    const el = addCard(id, sp.props.title || sp.template, sp.geom, sp.pin, true);
++    const el = addCard(id, nameOfWidget(sp), sp.geom, sp.pin, true);
+     el.querySelector('[data-action="close"]').addEventListener('click', () => closeWidget(id, true));
+-    widgets.set(id, { template: sp.template, props: sp.props, el, api });
+-    paint(id);
++    // A widget without a size yet gets the height of its content.
++    const w = { template: sp.template, props: sp.props, el, api, fit: !sp.geom && !sp.pin };
++    widgets.set(id, w);
++    paint(id).then(() => {
++      const root = el.querySelector('.widget-body');
++      if (!root.querySelector('iframe')) fitHeight(id, root.scrollHeight);    // a page tells its height itself
++    });
+     if (controllerBody) renderControllerBody();
+   }
+ 
++  function fitHeight(id, px) {
++    const w = widgets.get(id);
++    if (!grid || !w || !w.fit || !(px > 0)) return;
++    w.fit = false;
++    const rows = Math.ceil((px + w.el.querySelector('.widget-header').offsetHeight + 2 * grid.opts.margin + 2) / grid.getCellHeight());
++    if (rows > 3) grid.update(w.el, { h: Math.min(rows, 8) });
++  }
++
+   async function paint(id) {
+     const w = widgets.get(id);
+     const root = w.el.querySelector('.widget-body');
+     root.innerHTML = '';
+     try { await adapters[w.template](root, w.props, w.api, id); }
+-    catch (e) { root.innerHTML = `<pre style="color:var(--error)">${escape(e.message)}</pre>`; }
++    catch (e) { root.innerHTML = `<pre class="bad">${escape(e.message)}</pre>`; }
+   }
+ 
+   function unmount(id) {
+@@ -490,7 +570,8 @@
+     Object.assign(sp.props, propsPatch);
+     if (sp.local) saveLayout();
+     if (!widgets.has(widgetId)) return;
+-    widgets.get(widgetId).el.querySelector('.widget-title').textContent = sp.props.title || sp.template;
++    widgets.get(widgetId).el.querySelector('.widget-title').textContent = nameOfWidget(sp);
++    if (controllerBody) renderControllerBody();
+     paint(widgetId);
+   }
+ 
+@@ -577,53 +658,41 @@
+     if (!controllerBody) return;
+     const prevTpl = (controllerBody.querySelector('.ctl-tpl') || {}).value;
+     const prevProps = (controllerBody.querySelector('.ctl-props') || {}).value;
+-    const lbl = 'font-size:9px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-label);margin-bottom:4px';
+     const opts = Object.keys(adapters).filter(k => k !== 'html')
+       .map(k => `<option value="${escape(k)}">${escape(k)}</option>`).join('');
+     const active = [...specs.keys()];
+     seedVarCache();
+-    const activeHtml = active.length
+-      ? active.map(id => {
+-          const w = specs.get(id);
+-          return `<li style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:2px 0">
+-            <span style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(w.template)} · ${escape(id)}</span>
+-            <button class="ctl-close-one" data-id="${escape(id)}" style="background:none;border:none;color:var(--error,#ff6b6b);cursor:pointer;font-size:14px">×</button>
+-          </li>`;
+-        }).join('')
+-      : '<li style="font-size:11px;opacity:.6">keine</li>';
++    const none = '<li class="soft">keine</li>';
++    const activeHtml = active.map(id => {
++      const sp = specs.get(id), name = nameOfWidget(sp);
++      return `<li data-of="${escape(id)}" title="${escape(name)} (${escape(id)})">
++        <span>${escape(name)}</span>${name === sp.template ? '' : `<small>${escape(sp.template)}</small>`}
++        <button class="ctl-close-one quiet" data-id="${escape(id)}">×</button>
++      </li>`;
++    }).join('') || none;
++    const stateHtml = Object.keys(varCache.agent).filter(k => k.indexOf('storage:') === 0 && varCache.agent[k] != null)
++      .map(k => `<li>
++        <span>${escape(k.slice(8))}</span>
++        <button class="ctl-reset-state quiet" data-key="${escape(k)}" title="Reset">⟲</button>
++      </li>`).join('') || none;
++    for (const w of widgets.values()) w.el.classList.remove('pointed');
+     controllerBody.innerHTML = `
+-      <div style="display:flex;flex-direction:column;gap:10px;font-family:system-ui,sans-serif">
+-        <div>
+-          <div style="${lbl}">Open widget</div>
+-          <select class="ctl-tpl" style="width:100%;margin-bottom:4px">${opts}</select>
+-          <textarea class="ctl-props" rows="3" spellcheck="false" style="width:100%;font-family:var(--font-mono,monospace);font-size:11px" placeholder='{"md":"# hi"}'>{}</textarea>
+-          <button class="ctl-create btn-primary" style="margin-top:4px;width:100%">Create</button>
+-        </div>
+-        <div>
+-          <div style="${lbl}">Active</div>
+-          <ul class="ctl-active" style="list-style:none;padding:0;margin:0">${activeHtml}</ul>
+-        </div>
+-        <div>
+-          <div style="${lbl}">Templates</div>
+-          <div style="display:flex;gap:4px">
+-            <label class="btn-secondary" style="flex:1;text-align:center;cursor:pointer;margin:0">Import<input type="file" accept="application/json,.json" class="ctl-import" hidden></label>
+-            <button class="ctl-export btn-secondary" style="flex:1">Export</button>
++      <div class="widget-ctl">
++        <section>
++          <h3>Open widget</h3>
++          <select class="ctl-tpl">${opts}</select>
++          <textarea class="ctl-props" rows="3" spellcheck="false" placeholder='{"md":"# hi"}'>{}</textarea>
++          <button class="ctl-create btn-primary">Create</button>
++        </section>
++        <section><h3>Active</h3><ul class="ctl-active">${activeHtml}</ul></section>
++        <section>
++          <h3>Templates</h3>
++          <div class="row">
++            <label class="btn-secondary">Import<input type="file" accept="application/json,.json" class="ctl-import" hidden></label>
++            <button class="ctl-export btn-secondary">Export</button>
+           </div>
+-        </div>
+-        <div>
+-          <div style="${lbl}">Page-State (storage:)</div>
+-          <ul class="ctl-state" style="list-style:none;padding:0;margin:0">${
+-            (() => {
+-              const keys = Object.keys(varCache.agent).filter(k => k.indexOf('storage:') === 0 && varCache.agent[k] != null);
+-              return keys.length
+-                ? keys.map(k => `<li style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:2px 0">
+-                    <span style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(k.slice(8))}</span>
+-                    <button class="ctl-reset-state" data-key="${escape(k)}" title="Reset" style="background:none;border:none;color:var(--error,#ff6b6b);cursor:pointer;font-size:13px">⟲</button>
+-                  </li>`).join('')
+-                : '<li style="font-size:11px;opacity:.6">keine</li>';
+-            })()
+-          }</ul>
+-        </div>
++        </section>
++        <section><h3>Page-State (storage:)</h3><ul class="ctl-state">${stateHtml}</ul></section>
+       </div>`;
+     const selEl = controllerBody.querySelector('.ctl-tpl');
+     if (prevTpl && [...selEl.options].some(o => o.value === prevTpl)) selEl.value = prevTpl;
+@@ -639,6 +708,11 @@
+     controllerBody.querySelectorAll('.ctl-close-one').forEach(b => {
+       b.addEventListener('click', () => closeWidget(b.dataset.id, true));
+     });
++    controllerBody.querySelectorAll('[data-of]').forEach(li => {   // which card is it? also with two of one name
++      const mark = (on) => { const w = widgets.get(li.dataset.of); if (w) w.el.classList.toggle('pointed', on); };
++      li.addEventListener('mouseenter', () => mark(true));
++      li.addEventListener('mouseleave', () => mark(false));
++    });
+     controllerBody.querySelectorAll('.ctl-reset-state').forEach(b => {
+       b.addEventListener('click', () => resetStorageKey(b.dataset.key));
+     });
+@@ -652,7 +726,7 @@
+ 
+   function createControllerWidget() {
+     if (!grid || widgets.has(CONTROLLER_ID)) return;
+-    const el = addCard(CONTROLLER_ID, 'Controller', ctlGeom || { x: 0, y: 0, w: 3, h: 6 }, null, false);
++    const el = addCard(CONTROLLER_ID, 'Controller', ctlGeom || { x: 0, y: 0, w: 3, h: 8 }, null, false);
+     controllerBody = el.querySelector('.widget-body');
+     widgets.set(CONTROLLER_ID, { template: 'controller', props: {}, el, api: null });
+     renderControllerBody();
+@@ -752,7 +826,8 @@
+   window.addEventListener('message', (e) => {
+     const d = e.data;
+     if (!d || !d.__isaa || !d.widgetId) return;
+-    if (d.kind === 'set_var') {
++    if (d.kind === 'height') fitHeight(d.widgetId, Number(d.value));
++    else if (d.kind === 'set_var') {
+       const scope = d.scope === 'global' ? 'global' : 'agent';
+       varCache[scope][d.key] = d.value;   // optimistic → suppresses self-echo reload
+       if (window.ISAA.WS) window.ISAA.WS.send({ op: 'widget_action', widget_id: d.widgetId, action: 'set_var', payload: { scope, key: d.key, value: d.value } });
+diff --git a/toolboxv2/mods/isaa/ui/stream_bridge.py b/toolboxv2/mods/isaa/ui/stream_bridge.py
+index fa0e353..3065d88 100644
+--- a/toolboxv2/mods/isaa/ui/stream_bridge.py
++++ b/toolboxv2/mods/isaa/ui/stream_bridge.py
+@@ -938,6 +938,9 @@ def _register_ui_tools(agent, bridge: "StreamBridge", store) -> None:
+ 
+         adapter: one of 'markdown', 'vega', 'code', 'table', 'form', 'html'.
+                  For 'html', render_js must be provided (runs in a sandboxed iframe).
++                 Plain elements (h2, p, table, label > input, button, button.main, .card, .row, .pill) already have
++                 the look of the UI in dark and light: write no CSS for them. Other colours only as
++                 var(--text-main), --soft, --accent, --good, --bad, --amber, --edge, --lift.
+         schema:  JSON-schema describing the props the template accepts.
+         """
+         chat_id = _calling_chat(agent, bridge, store)
+@@ -982,7 +985,8 @@ def _register_ui_tools(agent, bridge: "StreamBridge", store) -> None:
+          "Keys prefixed 'storage:' are html-doc widget state (JSON string, scope='agent'); "
+          "json.loads the returned value before using it."),
+         (define_template, "define_template",
+-         "Register a custom widget template. Returns template_id."),
++         "Register a custom widget template. Returns template_id. HTML in it already has the look of the UI, "
++         "dark and light: use plain elements and var(--accent), var(--soft), var(--good), var(--bad), no fixed colours."),
+     ]:
+         try:
+             agent.add_tool(fn, name=name, description=desc, category=["ui"])
+diff --git a/toolboxv2/mods/isaa/ui/tests/test_widget_style.py b/toolboxv2/mods/isaa/ui/tests/test_widget_style.py
+new file mode 100644
+index 0000000..119c406
+--- /dev/null
++++ b/toolboxv2/mods/isaa/ui/tests/test_widget_style.py
+@@ -0,0 +1,51 @@
++"""Widgets look like the local UI: the same values, nothing too small, and served by the ISAA UI itself."""
++import re
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[4]
++CSS = ROOT / "mods" / "isaa" / "ui" / "static" / "widget.css"
++APP = ROOT / "tb_core" / "localUI" / "static" / "app.css"
++
++
++def tokens(path, light):
++    """Values of one theme, joined over the blocks as the browser does."""
++    css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
++    out = {}
++    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
++        first = selector.split(",")[0].strip()
++        if first in (":root", ".widget-card") or light and first in ('[data-theme="light"]', '[data-theme="light"] .widget-card'):
++            out.update(re.findall(r"--([\w-]+)\s*:\s*([^;]+?)\s*(?:;|$)", body))
++    return out
++
++
++class WidgetStyle(unittest.TestCase):
++
++    def test_values_are_those_of_the_local_ui(self):
++        for light in (False, True):
++            ours, theirs = tokens(CSS, light), tokens(APP, light)
++            self.assertGreater(len(ours), 20)
++            for name in ours.keys() - {"series"}:       # chart colours: the local UI has no charts
++                with self.subTest(light=light, token=name):
++                    self.assertEqual(theirs.get(name), ours[name])
++
++    def test_only_known_values_and_no_tiny_text(self):
++        css = CSS.read_text(encoding="utf-8")
++        self.assertEqual(set(), set(re.findall(r"var\(--([\w-]+)", css)) - tokens(CSS, False).keys())
++        sizes = [float(s) for s in re.findall(r"font(?:-size)?:[^;}]*?([\d.]+)px", css)]
++        self.assertGreaterEqual(min(sizes), 13)
++
++    def test_no_fixed_look_in_the_script(self):
++        js = (CSS.parent / "widgets.js").read_text(encoding="utf-8")
++        self.assertEqual([], re.findall(r'style="[^"]*(?:color|font)[^"]*"', js))
++
++    def test_every_file_the_look_needs_is_there(self):
++        fonts = re.findall(r"url\(/plex/([^)]+)\)", CSS.read_text(encoding="utf-8"))
++        self.assertEqual(2, len(fonts))
++        for name in fonts:
++            self.assertTrue((APP.parent / name).is_file(), name)
++        self.assertIn("/static/widget.css", (CSS.parent / "index.html").read_text(encoding="utf-8"))
++
++
++if __name__ == "__main__":
++    unittest.main()
