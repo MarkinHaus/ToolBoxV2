@@ -127,7 +127,8 @@ map "$upstream_addr|$uri" $tb_cache {{
 upstream tb_web {{
     least_conn;
 {group}
-    keepalive 64;
+    keepalive 256;                  # open connections to the workers, a new one per request costs time
+    keepalive_requests 100000;
 }}
 
 server {{

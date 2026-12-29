@@ -301,4 +301,4 @@ Beim Bauen des Entwurfs waren diese Punkte offen. Sie ändern keine Entscheidung
 | §20 | Fehlertexte aus Minu sehen wie die von FastTB nur dieser Rechner und Admins |
 | §6 | Hot-Reload ist aus, wenn `app.environment` im Manifest `production` ist. `TB_ENV` geht vor |
 | §6 | Formularwerte werden wie Pfad und Query in `int`, `float` oder `bool` umgewandelt |
-| §16 | „Nicht langsamer als waitress“ gilt für offen gehaltene Verbindungen, so arbeitet nginx. Mit einer neuen Verbindung je Anfrage schafft ein Worker 758–1143 Anfragen/s, waitress 1393–1648 |
+| §16 | „Nicht langsamer als waitress“ gilt für offen gehaltene Verbindungen, so arbeitet nginx. Mit einer neuen Verbindung je Anfrage ist waitress schneller. nginx hält deshalb bis zu 256 Verbindungen je Prozess zu den Workern offen |

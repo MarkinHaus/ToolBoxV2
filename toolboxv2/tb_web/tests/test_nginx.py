@@ -135,6 +135,20 @@ class NginxTest(NginxCase):
         self.assertEqual(http(self.port, "/normal").status, 401)
         self.assertEqual(http(self.port, "/metrics").status, 401)
 
+    def test_connections_to_the_workers_stay_open(self):
+        """150 Aufrufer, jeder Aufruf mit neuer Verbindung zu nginx: zum Worker kommen trotzdem kaum neue."""
+        for p in (self.a, self.b):
+            p.do("""
+                gesehen = []
+                @app.get("/vport", auth=False)
+                def vport(request): gesehen.append(request.environ["REMOTE_PORT"]); return {}
+            """)
+        with concurrent.futures.ThreadPoolExecutor(150) as pool:
+            got = [*pool.map(lambda _: http(self.port, "/vport").status, range(3000))]
+        self.assertEqual({*got}, {200})
+        self.assertEqual(sum(p("len(gesehen)") for p in (self.a, self.b)), 3000)
+        self.assertLessEqual(sum(p("len({*gesehen})") for p in (self.a, self.b)), 160)
+
     def test_stream_and_upload_pass_through(self):
         import time
         import urllib.request

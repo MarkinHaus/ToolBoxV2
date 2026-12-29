@@ -49,6 +49,8 @@ Drei Prüfer mit frischem Kontext haben den Stand nach Phase 8 unabhängig gepr�
 
 **Leistung:** Hält der Aufrufer die Verbindung offen, ist ein Worker etwa so schnell wie waitress; so arbeitet nginx. Mit einer neuen Verbindung je Anfrage ist er langsamer: 758–1143 gegen 1393–1648 Anfragen/s. Die Zusage in §16 gilt also nur für den ersten Fall, das steht jetzt in §22.
 
+Damit der langsame Fall nicht vorkommt, hält nginx jetzt bis zu 256 statt 64 Verbindungen je Prozess offen. Gemessen mit 200 gleichzeitigen Aufrufern: 200 Verbindungen für 6 000 Anfragen, vorher 246 bis 455.
+
 ## 4. Geprüft
 
 | Prüfung | Ergebnis |
