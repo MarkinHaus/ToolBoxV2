@@ -15,6 +15,7 @@ from __future__ import annotations
 import itertools
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -2238,6 +2239,33 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         if error:
             return error
 
+        if destination.startswith(source + "/"):
+            return {"success": False, "error": f"Cannot move {source} into itself"}
+
+        old_disk, new_disk = self._disk_path(source), self._disk_path(destination)
+        if old_disk and new_disk:
+            for p in [source] if self._is_file(source) else [p for p in self.files if p.startswith(source + "/")]:
+                if self.files[p].is_dirty and not (r := self._sync_to_local(p))["success"]:
+                    return r
+            if os.path.exists(new_disk):
+                return {"success": False, "error": f"Destination already exists on disk: {destination}"}
+            try:
+                shutil.move(old_disk, new_disk)
+            except OSError as e:
+                return {"success": False, "error": f"Cannot move on disk: {e}"}
+        elif self._is_file(source) and (self._in_synced_mount(source) or self._in_synced_mount(destination)):
+            r = self.copy_file(source, destination)
+            if r["success"]:
+                r = self.delete(source)
+            return {**r, "message": f"Moved {source} to {destination}"} if r["success"] else r
+        elif self._in_synced_mount(source) or self._in_synced_mount(destination):
+            return {"success": False, "error": "A folder can only be moved within one mounted folder. Move its files one by one."}
+
+        def on_disk(new_path: str) -> None:
+            if old_disk and new_disk:
+                f = self.files[new_path]
+                f.local_path = self._shadow_index[new_path] = self._disk_path(new_path)
+
         # Perform move
         if self._is_file(source):
             self.files[destination] = self.files[source]
@@ -2248,6 +2276,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                 self._get_basename(destination)
             )
             del self.files[source]
+            self._shadow_index.pop(source, None)
+            on_disk(destination)
         else:
             # Move directory and all contents
             old_prefix = source if source == "/" else source + "/"
@@ -2280,11 +2310,67 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                 self.files[new_path].filename = self._get_basename(new_path)
                 self.files[new_path].updated_at = datetime.now().isoformat()
                 del self.files[old_path]
+                self._shadow_index.pop(old_path, None)
+                on_disk(new_path)
 
         self._dirty = True
         self._emit_delta(destination, "mv", _before_content, _before_content,
                          old_path=source, before_meta=_before_meta)
         return {"success": True, "message": f"Moved {source} to {destination}"}
+
+    def _in_synced_mount(self, path: str) -> bool:
+        mount = self._get_mount_for_path(path)
+        return bool(mount and mount.auto_sync)
+
+    def _disk_path(self, path: str) -> str | None:
+        """Where a path lies on disk, if files may be copied and moved there directly.
+        Not for shared stores (/global, worktrees): other agents would not see the change."""
+        mount = self._get_mount_for_path(path)
+        if not mount or not mount.auto_sync or mount.readonly or self._get_shared_store_info(path):
+            return None
+        return os.path.join(mount.local_path, path[len(mount.vfs_path):].lstrip("/").replace("/", os.sep))
+
+    def copy_file(self, source: str, destination: str) -> dict:
+        """Copy one file. On disk byte by byte, so PDFs and images survive and long files are not cut."""
+        source, destination = self._normalize_path(source), self._normalize_path(destination)
+        if not self._is_file(source):
+            return {"success": False, "error": f"Not a file: {source}"}
+        if self._is_directory(destination):
+            destination = f"{destination.rstrip('/')}/{self._get_basename(source)}"
+        if source == destination:
+            return {"success": False, "error": f"Source and destination are the same file: {source}"}
+        f, old = self.files[source], self.files.get(destination)
+        if old is not None and old.readonly:
+            return {"success": False, "error": f"Read-only: {destination}"}
+        from_disk = isinstance(f, VFSFile) and f.local_path and not f.is_dirty and os.path.isfile(f.local_path)
+        target = self._disk_path(destination)
+        if not from_disk or not target:
+            content = f.content if not from_disk else None
+            if content is None:
+                try:
+                    content = Path(f.local_path).read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    return {"success": False, "error": f"{source} is a binary file. It can only be copied within a mounted folder."}
+                except OSError as e:
+                    return {"success": False, "error": f"Cannot read {source}: {e}"}
+            return self.write(destination, content)
+
+        before, meta = self._safe_get_content(destination), self._safe_get_meta(destination)
+        parent = self._get_parent_path(destination)
+        if parent != "/" and not self._is_directory(parent) and not (r := self.mkdir(parent, parents=True))["success"]:
+            return r
+        try:
+            shutil.copyfile(f.local_path, target)
+            size = os.path.getsize(target)
+        except OSError as e:
+            return {"success": False, "error": f"Cannot copy on disk: {e}"}
+        # local_mtime stays None: the next read loads the file from disk
+        self.files[destination] = VFSFile(filename=self._get_basename(destination), backing_type=FileBackingType.SHADOW,
+                                          local_path=target, size_bytes=size, line_count=-1)
+        self._shadow_index[destination] = target
+        self._dirty = True
+        self._emit_delta(destination, "create" if old is None else "write", before, f._content, before_meta=meta)
+        return {"success": True, "message": f"Copied {source} to {destination}"}
 
     # =========================================================================
     # FILE OPERATIONS

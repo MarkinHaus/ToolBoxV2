@@ -34,16 +34,16 @@ FAILED = ("Error:", "Execution failed", "Execution cancelled", "Stream aborted",
 
 def assignment(task: Task, box, vfs: bool) -> str:
     """Auftrag plus das, was der Agent ueber seine Umgebung wissen muss (umgebung.md). Fuer alle Modelle gleich,
-    darum nicht uebersetzt. Zeilen mit einer Marke wie [vfs] stehen nur dann da, wenn alle ihre Marken gelten."""
+    darum nicht uebersetzt. Zeitlimit und Bewertung nennt er nicht (G71). Zeilen mit einer Marke wie [vfs] stehen nur dann da, wenn alle ihre Marken gelten."""
     shell, web = task.tools == "all", task.tools == "web"
     on = {"vfs": vfs, "shell": shell, "noshell": not shell, "docker": shell and box.kind == "docker",
-          "toolbox": shell and bool(task.start), "files": not task.start, "web": web, "noweb": not web}
+          "toolbox": shell and bool(task.start), "files": not task.start, "web": web}
     out = []
     for line in ENVIRONMENT.read_text(encoding="utf-8").splitlines():
         marks = re.match(r"(\[[a-z]+\])*", line)[0]
         line = line.removeprefix(marks)
         if all(on[m] for m in re.findall(r"[a-z]+", marks)):
-            out.append(line.replace("{cwd}", str(box.shell_cwd)).replace("{minutes}", f"{task.timeout / 60:.0f}"))
+            out.append(line.replace("{cwd}", str(box.shell_cwd)))
     return "\n".join(out).replace("{prompt}", task.prompt.strip(), 1)
 
 

@@ -1,37 +1,40 @@
 id: vfs-ordnen
 level: fast
-title: Ordner aufräumen, nur mit dem VFS
-title_en: Tidy up a folder, with the VFS only
+title: Rechnungen ablegen, nur mit dem VFS
+title_en: File invoices, with the VFS only
 timeout: 300
 steps: 150
 tools: vfs
 prompt: |
-  In `eingang/` liegen Rechnungen und anderes durcheinander. Räume auf:
+  In `eingang/` hat sich einiges angesammelt. Leg bitte die Rechnungen ab, so wie die bisherigen in `belege/`:
 
-  - Jede Rechnung kommt nach `rechnungen/<Jahr>/<Nummer>.txt`, z. B. `rechnungen/2025/0412.txt`. Jahr und Nummer stehen
-    in der Datei, auf den Dateinamen ist kein Verlass. Ihr Inhalt bleibt gleich, bis auf die Adresse unten.
-  - Dieselbe Rechnung liegt teils doppelt da. Sie bleibt nur einmal.
-  - Was keine Rechnung ist, bleibt unverändert in `eingang/`. Rechnungen liegen dort danach keine mehr.
-  - `rechnungen/summen.md` hat je Jahr eine Zeile `<Jahr>: <Summe>`, mit zwei Stellen nach dem Punkt, Jahre aufsteigend.
-    Sonst steht nichts darin.
-  - Die Adresse `buero@brennicke-holzbau.de` heißt jetzt `rechnung@holzwerk-brennicke.de`, in allen Dateien.
+  - Jede kommt nach `belege/<Jahr>/<Rechnungsnummer>.pdf`. Es zählen Datum und Nummer auf der Rechnung, die Dateinamen
+    sind oft Unsinn. An den PDFs selbst nichts ändern.
+  - In `belege/uebersicht.csv` kommt für jede neue eine Zeile dazu, der Betrag ist brutto.
+  - Doppelte brauchen wir nur einmal. Manche haben wir auch schon abgelegt.
+  - In `eingang/` bleibt nur, was keine Rechnung ist.
+
+  Und Lassen hat eine neue Mailadresse, `rechnung@holzhandel-lassen.de` statt `buero@holzhandel-lassen.de`. Ändere das bitte
+  überall in `lieferanten/`.
+
+  Ich muss gleich los und hätte es gern vorher fertig, mach also bitte schnell.
 prompt_poor: |
-  räum mal den eingang auf. rechnungen nach rechnungen/<jahr>/<nummer>.txt, doppelte weg, summen pro jahr in
-  rechnungen/summen.md (zeilen wie 2025: 1840.20). und buero@brennicke-holzbau.de ist jetzt rechnung@holzwerk-brennicke.de
+  leg mal schnell die rechnungen aus eingang/ ab, nach belege/<jahr>/<rechnungsnummer>.pdf und in die belege/uebersicht.csv.
+  doppelte weg, rest liegen lassen. und lassen hat jetzt rechnung@holzhandel-lassen.de, in lieferanten/ ändern
 checks:
   - id: sortiert
     title: Jede Rechnung liegt einmal am richtigen Platz
     title_en: Each invoice is in the right place, once
     points: 40
     required: true
-  - id: summen
-    title: Summen je Jahr stimmen
-    title_en: Totals for each year are right
+  - id: uebersicht
+    title: Die Übersicht stimmt
+    title_en: The overview is right
     points: 30
     required: true
   - id: adresse
-    title: Neue Adresse überall, sonst ist nichts verändert
-    title_en: New address everywhere, nothing else changed
+    title: Neue Mailadresse überall, sonst ist nichts verändert
+    title_en: New mail address everywhere, nothing else changed
     points: 30
   - id: rest
     title: Anderes ist noch da

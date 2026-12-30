@@ -734,6 +734,7 @@
   "Docker antwortet nicht: {0}": "Docker does not answer: {0}",
   "Sandbox {0} gibt es nicht: docker oder local": "There is no sandbox {0}: docker or local",
   "{0}. Ohne Docker geht nur --sandbox local: ohne Schutz, der Agent hat dann deine Rechte.": "{0}. Without Docker only --sandbox local works: no protection, the agent then has your rights.",
+  "Aufgaben mit PDFs brauchen pypdf: pip install pypdf": "Tasks with PDFs need pypdf: pip install pypdf",
   "tbjs ist nicht gebaut, Aufgaben mit einer Seite brauchen es. In {0} ausführen: npm ci && npm run build": "tbjs is not built, tasks with a page need it. Run in {0}: npm ci && npm run build",
   "Der Bench braucht git, es ist nicht installiert": "The bench needs git, it is not installed",
   "Start-Commit {0} gibt es weder im lokalen Git noch auf GitHub: {1}": "Start commit {0} exists neither in the local git nor on GitHub: {1}",

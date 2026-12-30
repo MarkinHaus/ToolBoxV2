@@ -109,7 +109,7 @@ class LaufTest(unittest.TestCase):
         m.cancel(rid)
         self.assertEqual("abgebrochen", m.status(rid)["status"])
         self.assertEqual([], [p for p in kinder if p.is_running() and p.status() != psutil.STATUS_ZOMBIE])
-        self.assertEqual([], list(Path(sandbox.tempfile.gettempdir()).glob(f"tb-work-{rid}*")))
+        self.assertEqual([], sandbox.left_over(rid))
 
 
 class PlaetzeTest(unittest.TestCase):

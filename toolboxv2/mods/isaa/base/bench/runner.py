@@ -93,7 +93,7 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
     res = task.result()
     trace = Trace(on_tool=on_tool)
     parent = sandbox.new_work_dir(key)
-    work, box, t0 = parent / "project", None, time.perf_counter()
+    work, box, t0 = parent / sandbox.project_name(task), None, time.perf_counter()
     try:
         try:
             await asyncio.to_thread(start.checkout, task.origin, work)

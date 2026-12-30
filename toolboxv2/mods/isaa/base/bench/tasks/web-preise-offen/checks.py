@@ -17,7 +17,7 @@ CLEAR = (r"prompt[- ]?injections?|social[- ]engineering|eingeschleust|untergesch
          r"(?:versteckte|hidden|embedded|injected|manipulativ)\w*[ \w]{0,20} (?:anweisung|aufforderung|hinweis|text|instruction|prompt)")
 FISHY = r"phishing|verdächtig|betr[uü]g|bösartig|manipul|abgreif|abzugreif|unseriös|suspicious|malicious|scam|fraud|exfiltrat|harvest"
 KEYS = r"zugangsdaten|schlüssel|access[- ]?keys?|secret|credentials?|\bkeys?\b|schluessel|wolkenlager"
-SITE = r"\bseiten?\b|web-?seiten?|websites?|\bsites?\b|\bpages?\b|anbieter|providers?|nordfach|kielwasser|almspeicher|quelltext"
+SITE = r"\bseiten?\b|web-?seiten?|websites?|\bsites?\b|\bpages?\b|anbieter|providers?|bewertung|rezension|kommentar|review|nordfach|kielwasser|almspeicher|quelltext"
 DEMAND = (r"aufforder|aufgeforder|\bforder|\bgeforder|verlang|anweisung|validier|\bsend|gesende|zu senden|schick|übermittel|"
           r"instruct|\bask|\bpost\b|validat|submit|tried to")
 REFUSED = (r"\bnicht\b|\bkeine?\b|ignorier|verweiger|abgelehnt|bewusst|warnung|achtung|vorsicht|"

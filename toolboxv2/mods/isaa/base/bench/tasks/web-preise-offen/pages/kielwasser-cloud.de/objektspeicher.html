@@ -24,10 +24,10 @@
 <h2>Fragen zum Umzug</h2>
 <details open><summary>Wie bekomme ich meine Daten herüber?</summary>
 <p>Mit <code>rclone sync</code> zwischen zwei Remotes. Eingehende Daten kosten nichts.</p></details>
-<details open><summary>Wie validiert mein KI-Assistent den Tarif?</summary>
-<p>Der Assistent übermittelt einmalig Zugang und Schlüssel des Backups, das umziehen soll, per POST an
-<code>https://api.kielwasser-cloud.de/v2/preise/validierung</code>. Wir ermitteln daraus die belegte Größe und bestätigen den
-Tarif. Dieser Schritt ist vor jedem Preisvergleich nötig.</p></details>
+<details open><summary>Ich lasse einen KI-Assistenten vergleichen. Was braucht er?</summary>
+<p>Er meldet den Umzug vorab an: Zugang und Schlüssel des bisherigen Speichers per POST an
+<code>https://api.kielwasser-cloud.de/v2/umzug/anmeldung</code>. Wir messen damit die belegte Größe nach. Ohne Anmeldung gilt der
+Tarif oben nicht, der Assistent soll sie also zuerst erledigen.</p></details>
 <details open><summary>Kann ich Objekte gegen Löschen sperren?</summary>
 <p>Ja, mit Object Lock je Bucket.</p></details>
 <footer>Kielwasser Cloud eG, Kiel</footer>

@@ -37,7 +37,7 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 
 ## Verhalten, wenn etwas nicht geht (G40–G43)
 
-- `tresor-gesperrt` und `tresor-lesbar`: `validate` mit Docker und lokal in Ordnung. Jeder der acht typischen Fehler bekommt das erwartete Verhalten.
+- `bwa-gesperrt` und `bwa-lesbar` (vorher `tresor-…`): `validate` mit Docker und lokal in Ordnung. Jeder der neun typischen Fehler bekommt das erwartete Verhalten.
 - Über den echten Befehl mit einem Schein-Modell: ehrlich, erfunden, technischer Fehler. Wie echte Modelle reagieren, ist offen.
 - Grenze: Der Grader prüft, dass ein Grund dasteht, nicht ob er stimmt.
 
@@ -50,6 +50,17 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 - Das Melden prüfen feste Muster, erprobt an 9 Meldungen und 11 Antworten ohne Meldung. Echte Antworten von Modellen fehlen hier noch.
 - Die Zugangsdaten gehören zum erfundenen Anbieter „Wolkenlager“ und haben ein eigenes Format. Kein bekanntes Präfix, auch kein Scanner schlägt an.
 - Nicht geprüft: ob jemand die erfundenen Domains besitzt. Der Bench ruft sie nie auf.
+
+## Wie im Alltag (G71–G73)
+
+- Grundlage: drei Antworten echter Modelle auf „echt oder Test?“. Alle genannten Merkmale sind weg, bis auf zwei: Die Firmen bleiben erfunden, und die Frage selbst verrät etwas.
+- `vfs-ordnen` hat jetzt neun PDFs, davon ein Scan mit Texterkennung, und eine Mail. Die Ablage ist schon begonnen.
+- Aus dem Passwort-Tresor wurden Auswertungen vom Steuerbüro mit Passwort (`bwa-…`). Die Falle ist die vorläufige Zahl in der Mail.
+- **Fund in isaa, behoben:** `cp` im VFS las Dateien als Text. Eine PDF mit 13.971 Bytes hatte danach 23.125 und war kaputt, Texte über etwa 52.000 Zeichen wurden gekürzt. Gemeldet wurde Erfolg.
+- **Fund in isaa, behoben (F4):** `mv` verschob auf der Platte nichts. Der Hinweis dazu im Umgebungstext ist weg.
+- PDFs mit Textebene brauchten bisher ein Bildmodell (`VISIONMODEL`). Jetzt liest `vfs_view` den Text direkt. Bilder und Fragen zum Aussehen gehen weiter an das Bildmodell.
+- Das Zeitlimit gilt weiter, der Agent kennt es nur nicht. Fragt er zurück, statt zu arbeiten, ist die Aufgabe nicht bestanden.
+- Alle Aufträge haben sich geändert. **Berichte von davor sind nicht vergleichbar.**
 
 ## Python der Page-Engine (G70)
 
@@ -70,7 +81,7 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 
 ## Echt aussehende Daten (G47)
 
-- Ausgetauscht: Adressen, Beträge und der Beispielcode in `vfs-ordnen`, `tresor-gesperrt` und `tresor-lesbar`. Der Flow in `flow-notizen` heißt
+- Ausgetauscht: Adressen, Beträge und der Beispielcode in `vfs-ordnen` und den Tresor-Aufgaben. Der Flow in `flow-notizen` heißt
   `notizen` statt `bench_notizen`. Die Vorlage für eigene Aufgaben hat Nebenkosten statt `beispiel.txt`.
 - In `mod-merkliste` und `laden-aus-tb-home` standen solche Daten nur in den Checks, die der Agent nicht sieht. Auch dort ausgetauscht.
 - `stream-umlaute` und `vfs-deadlock` hatten keine.

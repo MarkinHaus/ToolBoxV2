@@ -274,8 +274,8 @@ class WebTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
     def test_naechster_lauf_raeumt_auf_wenn_ui_und_auftrag_zugleich_starben(self):
-        """Gefunden in OODA 4: Arbeitskopien blieben im Temp-Ordner liegen."""
-        import tempfile
+        """Gefunden in OODA 4: Arbeitskopien blieben liegen."""
+        from toolboxv2.mods.isaa.base.bench.sandbox import left_over
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
         rid = self.lauf("gut")
         ende = time.time() + 30
@@ -285,14 +285,12 @@ class WebTest(unittest.TestCase):
         self.proc.kill()
         self.proc.wait(5)
         os.kill(pid, signal.SIGKILL)
-        def reste():
-            return list(Path(tempfile.gettempdir()).glob(f"tb-work-{rid}*"))
-        self.assertTrue(reste())
+        self.assertTrue(left_over(f"{rid}-00"))
         self.start()
         self.modelle()
         self.warte(self.lauf("gut"))
         self.assertEqual([], aufgaben_prozesse(rid))
-        self.assertEqual([], reste())
+        self.assertEqual([], left_over(f"{rid}-00"))
 
     def test_fremde_seite_kommt_nicht_durch(self):
         for h in ({"Origin": "https://boese.example"}, {"Host": "boese.example"}):
