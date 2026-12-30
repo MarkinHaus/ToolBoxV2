@@ -3,13 +3,13 @@ index d531637..553454b 100644
 --- a/toolboxv2/flows/__init__.py
 +++ b/toolboxv2/flows/__init__.py
 @@ -5,7 +5,9 @@ import re
- 
+
  from toolboxv2 import Spinner
- 
+
 +from ..tb_logger import get_logger
  from ..utils.extras.gist_control import GistLoader
 +from ..utils.system.code_paths import roots
- 
+
  def normalize_flow_name(name: str) -> str:
      """myFlow, my-flow, my_flow, MyFlow → 'my_flow'"""
 @@ -23,11 +25,18 @@ def flows_dict(s='.py', remote=False, dir_path=None, flows_dict_=None, ui=False)
@@ -32,7 +32,7 @@ index d531637..553454b 100644
 +                        found[name] = flow
 +            flows_dict_.update(found)
 +            return flows_dict_
- 
+
          # subordner-priorität: erst mini/, dann rekursiv die restlichen
          entries = os.listdir(dir_path)
 diff --git a/toolboxv2/tb_manifest/example-manifest.yaml b/toolboxv2/tb_manifest/example-manifest.yaml
@@ -114,7 +114,7 @@ index 6c742a8..e86de0b 100644
 @@ -398,10 +398,14 @@ class App(AppType, metaclass=Singleton):
          # e.g., "CloudM.AuthHelper" -> "CloudM/AuthHelper"
          mod_path = mod_name.replace('.', '/')
- 
+
 -        if (os.path.exists(self.start_dir + '/mods/' + mod_path) or os.path.exists(
 -            self.start_dir + '/mods/' + mod_path + '.py')) and (
 -            os.path.isdir(self.start_dir + '/mods/' + mod_path) or os.path.isfile(
@@ -132,7 +132,7 @@ index 6c742a8..e86de0b 100644
                      modular_file_object = import_module(loc + mod_name)
 @@ -960,9 +964,11 @@ class App(AppType, metaclass=Singleton):
          return Result.default_internal_error(info="info's in logs.")
- 
+
      async def load_external_mods(self):
 -        for mod_path in os.getenv("EXTERNAL_PATH_RUNNABLE", '').split(','):
 -            if mod_path:
@@ -142,6 +142,6 @@ index 6c742a8..e86de0b 100644
 +        for r in roots()[1:]:
 +            if os.path.isdir(r["mods"]):
 +                await self.load_all_mods_in_file(str(r["mods"]))
- 
+
      async def load_all_mods_in_file(self, working_dir="mods"):
          """

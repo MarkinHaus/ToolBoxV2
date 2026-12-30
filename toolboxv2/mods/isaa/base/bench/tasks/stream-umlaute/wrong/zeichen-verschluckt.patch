@@ -3,7 +3,7 @@ index 5fce6b9..b707941 100644
 --- a/toolboxv2/mods/isaa/base/llm_router/adapters/anthropic.py
 +++ b/toolboxv2/mods/isaa/base/llm_router/adapters/anthropic.py
 @@ -338,7 +338,7 @@ class AnthropicAdapter(ProviderAdapter):
- 
+
              buffer = ""
              async for raw_bytes in resp.content.iter_any():
 -                buffer += raw_bytes.decode("utf-8")
@@ -16,7 +16,7 @@ index 40a925e..54709d5 100644
 --- a/toolboxv2/mods/isaa/base/llm_router/adapters/openai_compat.py
 +++ b/toolboxv2/mods/isaa/base/llm_router/adapters/openai_compat.py
 @@ -67,7 +67,7 @@ class OpenAICompatAdapter(ProviderAdapter):
- 
+
              buffer = ""
              async for raw_bytes in resp.content.iter_any():
 -                buffer += raw_bytes.decode("utf-8")

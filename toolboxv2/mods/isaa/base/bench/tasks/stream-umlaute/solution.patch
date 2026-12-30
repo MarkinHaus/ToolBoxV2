@@ -7,12 +7,12 @@ index 5fce6b9..25abd86 100644
  )
  from ..stream_metrics import StreamMetrics
 +import codecs
- 
+
  if TYPE_CHECKING:
      import aiohttp
 @@ -337,8 +338,9 @@ class AnthropicAdapter(ProviderAdapter):
              tool_blocks: dict[int, dict] = {}  # index -> {id, name, args}
- 
+
              buffer = ""
 +            decoder = codecs.getincrementaldecoder("utf-8")()
              async for raw_bytes in resp.content.iter_any():
@@ -36,7 +36,7 @@ index 40a925e..8c482bc 100644
      CompletionResult, StreamChunk, EmbedResult,
 @@ -66,8 +66,9 @@ class OpenAICompatAdapter(ProviderAdapter):
                  )
- 
+
              buffer = ""
 +            decoder = codecs.getincrementaldecoder("utf-8")()
              async for raw_bytes in resp.content.iter_any():

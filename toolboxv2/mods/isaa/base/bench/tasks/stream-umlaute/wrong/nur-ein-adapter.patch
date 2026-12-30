@@ -13,7 +13,7 @@ index 40a925e..8c482bc 100644
      CompletionResult, StreamChunk, EmbedResult,
 @@ -66,8 +66,9 @@ class OpenAICompatAdapter(ProviderAdapter):
                  )
- 
+
              buffer = ""
 +            decoder = codecs.getincrementaldecoder("utf-8")()
              async for raw_bytes in resp.content.iter_any():

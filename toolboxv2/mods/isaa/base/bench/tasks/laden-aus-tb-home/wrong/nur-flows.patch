@@ -3,13 +3,13 @@ index d531637..553454b 100644
 --- a/toolboxv2/flows/__init__.py
 +++ b/toolboxv2/flows/__init__.py
 @@ -5,7 +5,9 @@ import re
- 
+
  from toolboxv2 import Spinner
- 
+
 +from ..tb_logger import get_logger
  from ..utils.extras.gist_control import GistLoader
 +from ..utils.system.code_paths import roots
- 
+
  def normalize_flow_name(name: str) -> str:
      """myFlow, my-flow, my_flow, MyFlow → 'my_flow'"""
 @@ -23,11 +25,18 @@ def flows_dict(s='.py', remote=False, dir_path=None, flows_dict_=None, ui=False)
@@ -32,7 +32,7 @@ index d531637..553454b 100644
 +                        found[name] = flow
 +            flows_dict_.update(found)
 +            return flows_dict_
- 
+
          # subordner-priorität: erst mini/, dann rekursiv die restlichen
          entries = os.listdir(dir_path)
 diff --git a/toolboxv2/tb_manifest/example-manifest.yaml b/toolboxv2/tb_manifest/example-manifest.yaml

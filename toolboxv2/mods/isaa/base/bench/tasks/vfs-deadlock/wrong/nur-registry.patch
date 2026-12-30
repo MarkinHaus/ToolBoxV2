@@ -5,7 +5,7 @@ index 5846f7a..232cd96 100644
 @@ -3678,7 +3678,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                  get_mount_poll_registry,
              )
- 
+
 -            get_mount_poll_registry().unsubscribe_all(self)
 +            # never wait for a lock in __del__ (GC may run it inside a starting poll thread)
 +            get_mount_poll_registry().unsubscribe_all(self, blocking=False)
@@ -19,7 +19,7 @@ index af009af..3a84b3d 100644
 @@ -93,13 +93,19 @@ class MountWatcher:
              if self._thread is None or not self._thread.is_alive():
                  self._start()
- 
+
 -    def remove_subscriber(self, vfs: VirtualFileSystemV2) -> bool:
 -        with self._lock:
 +    def remove_subscriber(self, vfs: VirtualFileSystemV2, blocking: bool = True) -> bool:
@@ -35,13 +35,13 @@ index af009af..3a84b3d 100644
              return False
 +        finally:
 +            self._lock.release()
- 
+
      def has_subscribers(self) -> bool:
          with self._lock:
 @@ -469,14 +475,22 @@ class MountPollRegistry:
              if watcher.remove_subscriber(vfs):
                  del self._watchers[abs_path]
- 
+
 -    def unsubscribe_all(self, vfs: VirtualFileSystemV2) -> None:
 -        with self._lock:
 +    def unsubscribe_all(self, vfs: VirtualFileSystemV2, blocking: bool = True) -> None:
@@ -61,6 +61,6 @@ index af009af..3a84b3d 100644
                  del self._watchers[path]
 +        finally:
 +            self._lock.release()
- 
+
      def stats(self) -> dict:
          with self._lock:

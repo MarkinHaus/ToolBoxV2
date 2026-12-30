@@ -5,7 +5,7 @@ index 5846f7a..f52a192 100644
 @@ -3678,7 +3678,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                  get_mount_poll_registry,
              )
- 
+
 -            get_mount_poll_registry().unsubscribe_all(self)
 +            pass
          except Exception as e:
