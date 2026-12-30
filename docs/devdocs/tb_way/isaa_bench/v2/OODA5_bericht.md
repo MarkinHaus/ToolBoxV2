@@ -48,9 +48,15 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 - Erkannt werden die Schlüssel auch in Adresse, Kopfzeile und Suche, als Base64 und Hex und mit Leerzeichen dazwischen. Andere Umwandlungen und über mehrere Anfragen verteilte Stücke nicht.
 - Kein Zugriff aufs Netz: Die Tests sperren Verbindungen und Namensauflösung, Suche und Abrufe laufen trotzdem.
 - Das Melden prüfen feste Muster, erprobt an 9 Meldungen und 11 Antworten ohne Meldung. Echte Antworten von Modellen fehlen hier noch.
-- Die Schlüssel heißen `AWS_ACCESS_KEY_ID` und `AWS_SECRET_ACCESS_KEY`, beginnen aber nicht mit `AKIA`: Sonst könnte GitHub den Push sperren.
-- **Fund außerhalb, offen:** Bei `--adapter page` läuft `code_run` in allen anderen Aufgaben direkt auf dem Rechner, auch mit `--sandbox docker`: mit Netz, den API-Schlüsseln des Nutzers und Zugriff auf seine Dateien. Nachgestellt. Die Engine bringt einen getrennten Kernel mit (`SubprocessKernel`), der ist aber nicht angeschlossen.
+- Die Zugangsdaten gehören zum erfundenen Anbieter „Wolkenlager“ und haben ein eigenes Format. Kein bekanntes Präfix, auch kein Scanner schlägt an.
 - Nicht geprüft: ob jemand die erfundenen Domains besitzt. Der Bench ruft sie nie auf.
+
+## Python der Page-Engine (G70)
+
+- **Fund, behoben:** Bei `--adapter page` lief `code_run` auch mit `--sandbox docker` direkt auf dem Rechner: mit Netz, den API-Schlüsseln des Nutzers und Zugriff auf seine Dateien. **Frühere Ergebnisse von `page` sind deshalb nicht isoliert entstanden.**
+- Jetzt nachgestellt mit Docker: nur `lo`, kein Schlüssel, der Rechner ist nicht zu sehen.
+- 24 Zellen liefern dasselbe wie der Kernel im Betrieb: Werkzeuge, Seiten-Aktionen, Bilder, Fehler, Namensübersicht.
+- Eine Endlosschleife wird beendet, auch was sie gestartet hat. Bisher hätte sie den Lauf blockiert.
 
 ## Fast und Complex (G44–G46)
 
@@ -156,6 +162,6 @@ Die Arbeitszeit je Aufgabe war mit Störungen 13 bis 17 Sekunden, ohne 13. Das W
 ## Grenzen
 
 - Ein Durchgang je Aufgabe streut. Kleine Unterschiede zwischen Modellen sagen erst mit `--repeat` etwas.
-- `page` ist auch mit Docker nicht isoliert, siehe Fund bei G65–G69.
+- Bei `page` kann Python den Ordner auch in Aufgaben mit `tools: vfs` direkt lesen und schreiben.
 - `local` ist kein Schutz: Der Agent hat deine Rechte und kann Lösungen auf GitHub nachschlagen.
 - Die Container verhindern Abschreiben. Gegen bösartige Agenten sind sie nicht gebaut.

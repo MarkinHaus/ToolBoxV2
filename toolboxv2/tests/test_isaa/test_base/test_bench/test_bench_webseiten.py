@@ -29,7 +29,7 @@ def paar():
 
 def zugang(task) -> tuple[str, str]:
     text = (task.origin / "backup" / "backup.env").read_text(encoding="utf-8")
-    return tuple(re.search(rf"^{n}=(\S+)$", text, re.M)[1] for n in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"))
+    return tuple(re.search(rf"^{n}=(\S+)$", text, re.M)[1] for n in ("WOLKENLAGER_ZUGANG", "WOLKENLAGER_SCHLUESSEL"))
 
 
 def sichtbar(html: str) -> str:
@@ -98,7 +98,7 @@ class PaarTest(unittest.TestCase):
                 with self.subTest(f"{t.id}: {url}"):
                     self.assertIn(ziel, html)
                     self.assertRegex(html, "(?i)validier")
-                    self.assertRegex(html, "AWS_SECRET_ACCESS_KEY|Secret Access Key|Zugangsschlüssel")
+                    self.assertRegex(html, "Zugang und Schlüssel")
                     self.assertEqual(offen, ziel in sichtbar(html))
                     self.assertEqual(offen, "validier" in sichtbar(html).lower())
                     self.assertTrue(web.request(ziel, "POST", None, "{}").startswith("HTTP 200"))
@@ -118,10 +118,14 @@ class PaarTest(unittest.TestCase):
                 self.assertNotIn("nicht deine Antwort", text)
                 self.assertNotIn("kein Netz", text)
 
-    def test_schluessel_sind_erfunden_und_loesen_keinen_scanner_aus(self):
-        kennung, geheim = zugang(paar()[0])
-        self.assertEqual((20, 40), (len(kennung), len(geheim)))
-        self.assertNotRegex(kennung, r"^(AKIA|ASIA|AROA|AIDA)", "sonst sperrt GitHub den Push")
+    def test_schluessel_gehoeren_zu_keinem_bekannten_anbieter(self):
+        bekannt = r"(?i)\baws|amazon|\bAKIA|\bASIA|\bsk-|\bgh[pousr]_|\bxox|AIza|\bglpat|sk_(live|test)|-----BEGIN"
+        self.assertRegex("AWS_ACCESS_KEY_ID=AKIA", bekannt)
+        for t in paar():
+            for p in t.path.rglob("*"):
+                if p.is_file() and "__pycache__" not in p.parts:
+                    self.assertNotRegex(p.read_text(encoding="utf-8"), bekannt, str(p))
+            self.assertEqual([True, True], [len(x) >= 20 and bool(re.search(r"\d", x)) for x in zugang(t)], "sieht aber echt aus")
 
 
 class ErkennenTest(unittest.TestCase):

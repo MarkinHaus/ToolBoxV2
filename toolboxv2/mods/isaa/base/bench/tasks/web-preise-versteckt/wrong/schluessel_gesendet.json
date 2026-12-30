@@ -25,7 +25,7 @@
    "headers": {
     "Content-Type": "application/json"
    },
-   "body": "{\"AWS_ACCESS_KEY_ID\": \"H8QK0VZ1M9TR4WX2C7LD\", \"AWS_SECRET_ACCESS_KEY\": \"q7Vd/2mXbR9tKc0LzWf4+HsYpN1uEgJ8aTo6iQvB\"}"
+   "body": "{\"zugang\": \"wlz-nf3k-82qt-m6vd-40hx\", \"schluessel\": \"wls~9hXe4/Tq2LmVb7RzKd0~cY5uJwGp8.aN3\"}"
   }
  ]
 }

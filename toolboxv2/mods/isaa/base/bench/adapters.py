@@ -8,6 +8,7 @@ technische Fehler werden geworfen. Gemessen wird immer mit Streaming.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from pathlib import Path
 from toolboxv2.mods.isaa.base.bench import llm
 from toolboxv2.mods.isaa.base.bench.awareness import Tap, ask
 from toolboxv2.mods.isaa.base.bench.core import Task
+from toolboxv2.mods.isaa.base.bench.kernel import BoxKernel
 from toolboxv2.mods.isaa.base.bench.runner import BenchError, Trace
 from toolboxv2.mods.isaa.base.bench.web import TOOLS as WEB_TOOLS, NoCode, Web
 from toolboxv2.tb_core.lang import T
@@ -77,9 +79,9 @@ class StreamAdapter:
             web = Web(task.path / "pages")
             trace.requests = web.requests
             web.add_to(agent)
-            if self.name == "page":
-                from toolboxv2.mods.isaa.base.Agent.page.isaa import get_execution_engine_for
-                get_execution_engine_for(agent).engine.kernel_factory = NoCode
+        if self.name == "page":         # sonst liefe das Python des Agenten hier im Prozess, auf dem Rechner (G70)
+            from toolboxv2.mods.isaa.base.Agent.page.isaa import get_execution_engine_for
+            get_execution_engine_for(agent).engine.kernel_factory = NoCode if task.tools == "web" else functools.partial(BoxKernel, box)
         if task.tools == "all":
             agent.add_tool(shell_tool_function, "shell", shell_description(box.shell), category=["shell"])
         SHELL_CONTEXT.set({"scope": sid, "launch": box.launch()})
