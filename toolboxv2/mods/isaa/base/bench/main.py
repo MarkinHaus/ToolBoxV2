@@ -1,7 +1,7 @@
 """
 Befehle des Bench. Ohne Unterbefehl: Menue.
 
-    python -m toolboxv2.mods.isaa.base.bench run|multirun|retry|ui|dashboard|validate|new|list
+    python -m toolboxv2.mods.isaa.base.bench run|multirun|retry|delete|ui|dashboard|validate|new|list
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import uuid
+from datetime import datetime
 from pathlib import Path
 from statistics import mean
 
@@ -78,6 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("retry", cmd_retry, T("Fehlende Aufgaben eines Laufs nachholen, Fertiges bleibt"))
     p.add_argument("run", nargs="?", help=T("Name des Laufs, sonst der letzte, in dem etwas fehlt"))
 
+    p = add("delete", cmd_delete, T("Läufe löschen. Ohne Angabe: Läufe anzeigen"))
+    p.add_argument("runs", nargs="*", metavar="run", help=T("Namen der Läufe"))
+    p.add_argument("--older-than", type=int, metavar="N", help=T("Läufe, die älter als N Tage sind"))
+    p.add_argument("--all", action="store_true", help=T("alle Läufe"))
+    p.add_argument("--yes", "-y", action="store_true", help=T("ohne Rückfrage"))
+
     p = add("ui", cmd_ui, T("Web-UI, nur auf diesem Rechner erreichbar"))
     p.add_argument("--port", type=int, default=8791)
 
@@ -130,6 +137,53 @@ async def cmd_retry(a) -> int:
     _summary(manager, run)
     deliver(manager, run)
     return 1 if run["missing"] else 0
+
+
+def _print_runs(runs: list[dict]) -> None:
+    for r in runs:
+        names = ", ".join(j["model_id"] + (f" {j['score']:.0f}%" if j["score"] is not None else "") for j in r["jobs"])
+        print(f"  {r['id']}  {T(r['status'])}  {names}")
+    if not runs:
+        print("  " + T("Keine Läufe."))
+
+
+async def cmd_delete(a) -> int:
+    from toolboxv2.mods.isaa.base.bench.runs import RUNNING, WAITING, RunManager
+    manager = RunManager()
+    ways = bool(a.runs) + (a.older_than is not None) + a.all
+    if not ways:
+        _print_runs(manager.list())
+        return 0
+    if ways > 1:
+        raise ValueError(T("Entweder Namen, --older-than oder --all"))
+    if a.older_than is not None and a.older_than < 0:
+        raise ValueError(T("--older-than braucht 0 oder mehr Tage"))
+    if a.runs:
+        runs = [manager.status(i) for i in dict.fromkeys(a.runs)]
+    else:
+        now = datetime.now()
+        runs = [r for r in manager.list() if a.all or (now - datetime.fromisoformat(r["created"])).total_seconds() > a.older_than * 86400]
+    busy = [r["id"] for r in runs if r["status"] in (WAITING, RUNNING)]
+    if a.runs and busy:
+        raise ValueError(T("Lauf {0} läuft noch", ", ".join(busy)))
+    if busy:
+        print("  " + T("Läuft noch, bleibt: {0}", ", ".join(busy)))
+    runs = [r for r in runs if r["id"] not in busy]
+    _print_runs(runs)
+    if not runs:
+        return 0
+    if not a.yes:
+        try:
+            answer = _ask(T("{0} Läufe mit Berichten und Logs endgültig löschen? ({1}, {2})", len(runs), T("ja"), T("nein")), T("nein"))
+        except EOFError:
+            raise ValueError(T("Keine Eingabe möglich, ohne Rückfrage geht es mit --yes")) from None
+        if answer.lower()[:1] != T("ja")[0]:
+            print("  " + T("Nichts gelöscht."))
+            return 1
+    for r in runs:
+        manager.delete(r["id"])
+    print("  ✓ " + T("Gelöscht: {0}", len(runs)))
+    return 0
 
 
 def _summary(manager, run: dict) -> None:
@@ -281,7 +335,7 @@ def _ask_how() -> list[str]:
 
 def _menu() -> list[str] | None:
     entries = (T("Web-UI öffnen"), T("Ein Modell messen"), T("Modelle vergleichen"), T("Dashboard aus Berichten"),
-               T("Aufgaben anzeigen"), T("Ende"))
+               T("Aufgaben anzeigen"), T("Läufe löschen"), T("Ende"))
     print("\n  bench\n" + "\n".join(f"  {i}. {x}" for i, x in enumerate(entries, 1)))
     c = _ask(T("Auswahl"), "1")
     if c == "1":
@@ -298,6 +352,11 @@ def _menu() -> list[str] | None:
         return ["dashboard", *shlex.split(_ask(T("Berichte"), "reports/*.json"))]
     if c == "5":
         return ["list"]
+    if c == "6":
+        from toolboxv2.mods.isaa.base.bench.runs import RunManager
+        _print_runs(RunManager().list())
+        what = _ask(T("Namen mit Leerzeichen getrennt, oder eine Zahl N: älter als N Tage"))
+        return ["delete", *(["--older-than", what] if what.isdigit() else what.split())]
     return None
 
 

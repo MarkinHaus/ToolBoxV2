@@ -166,6 +166,13 @@
  "Spanne erst, wenn alle vollständig sind": "Range only once all are complete",
  "Score ist das Mittel aller Durchgänge. Darunter und als Strich im Balken: schlechtester bis bester Durchgang. Bestanden zählt jeden Durchgang einzeln.": "Score is the mean of all rounds. Below it and as a line in the bar: worst to best round. Passed counts every round on its own.",
  "{0} von {1} bestanden": "{0} of {1} passed",
+ "Läufe löschen, die älter sind als (Tage)": "Delete runs older than (days)",
+ "Alte Läufe löschen": "Delete old runs",
+ "{0} Läufe mit Berichten und Logs endgültig löschen?": "Permanently delete {0} run(s) with their reports and logs?",
+ "Gelöscht: {0}": "Deleted: {0}",
+ "Lauf {0} löschen": "Delete run {0}",
+ "Löschen": "Delete",
+ "Kein Lauf ist so alt.": "No run is that old.",
  "Durchgang": "Round",
  "Durchgang {0}": "Round {0}"
 }
