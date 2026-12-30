@@ -63,7 +63,6 @@
 | `reqbuilder.py` | **36** | `run_pipeline`, `generate_requirements` | ❌ **KEINE** | — |
 | `live_debugger.py` | **138** | `dump_project_threads` | ❌ **KEINE** | — |
 | `pt_spinner_patch.py` | **110** | `apply_prompt_toolkit_patch_safe` | ❌ **KEINE** | — |
-| `fallback_tray.py` | **129** | `run_fallback_tray`, `create_gear_icon` | ❌ **KEINE** | — |
 | `base_widget.py` | **78** | `get_current_user_from_request` | ❌ **KEINE** | — |
 | `db/mobile_db.py` | **748** | `MobileDB` | ✅ Neu erstellt | `docs/storage/ref_blobdb.md` |
 

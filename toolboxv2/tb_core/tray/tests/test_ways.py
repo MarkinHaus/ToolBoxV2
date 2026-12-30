@@ -307,7 +307,7 @@ class ReviewTest(BarCase):
                 self.assertEqual(there, processes.app()["running"], shift)
 
 
-@unittest.skipUnless(shutil.which("gio"), "needs gio, which starts programs like GNOME does")
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("gio"), "needs Linux and gio, which starts programs like GNOME does")
 class LoginLineTest(TrayCase):
 
     def test_a_folder_with_every_nasty_character(self):

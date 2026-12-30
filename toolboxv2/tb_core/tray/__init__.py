@@ -135,9 +135,10 @@ def stop():
     if pid is None:
         return
     (_info() / "tray.stop").touch()
-    end = time.monotonic() + 6
-    while running() is not None and time.monotonic() < end:
-        time.sleep(0.1)
+    from .processes import _since
+    end = time.monotonic() + 6          # the lock falls a moment before the process is gone
+    while (running() is not None or pid and _since(pid)) and time.monotonic() < end:
+        time.sleep(0.05)
     if running() is not None and pid:
         import psutil
         psutil.Process(pid).kill()
