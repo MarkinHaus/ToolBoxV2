@@ -103,8 +103,9 @@ def click(pid, entries, *way):
     first = True
     for n, part in enumerate(way, 1):
         rows = [e for e in entries if e["label"]]                       # the arrow keys pass over separators
-        i = next((k for k, e in enumerate(rows) if part in e["label"]), None)
-        assert i is not None, f"no entry {part!r}: {[e['label'] for e in rows]}"
+        fits = [k for k, e in enumerate(rows) if part in e["label"]]
+        assert fits, f"no entry {part!r}: {[e['label'] for e in rows]}"
+        i = min(fits, key=lambda k: not rows[k]["label"].startswith(part))
         for _ in range(i + first):                                      # a new menu has no marked line, a submenu has
             _key(DOWN)
         first, entries = False, rows[i].get("children") or []

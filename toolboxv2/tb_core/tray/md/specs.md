@@ -80,7 +80,7 @@ Werkzeug `cliAdapter/tools/tray.py`, Stufe 3. Damit steht es in `tb help`, in lo
 | `tb tray` | Desktop: startet das Icon. Sonst öffnet es im Terminal die Seite, ohne Terminal wie `status` |
 | `tb tray status [--json]` | alle TB-Prozesse: Name, Art, Zustand, PID, seit wann; dazu ob das Icon läuft und warum nicht |
 | `tb tray start` · `stop` | nur das Icon. `stop` stoppt keine Prozesse |
-| `tb tray proc start\|stop\|restart <name>` | ein Prozess |
+| `tb tray proc start\|stop\|restart\|log <name>` | ein Prozess. `log` zeigt, was ein Dienst schreibt; einen solchen Befehl gab es nicht |
 | `tb tray quit [--yes]` | wie „Beenden“. Fragt nach, wenn ein Auftrag läuft oder das Profil Server ist; ohne Terminal nur mit `--yes` |
 | `tb tray menu --json` · `do <id>` | das Menü aus §2 und ein Klick darauf. So arbeitet auch das Icon selbst (§6) |
 | `tb tray autostart on\|off` | Dienst `tray` und Eintrag aus §3 |
@@ -105,6 +105,7 @@ Exit-Codes: 0 erledigt, 1 ging nicht (Grund auf stderr), 2 falscher Aufruf. F2 �
 | `icon_pystray.py` | Windows, macOS |
 | `icon_dbus.py` | Linux: StatusNotifierItem und dbusmenu mit `dbus-fast` |
 | `autostart.py` | Eintrag je System |
+| `terminal.py` | `tb …` in einem eigenen Terminalfenster |
 | `api.py` | `/tray/*` |
 | `tests/` | |
 
@@ -136,8 +137,8 @@ class Entry:
 | Menü bauen, Klick ausführen | je ein kurzer eigener Prozess (`tb tray menu --json`, `tb tray do <id>`), der danach weg ist |
 | Prüfung alle 2 s | nur Änderungszeit der Zustandsdateien und ob die bekannten Nummern leben. Keine Suche über alle Prozesse |
 | Ohne Änderung | kein Kindprozess, kein Netz, kein Schreiben |
-| Grenze Speicher | höchstens **35 MB** (Linux; heute 54 MB und mehr). Probe: 27 MB. Unter 5 MB ginge nur ohne Python, das ist verworfen |
-| Grenze CPU im Leerlauf | höchstens **0,3 %** eines Kerns. Probe: 0,06 ms je Prüfung |
+| Grenze Speicher | höchstens **35 MB** (Linux; heute 54 MB und mehr). Entwurf gemessen: 18,7 MB. Unter 5 MB ginge nur ohne Python, das ist verworfen |
+| Grenze CPU im Leerlauf | höchstens **0,3 %** eines Kerns. Entwurf gemessen: 0,025 % |
 | Windows, macOS | gleiche Bauart; die Grenze wird in Phase 7 gemessen und hier eingetragen |
 
 Fehler: `ProcessError` (geht nicht, mit Grund) und `NoDesktop` (kein Icon möglich, mit Grund). Beide stehen im Log, nichts wird verschluckt.

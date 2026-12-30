@@ -1,4 +1,6 @@
 """When the icon starts, and that there is only ever one (specs.md §3; A4, A5, A6)."""
+import os
+import signal
 import subprocess
 import unittest
 
@@ -18,6 +20,20 @@ class OnlyOneTest(BarCase):
         self.assertEqual([0] * 10, [p.wait(90) for p in runs])
         self.bar.icon()
         self.assertEqual(1, len(later(3, self.bar.icons)))
+
+    def test_ten_at_the_same_moment(self):
+        """`ensure()`, as CLI, localUI and daemon call it."""
+        self.home.python("""
+import threading
+from toolboxv2.tb_core import tray
+tray.why_not()
+gate = threading.Barrier(10)
+all = [threading.Thread(target=lambda: (gate.wait(), tray.ensure())) for _ in range(10)]
+[t.start() for t in all]
+[t.join() for t in all]
+out(1)""")
+        self.bar.icon()
+        self.assertEqual(1, len(later(4, self.bar.icons)))
 
     def test_after_a_crash_it_starts_again(self):
         """The lock falls with the process, nothing has to be cleaned up."""
@@ -50,7 +66,7 @@ class StartersTest(BarCase):
         """A process of its own, no thread of the CLI."""
         t = self.cli()
         self.bar.icon()
-        t.kill()
+        os.killpg(t.pid, signal.SIGKILL)                # everything that hangs on this terminal
         self.assertEqual(1, len(later(3, self.bar.icons)))
 
     def test_localui_starts_it(self):

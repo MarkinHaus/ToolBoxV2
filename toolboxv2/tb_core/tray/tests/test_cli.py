@@ -4,7 +4,7 @@ import unittest
 from toolboxv2.tb_core.localCLI.tests._terminal import ENTER, NO_PTY, Terminal, marked
 from toolboxv2.tb_core.localUI.tests._helpers import alive, wait_for
 
-from ._env import LINUX, TrayCase
+from ._env import LINUX, TrayCase, later
 
 
 class CommandTest(TrayCase):
@@ -105,9 +105,7 @@ class PageTest(TrayCase):
 
     def page(self):
         t = Terminal(self, self.home.cmd("tray"), self.home.env(), self.home.root)
-        t.until("ruhe", 40)
-        t.press("/ruhe")
-        t.until(marked("ruhe"), 10)
+        t.until(marked("ruhe"), 40)                     # the only line, so no search is needed
         t.settle()
         return t
 
@@ -116,14 +114,14 @@ class PageTest(TrayCase):
         t = self.page()
         t.press("s")
         self.gone(first)
-        t.until(lambda s: "steht" in t.line("ruhe"), 10)
+        t.until(lambda s: "steht" in t.line("ruhe") and "gestoppt" in s, 15)
         t.press("s")
-        t.until(lambda s: "läuft" in t.line("ruhe"), 20)
+        t.until(lambda s: "läuft" in t.line("ruhe") and "gestartet" in s, 25)
         second = self.proc("service:ruhe")["pid"]
         t.press("r")
         self.gone(second)
         wait_for(lambda: (self.proc("service:ruhe") or {}).get("state") == "running", 20, "runs again")
-        t.settle()
+        t.until("neu gestartet", 20)
         t.press("l")
         t.until(lambda s: "Log" in s, 15)
 
@@ -141,8 +139,8 @@ class PageTest(TrayCase):
         t.press("q")
         t.until("beenden", 15)
         t.press("ja" + ENTER)
+        self.assertTrue(later(5, lambda: alive(pid)))
         t.settle()
-        self.assertTrue(alive(pid))
         t.press("\x7f" * 5 + "beenden" + ENTER)
         self.gone(pid)
         t.settle()

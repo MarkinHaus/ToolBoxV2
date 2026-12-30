@@ -9,6 +9,7 @@ import sys
 import time
 import traceback
 import winreg
+from pathlib import Path
 
 RESULT, REPO = sys.argv[1:3]
 sys.path[:0] = [REPO]
@@ -92,6 +93,8 @@ try:
     main()
 except BaseException:
     seen["error"] = traceback.format_exc()
+    for log in Path(os.environ["TB_HOME"]).glob(".info/tray.*"):
+        seen["error"] += f"\n--- {log.name}\n{log.read_text(encoding='utf-8', errors='replace')[-1500:]}"
 with open(RESULT, "w", encoding="utf-8") as f:
     json.dump(seen, f)
 os._exit(0)

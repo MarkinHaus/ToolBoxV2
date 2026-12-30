@@ -118,7 +118,9 @@ class JobsTest(BarCase):
         self.start()
         self.job("short")
         self.bar.until(lambda: any("Nap short" in n for n in self.bar.notes), 40, "a message")
-        self.assertEqual(1, len(later(5, lambda: self.bar.notes)))
+        self.service()                                  # the menu is made anew, the message is not
+        self.bar.until(lambda: self.bar.find("Prozesse", "● ruhe"), 5, "next change")
+        self.assertEqual(1, len(self.bar.notes))
 
 
 @BAR

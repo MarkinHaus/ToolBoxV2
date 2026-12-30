@@ -67,7 +67,8 @@ class WindowsTest(TrayCase):
 
     def test_with_the_mouse(self):
         s = self.run_it()
-        self.assertNotIn("error", s, s.get("error"))
+        if "error" in s:
+            self.fail(s["error"])
         with self.subTest("A4: only one"):
             self.assertEqual(([0] * 5, [s["icon"]]), (s["starts"], s["icons"]))
         with self.subTest("A16: main thread"):

@@ -242,10 +242,10 @@ class Bar:
         return node(self._do(read()))[3]
 
     def find(self, *way):
-        """The entry on this way; every part is the beginning of a label or stands in it. None if it is not there."""
+        """The entry on this way; a part stands in the label, best at its beginning. None if it is not there."""
         rows, hit = self.menu(), None
         for part in way:
-            hit = next((r for r in rows if part in r[1]), None)
+            hit = min((r for r in rows if part in r[1]), key=lambda r: (not r[1].startswith(part), len(r[1])), default=None)
             if hit is None:
                 return None
             rows = hit[3]

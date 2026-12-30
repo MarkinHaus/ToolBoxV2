@@ -25,16 +25,17 @@ class EverythingTest(BarCase):
         self.addCleanup(ui.stop)
         ui.ready()
         pids = [self.service(), self.service("daemon_nap"), self.job(), ui.proc.pid]
-        daemon = self.home.python("""
-from toolboxv2.utils.clis.service_manager import ServiceManager
-r = ServiceManager().start_service("daemon")
-out(r.pid if r.success else r.error)""")
-        self.assertIsInstance(daemon, int, daemon)
-        pids += [daemon, self.start()]
+        daemon = subprocess.Popen(self.home.cmd("-bgr", "-m", "bg"), cwd=self.home.root, env=self.home.env(),
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(daemon.wait)
+        self.addCleanup(daemon.kill)
+        pids += [daemon.pid, self.start()]              # not started as a service, so no PID file names it
+        time.sleep(3)
         self.assertTrue(all(map(alive, pids)), pids)
         p = self.tray("quit", "--yes")
         self.assertEqual(0, p.returncode, (p.stdout + p.stderr)[-1500:])
-        ui.proc.poll()
+        for p in (ui.proc, daemon):
+            p.poll()
         self.assertEqual([], [x for x in pids if alive(x)])
         self.assertEqual([cli.pid], self.own())
         self.assertFalse(cli.ended())
@@ -50,13 +51,16 @@ class LimitsTest(TrayCase):
         self.addCleanup(other.close)
         other.mod("Nap", NAP)
         mine, self.home = self.home, other
-        theirs = self.service()
+        ui, service = UI(other), self.service()
         self.home = mine
-        self.addCleanup(lambda: alive(theirs) and os.kill(theirs, signal.SIGKILL))
+        self.addCleanup(ui.stop)
+        self.addCleanup(lambda: alive(service) and os.kill(service, signal.SIGKILL))
+        ui.ready()
         pid = self.service()
         self.assertEqual(0, self.quit().returncode)
         self.gone(pid, 1)
-        self.assertTrue(alive(theirs))
+        self.assertTrue(alive(service))
+        self.assertIsNone(ui.proc.poll())
 
     def stranger(self):
         """Somebody else's process that got the number of a service that ended long ago."""
