@@ -309,3 +309,10 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T82 | An einem Paket arbeitet immer nur ein Gespräch. Ein zweites wird abgelehnt und nennt den Prozess |
 | T83 | `apply` ohne Git ersetzt jede Datei als Ganzes. Auch nach mehreren abgebrochenen oder neuen Ständen gilt nur als Änderung des Nutzers, was wirklich von ihm ist |
 | T84 | `--with-changes` übernimmt jede geänderte Datei so, wie Git sie speichern würde, auch bei Zeilenenden (erweitert T79) |
+
+## 22. Festlegungen aus der sechsten Gegenprüfung
+
+| # | Festlegung |
+|---|---|
+| T85 | Bei `--with-changes` erstellt Git den Ausgangsstand selbst, in einer Kopie seines Index (ersetzt das eigene Kopieren hinter T79 und T84). Index und Dateien des Projekts bleiben unberührt |
+| T86 | Weder `start` noch `apply` schreibt oder löscht durch einen Link hindurch |

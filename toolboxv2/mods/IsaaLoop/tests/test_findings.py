@@ -21,11 +21,11 @@ from toolboxv2.mods.IsaaLoop.source import SourceError, TooLarge, Workspace   # 
 class Files(LoopTest):
     """The way of the files, without agent and eval."""
 
-    def begin(self, project, edit=("src",), forbid=(), with_changes=None, check=True):
+    def begin(self, project, edit=("src",), forbid=(), with_changes=None, check=True, name=""):
         folder = self.e.package(project, source={"path": str(project), "edit": list(edit), "forbid": list(forbid)})
-        self.space = Workspace(self.e.root / "lauf", load(folder, project=check))
+        self.space = Workspace(self.e.root / f"lauf{name}", load(folder, project=check))
         self.base = self.space.create(with_changes)["base"]
-        self.box = self.e.root / "box"
+        self.box = self.e.root / f"box{name}"
         with tarfile.open(self.space.pack(self.base, self.e.root / "hin.tar")) as tar:
             tar.extractall(self.box, filter="fully_trusted")
         return self.box
@@ -325,6 +325,97 @@ class Files(LoopTest):
 
     def test_line_endings_that_are_stored_before_the_attributes(self):
         self.crlf_stays(lambda project: self.commit(project, **{".gitattributes": "* text=auto\n"}))
+
+    def test_changes_never_go_through_a_link(self):
+        project, outside = self.e.project(), self.e.root / "geteilt"
+        outside.mkdir()
+        (outside / "f").write_text("vom Nutzer")
+        (project / "src/out").symlink_to(outside)
+        (project / "src/in").symlink_to("dir")
+        self.commit(project, src__dir__f="alt", src__folder__f="alt")
+        for name in ("out", "in"):
+            (project / "src" / name).unlink()
+            (project / "src" / name).mkdir()
+            (project / "src" / name / "f").write_text("neu")
+        shutil.rmtree(project / "src/folder")
+        (project / "src/folder").symlink_to("dir")
+        before = git(project, "status", "--porcelain")
+        self.begin(project, with_changes=True)
+        self.assertEqual(["vom Nutzer", "neu", "neu", "alt"],
+                         [f.read_text() for f in (outside / "f", *(self.box / "src" / n / "f" for n in ("out", "in", "dir")))])
+        self.assertEqual("dir", os.readlink(self.box / "src/folder"))
+        self.assertEqual(before, git(project, "status", "--porcelain"))
+
+    def test_a_submodule_became_files(self):
+        project, other = self.e.project(), self.e.root / "anderes"
+        other.mkdir()
+        git(other, "init", "-q")
+        self.commit(other, f="alt")
+        git(project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(other), "src/sub")
+        self.commit(project)
+        git(project, "rm", "-q", "--cached", "src/sub")
+        (project / "src/sub/.git").unlink()
+        self.begin(project, with_changes=True)
+        self.assertEqual("alt", (self.box / "src/sub/f").read_text())
+
+    def test_rights_that_the_disk_does_not_know(self):
+        project = self.e.project()
+        git(project, "config", "core.fileMode", "false")
+        (project / "src/value.txt").write_text("2")
+        (project / "src/value.txt").chmod(0o777)
+        self.begin(project, with_changes=True)
+        self.assertFalse((self.box / "src/value.txt").stat().st_mode & 0o100)
+
+    def test_a_folder_that_was_copied_can_change_again(self):
+        for old in ("file", "link"):
+            with self.subTest(old):
+                project = self.e.root / old
+                self.e.files(project)
+                if old == "file":
+                    (project / "src/tool").write_text("x")
+                else:
+                    (project / "src/dir").mkdir()
+                    (project / "src/dir/f").write_text("vom Nutzer")
+                    (project / "src/tool").symlink_to("dir")
+                self.begin(project, name=old)
+                (self.box / "src/tool").unlink()
+                (self.box / "src/tool").mkdir()
+                for text in ("a", "b"):
+                    (self.box / "src/tool/f").write_text(text)
+                    self.space.to_folder(self.base, self.back())
+                    self.assertEqual(text, (project / "src/tool/f").read_text())
+                (project / "src/tool/g").write_text("vom Nutzer")
+                shutil.rmtree(self.box / "src/tool")
+                (self.box / "src/tool").write_text("y")
+                with self.assertRaisesRegex(SourceError, "src/tool"):
+                    self.space.to_folder(self.base, self.back())
+
+    def test_sweeping_while_another_talk_ends(self):
+        from toolboxv2.mods.IsaaLoop import loop
+        drafts = self.e.root / "daten/drafts"
+        for name in ("new-a", "new-b"):
+            (drafts / name).mkdir(parents=True)
+            os.utime(drafts / name, (1, 1))
+        with mock.patch.object(loop, "root", lambda: self.e.root / "daten/runs"), \
+                mock.patch.object(loop.time, "time", side_effect=lambda: shutil.rmtree(drafts / "new-b", True) or 1e9):
+            loop.sweep()
+        self.assertEqual([], list(drafts.iterdir()))
+
+    def test_nothing_is_deleted_through_a_link(self):
+        project = self.e.project(with_git=False)
+        (project / "src/dir").mkdir()
+        for name in "abcdefgh":
+            (project / "src/dir" / name).write_text("vom Nutzer")
+        (project / "src/ld").symlink_to("dir")
+        self.begin(project)
+        (self.box / "src/ld").unlink()
+        shutil.copytree(self.box / "src/dir", self.box / "src/ld")
+        with mock.patch.object(Workspace, "_copy", side_effect=OSError(28, "voll")), self.assertRaises(SourceError):
+            self.space.to_folder(self.base, self.back())
+        shutil.rmtree(self.box / "src/ld")
+        self.space.to_folder(self.base, self.back())
+        self.assertEqual(8, len(list((project / "src/dir").iterdir())))
+        self.assertFalse(os.path.lexists(project / "src/ld"))
 
     def test_a_folder_takes_the_place_of_a_link(self):
         project = self.e.project(with_git=False)

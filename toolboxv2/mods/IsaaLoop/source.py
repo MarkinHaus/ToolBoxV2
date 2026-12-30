@@ -117,17 +117,7 @@ class Workspace:
             else:
                 self._commit(self.repo, "start")
             if changed and with_changes:
-                # First everything goes: a file may have become a folder, or the other way round
-                folders = {n for n in changed if (root / n).is_dir() and not (root / n).is_symlink()}
-                for name in changed:                    # a folder in both: another repository, e.g. a submodule
-                    if name not in folders or not (self.repo / name).is_dir():
-                        _remove(self.repo / name)
-                for name in changed:
-                    if name not in folders and os.path.lexists(root / name):
-                        (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(root / name, self.repo / name, follow_symlinks=False)
-                self._as_stored(root, [n for n in changed if (self.repo / n).is_file() and not (self.repo / n).is_symlink()])
-                self._commit(self.repo, "changes that were not committed")
+                self._take_changes(root, changed)
         else:
             if root.is_dir():                           # without a project, `start` may be missing: from nothing
                 data = self.folder.parent.parent        # the project may contain the folder with the runs
@@ -159,11 +149,10 @@ class Workspace:
         except SourceError:                             # not ignored
             return False
 
-    def _as_stored(self, root: Path, names: list[str]) -> None:
-        """Files of the user -> as git would commit them: line endings, LFS and other filters. Git decides itself, in
-        copies of its index and its store: what it does with line endings depends on what is already there."""
-        if not names:
-            return
+    def _take_changes(self, root: Path, changed: list[str]) -> None:
+        """A commit of what the user has not committed. Git makes it itself, as `git add` would, but in a copy of its
+        index and with the store of the run: line endings, filters, rights and links are its affair, and the project
+        stays as it is."""
         def place(what):
             return root / git(root, "rev-parse", "--git-path", what)
         index = self.folder / "index"
@@ -172,22 +161,23 @@ class Workspace:
         env = {"GIT_INDEX_FILE": str(index), "GIT_OBJECT_DIRECTORY": str(self.repo / ".git/objects"),
                "GIT_ALTERNATE_OBJECT_DIRECTORIES": json.dumps(place("objects").as_posix(), ensure_ascii=False)}
         ends = git(root, "config", "--get-all", "core.autocrlf").split()[:-1]      # the last one is that of git() above
-        git(root, "-c", f"core.autocrlf={ends[-1] if ends else 'false'}", "-c", "core.safecrlf=false",
-            "-c", "core.sparseCheckout=false", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
-            input=b"\0".join(map(os.fsencode, names)), env=env)
-        lines = git(root, "ls-files", "-s", "-z", env=env).split("\0")
-        blobs = {x.partition("\t")[2]: x.split(" ", 2)[1] for x in lines if x}
-        easy = [n for n in names if "\n" not in n and not n.startswith('"')]
-        plain = dict(zip(easy, git(root, "hash-object", "--no-filters", "--stdin-paths",
-                                   input="".join(n + "\n" for n in easy).encode(errors="surrogateescape")).split()))
-        other = [n for n in names if blobs[n] != plain.get(n)]
-        out = git(root, "cat-file", "--batch", input="".join(blobs[n] + "\n" for n in other).encode(), text=False, env=env)
-        at = 0
-        for n in other:                                 # "<id> blob <size>", the content, an empty line
-            begin = out.index(b"\n", at) + 1
-            at = begin + int(out[at:begin].split()[2])
-            (self.repo / n).write_bytes(out[begin:at])
-            at += 1
+        ask = ("-c", f"core.autocrlf={ends[-1] if ends else 'false'}", "-c", "core.safecrlf=false", "-c", "core.splitIndex=false")
+
+        def gone(name):                                 # also when a folder or a link took the place of it or of its folder
+            path = root / name
+            return not os.path.lexists(path) or any((root / p).is_symlink() for p in PurePosixPath(name).parents if p.name) \
+                or path.is_dir() and not path.is_symlink() and not os.path.lexists(path / ".git")
+        names = [n for n in changed if not n.endswith("/")]                 # "/": another repository, never added
+        for how, some in ((["--force-remove"], [n for n in names if gone(n)]),
+                          (["--ignore-skip-worktree-entries", "--add", "--replace"], [n for n in names if not gone(n)])):
+            git(root, *ask, "update-index", *how, "-z", "--stdin", input=b"".join(os.fsencode(n) + b"\0" for n in some), env=env)
+        parent = git(self.repo, "rev-parse", "HEAD")
+        new = git(root, *AUTHOR, "commit-tree", git(root, *ask, "write-tree", env=env), "-p", parent,
+                  "-m", "changes that were not committed", env=env)
+        # What was staged before lies in the store of the project only
+        pack = git(root, "pack-objects", "--revs", "--stdout", "-q", input=f"{new}\n^{parent}\n".encode(), text=False, env=env)
+        git(self.repo, "index-pack", "--stdin", input=pack)
+        git(self.repo, "checkout", "-q", "--detach", "--force", new)
         index.unlink()
 
     @staticmethod
@@ -385,17 +375,19 @@ class Workspace:
 
         def untouched(name: str, state: str) -> bool:
             now, old = root / name, self._blob(state, name)
-            if any(p.as_posix() in gone and (root / p).is_symlink() for p in PurePosixPath(name).parents):
-                return old is None                      # a folder takes the place of a link: nothing is there yet
-            if not now.parent.resolve().is_relative_to(root):
-                return False
-            if old is None:                             # a folder may stand there, if nothing of it stays
+            for p in PurePosixPath(name).parents:
+                if p.name and (root / p).is_symlink():  # a folder takes the place of a link: nothing is there yet
+                    return old is None and p.as_posix() in gone
+            if old is None:                             # a folder may stand there, if all of it is ours
                 return not os.path.lexists(now) or now.is_dir() and not now.is_symlink() and all(
-                    f.relative_to(root).as_posix() in gone for f in now.rglob("*") if f.is_symlink() or not f.is_dir())
+                    ours(f.relative_to(root).as_posix()) for f in now.rglob("*") if f.is_symlink() or not f.is_dir())
             if now.is_symlink():
                 return old[1] == "120000" and os.fsencode(os.readlink(now)) == old[0]
             return old[1] != "120000" and now.is_file() and now.read_bytes() == old[0]
-        if moved := [n for n in names if not any(untouched(n, s) for s in states)]:
+
+        def ours(name: str) -> bool:
+            return any(untouched(name, s) for s in states)
+        if moved := [n for n in names if not ours(n)]:
             raise SourceError(T("Seit dem Start geändert, nichts wurde kopiert: {0}", ", ".join(moved)))
         note.write_text("\n".join(dict.fromkeys(states[1:])))
         try:
@@ -406,8 +398,8 @@ class Workspace:
 
     @staticmethod
     def _copy(root: Path, new: dict, gone: set) -> None:
-        for name in gone:
-            if os.path.lexists(root / name):
+        for name in sorted(gone):                       # a link before what seems to be in it
+            if os.path.lexists(root / name) and ((root / name).is_symlink() or not (root / name).is_dir()):
                 (root / name).unlink()
         for name in new:
             if new[name] is None:

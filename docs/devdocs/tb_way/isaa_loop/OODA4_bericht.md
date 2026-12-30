@@ -214,3 +214,16 @@ Wieder ein neuer Prüfer: **13 Fehler, keiner schwer (5 mittel, 8 klein), alle b
 | Nach `kill -9` konnten drei gleichzeitige Gespräche an derselben Sperre vorbei | das Betriebssystem hält die Sperre |
 | Ohne Git: Wurde aus einem Link ein Ordner, sperrte das `apply` | geht |
 | Kleine Ordner blieben nach Gesprächen liegen | werden nach einem Tag entfernt |
+
+## Sechste Gegenprüfung
+
+**8 Fehler (1 schwer, 2 mittel, 5 klein), alle behoben**.
+
+| Fund | Lösung |
+|---|---|
+| **Schwer:** Ein eingecheckter Link auf einen Ordner war durch einen echten Ordner ersetzt, noch nicht committet. `--with-changes` und der Selbsttest schrieben durch den Link in fremde Dateien | Git erstellt den Stand selbst, nichts wird mehr von Hand kopiert |
+| Ohne Git: Wurde aus einer Datei ein Ordner, ging nur das erste `apply` | beliebig oft |
+| Ohne Git: `apply` konnte nach einem Abbruch durch einen Link löschen | Links gehen immer zuerst |
+| Klein: sparse checkout, split index, `core.fileMode=false` (WSL), Dateinamen mit CR, zwei Prozesse beim Aufräumen | die ersten vier erledigt dieselbe Umstellung |
+
+Zur Kontrolle: Der neue Stand stimmt in 30 Repo-Zuständen (Konflikt, sparse, Submodule, sha256, Zeilenenden und mehr) mit `git add` überein. Einzige Absicht: Fremde, nicht eingecheckte Repos im Projekt bleiben draußen.

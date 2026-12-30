@@ -13,7 +13,7 @@ import tarfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -90,8 +90,9 @@ def sweep() -> None:
             who = json.loads((folder / "owner.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             # isaa writes something down after the end of a talk and creates the folder again
-            if folder.name.startswith("new-") and time.time() - folder.stat().st_mtime > 24 * 3600:
-                shutil.rmtree(folder, ignore_errors=True)
+            with suppress(OSError):                     # gone meanwhile
+                if folder.name.startswith("new-") and time.time() - folder.stat().st_mtime > 24 * 3600:
+                    shutil.rmtree(folder, ignore_errors=True)
             continue
         if not _alive(who):
             if who["container"]:
