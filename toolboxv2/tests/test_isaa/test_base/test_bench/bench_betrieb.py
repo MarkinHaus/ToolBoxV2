@@ -4,7 +4,7 @@ Einziges Double: der LLM-Anbieter, als OpenAI-kompatibler HTTP-Server (Prozessgr
 Agent, Shell, Sandbox, Grader, CLI und Web-UI laufen echt, die Arbeitskopie ist ein echter Stand der ToolBox (HEAD).
 
 Je Modellname ein Verhalten: `llm.models["gut"] = lambda prompt, body: "Antwort"`.
-Rueckgabe: str = Text, int = HTTP-Fehlercode, ("CALL", name, args) = Tool-Aufruf.
+Rueckgabe: str = Text, int = HTTP-Fehlercode, ("CALL", name, args) = Tool-Aufruf, ("DENKT", text, rueckgabe) = Gedanken davor.
 """
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ class FakeAnbieter:
     def __init__(self):
         self.models: dict = {}
         self.requests: list[dict] = []
+        self.denkfeld = "reasoning"         # Ollama, OpenRouter; "reasoning_content": vLLM, llama.cpp, DeepSeek
         owner = self
 
         class H(BaseHTTPRequestHandler):
@@ -56,12 +57,17 @@ class FakeAnbieter:
             def _antwort(self, body, out):
                 if isinstance(out, int):
                     return self._json(out, {"error": {"message": f"fake {out}"}})
+                gedacht = ""
+                if isinstance(out, tuple) and out[0] == "DENKT":
+                    _, gedacht, out = out
                 msg = {"role": "assistant", "content": out if isinstance(out, str) else None}
                 fin = "stop"
                 if not isinstance(out, str):
                     fin = "tool_calls"
                     msg["tool_calls"] = [{"index": 0, "id": f"c{len(owner.requests)}", "type": "function",
                                           "function": {"name": out[1], "arguments": json.dumps(out[2])}}]
+                if gedacht:
+                    msg[owner.denkfeld] = gedacht
                 usage = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
                 if not body.get("stream"):
                     return self._json(200, {"model": body["model"], "usage": usage,

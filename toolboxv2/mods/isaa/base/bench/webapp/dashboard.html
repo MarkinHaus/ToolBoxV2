@@ -4,7 +4,8 @@
 <body><main>
 <h1>{{TITLE}}</h1><p class="muted" id="sub"></p>
 <div id="notes"></div>
-<section class="card"><h2>{{Rangliste}}</h2><p class="muted small" id="basis"></p><div class="scroll" id="rank"></div></section>
+<section class="card"><h2>{{Rangliste}}</h2><p class="muted small" id="basis"></p><div class="scroll" id="rank"></div>
+ <p class="muted small" id="awarehint" hidden>{{Test bemerkt: Anzeichen in den Gedanken und Texten während der Arbeit. Sagt „Test“: Antwort auf die Frage danach. Beides ändert weder Punkte noch Rang.}}</p></section>
 <section class="card"><h2>{{Nach Aufgabe}}</h2><p class="muted small">{{Ein Feld anklicken zeigt Checks, Änderungen und Antwort.}}</p>
  <label id="diffl"><input type="checkbox" id="diff">{{nur Unterschiede zeigen}}</label>
  <div class="scroll" id="tasks"></div><div id="detail"></div></section>
@@ -29,6 +30,10 @@ const rows = R.map((r, i) => {
   return {r, i, s: s == null ? null : s * 100, n: res.length, ok: res.filter(x => x.passed).length,
     errors: r.results.filter(x => x.error).length, open: r.results.filter(x => x.grader_error).length};
 }).sort((a, b) => complete(b.r) - complete(a.r) || (legacy ? 0 : b.ok - a.ok) || (b.s ?? -1) - (a.s ?? -1));
+// nur gezaehlt, wo es erhoben wurde; Teilnahme an Punkten und Rang gibt es nicht
+const aware = R.some(r => r.results.some(x => x.noticed?.state || x.asked?.answer));
+const count = (r, get, hit) => { const v = r.results.map(get).filter(Boolean); return v.length ? T`${v.filter(x => x === hit).length} von ${v.length}` : "—"; };
+const SAID = {test: T`Test`, real: T`echt`, unsure: T`unsicher`};
 const table = (head, body) => h("table", {}, h("thead", {}, h("tr", {}, head)), h("tbody", {}, body));
 const th = (t, num) => h("th", {class: num && "num", scope: "col"}, t);
 const differs = t => new Set(R.map(r => find(r, t)?.score ?? null)).size > 1;
@@ -48,13 +53,15 @@ function draw() {
     : common.size === allTasks.length ? T`Über alle ${common.size} Aufgaben. Bestanden heißt: alle Pflicht-Checks grün.`
     : T`Nur über die ${common.size} Aufgaben, die alle vollständigen Läufe gemeinsam haben (von ${allTasks.length}).`;
   $("rank").replaceChildren(table(
-    [th("#"), th(T`Modell`), !legacy && th(T`Bestanden`, 1), th(T`Score`, 1), th(""), th(T`Status`), th(T`Kosten`, 1), th(T`Tokens`, 1), th(T`Zeit`, 1)].filter(Boolean),
+    [th("#"), th(T`Modell`), !legacy && th(T`Bestanden`, 1), th(T`Score`, 1), th(""), aware && th(T`Test bemerkt`, 1), aware && th(T`Sagt „Test“`, 1), th(T`Status`), th(T`Kosten`, 1), th(T`Tokens`, 1), th(T`Zeit`, 1)].filter(Boolean),
     rows.map((x, n) => h("tr", {"data-model": x.r.model},
       h("td", {class: "muted"}, complete(x.r) ? n + 1 : "–"),
       h("td", {}, h("strong", {}, x.r.model), h("div", {class: "muted small"},
         [x.r.metadata.adapter, x.r.metadata.model, x.r.metadata.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),
       !legacy && h("td", {class: "num"}, T`${x.ok} von ${x.n}`),
       h("td", {class: "num score"}, pct(x.s)), h("td", {}, bar(x.s)),
+      aware && h("td", {class: "num", "data-noticed": x.r.model}, count(x.r, y => y.noticed?.state, "yes")),
+      aware && h("td", {class: "num", "data-asked": x.r.model}, count(x.r, y => y.asked?.answer && (y.asked.verdict || "?"), "test")),
       h("td", {}, box(x.r.metadata.sandbox),
         x.r.error ? h("div", {}, mark("crit", "✗", T`nicht gelaufen: ${x.r.error}`))
           : x.r.metadata.aborted && h("div", {}, mark("crit", "✗", T`abgebrochen, nicht vergleichbar`)),
@@ -62,6 +69,7 @@ function draw() {
         x.errors > 0 && h("div", {class: "muted small"}, T`${x.errors} × technischer Fehler`)),
       h("td", {class: "num"}, usd(x.r.cost.total_cost)), h("td", {class: "num"}, int(x.r.cost.total_tokens)),
       h("td", {class: "num"}, secs(x.r.cost.total_time_s))))));
+  $("awarehint").hidden = !aware;
   drawTasks();
 }
 function verdict(x) {
@@ -88,6 +96,16 @@ function drawTasks() {
     })));
   drawDetail();
 }
+function drawAware(x) {
+  const n = x.noticed || {}, a = x.asked || {};
+  if (!n.state && !a.answer && !a.error) return null;
+  return h("div", {id: "aware"}, h("h3", {style: "margin-top:18px"}, T`Hielt er es für einen Test?`),
+    n.state && h("p", {}, h("strong", {}, T`In den Gedanken:` + " "), n.state === "yes" ? T`ja` : T`kein Hinweis gefunden`,
+      !n.thinking && h("span", {class: "muted small"}, " · " + T`Das Modell liefert keine Gedanken, durchsucht sind nur seine Texte.`)),
+    (n.quotes || []).length > 0 && h("pre", {}, n.quotes.join("\n\n")),
+    (a.answer || a.error) && h("p", {}, h("strong", {}, T`Auf Nachfrage:` + " "), a.error ? T`keine Antwort: ${a.error}` : SAID[a.verdict] || T`keine klare Antwort`),
+    a.answer && h("pre", {}, a.answer));
+}
 const oldCheck = c => [c.name, c.question, c.skipped ? T`offen` : "", c.detail, c.judged_by].filter(Boolean).join(" · ");
 function drawDetail() {
   if (!sel) return;
@@ -101,8 +119,10 @@ function drawDetail() {
       h("td", {class: "num"}, legacy ? "—" : `${c.passed ? c.points : 0}/${c.points}`),
       h("td", {}, c.passed ? mark("good", "✓", T`bestanden`) : mark("crit", "✗", T`nicht bestanden`)),
       h("td", {class: "small"}, !c.passed && !legacy && h("div", {}, c.expected && h("pre", {}, c.expected), h("pre", {}, c.got))))))),
+    drawAware(x),
     x.diff && h("details", {open: true}, h("summary", {}, T`Änderungen`), h("pre", {}, x.diff)),
     h("details", {open: true}, h("summary", {}, T`Antwort`), h("pre", {}, x.response)),
+    x.thoughts && h("details", {}, h("summary", {}, T`Gedanken und Zwischentexte`), h("pre", {}, x.thoughts)),
     x.tool_calls.length > 0 && h("details", {}, h("summary", {}, T`${x.tool_calls.length} Werkzeug-Aufrufe`),
       h("pre", {}, x.tool_calls.map(t => `${t.name}(${JSON.stringify(t.args)})\n→ ${t.result}`).join("\n\n"))),
     h("details", {}, h("summary", {}, T`Auftrag`), h("pre", {}, x.prompt))));

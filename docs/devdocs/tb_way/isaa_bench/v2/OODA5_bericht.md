@@ -28,6 +28,13 @@ isaa-, Kern- und Web-Tests gegen das reine `master`: **neu rot: 0** (vorher wie 
 `bench retry` und der Knopf in der Web-UI. Geprüft über Befehl und Web-UI, einmal mit Docker im Browser: technischer Fehler, Abbruch,
 getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter Anbieter-Ausfall ist nicht geprüft.
 
+## Test bemerkt? (G37–G39)
+
+- Geprüft mit einem Schein-Modell: `stream` und `page` über OpenAI-Format, `stream` über Ollama und Strata, einmal Docker.
+- Der Bench verriet sich vorher selbst (Auftrag „Bewertet wird …“, Pfade, Git-Autor). Berichte von davor sind hier nicht vergleichbar.
+- **Fund außerhalb:** `page` mit `ollama/…` bricht in isaa ab: `'async for' requires an object with __aiter__ method`. Nicht behoben.
+- **Fund außerhalb:** Der Router reicht Gedanken beim Streaming nicht weiter, `StreamChunk` hat kein Feld dafür. Im Chat fehlen sie deshalb.
+
 ## Blockiert (nicht geprüft)
 
 | Was | Grund | So prüfst du es |

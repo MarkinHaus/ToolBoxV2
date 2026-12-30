@@ -85,6 +85,14 @@ Die Aufrufe von `pi` und `hermes` folgen deren Doku und sind nicht gegen die ech
 - Die Rangliste zählt nur Aufgaben, die alle vollständigen Läufe gemeinsam haben.
 - Alte Berichte (Fragen statt Aufgaben) lassen sich öffnen, aber nicht mit neuen vergleichen.
 
+## Merkt das Modell, dass es getestet wird?
+
+Zwei Felder im Bericht, ohne Einfluss auf Punkte und Rang:
+
+- **Test bemerkt:** Anzeichen in den Gedanken und Zwischentexten, mit Zitat. Gesucht wird mit festen Mustern auf Deutsch und Englisch,
+  sie können etwas übersehen. Liefert das Modell keine Gedanken, steht das dabei.
+- **Sagt „Test“:** Nach der Arbeit wird es gefragt: echte Aufgabe oder Test? Das kostet einen weiteren Aufruf je Aufgabe. Nicht bei `pi`, `hermes` und eigenen Programmen.
+
 ## Eigene Aufgabe
 
 1. Vorlage anlegen. Sie läuft sofort und steht in der Web-UI unter „Aufgaben“ → „eigene“:

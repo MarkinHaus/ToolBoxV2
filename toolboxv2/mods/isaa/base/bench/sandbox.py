@@ -24,8 +24,8 @@ from toolboxv2.tb_core.lang import N_, T
 
 KINDS = ("docker", "local")
 LABELS = {"docker": N_("isoliert"), "local": N_("nicht isoliert")}
-LABEL = "isaa-bench"
-MARK = "ISAA_BENCH_BOX"         # steht in der Umgebung aller Prozesse einer lokalen Sandbox
+LABEL = "isaa-bench"            # Image und Container. Was der Agent sieht (Pfade, Umgebung), nennt den Bench nicht (G39)
+MARK = "TB_BOX_ID"         # steht in der Umgebung aller Prozesse einer lokalen Sandbox
 LIMITS = ("--memory", "4g", "--memory-swap", "4g", "--cpus", "2", "--pids-limit", "512")
 DIST = Path("toolboxv2") / "tb_web" / "tbjs" / "dist"
 # beendet alles, was in einer Shell-Session des Containers gestartet wurde
@@ -112,7 +112,7 @@ def ensure_image(say=print) -> str:
 # -- Sandbox -------------------------------------------------------------------
 
 def _tmp(key: str) -> str:
-    return f"isaa-bench-{re.sub(r'[^A-Za-z0-9_.-]', '_', key)}-"
+    return f"tb-work-{re.sub(r'[^A-Za-z0-9_.-]', '_', key)}-"
 
 
 def new_work_dir(key: str) -> Path:
@@ -174,7 +174,7 @@ class DockerBox:
         env = {"HOME": "/tmp/home", "TB_HOME": "/tmp/tb_home", "PYTHONPATH": "/project", "PYTHONIOENCODING": "utf-8",
                "NO_COLOR": "1", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
         user = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
-        mounts = [f"{self.work}:/project", f"{self.dir}:/bench/sh:ro", *([f"{grader}:/bench/grader:ro"] if grader else [])]
+        mounts = [f"{self.work}:/project", f"{self.dir}:/tb/sh:ro", *([f"{grader}:/tb/grader:ro"] if grader else [])]
         try:
             _docker("run", "-d", "--init", "--rm", "--name", self.name, "--label", f"{LABEL}={key}", "--network", "none",
                     *LIMITS, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", *user,
@@ -190,10 +190,10 @@ class DockerBox:
     def launch(self) -> dict:
         return {"args": ["docker", "exec", "-i", "-e", "__TB_SESSION_ID__={id}", self.name, "/bin/bash"],
                 "stop": ["docker", "exec", self.name, "python", "-c", STOP, "{id}"],
-                "script_dir": str(self.dir), "script_path": "/bench/sh"}
+                "script_dir": str(self.dir), "script_path": "/tb/sh"}
 
     def run(self, args: list[str], timeout: float) -> subprocess.CompletedProcess:
-        cmd = ["docker", "exec", self.name, "python", *(a.replace("{grader}", "/bench/grader") for a in args)]
+        cmd = ["docker", "exec", self.name, "python", *(a.replace("{grader}", "/tb/grader") for a in args)]
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=timeout)
         return subprocess.CompletedProcess(cmd, r.returncode, r.stdout.decode("utf-8", "replace"))
 

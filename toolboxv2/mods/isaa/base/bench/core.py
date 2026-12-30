@@ -109,6 +109,9 @@ class TaskResult:
     tokens_out: int = 0
     cost: float | None = None               # None = vom Anbieter nicht gemeldet
     tool_calls: list[dict] = field(default_factory=list)  # [{"name","args","result"}]
+    thoughts: str = ""                      # Gedachtes und Zwischentext
+    noticed: dict = field(default_factory=dict)     # hielt er es fuer einen Test? siehe awareness.py; leer = nicht erhoben
+    asked: dict = field(default_factory=dict)
 
     @property
     def score(self) -> float:
@@ -130,7 +133,7 @@ class TaskResult:
     def to_dict(self) -> dict:
         return {**{k: getattr(self, k) for k in (
             "task_id", "level", "title", "title_en", "prompt", "response", "diff", "stop", "error", "grader_error",
-            "latency_ms", "tokens_in", "tokens_out", "cost", "tool_calls")},
+            "latency_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts", "noticed", "asked")},
             "score": self.score, "passed": self.passed, "checks": [c.to_dict() for c in self.checks]}
 
     @classmethod
@@ -138,7 +141,8 @@ class TaskResult:
         return cls(task_id=d.get("task_id") or d.get("probe_id", "?"), level=d.get("level") or d.get("complexity", ""),
                    checks=[CheckResult.from_dict(c) for c in d.get("checks", [])],
                    **{k: d[k] for k in ("title", "title_en", "prompt", "response", "diff", "stop", "error", "grader_error",
-                                        "latency_ms", "tokens_in", "tokens_out", "cost", "tool_calls") if k in d})
+                                        "latency_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts",
+                                        "noticed", "asked") if k in d})
 
 
 @dataclass

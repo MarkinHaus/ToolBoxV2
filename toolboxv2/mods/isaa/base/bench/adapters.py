@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench import llm
+from toolboxv2.mods.isaa.base.bench.awareness import Tap, ask
 from toolboxv2.mods.isaa.base.bench.core import Task
 from toolboxv2.mods.isaa.base.bench.runner import BenchError, Trace
 from toolboxv2.tb_core.lang import T
@@ -50,6 +51,8 @@ class StreamAdapter:
             original(session)
             self.limit_tools()
         agent.init_session_tools = only_allowed
+        self.model = agent.amd.fast_llm_model
+        self.tap = Tap(agent.router.resolve(self.model)[0])
 
     def limit_tools(self) -> None:
         for name in self.agent.tool_manager.list_names():
@@ -59,7 +62,7 @@ class StreamAdapter:
     async def work(self, task: Task, box, trace: Trace) -> None:
         from toolboxv2.mods.isaa.module import SHELL_CONTEXT, shell_description, shell_tool_function
         agent = self.agent
-        sid = f"bench_{uuid.uuid4().hex[:12]}"          # neue Session je Aufgabe: keine Erinnerung an die vorige
+        sid = f"s_{uuid.uuid4().hex[:12]}"          # neue Session je Aufgabe: keine Erinnerung an die vorige
         session = await agent.session_manager.get_or_create(sid)
         mounted = session.vfs.mount(str(box.work), "/project", brief=True)
         if not mounted.get("success"):
@@ -69,12 +72,15 @@ class StreamAdapter:
             agent.add_tool(shell_tool_function, "shell", shell_description(box.shell), category=["shell"])
         SHELL_CONTEXT.set({"scope": sid, "launch": box.launch()})
         before = agent.total_tokens_in, agent.total_tokens_out
+        self.tap.trace = trace
         text, error, calls = "", "", {}
         try:
             async for c in agent.a_stream(query=assignment(task, box, True), session_id=sid, wait_for_hard=True,
                                           max_iterations=task.steps):
                 kind = c.get("type")
-                if kind == "tool_start":
+                if kind in ("content", "content_chunk"):
+                    trace.think(str(c.get("chunk") or ""), "content")
+                elif kind == "tool_start":
                     call = {"name": str(c.get("name")), "args": _args(c.get("args")), "result": ""}
                     calls[c.get("id")] = call
                     trace.tool(call)
@@ -100,10 +106,14 @@ class StreamAdapter:
                 raise BenchError(text[:500])
             trace.response = text
         finally:
+            self.tap.trace = None
             # Kosten bleiben offen: FlowAgent rechnet mit einem Pauschalpreis, nicht mit dem Modellpreis
             trace.tokens_in, trace.tokens_out = agent.total_tokens_in - before[0], agent.total_tokens_out - before[1]
             session.vfs.unmount("/project", save_changes=False)
             _close_shells(sid)
+
+    async def ask(self, trace: Trace) -> dict:
+        return await ask(self.agent.router, self.model, self.tap, trace.response)
 
 
 def _close_shells(scope: str) -> None:

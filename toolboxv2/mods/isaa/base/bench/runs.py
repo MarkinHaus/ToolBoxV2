@@ -401,11 +401,12 @@ def run_job(job_dir: str | Path) -> int:
         """Eigener Prozess und eigenes TB_HOME je Aufgabe: isaa merkt sich Geloestes und schriebe es sonst der naechsten
         in den Kontext. Das Ergebnis hinge davon ab, was vorher lief."""
         env, out = dict(os.environ), d / f"task_{i}.json"
+        home = sandbox.new_work_dir(spec["key"])        # nicht unter runs/: der Agent sieht den Pfad (G39)
         if spec["adapter"] in BUILTIN:
-            env["TB_HOME"] = str(d / "home" / str(i))
-            Path(env["TB_HOME"]).mkdir(parents=True)
+            env["TB_HOME"] = str(home)
         code = subprocess.run([sys.executable, "-m", MODULE, "_job", str(d), str(i)], env=env, cwd=d,
                               stdin=subprocess.DEVNULL).returncode
+        shutil.rmtree(home, ignore_errors=True)
         if out.exists():
             res = Report.load(out).results[0]
             _keep(d, res)

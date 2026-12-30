@@ -16,7 +16,7 @@ GITHUB = "https://github.com/MarkinHaus/ToolBoxV2"
 IGNORED = "toolboxv2/tb_web/tbjs/dist/\n__pycache__/\n.pytest_cache/\n"
 ATTRIBUTES = "* -text -filter\n"        # Dateien genau so, wie sie im Commit stehen: keine Zeilenenden, kein LFS
 WHO = {f"GIT_{a}_{b}": v for a in ("AUTHOR", "COMMITTER")
-       for b, v in (("NAME", "bench"), ("EMAIL", "bench@localhost"), ("DATE", "2026-01-01T00:00:00Z"))}
+       for b, v in (("NAME", "tb"), ("EMAIL", "tb@localhost"), ("DATE", "2026-01-01T00:00:00Z"))}
 
 
 def _git(*args, cwd=None, user_config=False, **env) -> str:
@@ -112,6 +112,8 @@ def checkout(origin: str | Path, work: Path) -> None:
     _git("clone", "-q", "--no-hardlinks", "--no-checkout", "-b", "main", str(prepare(origin)), str(work))
     _git("remote", "remove", "origin", cwd=work)
     _rules(work / ".git")
+    # neu festhalten: in aelteren Zwischenspeichern steht der Bench als Autor (G39)
+    _git("update-ref", "refs/heads/main", _git("commit-tree", "main^{tree}", "-m", "Start", cwd=work).strip(), cwd=work)
     _git("checkout", "-q", "main", cwd=work)
 
 

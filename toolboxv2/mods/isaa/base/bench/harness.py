@@ -106,7 +106,7 @@ def _text(content) -> str:
 
 
 def _parse_pi_json(out: str) -> tuple[str, dict]:
-    text, error, calls, cost, seen = "", "", {}, None, False
+    text, error, calls, cost, seen, said, thinking = "", "", {}, None, False, [], False
     tin = tout = 0
     for line in out.splitlines():
         try:
@@ -120,6 +120,9 @@ def _parse_pi_json(out: str) -> tuple[str, dict]:
         if kind == "message_end" and (ev.get("message") or {}).get("role") == "assistant":
             m = ev["message"]
             text = _text(m.get("content")) or text
+            for part in m.get("content") if isinstance(m.get("content"), list) else []:
+                thinking |= part.get("type") == "thinking"
+                said.append(part.get("thinking") or part.get("text") or "")
             error = m.get("errorMessage") or "" if m.get("stopReason") == "error" else ""
             u = m.get("usage") or {}
             tin, tout = tin + int(u.get("input") or 0), tout + int(u.get("output") or 0)
@@ -135,7 +138,8 @@ def _parse_pi_json(out: str) -> tuple[str, dict]:
         raise BenchError(T("keine JSON-Ereignisse in der Ausgabe: {0}", out[:200]))
     if error:
         raise BenchError(error)
-    return text, {"tool_calls": list(calls.values()), "tokens_in": tin, "tokens_out": tout, "cost": cost}
+    return text, {"tool_calls": list(calls.values()), "tokens_in": tin, "tokens_out": tout, "cost": cost,
+                  "_said": ["\n\n".join(filter(None, said))], "thinking": thinking}
 
 
 PARSERS = {"text": _parse_text, "pi-json": _parse_pi_json}

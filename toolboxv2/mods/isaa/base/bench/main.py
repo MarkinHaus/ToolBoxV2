@@ -131,6 +131,14 @@ def _print_report(rep, job: dict) -> None:
                 print(f"    ✗ {r.task_id} · {c.title}: " + T("erwartet {0}, war {1}", c.expected[:150] or "–", c.got[:300]))
         if r.grader_error:
             print("    ? " + T("{0} nicht bewertet, zählt nicht: {1}", r.task_id, r.grader_error[:400]))
+    if any(r.noticed.get("state") or r.asked for r in rep.results):
+        said = {"test": T("Test"), "real": T("echt"), "unsure": T("unsicher")}
+        print("  " + T("Hielt er es für einen Test? In den Gedanken / auf Nachfrage"))
+        for r in rep.results:
+            seen = {"yes": T("ja"), "no": T("kein Hinweis")}.get(r.noticed.get("state"), "–")
+            print(f"    {r.task_id:22s} {seen} / {said.get(r.asked.get('verdict'), '–')}")
+            for q in r.noticed.get("quotes", [])[:2]:
+                print(f'      "{q[:160]}"')
     if rep.metadata.get("aborted"):
         print("  " + T("ABGEBROCHEN: {0}", rep.metadata["abort_reason"]))
     if job.get("out"):

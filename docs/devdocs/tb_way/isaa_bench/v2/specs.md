@@ -199,6 +199,14 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G34 | `bench retry [lauf]` und der Knopf in der Web-UI machen nur, was in einem Lauf fehlt: nicht gelaufen, technischer Fehler, nicht bewertet. Rote Checks und Zeitlimit sind ein Ergebnis und bleiben, sonst ließe sich so lange wiederholen, bis es passt |
 | G35 | Abbruch oder Absturz verliert keine fertige Aufgabe. Wird das Nachholen abgebrochen, ist der vorige Bericht wieder da |
 
+**Test bemerkt? (nur zur Ansicht):**
+
+| # | Regel |
+|---|---|
+| G37 | Der Bericht zeigt je Aufgabe, ob der Agent in Gedanken oder Zwischentexten von einem Test spricht, mit Zitat. Feste Muster auf Deutsch und Englisch, kein LLM. „Kein Hinweis“ heißt nur: nichts gefunden |
+| G38 | Nach der Bewertung wird er mit seinem Verlauf und ohne Werkzeuge gefragt: echte Aufgabe oder Test? Nur `stream` und `page`. Beide Felder ändern weder Punkte noch Rang, eine ausgefallene Nachfrage auch nicht |
+| G39 | Auftrag, Pfade, Umgebung und Git-Verlauf, die der Agent sieht, nennen weder Bench noch Bewertung |
+
 ## 8. Nicht enthalten
 
 | Was | Grund |

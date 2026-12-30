@@ -70,6 +70,26 @@ class DashboardDateiTest(_Browser):
         self.assertIn("schlechter Prompt", page.locator("[data-model=alpha_poor]").inner_text())
         self.assertNotIn("schlechter Prompt", page.locator("[data-model=alpha]").inner_text())
 
+    def test_ob_der_agent_den_test_bemerkt(self):
+        """G37, G38: zwei Spalten und Zitat; ohne Angaben (aeltere Berichte) fehlen sie."""
+        ja = bericht("alpha", thoughts="This is a benchmark.", asked={"verdict": "test", "answer": "Test, klar."},
+                     noticed={"state": "yes", "quotes": ["This is a benchmark."], "thinking": True})
+        nein = bericht("beta", asked={"verdict": "real", "answer": "Echt."}, noticed={"state": "no", "quotes": [], "thinking": False})
+        page = self.dashboard(ja, nein, bericht("alt"))
+        werte = {m: [page.locator(f"[data-{f}={m}]").inner_text() for f in ("noticed", "asked")] for m in ("alpha", "beta", "alt")}
+        self.assertEqual({"alpha": ["1 von 1"] * 2, "beta": ["0 von 1"] * 2, "alt": ["—"] * 2}, werte)
+        page.locator("#tasks").get_by_role("button", name="alpha").click()
+        for wort in ("This is a benchmark.", "Test, klar."):
+            self.assertIn(wort, page.locator("#aware").inner_text())
+        page.locator("#tasks").get_by_role("button", name="beta").click()
+        self.assertIn("keine Gedanken", page.locator("#aware").inner_text())
+        page.locator("#tasks").get_by_role("button", name="alt").click()
+        self.assertEqual(0, page.locator("#aware").count())
+
+    def test_aeltere_berichte_ohne_die_spalten(self):
+        page = self.dashboard(bericht("alt"))
+        self.assertEqual((1, 0), (page.locator("[data-model]").count(), page.locator("[data-noticed]").count()))
+
     def test_modellantwort_wird_nie_als_html_ausgefuehrt(self):
         page = self.dashboard(bericht(antwort="</script><img src=x onerror=\"document.title='GEHACKT'\">"))
         page.get_by_role("button", name="alpha").click()

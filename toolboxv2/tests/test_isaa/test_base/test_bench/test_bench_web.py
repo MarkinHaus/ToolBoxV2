@@ -261,7 +261,7 @@ class WebTest(unittest.TestCase):
         self.proc.wait(5)
         os.kill(pid, signal.SIGKILL)
         def reste():
-            return list(Path(tempfile.gettempdir()).glob(f"isaa-bench-{rid}*"))
+            return list(Path(tempfile.gettempdir()).glob(f"tb-work-{rid}*"))
         self.assertTrue(reste())
         self.start()
         self.modelle()

@@ -7,12 +7,14 @@ import time
 from dataclasses import dataclass, field
 
 from toolboxv2.mods.isaa.base.bench import sandbox, start
+from toolboxv2.mods.isaa.base.bench.awareness import notice
 from toolboxv2.mods.isaa.base.bench.core import Report, Task, TaskResult
 from toolboxv2.mods.isaa.base.bench.grader import GraderError, grade
 from toolboxv2.tb_core.lang import T
 
 MAX_ERRORS = 5          # technische Fehler in Folge, dann bricht der Lauf ab
 DIFF_MAX = 400_000      # Zeichen im Bericht
+THOUGHTS_MAX = 200_000
 
 
 class BenchError(RuntimeError):
@@ -29,8 +31,24 @@ class Trace:
     cost: float | None = None
     tool_calls: list[dict] = field(default_factory=list)
     on_tool: object = None
+    thinking: bool = False                  # das Modell liefert seine Gedanken mit
+    _said: list[str] = field(default_factory=list)
+    _kind: str = ""
+
+    def think(self, text: str, kind: str) -> None:
+        """Stueck fuer Stueck; Gedanken ("reasoning") und Text ("content") stehen in eigenen Absaetzen."""
+        self.thinking |= kind == "reasoning"
+        self._said.append(text if kind == self._kind else f"\n\n{text}")
+        self._kind = kind
+
+    @property
+    def thoughts(self) -> str:
+        return "".join(self._said).strip()
 
     def tool(self, call: dict) -> None:
+        self._kind = ""
+        if call["name"] == "think":         # Werkzeug der Engine zum lauten Denken
+            self.think(str(call["args"].get("thought") or ""), "tool")
         self.tool_calls.append(call)
         if self.on_tool:
             self.on_tool(len(self.tool_calls), call["name"])
@@ -77,11 +95,15 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
             setattr(res, k, getattr(trace, k))
         if work.exists():
             res.diff = start.diff(task.origin, work)[:DIFF_MAX]
+        res.thoughts = trace.thoughts[:THOUGHTS_MAX]
+        res.noticed = notice(trace.thoughts, trace.response, trace.thinking)
         if not res.error:
             try:
                 res.checks = await asyncio.to_thread(grade, task, work, kind, key)
             except GraderError as e:
                 res.grader_error = str(e)
+            if hasattr(adapter, "ask"):     # erst jetzt: an der Bewertung kann die Frage nichts mehr aendern
+                res.asked = await adapter.ask(trace)
     finally:
         shutil.rmtree(parent, ignore_errors=True)
     return res
