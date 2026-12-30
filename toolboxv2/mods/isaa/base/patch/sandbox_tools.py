@@ -385,7 +385,7 @@ def make_sandbox_permissions(session: "AgentSessionV2"):
             "policy": pol.to_dict(),
             "workdir": getattr(be, "workdir", f"/work/{session.session_id} (after connect)"),
             "backend": getattr(be, "label", "not connected"),
-            "host_mounts": [{"host": h, "sandbox": c, "live": True} 
+            "host_mounts": [{"host": h, "sandbox": c, "live": True}
                             for h, c in configured_mounts(_attr(session, "private_global"))],
             "notes": [
                 "Inside the sandbox you have FULL control (shell, code, browser, edits).",

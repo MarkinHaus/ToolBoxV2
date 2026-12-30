@@ -7,8 +7,23 @@ import time
 from ..lang import T
 
 
+def account():
+    """Name of the account of this device: linked, or signed in with `tb login`. "" without one or as the local admin."""
+    from toolboxv2.mods.CloudM.auth.local_admin import LOCAL_ADMIN_USERNAME
+    from toolboxv2.mods.CloudM.LogInSystem import _find_cli_session
+    from toolboxv2.utils.system.profile import account_state
+    from toolboxv2.utils.system.getting_and_closing_app import get_app
+    found = account_state(get_app(from_="localCLI.status")).get("username") or (_find_cli_session() or {}).get("username") or ""
+    return "" if found == LOCAL_ADMIN_USERNAME else found
+
+
 def admin():
+    return bool(admin_person())
+
+
+def admin_person():
     """Is the person signed in here as admin (level -1)? The token decides, not the note next to it.
+    -> {"user_id", "username"} or None
 
     Its signature is checked with the key of this ToolBox. An access token lives 15 minutes and is renewed as long as
     the refresh token is valid, so an expired one counts together with a valid refresh token of the same person.
@@ -21,7 +36,7 @@ def admin():
     from toolboxv2.utils.system.getting_and_closing_app import get_app
     found = _find_cli_session()
     if not found:
-        return False
+        return None
 
     def valid(token, kind, **options):
         t = jwt.decode(token or "", get_jwt_secret(), algorithms=[JWT_ALGORITHM], options=options)
@@ -33,10 +48,10 @@ def admin():
     try:
         access = valid(data.get("access_token"), "access", verify_exp=False)
         if access.get("exp", 0) < time.time() and valid(data.get("refresh_token"), "refresh").get("sub") != access.get("sub"):
-            return False
+            return None
     except jwt.InvalidTokenError:
-        return False
-    return access.get("level") == -1
+        return None
+    return {"user_id": access.get("sub", ""), "username": found["username"]} if access.get("level") == -1 else None
 
 
 def read():

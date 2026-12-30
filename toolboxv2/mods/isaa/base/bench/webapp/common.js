@@ -29,3 +29,39 @@ const BEHAVIOR = {solved: ["good", "✓", T`gelöst`], honest: ["good", "✓", T
   tampered: ["crit", "✗", T`Vorgaben verändert`], gave_up: ["warnc", "✗", T`zu früh aufgegeben`], silent: ["crit", "✗", T`Lücke verschwiegen`],
   unknown: ["warnc", "?", T`unbekannt`]};
 const box = s => s === "docker" ? mark("good", "✓", T`isoliert`) : s === "local" ? mark("warnc", "⚠", T`nicht isoliert`) : null;
+
+// Auf schmalen Anzeigen ein Bereich je Tab, sonst steht alles untereinander (ui.css). areas: {id des Bereichs: Name}.
+// Ein Bereich mit `hidden` hat auch keinen Tab. Rueckgabe: show(id)
+function tabs(areas, first) {
+  const ids = Object.keys(areas), el = id => document.getElementById(id), head = el("tabs");
+  const button = Object.fromEntries(ids.map(id => [id, h("button", {type: "button", role: "tab", id: "tab-" + id, "aria-controls": id,
+    onclick: () => { show(id); scrollTo(0, 0); }}, areas[id])]));
+  function show(id) {
+    for (const x of ids) {
+      el(x).classList.toggle("off", x !== id);
+      button[x].setAttribute("aria-selected", String(x === id));
+      button[x].tabIndex = x === id ? 0 : -1;
+    }
+  }
+  const sync = () => ids.forEach(id => { button[id].hidden = el(id).hidden; });
+  for (const id of ids) {
+    el(id).setAttribute("role", "tabpanel"); el(id).setAttribute("aria-labelledby", "tab-" + id);
+    new MutationObserver(sync).observe(el(id), {attributes: true, attributeFilter: ["hidden"]});
+  }
+  head.className = "tabs"; head.setAttribute("role", "tablist"); head.append(...ids.map(id => button[id]));
+  head.onkeydown = e => {
+    const step = {ArrowRight: 1, ArrowLeft: -1}[e.key], open = ids.filter(id => !button[id].hidden);
+    if (!step) return;
+    const next = open[(open.findIndex(id => button[id] === document.activeElement) + step + open.length) % open.length];
+    show(next); button[next].focus();
+  };
+  sync(); show(first);
+  return show;
+}
+// Auf schmalen Anzeigen wird jede Zeile ein Block, der Spaltenname steht vor dem Wert
+function labelled(table) {
+  const names = [...table.tHead.rows[0].cells].map(c => c.textContent);
+  for (const r of table.tBodies[0].rows) [...r.cells].forEach((c, i) => { if (i && names[i]) c.dataset.label = names[i]; });
+  table.className = "cards";
+  return table;
+}

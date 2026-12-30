@@ -22,6 +22,7 @@ param(
     [string]$Version    = "",          # nightly | latest | x.x.x
     [string]$TbProfile  = "",          # local | server | developer -> tb -init <profile>
     [string]$Ui         = "",          # after install: cli | browser | none
+    [string]$Autostart  = "",          # yes | no | "" (ask, preselected): tb tray autostart on
     [switch]$JsonOutput,
     [switch]$DryRun,
     [switch]$Uninstall,
@@ -94,6 +95,7 @@ $INSTALL_PATH     = $Path
 $ENVIRONMENT      = "development"
 $INSTANCE_ID      = "tbv2_main"
 $FEATURES         = "core cli"
+$script:TbLanguage = ""       # StrictMode default: only a config sets it
 $script:tbFeaturesCfg = ""   # R9-BUG1: StrictMode-Default, wird evtl. von Config ueberschrieben
 $OPT_NGINX        = $false
 $OPT_DOCKER       = $false
@@ -285,6 +287,7 @@ function Phase-Config {
         if (-not $AssumeYes)  { $script:AssumeYes = Get-YamlField $Config "assume" "" }   # yes|no|""(ask)
         if (-not $TbProfile)  { $script:TbProfile = Get-YamlField $Config "profile" "" }
         if (-not $Ui)         { $script:Ui        = Get-YamlField $Config "ui" "" }
+        if (-not $Autostart)  { $script:Autostart = Get-YamlField $Config "autostart" "" }
         $script:TbLanguage = Get-YamlField $Config "language" ""   # de | en -> manifest app.language
         # T5/F1: Config-Schluessel tb_features (kommagetrennt) ueberschreibt FEATURES
         $script:tbFeaturesCfg = ""
@@ -469,6 +472,22 @@ function Invoke-InteractiveConfig {
         }
     }
     $script:FEATURES = $selFeatures.Trim()
+
+    # Tray icon (tb_core/tray): only where there is a desktop
+    if ([Environment]::UserInteractive -and -not $env:SSH_CONNECTION -and $TbProfile -ne "server" -and $INSTALL_MODE -ne "docker") {
+        if ($FEATURES -notmatch "\b(desktop|tray)\b") {
+            # an exact list in the config stays as it is, unless the config asks for the start after login
+            if ($script:tbFeaturesCfg -and $Autostart -ne "yes") { $script:Autostart = "no" }
+            else { $script:FEATURES = "$FEATURES tray" }
+        }
+        if (-not $Autostart) {
+            $script:Autostart = if ($AssumeYes) { $AssumeYes }
+                                elseif (Confirm-User "Start the ToolBox and its tray icon after login?" "y") { "yes" } else { "no" }
+        }
+        Log "Start after login: $Autostart"
+    } else {
+        $script:Autostart = "no"
+    }
 
     if ($AssumeYes -eq "yes") {
         if (-not $ENVIRONMENT -or $ENVIRONMENT -eq "development") { $script:ENVIRONMENT = "production" }
@@ -770,6 +789,18 @@ MINIO_SECRET_KEY=
 # ============================================================
 # UPDATE
 # ============================================================
+# `tb tray <args>` of this installation; only where the tray of tb_core/tray has run (older ones have no such commands).
+function Invoke-InstalledTray {
+    param([string]$TrayArgs)
+    $data = Get-YamlField "$INSTALL_PATH\install.manifest" "toolbox_home" $INSTALL_PATH
+    $tb = @("$INSTALL_PATH\bin\tb.exe", "$INSTALL_PATH\Scripts\tb.exe", "$env:LOCALAPPDATA\toolboxv2\bin\tb.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $tb -or -not (Test-Path "$data\.info\tray.lock")) { return "" }
+    $before = $env:TB_HOME
+    $env:TB_HOME = $data
+    try { return (& cmd /c "`"$tb`" tray $TrayArgs 2>&1" | Out-String) } finally { $env:TB_HOME = $before }
+}
+
 function Action-Update {
     Step "Update"
     $manifest = "$INSTALL_PATH\install.manifest"
@@ -778,6 +809,9 @@ function Action-Update {
     $script:RUNTIME       = Get-YamlField $manifest "runtime"
     $script:UV_BIN        = Get-YamlField $manifest "uv_path"
     $script:PYTHON_BIN    = Get-YamlField $manifest "python_path"
+    # Windows locks the files of a running program: the icon has to go before they are replaced
+    $icon = (Invoke-InstalledTray "status --json") -match '"icon": \{"running": true'
+    if ($icon) { Invoke-InstalledTray "stop" | Write-Host }
 
     switch ($INSTALL_MODE) {
         "native"  { $v = Install-Native; Phase-WriteManifests $v }
@@ -799,6 +833,8 @@ function Action-Update {
                 Log "Updated via uv from wheel"
                 JDone $v $INSTALL_PATH ""
             } else {
+                $env:UV_TOOL_DIR     = "$INSTALL_PATH\uv-tools"
+                $env:UV_TOOL_BIN_DIR = "$INSTALL_PATH\bin"
                 & $UV_BIN tool upgrade ToolBoxV2; Log "Updated via uv"
             }
         }
@@ -811,6 +847,7 @@ function Action-Update {
             Log "Updated from source"
         }
     }
+    if ($icon) { Invoke-InstalledTray "start" | Write-Host }
 }
 
 # ============================================================
@@ -827,12 +864,20 @@ function Action-Uninstall {
     Warn "This will remove ToolBoxV2 from: $homePath"
     if (-not (Confirm-User "Continue with uninstall?")) { Fail "Aborted." }
 
+    Invoke-InstalledTray "autostart off" | Write-Host
+    Invoke-InstalledTray "quit --yes" | Write-Host
+
     switch ($mode) {
         "docker" {
             docker rm -f toolboxv2 2>$null
             docker rmi ghcr.io/markinhaus/toolboxv2:latest 2>$null
         }
-        "uv"     { & $UV_BIN tool uninstall ToolBoxV2 2>$null }
+        "uv"     {
+            $uv = Get-YamlField $manifest "uv_path"
+            $env:UV_TOOL_DIR     = "$INSTALL_PATH\uv-tools"      # as at the installation, else uv looks at the tools of the person
+            $env:UV_TOOL_BIN_DIR = "$INSTALL_PATH\bin"
+            if ($uv) { & cmd /c "`"$uv`" tool uninstall ToolBoxV2 2>&1" | Out-String | Write-Host }
+        }
     }
 
     # Remove from PATH
@@ -966,6 +1011,10 @@ if ($ACTION -eq "install" -and -not $DryRun) {
                 & cmd /c "`"$tbRun`" manifest set app.language $($script:TbLanguage) 2>&1" | Out-String | Write-Host
                 if ($LASTEXITCODE -ne 0) { Warn "Could not set the language - run 'tb manifest set app.language $($script:TbLanguage)'" }
             }
+        }
+        if ($script:Autostart -eq "yes") {
+            & cmd /c "`"$tbRun`" tray autostart on 2>&1" | Out-String | Write-Host
+            if ($LASTEXITCODE -ne 0) { Warn "Could not switch on the start after login - run 'tb tray autostart on'" }
         }
         $uiMode = if ($Ui) { $Ui } elseif ($JsonOutput -or -not [Environment]::UserInteractive) { "none" } else { "cli" }
         switch ($uiMode) {

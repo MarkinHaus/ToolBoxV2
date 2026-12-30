@@ -809,6 +809,8 @@ class AgentModelData(BaseModel):
     enable_jobs: bool = True
     # looks up and builds for the ToolBox; None = nobody chose, then only "self" (extras/system_knowledge)
     system_knowledge: bool | None = None
+    # reads the skills of `npx skills add`; None = nobody chose, then only "self" (extras/npx_skills)
+    npx_skills: bool | None = None
     enable_docker: bool = True
     docker_config: DockerConfig | None = None
     # Built-in session tools (vfs_shell, sandbox_*, ...): None = all, list = only these, see with_only_custom_tools

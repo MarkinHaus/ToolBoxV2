@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SETUP = '''
 from toolboxv2.mods.Kurse.app import app as kurse
 from toolboxv2.mods.isaa.extras.live_obs_server import app as obs
-from toolboxv2.tb_core.localUI.tray_api import mount_tray_api, register_command_handler
+from toolboxv2.tb_core.tray.api import mount_tray_api, register_command_handler
 assert not app.mount_app(kurse, "/kurse", "k")
 assert not app.mount_app(obs, "/obs", "o")
 mount_tray_api(app)

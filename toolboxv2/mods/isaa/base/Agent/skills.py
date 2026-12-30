@@ -260,6 +260,7 @@ class SkillIOAnthropicFormat:
             name=metadata.name,
             triggers=triggers,
             instruction=body,
+            description=" ".join(str(metadata.description).split()),
             tools_used=tools_used,
             tool_groups=[],
             source=source_tag,
@@ -523,7 +524,10 @@ class SkillIOAnthropicFormat:
                 triggers.extend(words)
 
         # Remove duplicates and common words
-        stop_words = {'the', 'a', 'an', 'to', 'for', 'with', 'and', 'or', 'is', 'are'}
+        stop_words = {'the', 'a', 'an', 'to', 'for', 'with', 'and', 'or', 'is', 'are',
+                      # words of nearly every description: they would match nearly every request
+                      'user', 'users', 'asks', 'ask', 'wants', 'want', 'needs', 'need', 'this', 'that', 'when', 'use',
+                      'using', 'skill', 'best', 'write', 'writing', 'create', 'creating', 'any', 'all', 'you', 'their'}
         triggers = list(dict.fromkeys(t for t in triggers if t not in stop_words and len(t) > 2))
 
         return triggers[:10]  # Limit to 10 triggers

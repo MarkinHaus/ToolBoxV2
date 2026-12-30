@@ -2,13 +2,12 @@
  * Desktop Components Tests
  * ========================
  *
- * Tests for , DesktopStatusBar, MobileBottomNav, SystemTray
+ * Tests for DesktopStatusBar, MobileBottomNav
  */
 
 import {
     DesktopStatusBar,
     MobileBottomNav,
-    SystemTray,
     initPlatformUI
 } from '../index.js';
 
@@ -147,25 +146,6 @@ describe('MobileBottomNav', () => {
     });
 });
 
-describe('SystemTray', () => {
-    let tray;
-
-    beforeEach(() => {
-        isDesktop.mockReturnValue(true);
-        tray = new SystemTray({ tooltip: 'Test App' });
-    });
-
-    it('should call tauriAPI.invoke on updateStatus()', async () => {
-        await tray.updateStatus('online');
-        expect(tauriAPI.invoke).toHaveBeenCalledWith('update_tray_status', { status: 'online' });
-    });
-
-    it('should call tauriAPI.notify on showNotification()', async () => {
-        await tray.showNotification('Title', 'Body');
-        expect(tauriAPI.notify).toHaveBeenCalledWith('Title', 'Body');
-    });
-});
-
 describe('initPlatformUI', () => {
     beforeEach(() => {
         document.body.innerHTML = '';
@@ -178,7 +158,6 @@ describe('initPlatformUI', () => {
         const components = initPlatformUI();
 
         expect(components.statusBar).toBeDefined();
-        expect(components.tray).toBeDefined();
         expect(document.querySelector('.tb-status-bar')).toBeTruthy();
     });
 

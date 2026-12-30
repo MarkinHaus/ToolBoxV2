@@ -1,7 +1,7 @@
 """Tests für Tray + Daemon Integration (A, B, C, D5).
 
 Testet echte Logik:
-- A1: TrayClient report/shutdown (tray_api.py)
+- A1: TrayClient report/shutdown (tb_core/tray/api.py)
 - A2: TrayClient payload Korrektheit
 - B: has_active_subscribers Detection
 - C: Graceful shutdown path (indirect)
@@ -13,7 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _PROJECT_ROOT not in sys.path:
@@ -32,7 +32,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_report_sends_running_true(self, mock_urlopen):
         """TrayClient.report(running=True) sendet korrektes JSON."""
-        from toolboxv2.tb_core.localUI.tray_api import TrayClient
+        from toolboxv2.tb_core.tray.api import TrayClient
 
         client = TrayClient("test_daemon", label="Test Daemon")
         client.report(running=True, pid=12345, url="http://localhost:5000")
@@ -51,7 +51,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_shutdown_sends_running_false(self, mock_urlopen):
         """TrayClient.shutdown() sendet running=False."""
-        from toolboxv2.tb_core.localUI.tray_api import TrayClient
+        from toolboxv2.tb_core.tray.api import TrayClient
 
         client = TrayClient("test_worker")
         client.shutdown()
@@ -65,7 +65,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_notify_sends_message(self, mock_urlopen):
         """TrayClient.notify() sendet message an /tray/notify."""
-        from toolboxv2.tb_core.localUI.tray_api import TrayClient
+        from toolboxv2.tb_core.tray.api import TrayClient
 
         client = TrayClient("test_worker")
         client.notify("Test notification", level="warning")
@@ -81,7 +81,7 @@ class TestTrayClient(unittest.TestCase):
     def test_disabled_when_no_url(self):
         """TrayClient ohne TB_TRAY_URL ist disabled und crasht nicht."""
         os.environ.pop("TB_TRAY_URL", None)
-        from toolboxv2.tb_core.localUI.tray_api import TrayClient
+        from toolboxv2.tb_core.tray.api import TrayClient
 
         client = TrayClient("disabled_worker")
         self.assertFalse(client.enabled)
@@ -92,7 +92,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_network_error_silent(self, mock_urlopen):
         """Netzwerkfehler werden still geschluckt (best-effort)."""
-        from toolboxv2.tb_core.localUI.tray_api import TrayClient
+        from toolboxv2.tb_core.tray.api import TrayClient
 
         mock_urlopen.side_effect = ConnectionRefusedError("No server")
 
@@ -104,7 +104,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_heartbeat_thread_starts(self, mock_urlopen):
         """Heartbeat-Thread startet und published periodisch."""
-        from toolboxv2.tb_core.localUI.tray_api import TrayClient
+        from toolboxv2.tb_core.tray.api import TrayClient
 
         client = TrayClient("heartbeat_worker")
         client.report(running=True)
@@ -123,7 +123,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_report_stores_last_sent(self, mock_urlopen):
         """report() speichert last_sent für heartbeat."""
-        from toolboxv2.tb_core.localUI.tray_api import TrayClient
+        from toolboxv2.tb_core.tray.api import TrayClient
 
         client = TrayClient("store_worker")
         client.report(running=True, pid=99999, metric="42rps")
@@ -137,7 +137,7 @@ class TestHasActiveSubscribers(unittest.TestCase):
 
     def test_returns_bool(self):
         """has_active_subscribers gibt bool zurück und crasht nicht."""
-        from toolboxv2.tb_core.localUI.tray_api import has_active_subscribers
+        from toolboxv2.tb_core.tray.api import has_active_subscribers
 
         result = has_active_subscribers()
         self.assertIsInstance(result, bool)
@@ -220,81 +220,6 @@ class TestCleanupStalePid(unittest.TestCase):
         result = cleanup_stale_pid(self.info_folder, "test")
         self.assertTrue(result)
         self.assertFalse(os.path.exists(pid_file))
-
-
-class TestTrayStateParsing(unittest.TestCase):
-    """A1: Logik die State-Dict ins Menu umwandelt (pure logic, no imports).
-
-    Testet die selbe Logik die in fallback_tray.py get_menu() steckt,
-    aber isoliert ohne pystray Dependency.
-    """
-
-    def _build_instance_list(self, state):
-        """Replikation der get_menu() instance-building Logik."""
-        if state is None:
-            return None, 0
-        running = sum(1 for w in state.values() if isinstance(w, dict) and w.get("running"))
-        instance_items = []
-        for wid, info in state.items():
-            if not isinstance(info, dict):
-                continue
-            label = info.get("label", wid)
-            pid = info.get("pid", "?")
-            is_running = info.get("running", False)
-            dot = "\u25cf" if is_running else "\u25cb"
-            instance_items.append(f"{dot} {label} (pid={pid})")
-        return instance_items, running
-
-    def test_empty_state(self):
-        items, running = self._build_instance_list({})
-        self.assertEqual(running, 0)
-        self.assertEqual(len(items), 0)
-
-    def test_all_running(self):
-        state = {
-            "daemon": {"label": "Daemon", "pid": 100, "running": True},
-            "http": {"label": "HTTP Worker", "pid": 101, "running": True},
-        }
-        items, running = self._build_instance_list(state)
-        self.assertEqual(running, 2)
-        self.assertEqual(len(items), 2)
-        self.assertIn("\u25cf", items[0])
-
-    def test_mixed_state(self):
-        state = {
-            "daemon": {"label": "Daemon", "pid": 100, "running": True},
-            "http": {"label": "HTTP Worker", "pid": 101, "running": False},
-        }
-        items, running = self._build_instance_list(state)
-        self.assertEqual(running, 1)
-        self.assertIn("\u25cf", items[0])
-        self.assertIn("\u25cb", items[1])
-
-    def test_non_dict_values_skipped(self):
-        state = {
-            "bad": "not_a_dict",
-            "daemon": {"label": "Daemon", "pid": 100, "running": True},
-        }
-        items, running = self._build_instance_list(state)
-        self.assertEqual(len(items), 1)
-        self.assertEqual(running, 1)
-
-    def test_none_state(self):
-        items, running = self._build_instance_list(None)
-        self.assertIsNone(items)
-        self.assertEqual(running, 0)
-
-
-class TestFallbackTrayImportable(unittest.TestCase):
-    """Smoke test: fallback_tray Modul importierbar ohne Crash."""
-
-    def test_import_module(self):
-        """fallback_tray kann importiert werden."""
-        import importlib
-        mod = importlib.import_module("toolboxv2.utils.extras.fallback_tray")
-        self.assertTrue(hasattr(mod, "run_fallback_tray"))
-        self.assertTrue(hasattr(mod, "cleanup_active_tray"))
-        self.assertTrue(hasattr(mod, "load_tray_icon"))
 
 
 class TestServiceManagerAutostart(unittest.TestCase):
@@ -435,31 +360,12 @@ class TestDaemonServiceE2EValidation(unittest.TestCase):
         self.assertTrue('name == "daemon"' in src or "name == 'daemon'" in src,
                         "Recursion guard missing — daemon würde sich selbst spawnen")
 
-    def test_tray_autostart_wired_in_main(self):
-        """__main__.py: check_and_start_fallback aktiv (nicht auskommentiert)."""
-        import toolboxv2.__main__ as m
-        src = inspect.getsource(m)
-        self.assertIn("async def check_and_start_fallback", src)
-        self.assertIn("run_bg_task_advanced(check_and_start_fallback)", src)
-        # Aufruf darf nicht in Kommentarzeile stehen
-        for line in src.splitlines():
-            if "run_bg_task_advanced(check_and_start_fallback())" in line:
-                self.assertFalse(line.strip().startswith("#"),
-                                 "check_and_start_fallback ist auskommentiert")
-
     def test_daemon_reports_to_tray_in_main(self):
         """__main__.py: Daemon reportet via TrayClient."""
         import toolboxv2.__main__ as m
         src = inspect.getsource(m)
         self.assertIn("TrayClient", src)
         self.assertIn("report(running=True", src)
-
-    def test_fallback_tray_fetches_state(self):
-        """fallback_tray hat dynamisches State-Fetching (A1)."""
-        import toolboxv2.utils.extras.fallback_tray as ft
-        src = inspect.getsource(ft)
-        self.assertIn("fetch_tray_state", src)
-        self.assertIn("/tray/state", src)
 
     def test_daemon_command_is_bgr(self):
         """daemon Service command == 'python -m toolboxv2 -bgr'."""

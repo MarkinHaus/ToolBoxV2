@@ -95,7 +95,9 @@ def register_wizard_routes(app) -> None:
             return err
         from toolboxv2.utils.system.profile import onboarding_state
         inst = onboarding_state()  # same source as CLI: manifest app.profile
+        from .hub import tray_settings
         return {"language": language(), "first_run": inst["first_run"], "installed": inst["installed"],
+                "tray": tray_settings(),
                 "profile": inst["profile"],
                 "needs_account": inst.get("needs_account", False),
                 "account": inst.get("account")}

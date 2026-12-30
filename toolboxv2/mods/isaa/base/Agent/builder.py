@@ -520,6 +520,9 @@ class AgentConfig(BaseModel):
     enable_lsp: Optional[bool] = None
     docker_config: Optional[DockerConfig] = None
 
+    # Reads the skills of `npx skills add`. None = nobody chose: on for "self", off for all others
+    npx_skills: Optional[bool] = None
+
     # Rule config path
     rule_config_path: Optional[str] = None
 
@@ -752,6 +755,14 @@ class FlowAgentBuilder:
         True or False always wins; None (default) means on for "self" only. A built agent changes it with
         ``agent.set_system_knowledge(...)``."""
         self.config.system_knowledge = enabled
+        return self
+
+    def with_npx_skills(self, enabled: Optional[bool] = True) -> "FlowAgentBuilder":
+        """The agent reads the skills installed with ``npx skills add`` (extras/npx_skills).
+
+        True or False always wins; None (default) means on for "self" only. A built agent changes it with
+        ``agent.set_npx_skills(...)``."""
+        self.config.npx_skills = enabled
         return self
 
     # =========================================================================
@@ -1529,6 +1540,7 @@ class FlowAgentBuilder:
                     web_config=self.config.web_config,
                     enable_jobs=self.config.enable_jobs,
                     system_knowledge=self.config.system_knowledge,
+                    npx_skills=self.config.npx_skills,
                     keep_tools=self.config.keep_tools,
                     sub_agents=self.config.sub_agents,
                     docker_config=self.config.docker_config,

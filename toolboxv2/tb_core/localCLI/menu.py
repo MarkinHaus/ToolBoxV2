@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..lang import N_, T
 from ..cliAdapter import Action, Page, Row, Tool, ToolError, guard, load, names
-from . import devices, foreground, jobs, ssh_names, status
+from . import devices, foreground, jobs, ssh_names, status, tunnels
 from .output import Output
 from .pages import LOG, Choice, Clear, Confirm, Foreground, Form, Home, Local, Open, Place, Quit, Screen
 
@@ -53,15 +53,23 @@ def desktop():
     return not sys.platform.startswith("linux") or bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
 
 
+def over_ssh():
+    return bool(os.getenv("SSH_CONNECTION") or os.getenv("SSH_TTY"))
+
+
 def _python(argv):
     from ..localUI.commands import _python
     return _python(foreground.CTTY + BOOT, *argv)
 
 
 def _whole(argv, env=None):
-    """`tb <argv>` with this terminal. One at a time: another one that was left has to be closed first."""
+    """`tb <argv>` with this terminal."""
     name = jobs.short(shlex.join(argv))
-    start = Foreground(lambda: foreground.run(_python(argv), {**os.environ, **(env or {})}, name))
+    return _alone(name, Foreground(lambda: foreground.run(_python(argv), {**os.environ, **(env or {})}, name)))
+
+
+def _alone(name, start):
+    """One application at a time: another one that was left has to be closed first."""
     if not (other := foreground.running()):
         return start
 
@@ -74,11 +82,12 @@ def _whole(argv, env=None):
 
 
 def _away():
-    """For the head line: the application that was left."""
+    """For the head line: devices that are open in the browser, the application that was left."""
     s = foreground.current()
+    there = "".join(f" ⇄ {n}" for n in tunnels.names())
     if s is None:
-        return ""
-    return T(" ● {0} läuft · F6 ", s.name) if s.code is None else T(" {0} ist fertig · F6 zeigt es ", s.name)
+        return there and there + " "
+    return (T(" ● {0} läuft · F6 ", s.name) if s.code is None else T(" {0} ist fertig · F6 zeigt es ", s.name)) + there
 
 
 def _leave():
@@ -258,7 +267,7 @@ class Start(Local):
 
     def keys(self):
         return [T("Enter starten"), "Tab Details", T("+ anheften"), T("F2 Dienste"), T("F3 Aufträge"), T("F4 Fehler"),
-                T("F5 Geräte"), "F6 Terminal", *(["F7 Browser"] if desktop() else []), T("F8 Werkzeuge")]
+                T("F5 Geräte"), "F6 Terminal", *(["F7 Browser"] if desktop() or over_ssh() else []), T("F8 Werkzeuge")]
 
     def below(self):
         rows = [j for j in self.jobs if j["id"] not in self.gone and (self.isaa_on or "isaa" not in j["line"].lower())]
@@ -455,15 +464,14 @@ def open_browser(item=None):
     import urllib.request
     import webbrowser
 
-    from toolboxv2.utils.extras.fallback_tray import _start_local_ui
     from toolboxv2.tb_web.endpoint import local_ui_port
 
-    from ..localUI.app import HOST, is_localui
+    from ..localUI.app import HOST, is_localui, start_detached
     if not desktop():
         raise ToolError(T("Hier ist kein Desktop: Der Browser lässt sich nicht öffnen"))
     port = local_ui_port()
     if not is_localui(port):
-        _start_local_ui()
+        start_detached()
         for _ in range(60):
             time.sleep(0.5)
             if is_localui(port):
@@ -691,7 +699,8 @@ class Devices(Local):
                     note="" if rows else T("Kein Gerät. n trägt eines ein; angemeldet wird mit deinem SSH-Schlüssel"))
 
     def keys(self):
-        return [T("Enter verbinden oder übernehmen"), *(f"{a.key} {a.label}" for a in self.actions(())), T("/ suchen"), T("Esc zurück")]
+        return [T("Enter verbinden oder übernehmen"), *(f"{a.key} {a.label}" for a in self.actions(())),
+                *(["F7 Browser"] if desktop() else []), T("/ suchen"), T("Esc zurück")]
 
     @staticmethod
     def _get(name):
@@ -707,13 +716,17 @@ class Devices(Local):
         if "file" in d:
             return self._save(path, None, d["name"], d["target"], str(d["port"]), d["tb"])
         self.states.clear()
-        return Foreground(lambda: devices.connect(d, []), hold=False)
+        return _alone(d["name"], Foreground(lambda: devices.cli(d, menu=True), hold=False))
+
+    def browser(self, name):
+        return tunnels.show(self._get(name)) if name else open_browser()
 
     def _save(self, path, old, name, target, port, tb):
         try:
             devices.save(name.strip(), target.strip(), port.strip() or 22, tb.strip() or "tb", old)
         except ValueError as e:
             raise ToolError(str(e)) from None
+        tunnels.end(old)
         return T("{0} gespeichert", name.strip())
 
     def _delete(self, path, name):
@@ -721,6 +734,7 @@ class Devices(Local):
         if "file" in d:
             raise ToolError(T("Das ist nur ein Vorschlag aus {0}, dort wird nichts geändert", d["file"]))
         devices.remove(name)
+        tunnels.end(name)
         return T("Gelöscht, die Adresse war {0}", devices.address(d))
 
     def _again(self, path, row):
@@ -792,15 +806,11 @@ def _failed(e):
     tb_logger.get_logger().error("localCLI: %s", e, exc_info=e)
 
 
-def _tray(profile):
+def _tray():
     """On a desktop the CLI brings its tray along (specs.md §5)."""
-    from toolboxv2.utils.clis.service_manager import ServiceManager
-    from toolboxv2.utils.extras.fallback_tray import wanted
+    from .. import tray
     try:
-        mgr = ServiceManager()
-        set_to = (mgr.load_config().get("services", {}).get("tray") or {}).get("auto_start")
-        if wanted(profile, mgr.is_service_running("tray")[0], set_to):
-            mgr.start_service("tray")
+        tray.ensure()
     except Exception as e:                  # never a reason not to open the CLI
         _failed(e)
 
@@ -833,22 +843,32 @@ def _main(tool, out):
             screen.enter(whole=True)
 
     def browser(screen):
-        screen.do(open_browser, "Browser")
+        if not desktop():
+            screen.result(Foreground(lambda: print(T(
+                "Auf deinem PC ausführen und dort den Link öffnen, den der Befehl nennt:\n\n{0}\n\n"
+                "Einfacher: das Gerät auf dem PC unter F5 eintragen, dann öffnet F7 den Browser von selbst.\n",
+                tunnels.by_hand()))), screen.place)
+        elif isinstance(tool := screen.place.tool, Devices):
+            screen.place.message = ""
+            screen._row(lambda name: screen.do(lambda: tool.browser(name), T("Browser wird geöffnet")))
+        else:
+            screen.do(open_browser, "Browser")
 
     def page(cls):
         return lambda screen: screen.push(cls(), base=1)
     keys = {2: page(Services), 3: page(Jobs), 4: page(Errors), 5: page(Devices), 6: whole,
-            **({7: browser} if desktop() else {}), 8: page(Tools),
+            **({7: browser} if desktop() or over_ssh() else {}), 8: page(Tools),
             9: lambda screen: screen.push(Log(log), base=1)}
     screen = Screen(start, run=run_command, admin=person.admin, veil=person.veil, device=platform.node(), ssh=ssh,
                     tools=keys, failed=_failed, log=log, wipe=out.clear, paused=out.paused,
                     output=create_output(out.terminal), away=_away, leave=_leave)
     if tool:
         screen.stack.append(Place(load(tool)))
-    threading.Thread(target=_tray, args=(start.state["profile"],), daemon=True).start()
+    threading.Thread(target=_tray, daemon=True).start()
     try:
         code = asyncio.run(screen.run())
     finally:
         foreground.close()
+        tunnels.close()
     tb_logger.flush(2)
     return code

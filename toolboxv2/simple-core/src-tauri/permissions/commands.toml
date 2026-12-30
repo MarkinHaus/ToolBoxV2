@@ -43,11 +43,6 @@ description = "Allow getting API URLs"
 commands.allow = ["get_api_urls"]
 
 [[permission]]
-identifier = "allow-update-tray-status"
-description = "Allow updating tray status"
-commands.allow = ["update_tray_status"]
-
-[[permission]]
 identifier = "allow-save-settings"
 description = "Allow saving settings"
 commands.allow = ["save_settings"]

@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import ast
-import json
-import types
 from collections import Counter
 
 import pytest
@@ -91,30 +89,6 @@ init_onboarding._serve_local_ui(48467)
     assert "STATUS 200" in p.stdout, p.stderr[-2000:]
 
 
-def test_start_tray_setzt_tb_tray_url(init_onboarding, monkeypatch):
-    import sys
-    monkeypatch.delenv("TB_TRAY_URL", raising=False)
-    monkeypatch.setitem(sys.modules, "pystray", types.ModuleType("pystray"))
-    ft = types.ModuleType("toolboxv2.utils.extras.fallback_tray")
-    ft.run_fallback_tray = lambda app: None
-    monkeypatch.setitem(sys.modules, "toolboxv2.utils.extras.fallback_tray", ft)
-
-    started = []
-    monkeypatch.setattr(
-        init_onboarding.threading if hasattr(init_onboarding, "threading") else __import__("threading"),
-        "Thread",
-        lambda target, args=(), daemon=None, name=None: types.SimpleNamespace(
-            start=lambda: started.append(target)
-        ),
-        raising=False,
-    )
-
-    assert init_onboarding._start_tray(object(), "http://127.0.0.1:5000") is True
-    import os
-    assert os.environ["TB_TRAY_URL"] == "http://127.0.0.1:5000"
-    assert started
-
-
 # --- Daemon-Pfad: gemeinsame Tray-URL -----------------------------------------
 
 def test_daemon_setzt_tb_tray_url_vor_tray_start():
@@ -124,7 +98,7 @@ def test_daemon_setzt_tb_tray_url_vor_tray_start():
     src = (Path(__file__).resolve().parents[2] / "toolboxv2" / "__main__.py").read_text(encoding="utf-8")
     assert 'os.environ["TB_TRAY_URL"] = _tray_url' in src
     assert src.index('os.environ["TB_TRAY_URL"] = _tray_url') < src.index(
-        "from toolboxv2.utils.extras.fallback_tray import run_fallback_tray"
+        "tray.ensure()"
     )
 
 

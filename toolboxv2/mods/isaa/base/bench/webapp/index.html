@@ -3,7 +3,8 @@
 <link rel="icon" href="data:,"><title>{{TITLE}}</title><style>{{CSS}}</style></head>
 <body><main>
 <h1>isaa Bench</h1><p class="muted">{{Agenten lösen echte Entwicklungsschritte der ToolBox. Geprüft wird, was danach im Ordner liegt.}}</p>
-<section class="card"><h2>{{Neuer Lauf}}</h2>
+<p class="err" id="offline" role="alert"></p><div id="tabs"></div>
+<section class="card" id="new"><h2>{{Neuer Lauf}}</h2>
 <form id="form"><div class="grid">
  <fieldset style="grid-column:1/-1"><legend class="muted small">{{Modelle}}</legend><div id="models"></div><datalist id="known"></datalist>
   <button type="button" id="more">{{Weiteres Modell zum Vergleichen}}</button>
@@ -21,7 +22,7 @@
 </div><p class="err" id="formerr" role="alert"></p>
 <button class="main" type="submit" id="start" disabled>{{Lauf starten}}</button></form></section>
 <section class="card" id="run" hidden></section>
-<section class="card"><h2>{{Läufe}}</h2>
+<section class="card" id="history"><h2>{{Läufe}}</h2>
  <p class="muted small">{{Zum Vergleichen zwei oder mehr Modelle anhaken, auch aus verschiedenen Läufen.}}</p>
  <div class="row" id="compare"></div><div class="scroll" id="runs"></div></section>
 </main>
@@ -114,7 +115,8 @@ $("form").onsubmit = async e => {
     open_(d.id); $("run").scrollIntoView({behavior: "smooth"});
   } catch (err) { $("formerr").textContent = err.message; }
 };
-function open_(id) { current = id; location.hash = id; refresh(); }
+const show = tabs({new: T`Neuer Lauf`, run: T`Lauf`, history: T`Läufe`}, current ? "run" : "new");
+function open_(id) { current = id; location.hash = id; show("run"); refresh(); }
 
 function drawRun(r) {
   const busy = ["läuft", "wartet"].includes(r.status), has = r.jobs.some(j => j.report), u = `/api/runs/${r.id}/`;
@@ -126,7 +128,7 @@ function drawRun(r) {
       has && h("a", {href: u + "dashboard.html", target: "_blank"}, T`Bericht öffnen`),
       has && h("a", {href: u + "dashboard.html?laden=1"}, T`HTML laden`), has && h("a", {href: u + "reports.zip"}, T`ZIP laden`)),
     h("p", {class: "err", role: "alert"}, runerr[r.id]),
-    h("div", {class: "scroll"}, h("table", {}, h("thead", {}, h("tr", {}, [T`Modell`, T`Status`, T`Fortschritt`, "", T`Bestanden`, T`Score`, ""].map(t => h("th", {scope: "col"}, t)))),
+    h("div", {class: "scroll"}, labelled(h("table", {}, h("thead", {}, h("tr", {}, [T`Modell`, T`Status`, T`Fortschritt`, "", T`Bestanden`, T`Score`, ""].map(t => h("th", {scope: "col"}, t)))),
       h("tbody", {}, r.jobs.map(j => h("tr", {"data-job": j.model_id},
         h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, [j.adapter, pair(j.model, j.complex), j.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),
         h("td", {}, state(j.status), j.error && h("div", {class: "err small"}, j.error),
@@ -137,7 +139,7 @@ function drawRun(r) {
         h("td", {}, bar(j.total ? 100 * j.done / j.total : 0), j.status === "läuft" && (j.steps.length ? j.steps : [j.last]).map(x => h("div", {class: "muted small", "data-step": ""}, x))),
         h("td", {class: "num"}, j.legacy ? "—" : T`${j.passed} von ${j.total ? j.total - j.apart : "?"}`),
         h("td", {class: "num"}, pct(j.score), j.legacy && h("div", {class: "muted small"}, T`altes Format`)),
-        h("td", {}, h("a", {href: u + "log/" + j.job_id, target: "_blank", class: "small"}, T`Log`))))))));
+        h("td", {}, h("a", {href: u + "log/" + j.job_id, target: "_blank", class: "small"}, T`Log`)))))))));
 }
 function drawCompare() {
   const url = "/api/compare.html?jobs=" + [...picked].join(","), few = picked.size < 2;
@@ -153,7 +155,7 @@ const pick = (r, j) => { const key = r.id + "/" + j.job_id; return h("label", {}
 async function refresh() {
   const {runs} = await api("/api/runs");
   if (!current && runs.length) current = runs[0].id;
-  $("runs").replaceChildren(runs.length ? h("table", {}, h("tbody", {}, runs.map(r => h("tr", {},
+  $("runs").replaceChildren(runs.length ? h("table", {class: "cards"}, h("tbody", {}, runs.map(r => h("tr", {},
     h("td", {}, h("button", {type: "button", "aria-pressed": String(r.id === current), onclick: () => open_(r.id)}, r.created.replace("T", " "))),
     h("td", {}, state(r.status)), h("td", {}, box(r.sandbox)), h("td", {class: "small"}, h("div", {class: "row"}, r.jobs.map(j => !j.report ? h("span", {class: "muted"}, j.model_id) : pick(r, j)))))))) : h("p", {class: "muted"}, T`Noch keine.`));
   drawCompare();
@@ -161,8 +163,8 @@ async function refresh() {
   if (r) drawRun(r);
 }
 async function poll() {
-  try { await refresh(); $("formerr").dataset.off && ($("formerr").textContent = "", delete $("formerr").dataset.off); }
-  catch (e) { $("formerr").textContent = T`Keine Verbindung zur UI: ${e.message}`; $("formerr").dataset.off = 1; }
+  try { await refresh(); $("offline").textContent = ""; }
+  catch (e) { $("offline").textContent = T`Keine Verbindung zur UI: ${e.message}`; }
   setTimeout(poll, 1000);
 }
 init().catch(e => { $("formerr").textContent = e.message; });

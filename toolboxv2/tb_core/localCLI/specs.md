@@ -67,9 +67,9 @@ Enter starten · Tab Details · + anheften · F2 Dienste · F3 Aufträge · F4 F
 | F6 oder Alt+6 in der Anwendung | zurück ins Menü, **die Anwendung läuft weiter**. Oben steht „● … läuft · F6“. Dieselbe Taste führt wieder hinein, das Bild wird neu gezeichnet; bei einfachen Programmen stehen die letzten Zeilen da. Umschalt+F6 kommt als F6 bei der Anwendung an. Ist sie inzwischen fertig, steht das oben, F6 zeigt ihr Ende |
 | Zweite Anwendung | Immer nur eine. „… läuft noch und muss zuerst geschlossen werden“: schließen und neue starten, zurück zur laufenden, oder Esc |
 | CLI beenden, während eine läuft | „… läuft noch. Sicher beenden?“: zurück zur Anwendung (erste Wahl) oder Anwendung schließen und CLI beenden. Wird das Fenster geschlossen, endet sie mit |
-| Grenzen | Sie lebt so lange wie die CLI. Eine SSH-Verbindung aus F5 lässt sich nicht verlassen. Unter Windows braucht es `pywinpty` (Abhängigkeit nur dort); fehlt es, bleibt nur 3× Strg+C, und die CLI sagt das |
+| Grenzen | Sie lebt so lange wie die CLI. Unter Windows braucht es `pywinpty` (Abhängigkeit nur dort); fehlt es, bleibt nur 3× Strg+C, und die CLI sagt das |
 | Zurück aus dem Terminal | Oben steht sofort, was läuft und wie man zurückkommt. Ein Strg+C bekommt der Befehl selbst. **Drei innerhalb von 2 s beenden ihn immer**, auch wenn er hängt oder Strg+C abfängt; danach steht das Menü wieder da. Beendet wird nur seine eigene Sitzung, gestartete Dienste laufen weiter. Unter Windows zählt die Taste nur, solange das Fenster vorn ist |
-| F7 Browser | öffnet localUI, nur auf dem Desktop |
+| F7 oder Alt+7, Browser | öffnet localUI. In F5 und in der CLI eines Geräts die des Geräts: §4, „Browser eines Geräts“. Umschalt+F7 kommt dort als F7 an |
 | F8 Werkzeuge | alle Werkzeuge mit ihrer Stufe (automatisch, angebunden, nativ); Enter öffnet die native Seite oder die Befehle des Werkzeugs |
 | Ersatztasten | Alt+2 bis Alt+9, weil manche Terminals und SSH-Programme F-Tasten abfangen |
 | Buchstaben | auf dem Startbild suchen sie. Auf allen anderen Seiten sind sie Tasten, dort öffnet `/` die Suche |
@@ -107,22 +107,41 @@ nimmt `en` als Antwort; danach geht es auf Englisch weiter. Regeln: [`lang/READM
 | Port 22 | wird nicht übergeben, damit der Port aus der SSH-Konfiguration gilt |
 | Prüfung | Name: Kleinbuchstaben, Ziffern, `-`, `_`. Keine Angabe darf mit `-` beginnen; Leer- und Steuerzeichen sind verboten |
 | Bearbeiten | `n` neu, `e` ändern, `d` löschen (nur den Eintrag, nichts auf dem Gerät) |
-| Verbinden | Enter öffnet die CLI des Geräts. Esc auf dessen Startbild beendet sie, dann ist die eigene CLI wieder da (`l` entfiel: Auf dem Startbild suchen Buchstaben) |
+| Verbinden | Enter öffnet die CLI des Geräts. Esc auf dessen Startbild beendet sie, dann ist die eigene CLI wieder da (`l` entfiel: Auf dem Startbild suchen Buchstaben). F6 geht zurück ins eigene Menü, die Verbindung bleibt; auch sie zählt als die eine Anwendung aus §2. `tb @name` aus der Shell hat kein Menü dahinter, dort geht F6 ans Gerät |
 | Terminal | `tb @name befehl` bekommt eines, wenn man selbst in einem sitzt. In Skripten bleibt die Ausgabe unverändert |
 | Zustand | F5 fragt alle Geräte gleichzeitig mit `tb status --json`, höchstens 10 s, ohne die Liste zu blockieren. Dabei fragt SSH nie nach einem Passwort |
 | Verbindung | das `ssh` des Systems als Argument-Liste. Host-Schlüssel-Prüfung bleibt an |
 | Befehl | jedes Argument einzeln maskiert. Gegenseite Windows: nur `tb @name`, Einzelbefehle werden abgelehnt |
 | Fehler | in Klartext: kein `ssh` installiert, nicht erreichbar, Schlüssel abgelehnt, `tb` dort nicht gefunden, ToolBox dort zu alt |
 
-## 5. Tray (nur Desktop)
+### Browser eines Geräts (F7, Alt+7)
+
+localUI des Geräts erscheint im Browser dieses Rechners, durch einen SSH-Tunnel. Die eigene localUI läuft weiter.
+
+| Wo gedrückt | Ergebnis |
+|---|---|
+| CLI des Geräts, geöffnet mit F5 oder `tb @c0` | der Browser öffnet sich, die CLI bleibt offen. Die letzte Zeile sagt kurz, was geschieht |
+| F5, Gerät markiert | dasselbe, ohne dessen CLI zu öffnen |
+| CLI auf einem Rechner ohne Desktop, auf den man mit `ssh c0` kam | zeigt den fertigen Befehl für den eigenen PC; er nennt dort den Link. **CRITICAL SECURITY FAILURE**, falls man dem Gerät nicht traut: Hier fehlt der Schutz vor dem Gerät (unten), weil nur `ssh` dazwischen ist |
 
 | Punkt | Regel |
 |---|---|
-| Start | die CLI startet das Tray, wenn ein Desktop da ist, `pystray` installiert ist, noch keines läuft und der Autostart des Trays nicht abgeschaltet wurde. Nie über SSH, nie im Profil Server |
-| Neu im Menü | „Terminal öffnen“, „Aufträge“ mit Zustand |
-| Meldung | wenn ein Auftrag nach mehr als 10 s endet |
-| „Workers Network“ | öffnet ein sichtbares Terminal (B10) |
-| Grenze | gilt für das Tray der ToolBox, nicht für das der Tauri-App |
+| Wer löst aus | Nur die eigene CLI liest die Taste. Was das Gerät schickt, kann hier nie einen Browser öffnen |
+| Verbindung | **ein** zusätzliches `ssh`: Es trägt den Tunnel und startet dort `tb local-ui --tunnel` (localUI/specs.md §6a). Nur `127.0.0.1` auf beiden Seiten. Host-Schlüssel-Prüfung bleibt an |
+| Anmeldung bei SSH | Schlüssel, der nichts fragt. Mit Passwort: Meldung |
+| Adresse | `http://<gerät>.localhost:<port>`, ab Port 8468. Namen, die nicht in eine Adresse passen (`nas_1`), bekommen einen Zusatz, damit keine zwei Geräte sich Cookies teilen |
+| Schutz vor dem Gerät | localUI hier traut jedem Port von `localhost`. Deshalb nimmt die CLI die Verbindung des Browsers selbst an (`127.0.0.1` und `::1`) und lässt nur den eigenen Namen des Geräts durch, alles andere bekommt 421. Ein gekapertes Gerät kann seine Seite so nicht nach `localhost` umleiten. Dahinter liegt keine Adresse, der hier jemand traut: ein Socket in einem Ordner mit Rechten 0700, unter Windows `127.x.y.z` |
+| Noch einmal F7 | derselbe Tunnel, neuer Schlüssel. Antwortet er nicht mehr, entsteht ein neuer. Während es noch öffnet, zählt F7 nicht |
+| 3× Strg+C | gehört der CLI des Geräts: Es beendet dort die hängende Anwendung. **6×** innerhalb von 2 s beendet die Verbindung |
+| Konto | §6a: gleiches Konto oder dort freigegeben |
+| Offen | oben steht `⇄ c0` |
+| Ende | mit der CLI, auch wenn sie abstürzt: Dann schließt sich die Verbindung, und localUI dort endet. Strg+C beendet den Tunnel nicht. Wird das Gerät in F5 geändert oder gelöscht, endet er auch |
+| Fehler | in Klartext: kein Schlüssel, ToolBox dort zu alt, anderes Konto, `AllowTcpForwarding` aus, kein Desktop hier |
+| Grenzen | Das Gerät braucht diese Version. Windows ohne `pywinpty`: F7 nur in F5. Safari kennt `*.localhost` erst in neuen Versionen (nicht geprüft). Wird die CLI hart beendet, bleibt ein leerer Ordner `tb-f7-…` im Temp-Verzeichnis |
+
+## 5. Tray (nur Desktop)
+
+Steht in [`tb_core/tray/md/specs.md`](../tray/md/specs.md). Die CLI ruft beim Start nur `tray.ensure()` auf.
 
 ## 6. Rechte
 
@@ -143,6 +162,7 @@ ToolBox auch direkt ändern. Der echte Schutz ist die Anmeldung am System und de
 | `cliAdapter/` | Vertrag, Prüfungen und die Werkzeuge `manifest`, `data`, `logs` |
 | `localCLI/jobs.py` | Aufträge: starten, lesen, stoppen, aufräumen |
 | `localCLI/devices.py` | Geräte und SSH |
+| `localCLI/tunnels.py` | F7: Tunnel zu den Geräten, der fertige Befehl für den eigenen PC |
 | `localCLI/ssh_names.py` | Vorschläge aus der SSH-Konfiguration |
 | `localCLI/status.py` | die eine Übersicht, für `tb status`, Kopfzeile und Geräte |
 | `localCLI/login.py` | Anmeldung aus `local_cli.py`. Druckt keine Antwort und keinen Token mehr (S1). „Gast“ heißt dann „Lokaler Admin dieses Rechners“ (S2) |
@@ -192,7 +212,7 @@ statt eines Tracebacks (B6).
 | A9 | Gerätename oder Adresse mit `-` am Anfang werden abgelehnt |
 | A10 | `user` und Löschbefehle ohne Admin oder ohne Bestätigung werden abgelehnt, auch mit F6 |
 | A11 | Anmeldung gibt keinen Token aus |
-| A12 | Über SSH und im Profil Server startet kein Tray; Menü und Meldung des Trays sind ohne Desktop am Modell geprüft |
+| A12 | Über SSH und im Profil Server startet kein Tray (`tb_core/tray/tests/test_ensure.py`) |
 | A13 | Fehlstart eines Dienstes nennt den Grund |
 | A14 | `! Gedanke` landet in derselben Datei wie aus localUI; ohne Vault-Ordner geht nichts verloren |
 | A15 | Alle Funktionen sind auch ohne F-Tasten erreichbar; bei 80 × 24 ist jede Taste sichtbar |
@@ -202,6 +222,7 @@ statt eines Tracebacks (B6).
 | A19 | F2: `m`, `n`, `a` und Start/Stopp wirken im echten Terminal auf die Dienst-Konfiguration |
 | A20 | F5: `n`, `e` und `d` legen an, ändern und löschen; eine abgelehnte Eingabe bleibt zum Verbessern stehen |
 | A21 | Feature-Schalter: Anzeige und Wirkung stimmen überein, auch wenn das Manifest etwas anderes sagt (B15) |
+| A22 | F7: Browser des Geräts über echtes `ssh`, aus dessen CLI und aus F5; F6 hinaus und hinein; Ende ohne Reste auf beiden Seiten; jede Fehlermeldung (`tests/test_localui/test_cli_tunnel.py`) |
 
 ## 11. Eingriffe in bestehende Tests
 

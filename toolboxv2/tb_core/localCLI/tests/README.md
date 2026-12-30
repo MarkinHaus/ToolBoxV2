@@ -18,7 +18,7 @@ Ausführen: `tb --test localui` (Bereich enthält localUI, localCLI und cliAdapt
 | `test_run` | Starten, Rechte, Gedanken im echten Terminal: A3, A4, A6, A10, A14 | slow |
 | `test_pages` | F2, F5, F8 und native Seiten im echten Terminal: A9, A13, A19, A20, D7, D10, B8–B13 | slow |
 | `test_login` | Anmeldung ohne Token-Ausgabe, Pfeiltasten: A11, B17 | slow |
-| `test_tray` | wann das Tray startet, Menü, Meldung: A12, B10 | fast + slow |
+| `test_tray` | entfernt; das Tray prüft [`tb_core/tray/tests`](../../tray/tests/README.md): A12, B10 | – |
 
 A18 prüfen die vorhandenen Tests, sobald ihr Importpfad umgestellt ist (Liste unten).
 
@@ -30,14 +30,12 @@ A18 prüfen die vorhandenen Tests, sobald ihr Importpfad umgestellt ist (Liste u
 | `cliAdapter.guard` | `run(tool, path, key, row_id, values, *, admin, confirm)`, `terminal_only(argv)`, `is_secret(name)` |
 | `localCLI.jobs` | `start(argv, shown=None, env=None)`, `all()`, `output(id)`, `stop(id)`; Zustände `running`, `ok`, `error`, `stopped`, `lost` |
 | `localCLI.devices` | `all()`, `save(name, target, port, tb, old=None)`, `remove(name)`, `command(device, argv, tty, ask=True)` |
-| `utils.extras.fallback_tray` | `wanted(profile, running, autostart)`, `job_notices(jobs, known)`, `terminal_command(argv)` |
 | `ServiceManager` | neu `last_output(name)` |
 | `tb data import` | neu `--key-env` |
 
 ## Doubles, nur an der Prozessgrenze
 
-Das Browser-Programm bei der Anmeldung, die Bibliothek `pystray` (hier gibt es keinen Desktop) und das Log eines anderen
-Prozesses als angehängte Zeile. `tb`, Terminal, Speicher, Aufträge und `sshd` sind echt.
+Das Browser-Programm bei der Anmeldung und das Log eines anderen Prozesses als angehängte Zeile. `tb`, Terminal, Speicher, Aufträge und `sshd` sind echt.
 
 ## Nachweis
 

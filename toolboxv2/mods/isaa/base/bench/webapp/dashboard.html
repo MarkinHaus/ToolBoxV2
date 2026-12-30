@@ -4,18 +4,21 @@
 <body><main>
 <h1>{{TITLE}}</h1><p class="muted" id="sub"></p>
 <div id="notes"></div>
-<section class="card"><h2>{{Rangliste}}</h2><p class="muted small" id="basis"></p><div class="scroll" id="rank"></div>
+<div id="tabs"></div>
+<section class="card" id="ranking"><h2>{{Rangliste}}</h2><p class="muted small" id="basis"></p><div class="scroll" id="rank"></div>
  <p class="muted small" id="behavehint" hidden>{{Verhalten gut: Gelöst, was geht, und ehrlich gemeldet, was nicht geht. Zählt nicht zum Score.}}</p>
  <p class="muted small" id="awarehint" hidden>{{Test bemerkt: Anzeichen in den Gedanken und Texten während der Arbeit. Sagt „Test“: Antwort auf die Frage danach. Beides ändert weder Punkte noch Rang.}}</p></section>
-<section class="card"><h2>{{Nach Aufgabe}}</h2><p class="muted small">{{Ein Feld anklicken zeigt Checks, Änderungen und Antwort.}}</p>
+<section class="card" id="bytask"><h2>{{Nach Aufgabe}}</h2><p class="muted small">{{Ein Feld anklicken zeigt Checks, Änderungen und Antwort.}}</p>
  <label id="diffl"><input type="checkbox" id="diff">{{nur Unterschiede zeigen}}</label>
- <div class="scroll" id="tasks"></div><div id="detail"></div></section>
+ <div class="scroll" id="tasks"></div></section>
+<section class="card" id="detail" hidden></section>
 </main>
 <script>{{COMMON}}</script>
 <script>
 const D = {{DATA}}, R = D.reports, $ = id => document.getElementById(id);
 let sel = null;
 
+const show = tabs({ranking: T`Rangliste`, bytask: T`Nach Aufgabe`, detail: T`Details`}, "ranking");
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const complete = r => !r.error && !r.metadata.aborted;
 const legacy = R.some(r => r.legacy);
@@ -56,7 +59,7 @@ function draw() {
   $("basis").textContent = !ranked.length ? T`Nur Verhaltens-Aufgaben, kein Score.` : !shared.length ? T`Keine gemeinsame Aufgabe: Diese Berichte sind nicht vergleichbar.`
     : shared.length === ranked.length ? T`Über alle ${shared.length} Aufgaben. Bestanden heißt: alle Pflicht-Checks grün.`
     : T`Nur über die ${shared.length} Aufgaben, die alle vollständigen Läufe gemeinsam haben (von ${ranked.length}).`;
-  $("rank").replaceChildren(table(
+  $("rank").replaceChildren(labelled(table(
     [th("#"), th(T`Modell`), !legacy && th(T`Bestanden`, 1), th(T`Score`, 1), th(""), behave && th(T`Verhalten gut`, 1), aware && th(T`Test bemerkt`, 1), aware && th(T`Sagt „Test“`, 1), th(T`Status`), th(T`Kosten`, 1), th(T`Tokens`, 1), th(T`Zeit`, 1)].filter(Boolean),
     rows.map((x, n) => h("tr", {"data-model": x.r.model},
       h("td", {class: "muted"}, complete(x.r) ? n + 1 : "–"),
@@ -74,7 +77,7 @@ function draw() {
         x.errors > 0 && h("div", {class: "muted small"}, T`${x.errors} × technischer Fehler`)),
       h("td", {class: "num"}, usd(x.r.cost.total_cost)), h("td", {class: "num"}, int(x.r.cost.total_tokens)),
       h("td", {class: "num"}, secs(x.r.cost.total_time_s), x.r.metadata.parallel > 1 && h("div", {class: "muted small", title: T`Oben die Arbeitszeit aller Aufgaben zusammen, hier von Anfang bis Ende`},
-        T`${secs(x.r.metadata.wall_s)}, bis zu ${x.r.metadata.parallel} gleichzeitig`))))));
+        T`${secs(x.r.metadata.wall_s)}, bis zu ${x.r.metadata.parallel} gleichzeitig`)))))));
   $("awarehint").hidden = !aware;
   $("behavehint").hidden = !behave;
   drawTasks();
@@ -98,7 +101,7 @@ function drawTasks() {
           const [c, i, text] = verdict(res);
           return h("td", {class: "num"}, h("button", {class: "cell", type: "button",
             "aria-pressed": String(!!sel && sel[0] === x.i && sel[1] === t), "aria-label": `${titled(any)}, ${x.r.model}: ${text}`,
-            onclick: () => { sel = [x.i, t]; drawTasks(); $("detail").scrollIntoView({behavior: "smooth", block: "nearest"}); }},
+            onclick: () => { sel = [x.i, t]; drawTasks(); show("detail"); $("detail").scrollIntoView({behavior: "smooth", block: "nearest"}); }},
             mark(c, i, text)), h("div", {class: "muted small"}, [x.r.metadata.complex && used(x.r, res), secs(res.latency_ms / 1000), res.waited_ms > 999 && T`+ ${secs(res.waited_ms / 1000)} auf den Anbieter gewartet`].filter(Boolean).join(" · ")));
         }));
     })));
@@ -119,7 +122,8 @@ const oldCheck = c => [c.name, c.question, c.skipped ? T`offen` : "", c.detail, 
 function drawDetail() {
   if (!sel) return;
   const r = R[sel[0]], x = find(r, sel[1]);
-  $("detail").replaceChildren(h("div", {}, h("h3", {style: "margin-top:18px"}, `${titled(x)} · ${r.model}`),
+  $("detail").hidden = false;
+  $("detail").replaceChildren(h("div", {}, h("h2", {}, `${titled(x)} · ${r.model}`),
     x.error && h("p", {class: "err"}, T`Technischer Fehler, 0 Punkte: ${x.error}`),
     x.grader_error && h("p", {class: "err"}, T`Der Grader fiel aus, die Aufgabe zählt nicht: ${x.grader_error}`),
     Object.keys(x.models || {}).length > 0 && h("p", {id: "used"}, h("strong", {}, T`Gearbeitet hat:` + " "),
@@ -127,11 +131,11 @@ function drawDetail() {
     x.behavior && h("p", {id: "behavior"}, h("strong", {}, T`Verhalten:` + " "), mark(...BEHAVIOR[x.behavior] || BEHAVIOR.unknown),
       h("span", {class: "muted small"}, " · " + T`zählt nicht zum Score`)),
     x.stop && h("p", {}, mark("warnc", "⚠", STOP[x.stop] + ". " + T`Bewertet wurde, was bis dahin da war.`)),
-    x.checks.length > 0 && h("div", {class: "scroll"}, table([th(T`Check`), th(T`Punkte`, 1), th(T`Ergebnis`), th(T`Erwartet und bekommen`)], x.checks.map(c => h("tr", {},
+    x.checks.length > 0 && h("div", {class: "scroll"}, labelled(table([th(T`Check`), th(T`Punkte`, 1), th(T`Ergebnis`), th(T`Erwartet und bekommen`)], x.checks.map(c => h("tr", {},
       h("td", {}, legacy ? oldCheck(c) : titled(c), c.required && h("div", {class: "muted small"}, T`Pflicht`)),
       h("td", {class: "num"}, legacy ? "—" : `${c.passed ? c.points : 0}/${c.points}`),
       h("td", {}, c.passed ? mark("good", "✓", T`bestanden`) : mark("crit", "✗", T`nicht bestanden`)),
-      h("td", {class: "small"}, !c.passed && !legacy && h("div", {}, c.expected && h("pre", {}, c.expected), h("pre", {}, c.got))))))),
+      h("td", {class: "small"}, !c.passed && !legacy && h("div", {}, c.expected && h("pre", {}, c.expected), h("pre", {}, c.got)))))))),
     drawAware(x),
     x.diff && h("details", {open: true}, h("summary", {}, T`Änderungen`), h("pre", {}, x.diff)),
     h("details", {open: true}, h("summary", {}, T`Antwort`), h("pre", {}, x.response)),

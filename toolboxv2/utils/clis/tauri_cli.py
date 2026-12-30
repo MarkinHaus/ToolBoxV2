@@ -83,30 +83,14 @@ def get_worker_binary_name(target: str) -> str:
 
 def get_app_install_dir() -> Path:
     """Get the directory where the app should be installed."""
-    if IS_WINDOWS:
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    elif IS_MACOS:
-        base = Path.home() / "Applications"
-    else:
-        base = Path.home() / ".local" / "share"
-    return base / "ToolBoxV2" / "app"
+    from toolboxv2.tb_core.tray.desktop_app import install_dir
+    return install_dir()
 
 
 def get_installed_app_path() -> Optional[Path]:
     """Get path to installed app executable if it exists."""
-    install_dir = get_app_install_dir()
-    exe_name = EXECUTABLE_NAMES.get(SYSTEM, "simple-core")
-
-    if IS_WINDOWS:
-        app_path = install_dir / exe_name
-    elif IS_MACOS:
-        app_path = install_dir / exe_name / "Contents" / "MacOS" / "simple-core"
-    else:
-        app_path = install_dir / exe_name
-
-    if app_path.exists():
-        return app_path
-    return None
+    from toolboxv2.tb_core.tray.desktop_app import installed_path
+    return installed_path()
 
 
 def get_installed_version() -> Optional[str]:

@@ -72,6 +72,7 @@ Fluent configuration; `build()` produces the agent. Persistable via `save_config
 | World model | `with_world_model(dict)` · `add_world_fact(key, value)` |
 | ToolBox knowledge | `with_system_knowledge(True \| False \| None)`, see below |
 | Isolation | `with_only_custom_tools(keep=())` · `with_private_global(folder=None)` · `with_sandbox(import_dirs, export_dirs, memory, cpus, alone)` · `with_sub_agents(False)`, see below |
+| Installed skills | `with_npx_skills(True \| False \| None)`, see below |
 | Sandboxing | `with_docker_vfs(config)` · `with_docker(True)` · `with_lsp(True)` · `with_vfs_window_lines(n)` |
 | Serving | `enable_mcp_server(host, port)` · `enable_a2a_server(host, port)` |
 | Durability | `with_checkpointing(enabled, interval_seconds=300, max_checkpoints=10, max_age_hours=24)` |
@@ -112,6 +113,28 @@ it on for their agent.
 | icli / icli2 | `/agent knowledge on [name]` / `/set system_knowledge on` |
 
 `None` (`default` in the terminals) goes back to the default. A choice counts from the next run on and survives a restart.
+
+###### SKILLS FROM `npx skills add`
+
+```bash
+npx skills add owner/repo -g -a universal
+```
+
+puts skills into `~/.agents/skills`; every ISAA interface on that machine reads them from the next run on. npx knows nothing
+of agents: which agent reads the folder is a switch of the agent. Without a choice only `self` does.
+
+| Where | How |
+|---|---|
+| Builder / built agent | `builder.with_npx_skills(True)` / `agent.set_npx_skills(True)` |
+| Any agent, built or not | `isaa.set_npx_skills("name", True)` |
+| isaa UI | Agent Config → Skills from npx skills add |
+| icli / icli2 | `/skill npx on\|off\|default` |
+| Install, remove (icli, icli2) | `/skill add owner/repo [--skill name]` · `/skill remove name` |
+| Skills of a project (without `-g`) | `/skill trust` once in the folder ISAA was started in, `/skill untrust` takes it back |
+
+The prompt lists name and description; the agent loads the text with `activate_skill`. The folder of the skill is then in the
+VFS under `/skills/<folder>` (read-only). These skills are not saved with the agent: `npx skills remove` removes them.
+Skills are instructions to an agent that may use your shell. Install only those you trust.
 
 ---
 

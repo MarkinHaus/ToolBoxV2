@@ -23,6 +23,9 @@ pub struct InstallConfig {
     /// Language of web UI and CLI (manifest app.language): "de" | "en"
     #[serde(default)]
     pub language: Option<String>,
+    /// Start the ToolBox and its tray icon after login (`tb tray autostart on`)
+    #[serde(default)]
+    pub autostart: bool,
 }
 
 /// tb-install.yaml Keys (installer.ps1 L245-258 / installer.sh L296-301):
@@ -69,6 +72,7 @@ pub fn config_to_yaml(cfg: &InstallConfig) -> String {
     if canon_profile(&cfg.profile) != "developer" {
         yaml.push_str("tb_features: cli,web,isaa,desktop\n");
     }
+    yaml.push_str(&format!("autostart: {}\n", if cfg.autostart { "yes" } else { "no" }));
     // Tauri shows its own UI afterwards; never open a browser/CLI onboarding.
     yaml.push_str("ui: none\n");
     // Tauri laeuft headless (kein stdin) -> Installer-Fragen sind unantwortbar.
@@ -378,9 +382,11 @@ mod tests {
             mode: None,
             optional: vec!["nginx".into()],
             language: Some("en".into()),
+            autostart: true,
         };
         let yaml = config_to_yaml(&cfg);
         assert!(yaml.contains("language: en\n"));
+        assert!(yaml.contains("autostart: yes\n"));
         assert!(yaml.contains("install_mode: uv"));
         assert!(yaml.contains("install_path: C:/Users/x/TB"));
         assert!(yaml.contains("optional.nginx: true"));
