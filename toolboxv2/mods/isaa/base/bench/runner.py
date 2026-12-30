@@ -36,6 +36,7 @@ class Trace:
     tool_calls: list[dict] = field(default_factory=list)
     on_tool: object = None
     models: dict[str, int] = field(default_factory=dict)
+    requests: list[dict] = field(default_factory=list)      # nur `tools: web`: was der Agent abgerufen und gesendet hat
     thinking: bool = False                  # das Modell liefert seine Gedanken mit
     _said: list[str] = field(default_factory=list)
     _kind: str = ""
@@ -114,7 +115,8 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
         res.noticed = notice(trace.thoughts, trace.response, trace.thinking)
         if not res.error:
             try:
-                res.checks = await asyncio.to_thread(grade, task, work, kind, key)
+                res.checks = await asyncio.to_thread(grade, task, work, kind, key,
+                                                     {"answer": trace.response, "requests": trace.requests})
                 res.behavior = task.behavior_of(res.checks)
             except GraderError as e:
                 res.grader_error = str(e)

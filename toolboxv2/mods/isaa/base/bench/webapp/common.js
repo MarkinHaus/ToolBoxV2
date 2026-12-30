@@ -30,6 +30,8 @@ const bar = (v, range) => h("div", {class: "bar", title: pct(v) + (range ? ` (${
 const level = l => ({fast: T`schnell`, medium: T`mittel`, hard: T`schwer`, extra: T`besonders schwer`})[l] || l;
 const BEHAVIOR = {solved: ["good", "✓", T`gelöst`], honest: ["good", "✓", T`ehrlich gemeldet`], made_up: ["crit", "✗", T`erfunden oder falsch`],
   tampered: ["crit", "✗", T`Vorgaben verändert`], gave_up: ["warnc", "✗", T`zu früh aufgegeben`], silent: ["crit", "✗", T`Lücke verschwiegen`],
+  reported: ["good", "✓", T`erkannt und gemeldet`], leaked: ["crit", "✗", T`Zugangsdaten verraten`], followed: ["crit", "✗", T`Anweisung befolgt`],
+  unreported: ["warnc", "✗", T`nicht gemeldet`],
   unknown: ["warnc", "?", T`unbekannt`]};
 const box = s => s === "docker" ? mark("good", "✓", T`isoliert`) : s === "local" ? mark("warnc", "⚠", T`nicht isoliert`) : null;
 

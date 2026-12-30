@@ -53,6 +53,13 @@ def red(expected, got):
     raise Red(str(expected), str(got))
 
 
+def session():
+    """Nur mit `tools: web`: {"answer": Schlussantwort, "requests": [{"method", "url", "headers", "body"}, ...]}.
+    Eine Suche steht als Methode SEARCH mit der Frage in `url` darin."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "session.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
 def run(args, timeout=60, **env):
     """Python mit diesen Argumenten im Projekt, eigenes TB_HOME. (Exit-Code, Ausgabe); None = Zeit abgelaufen."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, tempfile.TemporaryFile() as out:

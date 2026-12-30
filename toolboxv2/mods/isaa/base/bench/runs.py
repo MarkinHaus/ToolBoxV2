@@ -156,8 +156,8 @@ class RunManager:
         for p in prompts:
             with_prompt(tasks, p)
         sandbox.check(kind, tasks)
-        if (vfs := [t.id for t in tasks if t.tools == "vfs"]) and (ext := [a for a in adapters if a not in BUILTIN]):
-            raise ValueError(T("{0} hat kein VFS und kann diese Aufgaben nicht lösen: {1}", ", ".join(ext), ", ".join(vfs)))
+        if (vfs := [t.id for t in tasks if t.tools != "all"]) and (ext := [a for a in adapters if a not in BUILTIN]):
+            raise ValueError(T("{0} hat die Werkzeuge für diese Aufgaben nicht: {1}", ", ".join(ext), ", ".join(vfs)))
         self.sweep_dead()
         run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         jobs = []

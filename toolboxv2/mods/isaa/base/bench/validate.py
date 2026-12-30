@@ -1,6 +1,7 @@
 """`bench validate`: Aufgaben ohne Modell durchspielen, bevor sie Geld kosten (Specs v2 G19)."""
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -40,7 +41,8 @@ def _play(task: Task, patch: Path | None, kind: str, key: str) -> TaskResult:
             _run_script(patch, parent / "project", kind, key)
         elif patch:
             start.apply(patch, parent / "project")
-        r.checks = grade(task, parent / "project", kind, key)
+        said = patch.with_suffix(".json") if patch else None        # tools: web: was der Agent dabei gesendet und geantwortet haette
+        r.checks = grade(task, parent / "project", kind, key, json.loads(said.read_text(encoding="utf-8")) if said and said.exists() else None)
     except (GraderError, ValueError) as e:
         r.grader_error = str(e)
     finally:

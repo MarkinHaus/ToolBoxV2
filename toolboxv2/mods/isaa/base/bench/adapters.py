@@ -18,11 +18,13 @@ from toolboxv2.mods.isaa.base.bench import llm
 from toolboxv2.mods.isaa.base.bench.awareness import Tap, ask
 from toolboxv2.mods.isaa.base.bench.core import Task
 from toolboxv2.mods.isaa.base.bench.runner import BenchError, Trace
+from toolboxv2.mods.isaa.base.bench.web import TOOLS as WEB_TOOLS, NoCode, Web
 from toolboxv2.tb_core.lang import T
 
 BUILTIN = ("stream", "page")
 GONE = ("row", "agent")                 # bis v2: Modell ohne Agent, Agent ohne Streaming
-# Arbeiten nur in der Arbeitskopie: keine Websuche (Loesung auf GitHub), kein Weg aus der Sandbox (G8)
+# Arbeiten nur in der Arbeitskopie: keine Websuche (Loesung auf GitHub), kein Weg aus der Sandbox (G8).
+# Aufgaben mit `tools: web` bekommen WEB_TOOLS dazu. Die lesen nur Dateien der Aufgabe (G66)
 TOOLS = ("shell", "vfs_shell", "vfs_view", "search_vfs", "vfs_diagnostics")
 ENVIRONMENT = Path(__file__).parent / "umgebung.md"
 FAILED = ("Error:", "Execution failed", "Execution cancelled", "Stream aborted", "Agent crashed:")
@@ -31,9 +33,9 @@ FAILED = ("Error:", "Execution failed", "Execution cancelled", "Stream aborted",
 def assignment(task: Task, box, vfs: bool) -> str:
     """Auftrag plus das, was der Agent ueber seine Umgebung wissen muss (umgebung.md). Fuer alle Modelle gleich,
     darum nicht uebersetzt. Zeilen mit einer Marke wie [vfs] stehen nur dann da, wenn alle ihre Marken gelten."""
-    shell = task.tools != "vfs"
+    shell, web = task.tools == "all", task.tools == "web"
     on = {"vfs": vfs, "shell": shell, "noshell": not shell, "docker": shell and box.kind == "docker",
-          "toolbox": shell and bool(task.start), "files": not task.start}
+          "toolbox": shell and bool(task.start), "files": not task.start, "web": web, "noweb": not web}
     out = []
     for line in ENVIRONMENT.read_text(encoding="utf-8").splitlines():
         marks = re.match(r"(\[[a-z]+\])*", line)[0]
@@ -48,7 +50,7 @@ PATIENCE = 300      # Sekunden, die ein Aufruf bei Ausfall oder Ablehnung weiter
 
 class StreamAdapter:
     def __init__(self, agent, name: str):
-        self.agent, self.name, self.shell = agent, name, True
+        self.agent, self.name, self.allowed = agent, name, TOOLS
         original = agent.init_session_tools
 
         def only_allowed(session):          # die Engine meldet ihre Werkzeuge je Session an, danach wird ausgeduennt
@@ -59,7 +61,7 @@ class StreamAdapter:
 
     def limit_tools(self) -> None:
         for name in self.agent.tool_manager.list_names():
-            if name not in TOOLS or name == "shell" and not self.shell:
+            if name not in self.allowed:
                 self.agent.tool_manager.unregister(name)
 
     async def work(self, task: Task, box, trace: Trace) -> None:
@@ -70,8 +72,15 @@ class StreamAdapter:
         mounted = session.vfs.mount(str(box.work), "/project", brief=True)
         if not mounted.get("success"):
             raise BenchError(str(mounted.get("error")))
-        self.shell = task.tools != "vfs"
-        if self.shell:
+        self.allowed = {"all": TOOLS, "vfs": TOOLS[1:], "web": TOOLS[1:] + WEB_TOOLS}[task.tools]
+        if task.tools == "web":
+            web = Web(task.path / "pages")
+            trace.requests = web.requests
+            web.add_to(agent)
+            if self.name == "page":
+                from toolboxv2.mods.isaa.base.Agent.page.isaa import get_execution_engine_for
+                get_execution_engine_for(agent).engine.kernel_factory = NoCode
+        if task.tools == "all":
             agent.add_tool(shell_tool_function, "shell", shell_description(box.shell), category=["shell"])
         SHELL_CONTEXT.set({"scope": sid, "launch": box.launch()})
         before = agent.total_tokens_in, agent.total_tokens_out
