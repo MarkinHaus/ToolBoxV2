@@ -1,6 +1,5 @@
 """Reads and clicks the tray menu on Windows (also inside Wine), like a person: right click, then the entry."""
 import ctypes
-import subprocess
 import time
 from ctypes import wintypes
 
@@ -133,24 +132,3 @@ def read(pid):
     _key(ESC)
     _wait(lambda: popup not in _popups(), 5, "menu closes")
     return rows
-
-
-TOASTS = """
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$all = [Windows.Automation.Condition]::TrueCondition
-$root = [Windows.Automation.AutomationElement]::RootElement
-foreach ($w in $root.FindAll('Children', $all)) {
-  if ($w.Current.ClassName -notin 'Windows.UI.Core.CoreWindow', 'tooltips_class32') { continue }
-  $w.Current.Name; foreach ($e in $w.FindAll('Descendants', $all)) { $e.Current.Name } }
-"""
-
-
-def messages():
-    """What stands in the messages on the screen, read like a screen reader does."""
-    p = subprocess.run(["powershell", "-NoProfile", "-Command", TOASTS], capture_output=True, timeout=60)
-    return p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
-
-
-def shown(text):
-    return text in messages()
