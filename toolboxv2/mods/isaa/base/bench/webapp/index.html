@@ -15,6 +15,8 @@
  <div><label class="f" for="tasks">{{Aufgaben}}</label><select id="tasks"><option value="paket">{{mitgeliefert}}</option><option value="eigene">{{eigene}}</option></select></div>
  <div><label class="f" for="prompt">{{Prompt}}</label><select id="prompt"><option value="good">{{gut}}</option><option value="poor">{{schlecht}}</option><option value="both">{{beide vergleichen}}</option></select></div>
  <div><label class="f" for="timeout">{{Zeitlimit für alle (Minuten)}}</label><input id="timeout" type="number" min="1" max="120" placeholder="{{aus der Aufgabe}}"></div>
+ <div><label class="f" for="repeat">{{Wie oft jede Aufgabe}}</label><input id="repeat" type="number" min="1" value="1" required aria-describedby="rephint">
+  <p class="muted small" id="rephint" style="margin:4px 0 0">{{Ab 2 zeigt der Bericht Mittel und Spanne. Zeit und Kosten steigen mit.}}</p></div>
  <div style="grid-column:1/-1"><label><input id="parallel" type="checkbox" checked aria-describedby="parhint">{{Aufgaben gleichzeitig}}</label>
   <p class="muted small" id="parhint" style="margin:0">{{Dann dauert ein Lauf etwa so lange wie die längste Aufgabe. Lehnt der Anbieter Anfragen ab, wartet der Agent; diese Zeit zählt nicht zum Zeitlimit. Bei Modellen auf diesem Rechner (Ollama) laufen sie immer nacheinander.}}</p></div>
  <p class="small" style="grid-column:1/-1;margin:0" id="boxhint" role="status"></p>
@@ -99,6 +101,7 @@ async function init() {
   $("adapters").replaceChildren(...cfg.adapters.map((a, i) => h("label", {title: a.why, class: a.ok ? "" : "muted"},
     h("input", {type: "checkbox", value: a.name, disabled: !a.ok, checked: !i}), a.name,
     !a.ok ? " " + T`(nicht installiert)` : a.local && " " + T`(nur lokal)`)));
+  $("repeat").max = cfg.max_repeat;
   $("tasks").onchange = drawTasks; $("sandbox").onchange = drawBox;
   drawTasks(); drawBox(); $("start").disabled = false; poll();
 }
@@ -110,7 +113,7 @@ $("form").onsubmit = async e => {
   const only = [...$("only").querySelectorAll(":checked")].map(x => x.value);
   if (!only.length) return void ($("formerr").textContent = T`Keine Aufgabe ausgewählt`);
   try {
-    const d = await api("/api/runs", {models, tasks: $("tasks").value, only, sandbox: $("sandbox").value, prompt: $("prompt").value, parallel: $("parallel").checked,
+    const d = await api("/api/runs", {models, tasks: $("tasks").value, only, sandbox: $("sandbox").value, prompt: $("prompt").value, parallel: $("parallel").checked, repeat: Number($("repeat").value),
       timeout: $("timeout").value ? $("timeout").value * 60 : null, adapters: [...$("adapters").querySelectorAll(":checked")].map(x => x.value)});
     open_(d.id); $("run").scrollIntoView({behavior: "smooth"});
   } catch (err) { $("formerr").textContent = err.message; }
@@ -130,7 +133,7 @@ function drawRun(r) {
     h("p", {class: "err", role: "alert"}, runerr[r.id]),
     h("div", {class: "scroll"}, labelled(h("table", {}, h("thead", {}, h("tr", {}, [T`Modell`, T`Status`, T`Fortschritt`, "", T`Bestanden`, T`Score`, ""].map(t => h("th", {scope: "col"}, t)))),
       h("tbody", {}, r.jobs.map(j => h("tr", {"data-job": j.model_id},
-        h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, [j.adapter, pair(j.model, j.complex), j.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),
+        h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, [j.adapter, pair(j.model, j.complex), j.prompt === "poor" && T`schlechter Prompt`, r.repeat > 1 && T`${r.repeat} Durchgänge`].filter(Boolean).join(" · "))),
         h("td", {}, state(j.status), j.error && h("div", {class: "err small"}, j.error),
           j.aborted && h("div", {class: "err small"}, T`nach Fehlern in Folge gestoppt`),
           j.errors > 0 && h("div", {class: "muted small"}, T`${j.errors} × technischer Fehler`),
@@ -138,7 +141,8 @@ function drawRun(r) {
         h("td", {class: "num"}, `${j.done}/${j.total || "?"}`),
         h("td", {}, bar(j.total ? 100 * j.done / j.total : 0), j.status === "läuft" && (j.steps.length ? j.steps : [j.last]).map(x => h("div", {class: "muted small", "data-step": ""}, x))),
         h("td", {class: "num"}, j.legacy ? "—" : T`${j.passed} von ${j.total ? j.total - j.apart : "?"}`),
-        h("td", {class: "num"}, pct(j.score), j.legacy && h("div", {class: "muted small"}, T`altes Format`)),
+        h("td", {class: "num"}, pct(j.score), j.range && h("div", {class: "muted small", "data-range": j.model_id}, span(j.range)),
+          r.repeat > 1 && j.report && !j.range && j.score != null && h("div", {class: "muted small"}, T`Spanne erst, wenn alle vollständig sind`), j.legacy && h("div", {class: "muted small"}, T`altes Format`)),
         h("td", {}, h("a", {href: u + "log/" + j.job_id, target: "_blank", class: "small"}, T`Log`)))))))));
 }
 function drawCompare() {

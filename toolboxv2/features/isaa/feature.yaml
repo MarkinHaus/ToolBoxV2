@@ -49,3 +49,13 @@ user_facing:
     module: toolboxv2.mods.isaa.extras.live_obs_server
     attr: app
     prefix: obs
+
+- name: IsaaLoop
+  function: ui
+  label: isaa loop
+  icon: autorenew
+  description: Agents verbessern ein Projekt Runde für Runde
+  mount:
+    module: toolboxv2.mods.IsaaLoop.web
+    attr: app
+    prefix: isaaloop

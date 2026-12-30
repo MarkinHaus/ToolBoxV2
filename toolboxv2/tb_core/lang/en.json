@@ -3,6 +3,13 @@
   "Aufgaben gleichzeitig (Vorgabe) oder nacheinander. Ohne Angabe laufen sie bei einem Modell auf diesem Rechner (ollama, strata, needle) nacheinander": "tasks at the same time (default) or one after another. If not given, they run one after another with a model on this computer (ollama, strata, needle)",
   "so viele Modelle gleichzeitig": "this many models at the same time",
   "nein": "no",
+  "Jede Aufgabe läuft 1 bis {0} Mal": "Each task runs 1 to {0} times",
+  "so oft jede Aufgabe, 1 bis {0}. Ab 2 zeigt der Bericht Mittel und Spanne": "how often each task, 1 to {0}. From 2 on the report shows mean and range",
+  "{0} Durchgänge": "{0} rounds",
+  "im Mittel {0}, von {1} bis {2}": "mean {0}, from {1} to {2}",
+  "Spanne erst, wenn alle vollständig sind": "range only once all are complete",
+  "{0} von {1} bestanden": "{0} of {1} passed",
+  "Wie oft jede Aufgabe (1 bis {0})": "How often each task (1 to {0})",
   "Aufgaben gleichzeitig ({0}, {1})": "Tasks at the same time ({0}, {1})",
   "startet": "starting",
   "Bis zu {0} Aufgaben gleichzeitig": "Up to {0} tasks at the same time",
@@ -895,7 +902,8 @@
   "Von Git ignoriert, zählt nicht: {0}.": "Ignored by git, does not count: {0}.",
   "An {0} arbeitet schon ein anderes Gespräch, Prozess {1}": "Another talk is already working on {0}, process {1}",
   "Git kann {0} nicht lesen: {1}": "Git cannot read {0}: {1}",
-  "{0}: gib den ganzen Pfad an": "{0}: give the full path"
+  "{0}: gib den ganzen Pfad an": "{0}: give the full path",
+  "{0}: gib den ganzen Pfad an": "{0}: give the full path",
   "Complex-Modell, leer = dasselbe": "Complex model, empty = the same",
   "{0}: Oberfläche wird im Browser geöffnet …": "{0}: opening its interface in the browser …",
   "F6 zurück ins Menü, es läuft weiter": "F6 back to the menu, it keeps running",
@@ -916,7 +924,8 @@
   "Dort ist {0} angemeldet, hier {1}. Mit demselben Konto anmelden (tb login) oder dort freigeben: tb manifest set services.manager.live_ui_accounts {2}": "{0} is signed in there, {1} here. Sign in with the same account (tb login) or allow it there: tb manifest set services.manager.live_ui_accounts {2}",
   "niemand": "nobody",
   "Diese Oberfläche öffnet nur F7 in der ToolBox-CLI. Der Link gilt einmal.": "Only F7 in the ToolBox CLI opens this interface. The link works once.",
-  "Link für den Browser auf deinem PC (gilt einmal, Enter macht einen neuen, Strg+C beendet):\n{0}": "Link for the browser on your computer (works once, Enter makes a new one, Ctrl+C ends):\n{0}"
+  "Link für den Browser auf deinem PC (gilt einmal, Enter macht einen neuen, Strg+C beendet):\n{0}": "Link for the browser on your computer (works once, Enter makes a new one, Ctrl+C ends):\n{0}",
+  "Nur von diesem Rechner aus": "Only from this computer"
  },
  "web": {
   "Quelltext": "Source code",

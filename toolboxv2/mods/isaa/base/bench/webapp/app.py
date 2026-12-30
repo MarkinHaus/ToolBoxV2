@@ -10,7 +10,7 @@ from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench import llm, own, paths, sandbox
 from toolboxv2.mods.isaa.base.bench.adapters import BUILTIN, adapter_names, check_target
-from toolboxv2.mods.isaa.base.bench.core import PROMPTS
+from toolboxv2.mods.isaa.base.bench.core import MAX_REPEAT, PROMPTS
 from toolboxv2.mods.isaa.base.bench.dashboard import Dashboard, render
 from toolboxv2.mods.isaa.base.bench.loader import load_tasks
 from toolboxv2.mods.isaa.base.bench.runs import RunManager, ctrl_c, safe_name
@@ -85,7 +85,7 @@ def build_app(manager: RunManager | None = None):
         why = sandbox.docker_problem()
         return {"adapters": _adapters(), "providers": llm.known_providers(),
                 "tasks": {k: _describe_tasks(d) for k, d in _task_sets().items()},
-                "guide": own.guide(),
+                "guide": own.guide(), "max_repeat": MAX_REPEAT,
                 "docker": {"ok": not why, "why": why},
                 "agent": {"fast": os.getenv("FASTMODEL", ""), "complex": os.getenv("COMPLEXMODEL", "")},
                 "models": list(dict.fromkeys(filter(None, (os.getenv(k) for k in (
@@ -120,7 +120,7 @@ def build_app(manager: RunManager | None = None):
         rid = m.create(models, [str(a) for a in d.get("adapters") or []], task_dir,
                        [str(x) for x in d.get("only") or []], d.get("timeout") or None, d.get("sandbox") or "docker",
                        PROMPTS if d.get("prompt") == "both" else [str(d.get("prompt") or "good")],
-                       parallel=False if d.get("parallel") is False else None)
+                       parallel=False if d.get("parallel") is False else None, repeat=d.get("repeat") or 1)
         m.tick()
         return {"id": rid}
 

@@ -16,7 +16,8 @@ class UsageData:
 class ToolCallData:
     id: str
     name: str
-    arguments: dict  # already parsed, not JSON string
+    arguments: dict  # already parsed, not JSON string. {"_raw": text}: the model sent broken JSON
+    extra: dict | None = None   # extra_content of the provider (Gemini: thought signature), goes back unchanged
 
 
 @dataclass
@@ -35,6 +36,7 @@ class ToolCallDelta:
     id: str | None = None
     name: str | None = None
     arguments_delta: str = ""
+    extra: dict | None = None
 
 
 @dataclass
@@ -43,6 +45,7 @@ class StreamChunk:
     tool_call_delta: ToolCallDelta | None = None
     finish_reason: str | None = None
     usage: UsageData | None = None
+    reasoning: str | None = None
 
 
 @dataclass

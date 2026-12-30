@@ -6,7 +6,9 @@ from ..router import CompletionRouter
 from .openai_compat import OpenAICompatAdapter
 from .zai import ZAIAdapter
 from .anthropic import AnthropicAdapter
+from .deepseek import DeepSeekAdapter
 from .minimax import MiniMaxAdapter
+from .mistral import MistralAdapter
 from .cactuscompute import CactusComputeAdapter
 from .strata import StrataAdapter
 
@@ -50,7 +52,8 @@ def setup_default_adapters(router: CompletionRouter, env: dict | None = None):
     # Gemini (OpenAI-compat endpoint)
     if _get("GEMINI_API_KEY"):
         router.register("gemini", OpenAICompatAdapter(
-            "https://generativelanguage.googleapis.com/v1beta/openai"), env_key_name="GEMINI_API_KEY")
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            keeps=("extra_content",)), env_key_name="GEMINI_API_KEY")
 
     # ZAI Free + Coding
     if _get("ZAI_API_KEY"):
@@ -83,17 +86,19 @@ def setup_default_adapters(router: CompletionRouter, env: dict | None = None):
     OPENAI_COMPAT: dict[str, tuple[str, str]] = {
         "openai":      ("OPENAI_API_KEY",      _get("OPENAI_API_BASE") or "https://api.openai.com/v1"),
         "cerebras":    ("CEREBRAS_API_KEY",    "https://api.cerebras.ai/v1"),
-        "mistral":     ("MISTRAL_API_KEY",     "https://api.mistral.ai/v1"),
         "openrouter":  ("OPENROUTER_API_KEY",  "https://openrouter.ai/api/v1"),
-        "deepseek":    ("DEEPSEEK_API_KEY",    "https://api.deepseek.com/v1"),
         "xai":         ("XAI_API_KEY",         "https://api.x.ai/v1"),
         "nvidia_nim":  ("NVIDIA_NIM_API_KEY",  "https://integrate.api.nvidia.com/v1"),
         "together_ai": ("TOGETHER_API_KEY",    "https://api.together.xyz/v1"),
-        "cohere":      ("COHERE_API_KEY",      "https://api.cohere.com/v2"),
+        "cohere":      ("COHERE_API_KEY",      "https://api.cohere.ai/compatibility/v1"),
     }
     for prefix, (env_key, base_url) in OPENAI_COMPAT.items():
         if _get(env_key):
             router.register(prefix, OpenAICompatAdapter(base_url), env_key_name=env_key)
+    if _get("DEEPSEEK_API_KEY"):
+        router.register("deepseek", DeepSeekAdapter(), env_key_name="DEEPSEEK_API_KEY")
+    if _get("MISTRAL_API_KEY"):
+        router.register("mistral", MistralAdapter(), env_key_name="MISTRAL_API_KEY")
 
     # Gateway (custom LLM proxy)
     gw_url = _get("TB_LLM_GATEWAY_URL")

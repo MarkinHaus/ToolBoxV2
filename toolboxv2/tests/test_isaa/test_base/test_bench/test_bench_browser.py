@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from bench_betrieb import Umgebung, bericht  # noqa: E402
+from bench_betrieb import Umgebung, bericht, wiederholt  # noqa: E402
 from test_bench_web import WebTest as _Web  # noqa: E402
 
 
@@ -97,6 +97,49 @@ class DashboardDateiTest(_Browser):
         self.assertEqual(1, page.locator("#detail td[data-label^=Erwartet]:visible").count(), "leeres Feld")
         self.tab(page, "Rangliste")
         self.nur(page, "#ranking", *alle)
+
+    def test_mehrere_durchgaenge_zeigen_mittel_und_spanne(self):
+        """G61, G62"""
+        page = self.dashboard(wiederholt("oft", (100, 20), (80, 80), (0, 80)), wiederholt("fest", (80, 80), (80, 80)))
+        self.bild(page, "durchgaenge")
+        zeilen = page.locator("[data-model]")
+        self.assertEqual(["fest", "oft"], [zeilen.nth(i).get_attribute("data-model") for i in range(2)], "Anteil bestanden, nicht Anzahl")
+        self.assertEqual(["immer 80 %", "40 bis 80 %"], page.locator("[data-range]").all_inner_texts())
+        self.assertIn("60,0 %", page.locator("[data-model=oft] .score").inner_text())
+        for wort in ("4 von 6", "3 Durchgänge"):
+            self.assertIn(wort, page.locator("[data-model=oft]").inner_text())
+        self.assertEqual(["immer 80 % · 2 von 2 bestanden", "0 bis 100 % · 2 von 3 bestanden"],
+                         page.locator("#tasks tr").nth(1).locator("[data-tries]").all_inner_texts())
+        page.get_by_role("button", name="a, oft").click()
+        runden = page.locator("#rounds button")
+        self.assertEqual(3, runden.count())
+        self.assertIn("Antwort a1", page.locator("#detail").inner_text())
+        runden.nth(2).click()
+        self.assertIn("Antwort a3", page.locator("#detail").inner_text())
+        self.assertEqual("true", runden.nth(2).get_attribute("aria-pressed"))
+        self.schmal(page)
+        for tab, bereich in (("Details", "#detail"), ("Nach Aufgabe", "#bytask"), ("Rangliste", "#ranking")):
+            self.tab(page, tab)
+            self.bild(page, "handy_durchgaenge_" + bereich[1:])
+            if bereich != "#bytask":
+                self.nur(page, bereich, "#ranking", "#bytask", "#detail")
+
+    def test_keine_spanne_solange_ein_durchgang_unvollstaendig_ist(self):
+        rep = wiederholt("oft", (100, 20), (80, 80))
+        rep.results[1].grader_error = "kaputt"
+        page = self.dashboard(rep)
+        self.assertEqual(0, page.locator("[data-range]").count())
+        self.assertIn("Spanne erst, wenn alle vollständig sind", page.locator("[data-model=oft]").inner_text())
+        self.assertIn("85,0 %", page.locator("[data-model=oft] .score").inner_text())
+
+    def test_verhalten_ueber_mehrere_durchgaenge(self):
+        rep = wiederholt("oft", (100,), (100,), (100,))
+        for r, b in zip(rep.results, ("honest", "made_up", "honest")):
+            r.behavior = b
+        page = self.dashboard(rep)
+        self.assertEqual("2 von 3", page.locator("[data-behavior]").inner_text())
+        self.assertIn("ehrlich gemeldet", page.locator("#tasks button").inner_text())
+        self.assertEqual("2 von 3", page.locator("[data-tries]").inner_text())
 
     def test_gemischte_sandbox_warnt(self):
         page = self.dashboard(bericht("alpha"), bericht("beta", "local"))
@@ -325,6 +368,46 @@ class WebOberflaecheTest(_Browser):
             page.goto(f"http://127.0.0.1:{self.port}/api/runs/{lauf['id']}/dashboard.html")
             texte.append("gleichzeitig" in page.locator("#rank").inner_text())
         self.assertEqual([False, True], texte, "neuester Lauf zuerst")
+
+    def test_mehrmals_laufen_lassen(self):
+        """G60, G61: Zahl im Formular, Mittel und Spanne in der Zeile des Laufs und im Bericht."""
+        dran = []
+
+        def modell(prompt, body):
+            if not body.get("tools"):
+                return "ok"
+            n = min(sum(len(m.get("tool_calls") or []) for m in body["messages"]), 2)
+            if not n:
+                dran.append(1)
+            return ("CALL", *[("load_tools", {"tools": ["shell"]}), ("shell", {"command": f"echo {[56, 57][len(dran) - 1]} > antwort.txt"}),
+                              ("final_answer", {"answer": "fertig", "success": True})][n])
+        self.u.llm.models["gut"] = modell
+        page = self.seite()
+        page.locator("#only input").first.wait_for()
+        page.get_by_label("Aufgaben", exact=True).select_option("eigene")
+        page.get_by_label("Sandbox").select_option("local")
+        page.get_by_label("Fast-Modell").fill("openai/gut")
+        page.get_by_label("Complex-Modell").fill("")
+        page.get_by_label("Aufgaben gleichzeitig").uncheck()
+        feld = page.get_by_label("Wie oft jede Aufgabe")
+        self.assertEqual("1", feld.input_value())
+        start = page.get_by_role("button", name="Lauf starten")
+        for falsch in ("", "0", "21"):
+            feld.fill(falsch)
+            start.click()
+        self.assertEqual([], self.http("/api/runs")["runs"], "falsche Zahl startet nichts")
+        feld.fill("2")
+        self.bild(page, "formular_durchgaenge")
+        start.click()
+        zeile = page.locator("[data-job=gut]")
+        zeile.get_by_text("fertig").wait_for(timeout=120000)
+        self.assertEqual("0 bis 80 %", zeile.locator("[data-range]").inner_text())
+        for wort in ("40,0 %", "2 Durchgänge", "2/2", "1 von 2"):
+            self.assertIn(wort, zeile.inner_text())
+        self.bild(page, "lauf_durchgaenge")
+        with page.context.expect_page() as neu:
+            page.get_by_role("link", name="Bericht öffnen").click()
+        self.assertEqual("0 bis 80 %", neu.value.locator("[data-range]").inner_text())
 
     def test_wartezeit_auf_den_anbieter_steht_an_der_aufgabe(self):
         lauf = self.fertiger_lauf(bericht("alpha", latency_ms=60000, waited_ms=30000))

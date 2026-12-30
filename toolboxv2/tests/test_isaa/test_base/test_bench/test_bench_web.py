@@ -307,7 +307,8 @@ class WebTest(unittest.TestCase):
         gut = {"models": [{"id": "x", "model": "openai/gut"}], "adapters": ["stream"], "tasks": "eigene",
                "sandbox": "local"}
         for falsch in ({"models": []}, {"adapters": ["quatsch"]}, {"adapters": ["row"]}, {"tasks": "../../etc"},
-                       {"sandbox": "offen"}, {"only": ["gibtsnicht"]}, {"timeout": -1}):
+                       {"sandbox": "offen"}, {"only": ["gibtsnicht"]}, {"timeout": -1},
+                       {"repeat": 21}, {"repeat": -1}, {"repeat": "viele"}, {"repeat": 1.5}, {"repeat": True}):
             body = {**gut, **falsch}
             with self.subTest(body), self.assertRaises(urllib.error.HTTPError) as cm:
                 self.http("/api/runs", body)

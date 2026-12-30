@@ -78,6 +78,20 @@ Wann er welches nimmt, entscheidet er wie im Betrieb: `stream` nach der Persona,
 Bei den mitgelieferten Aufgaben arbeitet mit `stream` Complex, nur `vfs-ordnen` läuft auf Fast (Stand 2026-12-30).
 Der Bericht zeigt je Aufgabe, welches gearbeitet hat. In der Web-UI sind die Modelle aus `FASTMODEL` und `COMPLEXMODEL` vorbelegt.
 
+## Mehrmals
+
+Ein Modell löst dieselbe Aufgabe mal besser, mal schlechter. Mit mehreren Durchgängen siehst du, wie stark das schwankt:
+
+```bash
+python -m toolboxv2.mods.isaa.base.bench run --model openrouter/google/gemini-2.5-flash --repeat 3
+```
+
+In der Web-UI heißt das Feld „Wie oft jede Aufgabe“ (1 bis 20).
+
+- **Score** ist das Mittel. **Spanne** ist der schlechteste bis beste Durchgang, für den ganzen Lauf und für jede Aufgabe.
+- Fehlt ein Durchgang, gibt es noch keine Spanne für den Lauf. `retry` holt nur diesen nach.
+- Kosten steigen mit der Anzahl, die Zeit auch, sobald nicht mehr alles gleichzeitig läuft.
+
 ## Gleichzeitig
 
 Die Aufgaben eines Laufs arbeiten nebeneinander. Er dauert dann etwa so lange wie die längste Aufgabe, bei vielen Absagen des Anbieters länger.

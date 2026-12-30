@@ -1107,8 +1107,8 @@ connect();
         if self.hot_reload:
             handler._start_hot_reload(self.app_instance, handler.worker.config, lambda: server.loop)
         if background:
+            self._runner = True         # first: Ctrl+C right after acquire would leave the runner running
             runs.acquire_runner()
-            self._runner = True
         role = "owner" if port in (0, bound_port) else f"specialist:{bound_port}"
         print(f"[FastTB] Serving on http://{host}:{bound_port} "
               f"({role}, {'blocking' if blocking else 'non-blocking'})", flush=True)

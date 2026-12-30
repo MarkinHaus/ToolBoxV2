@@ -81,7 +81,36 @@ Auslöser war ein Absturz im Betrieb: HTTP 400 mit `server_error … Model is un
 
 - Belastungstest gegen einen echten HTTP-Server: 60 Anfragen zugleich, jede dritte fällt aus; nur zwei gleichzeitig erlaubt; acht unabhängige Router. Alle Antworten kommen an.
 - Im Betrieb wartet ein Aufruf jetzt bis zu 60 Sekunden (`ISAA_LLM_PATIENCE`), statt nach drei Versuchen aufzugeben.
-- **Fund, nicht behoben:** Schickt ein Anbieter mehrere Werkzeug-Aufrufe in einem Stream-Stück, nimmt der Adapter nur den ersten.
+
+## Werkzeug-Aufrufe (G55–G59)
+
+Jeder Fall ist am alten Stand nachgestellt und hat einen festen Test: `tests/test_isaa/test_base/test_tool_calls.py`.
+
+| Fund in isaa, behoben | Folge vorher |
+|---|---|
+| `final_answer` zusammen mit anderen Aufrufen (Streaming) | Die anderen liefen nie, die Antwort galt als Erfolg |
+| Abbruch bei `length` oder offener Codezaun neben fertigen Aufrufen | Aufrufe liefen doppelt |
+| Unlesbare Argumente | Werkzeug lief ohne Argumente, etwa `write('')` |
+| Page-Engine suchte Aufrufe im Text | Ein JSON-Beispiel wurde ausgeführt, `[1,2]` war ein Absturz |
+| Mehrere Aufrufe in einem Stück (Mistral, Groq) | nur der erste kam an |
+| Nummer fehlt, ist `null` oder immer 0 (Gemini, Mistral, 9Router) | bis zu fünf Anfragen, kein Aufruf, bei `null` Absturz |
+| id fehlt oder kommt doppelt | Antworten nicht zuzuordnen |
+| Aufruf ohne Argumente, leeres Stück von GLM | Aufruf verloren oder vier unnötige Anfragen |
+| Ohne Streaming abgeschnittene Argumente | nie vervollständigt |
+| Abgelehnter Aufruf blieb ohne Antwort | strenge Anbieter lehnen die nächste Anfrage ab |
+
+- Gelesen wird an einer Stelle: `llm_router/tool_calls.py`.
+- Verlauf je Anbieter: Gemini bekommt seine Signatur zurück, DeepSeek seine Gedanken, Mistral passende ids und keine Systemnachricht mitten im Verlauf. Cohere hat die Adresse für das OpenAI-Format.
+- **Fund, behoben (G64):** `shift_focus` wurde als Endantwort gelesen und lief deshalb nie. Dabei fielen drei Folgefehler auf: Nach dem Aufräumen fehlte der Aufruf zum Ergebnis, der Auftrag selbst war weg, und jeder Aufruf gab zehn Schritte mehr ohne Grenze.
+- **Fund, behoben:** Kam Strg+C genau beim Start der Web-UI, beendete niemand den Hintergrund-Läufer (`tb_web/runs.py`). Er las dann aus der schon geschlossenen Datenbank.
+- **Fund, behoben:** Auf `master` (`07a8edac`) fehlte in `tb_core/lang/en.json` ein Komma. Auf Englisch ließ sich die Datei nicht lesen.
+- **Fund, behoben:** Auf `master` stand in `vfs-ordnen` „Rechnung 0620“ statt 0420. Kein Modell konnte die Aufgabe bestehen, auch die Musterlösung nicht.
+
+## Mehrere Durchgänge (G60–G63)
+
+- Eine Aufgabe läuft auf Wunsch bis zu 20 Mal. CLI, Web-UI und Bericht zeigen Mittel und Spanne.
+- Ein ausgefallener Durchgang wird einzeln nachgeholt; geprüft mit einem Anbieter, der nur im zweiten Durchgang ablehnt.
+- Drei bis fünf Durchgänge zeigen, ob ein Unterschied zwischen zwei Modellen größer ist als die Schwankung.
 
 ## Gleichzeitig (G48–G53)
 
@@ -101,6 +130,7 @@ Die Arbeitszeit je Aufgabe war mit Störungen 13 bis 17 Sekunden, ohne 13. Das W
 ## Blockiert (nicht geprüft)
 
 - Gleichzeitig und Router: echte Anbieter mit echten Grenzen. Die Absagen kamen aus Schein-Servern.
+- Werkzeug-Aufrufe: echte Anbieter. Die Formen stammen aus Doku und Fehlerberichten. Ungeprüft sind vor allem der Platzhalter für fehlende Gedanken bei DeepSeek und Gemini 3 oder DeepSeek hinter 9Router und OpenRouter. LiteLLM und Needle sind hier nicht installiert.
 
 | Was | Grund | So prüfst du es |
 |---|---|---|
@@ -114,6 +144,6 @@ Die Arbeitszeit je Aufgabe war mit Störungen 13 bis 17 Sekunden, ohne 13. Das W
 
 ## Grenzen
 
-- Ein Lauf je Aufgabe streut. Kleine Unterschiede zwischen Modellen sagen wenig.
+- Ein Durchgang je Aufgabe streut. Kleine Unterschiede zwischen Modellen sagen erst mit `--repeat` etwas.
 - `local` ist kein Schutz: Der Agent hat deine Rechte und kann Lösungen auf GitHub nachschlagen.
 - Die Container verhindern Abschreiben. Gegen bösartige Agenten sind sie nicht gebaut.
