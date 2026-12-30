@@ -138,6 +138,7 @@ ONLINE = frozenset({
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_docker.py',
     'toolboxv2/mods/IsaaLoop/tests/test_web_browser.py',
+    'toolboxv2/tests/test_web/test_obs_browser.py',             # tb_web_push: OBS page in a real browser
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py',
     'toolboxv2/mods/isaa/model_tool_test.py',
@@ -244,6 +245,8 @@ SLOW = frozenset({
     'toolboxv2/tb_com/tests/test_tasks.py::FailTest',
     'toolboxv2/tb_com/tests/test_tasks.py::CancelTest::test_cancel_while_waiting_never_runs',
     # tb_web P5 (V4): >= 1,3 s gemessen (Kindprozesse, Ausfaelle, Zeitlimits, echter nginx)
+    'toolboxv2/tests/test_web/test_ws_push.py::LostReceiverTest',
+    'toolboxv2/tests/test_web/test_ws_push.py::ObsMessagesTest',
     'toolboxv2/tb_web/tests/test_runs.py::ControlTest',
     'toolboxv2/tb_web/tests/test_runs.py::KeepTest',
     'toolboxv2/tb_web/tests/test_runs.py::LostWorkerTest',

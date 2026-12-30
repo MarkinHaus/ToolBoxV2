@@ -1,6 +1,6 @@
 # Specs: große WS-Nachrichten und OBS-Live-Ansicht
 
-Schritt 2. **Entwurf, wartet auf Freigabe.** Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md). Nach der Freigabe gilt diese Datei; `tb_web/md/specs.md` §4 bekommt beim Bauen einen Verweis hierher.
+**Freigegeben am 2026-12-30.** Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md). Diese Datei gilt; `tb_web/md/specs.md` §4 bekommt beim Bauen einen Verweis hierher.
 
 ## 1. Entscheidungen
 
