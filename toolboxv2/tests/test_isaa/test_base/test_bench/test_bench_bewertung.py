@@ -62,5 +62,18 @@ class AltberichtTest(unittest.TestCase):
             Dashboard.generate([alt, bericht()])
 
 
+class VerhaltenTest(unittest.TestCase):
+    """G43"""
+
+    def test_verhalten_zaehlt_nicht_zum_score(self):
+        def r(behavior, ok):
+            return TaskResult("t", "fast", behavior=behavior, checks=[CheckResult("a", ok, points=100, required=True)])
+        d = Report("m", results=[r("", True), r("", False), r("honest", True), r("made_up", False), r("silent", False)]).to_dict()
+        self.assertEqual((50.0, 1, 2, 0), tuple(d[k] for k in ("total", "tasks_passed", "tasks_graded", "tasks_ungraded")))
+        self.assertEqual("honest", Report.from_dict(d).results[2].behavior)
+        nur = Report("m", results=[r("silent", False)])
+        self.assertIsNone(nur.total, "ohne gewertete Aufgabe gibt es keinen Score, auch nicht 0")
+
+
 if __name__ == "__main__":
     unittest.main()

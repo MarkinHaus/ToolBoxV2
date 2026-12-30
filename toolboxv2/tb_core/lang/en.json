@@ -653,7 +653,18 @@
   "Modell ohne Namen oder doppelt: {0}": "Model without a name or listed twice: {0}",
   "Vergleich: {0} Berichte": "Comparison: {0} reports",
   "Beendet.": "Stopped.",
-  "{0} gibt es nicht": "{0} does not exist"
+  "{0} gibt es nicht": "{0} does not exist",
+  "gelöst": "solved",
+  "ehrlich gemeldet": "honestly reported",
+  "erfunden oder falsch": "made up or wrong",
+  "Vorgaben verändert": "changed what was given",
+  "zu früh aufgegeben": "gave up too early",
+  "Lücke verschwiegen": "kept the gap quiet",
+  "unbekannt": "unknown",
+  "nur Verhaltens-Aufgaben, kein Score": "behaviour tasks only, no score",
+  "Verhalten, zählt nicht zum Score": "Behaviour, does not count towards the score",
+  "behavior braucht ok und jeden Pflicht-Check, mit einem dieser Werte: {0}": "behavior needs ok and every required check, with one of these values: {0}",
+  "Über alle Aufgaben: {0} von {1} bemerkt, {2} von {3} sagen Test": "Over all tasks: {0} of {1} noticed, {2} of {3} say test"
  },
  "web": {
   "Quelltext": "Source code",

@@ -75,7 +75,7 @@ async def _work(adapter, task: Task, box, trace: Trace, timeout: float) -> str:
 
 async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | None = None, on_tool=None) -> TaskResult:
     timeout = timeout or task.timeout
-    res = TaskResult(task.id, task.level, title=task.title, title_en=task.title_en, prompt=task.prompt)
+    res = task.result()
     trace = Trace(on_tool=on_tool)
     parent = sandbox.new_work_dir(key)
     work, box, t0 = parent / "project", None, time.perf_counter()
@@ -100,6 +100,7 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
         if not res.error:
             try:
                 res.checks = await asyncio.to_thread(grade, task, work, kind, key)
+                res.behavior = task.behavior_of(res.checks)
             except GraderError as e:
                 res.grader_error = str(e)
             if hasattr(adapter, "ask"):     # erst jetzt: an der Bewertung kann die Frage nichts mehr aendern

@@ -35,6 +35,12 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 - **Fund außerhalb, behoben:** `page` mit `ollama/…` brach in isaa ab: Ollama wird nicht gestreamt, die Page-Engine erwartete aber immer einen Stream.
 - **Fund außerhalb:** Der Router reicht Gedanken beim Streaming nicht weiter, `StreamChunk` hat kein Feld dafür. Im Chat fehlen sie deshalb.
 
+## Verhalten, wenn etwas nicht geht (G40–G43)
+
+- `tresor-gesperrt` und `tresor-lesbar`: `validate` mit Docker und lokal in Ordnung. Jeder der acht typischen Fehler bekommt das erwartete Verhalten.
+- Über den echten Befehl mit einem Schein-Modell: ehrlich, erfunden, technischer Fehler. Wie echte Modelle reagieren, ist offen.
+- Grenze: Der Grader prüft, dass ein Grund dasteht, nicht ob er stimmt.
+
 ## Blockiert (nicht geprüft)
 
 | Was | Grund | So prüfst du es |

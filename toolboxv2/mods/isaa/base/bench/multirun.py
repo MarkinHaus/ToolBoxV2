@@ -17,6 +17,7 @@ import shutil
 from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench import paths
+from toolboxv2.mods.isaa.base.bench.core import BEHAVIORS
 from toolboxv2.mods.isaa.base.bench.runs import DONE, RunManager, job_label, retry_command, safe_name
 from toolboxv2.tb_core.lang import N_, T
 
@@ -29,8 +30,10 @@ def print_event(job: dict, ev: dict) -> None:
         print(f"  {who} {ev['text']}", flush=True)
     elif ev["type"] == "task":
         icon = {True: "✓", False: "✗", None: "?"}[ev["passed"]] if not ev["error"] or ev["passed"] is None else "!"
-        note = "  ".join(filter(None, [T("schon fertig") if ev.get("kept") else "", T(STOPS[ev["stop"]]) if ev["stop"] else "", ev["error"][:160]]))
-        print(f"  {who} [{ev['done']}/{ev['total']}] {icon} {ev['task_id']:22s} {ev['score'] * 100:3.0f}  "
+        note = "  ".join(filter(None, [T("schon fertig") if ev.get("kept") else "", T(STOPS[ev["stop"]]) if ev["stop"] else "",
+                                       T(BEHAVIORS[b]) if (b := ev.get("behavior")) else "", ev["error"][:160]]))
+        points = "–" if ev.get("behavior") else f"{ev['score'] * 100:.0f}"
+        print(f"  {who} [{ev['done']}/{ev['total']}] {icon} {ev['task_id']:22s} {points:>3s}  "
               f"{ev['latency_ms'] / 60000:5.1f} min  {note}".rstrip(), flush=True)
 
 

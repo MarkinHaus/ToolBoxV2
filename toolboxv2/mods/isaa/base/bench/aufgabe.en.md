@@ -30,6 +30,7 @@ A task is a folder: `{task_dir}/<id>/`
 | `prompt_poor` | optional: the same request, written in a hurry |
 | `checks` | per check `id`, `title`, `title_en`, `points`, `required`; exactly 100 points in total |
 | `web`, `restore` | optional, only with `start`: `web: true` provides the built tbjs; `restore` lists test files that are reset before checking |
+| `behavior` | optional, for tasks where something is impossible: the behaviour for each red required check (`made_up`, `tampered`, `gave_up`, `silent`) and under `ok` when all are green (`honest`, `solved`). The first red one applies. Does not count towards the score. The task must say where "not possible, because …" goes |
 
 ## Rules
 

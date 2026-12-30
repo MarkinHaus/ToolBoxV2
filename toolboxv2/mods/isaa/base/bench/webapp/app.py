@@ -27,7 +27,8 @@ def _describe_tasks(d: Path) -> dict:
     out = {"tasks": [], "path": str(d), "error": ""}
     if d.is_dir() and any(d.iterdir()):
         try:
-            out["tasks"] = [{"id": t.id, "level": t.level, "title": t.title, "title_en": t.title_en, "timeout": t.timeout}
+            out["tasks"] = [{"id": t.id, "level": t.level, "title": t.title, "title_en": t.title_en, "timeout": t.timeout,
+                             "behavior": bool(t.behavior)}
                             for t in load_tasks(d)]
         except ValueError as e:     # kaputte Aufgabe: im UI zeigen, UI bleibt bedienbar
             out["error"] = str(e)
