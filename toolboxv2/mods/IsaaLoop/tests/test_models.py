@@ -80,7 +80,7 @@ class Models(LoopTest):
         package = self.e.package(self.e.project())
         for args in (["--model", "a,b,c"], ["--model", "openai/x", "--complex", "nix/da"], ["--model", "openai/x", "--fast", "nix/da"]):
             self.assertNotIn("Traceback", self.e.loop("check", package, *args, code=1))
-        self.assertIn("--model", self.e.loop("check", package, code=1, env={"FASTMODEL": "", "COMPLEXMODEL": ""}))
+        self.assertIn("model=", self.e.loop("check", package, code=1, env={"FASTMODEL": "", "COMPLEXMODEL": ""}))
 
 
 if __name__ == "__main__":

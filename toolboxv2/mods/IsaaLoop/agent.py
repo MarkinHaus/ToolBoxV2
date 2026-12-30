@@ -90,7 +90,7 @@ def check_models(models: str) -> None:
     """ValueError: isaa does not know who offers one of them."""
     from toolboxv2.mods.isaa.base.bench.llm import check_model, split_models
     if not models:
-        raise ValueError(T("Kein Modell angegeben. Nimm --model anbieter/name oder setze $FASTMODEL und $COMPLEXMODEL"))
+        raise ValueError(T("Kein Modell angegeben. Nimm model=anbieter/name oder setze $FASTMODEL und $COMPLEXMODEL"))
     for model in dict.fromkeys(split_models(models)):
         check_model(model)
 

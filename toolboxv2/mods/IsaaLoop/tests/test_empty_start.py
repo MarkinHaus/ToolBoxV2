@@ -45,7 +45,7 @@ class EmptyStart(LoopTest):
     def test_its_files_need_a_decision_too(self):
         project = self.fresh()
         (project / "da.txt").write_text("x\n")
-        self.assertIn("--with-changes", self.e.loop(
+        self.assertIn("changes=with-changes", self.e.loop(
             "start", self.package(project), "--model", "openai/loop", code=1))
         self.run_it(project, "--with-changes")
         self.e.loop("apply")

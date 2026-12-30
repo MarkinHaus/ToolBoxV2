@@ -1,7 +1,7 @@
 """What the ToolBox knows of IsaaLoop: `tb -c IsaaLoop <function>`, the local UI, flows and agents.
 
 The work is done by the commands of cli.py in processes of their own, so a run goes on when the caller ends.
-The talk for a new package needs a person who answers: `tb isaa-loop new` or the UI."""
+Only the talk for a new package needs the terminal."""
 import functools
 import subprocess
 import sys
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from toolboxv2 import Result, __init_cwd__, get_app
+from toolboxv2.tb_core.lang import T
 
 from . import Name, version
 
@@ -34,6 +35,21 @@ def _path(text: str) -> Path:
 
 def _options(**given) -> list[str]:
     return [x for name, value in given.items() if value for x in (f"--{name}", str(value))]
+
+
+def _here(*args):
+    """A command that has the terminal."""
+    code = subprocess.call([sys.executable, "-m", "toolboxv2.mods.IsaaLoop", *map(str, args)])
+    return Result.ok(data="") if not code else Result.default_user_error(T("{0} endete mit Code {1}", args[0], code))
+
+
+@export(mod_name=Name, version=version, test=False)
+def new(package: str, source: str = "", model: str = "", fast: str = "", complex: str = ""):
+    """Make a package in a talk, or go on with a draft. Needs a terminal; the app has the same talk."""
+    if not sys.stdin.isatty():
+        return Result.default_user_error(T("Das Gespräch braucht ein Terminal. Im Browser geht es in der App isaa loop."))
+    return _here("new", _path(package), *(["--source", _path(source)] if source else []),
+                 *_options(model=model, fast=fast, complex=complex))
 
 
 @export(mod_name=Name, version=version, test=False)
@@ -109,4 +125,4 @@ def apply(run: str = "", to: str = "", yes: bool = False):
 @export(mod_name=Name, version=version, test=False)
 def ui(port: int = 8792):
     """The web UI on a port of its own, until Ctrl+C. `tb local-ui` shows the same as an app."""
-    return subprocess.call([sys.executable, "-m", "toolboxv2.mods.IsaaLoop", "ui", "--port", str(port)])
+    return _here("ui", "--port", port)
