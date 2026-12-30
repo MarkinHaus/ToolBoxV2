@@ -5,8 +5,8 @@ from typing import AsyncIterator, TYPE_CHECKING
 from ..adapter import ProviderAdapter
 from ..types import (
     CompletionResult, StreamChunk, EmbedResult,
-    ToolCallData, ToolCallDelta, UsageData,
 )
+from ..tool_calls import ToolCallStream
 from ..stream_metrics import StreamMetrics
 
 if TYPE_CHECKING:
@@ -24,6 +24,10 @@ class OpenAICompatAdapter(ProviderAdapter):
 
     CHAT_PATH = "chat/completions"
     EMBED_PATH = "embeddings"
+
+    def __init__(self, base_url: str, default_headers: dict | None = None, keeps: tuple = ()):
+        super().__init__(base_url, default_headers)
+        self.KEEPS = self.KEEPS | frozenset(keeps)
 
     async def complete(self, session: 'aiohttp.ClientSession', api_key: str,
                        model: str, messages: list, tools: list | None,
@@ -54,17 +58,19 @@ class OpenAICompatAdapter(ProviderAdapter):
         async with session.post(url, json=payload, headers=headers) as resp:
             await self.check_status(resp, model)
 
+            calls = ToolCallStream()
             async for event in self.read_events(resp, model):
-                sc = self._chunk_to_stream_chunk(event)
+                parts = self._chunk_to_stream_chunk(event, calls)
 
                 if metrics:
                     metrics.chunk_count += 1
                     if metrics.chunk_count == 1:
                         metrics.t_first_token = time.perf_counter()
-                    if sc.usage and sc.usage.completion_tokens:
-                        metrics.token_count = sc.usage.completion_tokens
+                    if (usage := parts[-1].usage) and usage.completion_tokens:
+                        metrics.token_count = usage.completion_tokens
 
-                yield sc
+                for sc in parts:
+                    yield sc
 
         if metrics:
             metrics.t_end = time.perf_counter()
@@ -107,39 +113,30 @@ class OpenAICompatAdapter(ProviderAdapter):
         return CompletionResult(
             content=msg.get("content"),
             tool_calls=self.parse_tool_calls(msg.get("tool_calls")) or None,
-            finish_reason=choice.get("finish_reason", "stop"),
+            finish_reason=choice.get("finish_reason") or "stop",
             usage=self.parse_usage(raw.get("usage")),
             model=raw.get("model", model),
-            raw=raw,
+            raw={**raw, "reasoning_content": thought} if (thought := self._reasoning(msg)) else raw,
         )
 
-    def _chunk_to_stream_chunk(self, chunk_dict: dict) -> StreamChunk:
-        """Convert an SSE chunk dict to StreamChunk."""
+    @staticmethod
+    def _reasoning(part: dict) -> str | None:
+        """DeepSeek, z.ai, vLLM: reasoning_content. Ollama, OpenRouter, Groq: reasoning."""
+        text = part.get("reasoning_content") or part.get("reasoning")
+        return text if isinstance(text, str) and text else None
+
+    def _chunk_to_stream_chunk(self, chunk_dict: dict, calls: ToolCallStream) -> list[StreamChunk]:
+        """Convert an SSE chunk dict to StreamChunks: one per tool call part, usually exactly one."""
+        usage = self.parse_usage(chunk_dict.get("usage"))
         choices = chunk_dict.get("choices") or []
         if not choices:
             # Usage-only chunk (some providers send this at the end)
-            return StreamChunk(usage=self.parse_usage(chunk_dict.get("usage")))
+            return [StreamChunk(usage=usage)]
 
         choice = choices[0]
         delta = choice.get("delta") or {}
-        finish = choice.get("finish_reason")
-
-        # Tool call delta
-        tc_delta = None
-        raw_tcs = delta.get("tool_calls")
-        if raw_tcs:
-            tc = raw_tcs[0]
-            func = tc.get("function") or {}
-            tc_delta = ToolCallDelta(
-                index=tc.get("index", 0),
-                id=tc.get("id"),
-                name=func.get("name"),
-                arguments_delta=func.get("arguments") or "",
-            )
-
-        return StreamChunk(
-            content=delta.get("content"),
-            tool_call_delta=tc_delta,
-            finish_reason=finish,
-            usage=self.parse_usage(chunk_dict.get("usage")),
-        )
+        first, *more = calls.feed(delta.get("tool_calls")) or [None]
+        out = [StreamChunk(content=delta.get("content"), reasoning=self._reasoning(delta), tool_call_delta=first),
+               *(StreamChunk(tool_call_delta=d) for d in more)]
+        out[-1].finish_reason, out[-1].usage = choice.get("finish_reason"), usage
+        return out

@@ -352,16 +352,17 @@ def acquire_runner() -> None:
     """One runner per process, however many apps it serves: `parallel` counts for all of them."""
     global _shared, _users
     with _shared_lock:
+        _users += 1                     # first: Ctrl+C in the middle must leave something to release
         if _shared is None:
-            _shared = Runner().start()
-        _users += 1
+            _shared = Runner()
+            _shared.start()
 
 
 def release_runner() -> None:
     global _shared, _users
     with _shared_lock:
-        _users -= 1
-        if _users == 0:
+        _users = max(0, _users - 1)
+        if _users == 0 and _shared:
             _shared.stop()
             _shared = None
 
@@ -378,11 +379,11 @@ class Runner:
         self._thread = None
         self._lock = threading.Lock()
         self._free_since = time.time()
+        self.address = f"{os.getpid()}.{uuid.uuid4().hex[:8]}"
+        self._wake = lambda _id: self._bell.set()
 
     def start(self) -> "Runner":
-        self.address = f"{os.getpid()}.{uuid.uuid4().hex[:8]}"
         threading.Thread(target=_listen, daemon=True, name="tb-web-listen").start()
-        self._wake = lambda _id: self._bell.set()
         _wakers.add(self._wake)
         self._report()
         threading.Thread(target=self._beat, daemon=True, name="tb-web-beat").start()
@@ -571,7 +572,8 @@ class Runner:
         self._stop.set()
         self._bell.set()
         _wakers.discard(self._wake)
-        self._thread.join(timeout)                                      # else it still claims one more
+        if self._thread and self._thread.ident:                         # not if start() was interrupted
+            self._thread.join(timeout)                                  # else it still claims one more
         end = time.monotonic() + timeout
         while self._active and time.monotonic() < end and not self._only_services():
             time.sleep(0.02)

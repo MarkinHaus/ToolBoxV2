@@ -2,10 +2,12 @@
 `files/` der Aufgabe (Specs v2 §1, G10, G30). `origin` ist das eine (str) oder das andere (Path)."""
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -121,6 +123,33 @@ def checkout(origin: str | Path, work: Path) -> None:
     # neu festhalten: in aelteren Zwischenspeichern steht der Bench als Autor (G39)
     _git("update-ref", "refs/heads/main", _git("commit-tree", "main^{tree}", "-m", "Start", cwd=work).strip(), cwd=work)
     _git("checkout", "-q", "main", cwd=work)
+    if isinstance(origin, Path):        # ein Ordner mit Belegen ist kein Git-Repo, und seine Dateien sind nicht alle von eben (G71)
+        _remove(work / ".git")
+        for p in work.rglob("*"):
+            if p.is_file():
+                age = 1 + int(hashlib.sha256(p.relative_to(work).as_posix().encode()).hexdigest(), 16) % (11 * 86400) / 86400
+                os.utime(p, (t := time.time() - age * 86400, t))
+
+
+def _remove(folder: Path) -> None:
+    """Windows loescht schreibgeschuetzte Dateien nicht, und Git schuetzt seine Objekte."""
+    for p in folder.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            p.chmod(0o600)
+    shutil.rmtree(folder)
+
+
+def add_git(origin: str | Path, work: Path) -> None:
+    """Fuer die Checks: `git ls-files -mo` zeigt, was der Agent geaendert hat. Er selbst hatte bei `files/` kein Repo."""
+    if not isinstance(origin, Path):
+        return
+    if (work / ".git").is_dir():
+        _remove(work / ".git")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+        _git("clone", "-q", "--no-hardlinks", "--no-checkout", "-b", "main", str(prepare(origin)), str(Path(t) / "r"))
+        shutil.copytree(Path(t) / "r" / ".git", work / ".git")
+    _rules(work / ".git")
+    _git("read-tree", "main", cwd=work)
 
 
 def _with_index(origin: str | Path, work: Path, *commands) -> str:

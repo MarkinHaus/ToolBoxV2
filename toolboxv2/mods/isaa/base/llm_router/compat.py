@@ -26,6 +26,7 @@ class _ToolCall:
     id: str
     type: str
     function: _Function
+    extra_content: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -35,6 +36,7 @@ class _ToolCall:
                 "name": self.function.name,
                 "arguments": self.function.arguments,
             },
+            **({"extra_content": self.extra_content} if self.extra_content else {}),
         }
 
 
@@ -63,6 +65,7 @@ class _Usage:
     # (bei Anthropic ist der Cache nicht in prompt_tokens enthalten).
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
+    cache_reported: bool = False
 
     def _asdict(self):
         return {
@@ -87,11 +90,16 @@ class _ModelResponse:
 
 def _tc_data_to_shim(tc: ToolCallData) -> _ToolCall:
     """ToolCallData (parsed dict args) → _ToolCall (JSON string args)."""
-    args_str = json.dumps(tc.arguments) if isinstance(tc.arguments, dict) else str(tc.arguments)
+    args = tc.arguments
+    if isinstance(args, dict) and set(args) == {"_raw"}:
+        args_str = str(args["_raw"])        # broken JSON stays what the model sent: whoever runs the tool must notice
+    else:
+        args_str = args if isinstance(args, str) else json.dumps(args)
     return _ToolCall(
         id=tc.id,
         type="function",
         function=_Function(name=tc.name, arguments=args_str),
+        extra_content=tc.extra,
     )
 
 
@@ -119,6 +127,7 @@ def completion_result_to_model_response(result: CompletionResult) -> _ModelRespo
             total_tokens=result.usage.total_tokens,
             cache_read_tokens=result.usage.cache_read_tokens,
             cache_creation_tokens=result.usage.cache_creation_tokens,
+            cache_reported=result.usage.cache_reported,
         ),
         model=result.model,
     )
@@ -131,6 +140,7 @@ def usage_to_shim(u: UsageData) -> _Usage:
         total_tokens=u.total_tokens,
         cache_read_tokens=u.cache_read_tokens,
         cache_creation_tokens=u.cache_creation_tokens,
+        cache_reported=u.cache_reported,
     )
 
 
@@ -171,12 +181,14 @@ def stream_chunk_to_shim(chunk: StreamChunk) -> _StreamChunkShim:
                 "name": d.name,
                 "arguments": d.arguments_delta,
             },
+            "extra_content": d.extra,
         }
         tc_list = [tc_entry]
 
     delta = _Delta(
         content=chunk.content,
         tool_calls=tc_list,
+        reasoning_content=chunk.reasoning,
     )
     usage = None
     if chunk.usage:

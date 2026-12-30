@@ -909,6 +909,9 @@ class ContextLoadTracker:
         self._pending: Optional[tuple] = None
         self._anchor_tokens = 0
         self._anchor_chars = 0
+        self._cache_read = 0
+        self._cache_total = 0
+        self._cache_last: Optional[int] = None
         self.estimated_messages = 0  # Anzahl Einzel-Schaetzungen (Diagnose)
 
     # -- Eingaben der Engine ------------------------------------------------
@@ -950,6 +953,7 @@ class ContextLoadTracker:
     def end_request(self, usage: Any) -> None:
         """Nach der Antwort: usage des Aufrufs als Anker uebernehmen (falls vorhanden)."""
         pending, self._pending = self._pending, None
+        self._count_cache(usage)
         tokens = self._context_tokens(usage)
         if pending is None or tokens <= 0:
             return
@@ -965,7 +969,22 @@ class ContextLoadTracker:
         self._anchor_chars = sent_chars
         self._overhead_dirty = False
 
+    def _count_cache(self, usage: Any) -> None:
+        total = usage.get("cache_total", 0) if isinstance(usage, dict) else 0
+        if total > 0:
+            self._cache_read += usage["cache_read"]
+            self._cache_total += total
+            self._cache_last = round(100 * usage["cache_read"] / total)
+
     # -- Ergebnis -------------------------------------------------------------
+
+    def cache_fields(self) -> dict:
+        """Trefferquote des Prompt-Caches fuer die Oberflaechen: Anteil in % ueber den Lauf und beim letzten Aufruf.
+        Leer, solange der Anbieter dazu nichts gemeldet hat."""
+        if self._cache_last is None:
+            return {}
+        return {"cache_pct": round(100 * self._cache_read / self._cache_total), "cache_last_pct": self._cache_last,
+                "cache_read": self._cache_read, "cache_total": self._cache_total}
 
     def load(self, history: List[dict]) -> int:
         self._sync(history)
@@ -1085,6 +1104,7 @@ class ExecutionContext:
     matched_skills: List[Skill] = field(default_factory=list)
     active_persona: PersonaProfile = field(default_factory=PersonaProfile)
     loop_warning_given: bool = False
+    focus_shifts: int = 0
 
     # Context Budget
     context_config: ContextBudgetConfig = field(default_factory=ContextBudgetConfig)
@@ -1206,6 +1226,7 @@ class ExecutionContext:
             "max_iterations": self.max_iterations,
             "last_response": self.last_response,
             "resume_count": self.resume_count,
+            "focus_shifts": self.focus_shifts,
             "steering": list(self.steering),
 
         "matched_skill_ids": [s.id for s in self.matched_skills] if self.matched_skills else [],
@@ -1240,6 +1261,7 @@ class ExecutionContext:
         ctx.max_iterations = int(data.get("max_iterations", os.getenv("DEFAULT_MAX_ITERATIONS", 100)))
         ctx.last_response = data.get("last_response", "")
         ctx.resume_count = data.get("resume_count", 0)
+        ctx.focus_shifts = data.get("focus_shifts", 0)
         ctx.steering = list(data.get("steering", []))
 
         ctx._cold_skill_ids = data.get("matched_skill_ids", [])
@@ -1816,9 +1838,10 @@ def clean_tc_object(tc):
     """In-place clean on a LiteLLM/OpenAI tool_call object."""
     raw = tc.function.name or ""
     try:
-        existing = json.loads(tc.function.arguments or "{}")
-    except (json.JSONDecodeError, TypeError):
-        existing = {}
+        existing = _parse_tool_arguments(tc.function.arguments or "{}")
+    except ValueError:      # leave it: _execute_tool_call reports it. {} would run the tool without its arguments
+        tc.function.name = _clean_tool_name(raw, {})[0]
+        return tc
 
     name, args = _clean_tool_name(raw, existing)
     tc.function.name = name
@@ -1834,14 +1857,19 @@ def clean_tc_dict(tc: dict):
     existing = func.get("arguments", {})
     if isinstance(existing, str):
         try:
-            existing = json.loads(existing)
-        except (json.JSONDecodeError, TypeError):
-            existing = {}
+            existing = _parse_tool_arguments(existing or "{}")
+        except ValueError:
+            func["name"] = _clean_tool_name(raw, {})[0]
+            return tc
 
     name, args = _clean_tool_name(raw, existing)
     func["name"] = name
     func["arguments"] = json.dumps(args, ensure_ascii=False)
     return tc
+
+ALONE = "Action pattern not valid !!! NO tools called. use {} ALONE !"
+SOLO_TOOLS = ("final_answer", "shift_focus")    # one ends the run, the other clears the history the others would answer into
+FOCUS_BONUS = 5     # so many shift_focus calls of a run bring extra iterations, else a run could go on forever
 
 # (engine, session) of the run in this task
 _run_session: contextvars.ContextVar = contextvars.ContextVar("isaa_run_session", default=(None, None))
@@ -2356,7 +2384,7 @@ BEISPIELE:
 
                 # Add assistant message to working history
                 if response:
-                    msg_dict = {"role": "assistant", "content": response.content}
+                    msg_dict = {"role": "assistant", "content": response.content, **(getattr(response, "history_extras", None) or {})}
                     if hasattr(response, "tool_calls") and response.tool_calls:
                         tool_calls_dicts = []
                         for tc in response.tool_calls:
@@ -2378,13 +2406,8 @@ BEISPIELE:
                     final_tc = None
                     final_tc, normal_tcs, sub_agent_tcs, think_tcs = self._classify_tool_calls(response.tool_calls, dict_mode=False)
                     normal_tcs.extend(think_tcs)
-                    if final_tc and len(response.tool_calls) > 1:
-                        ctx.working_history.append(
-                            {
-                                "role": "system",
-                                "content": "Action pattern not valid !!! NO tools called. use final_answer ALONE !",
-                            }
-                        )
+                    if solo := self._solo_beside_others(response.tool_calls):
+                        self._refuse_calls(ctx, solo)
                         continue
                     if final_tc:
                         _obs = getattr(self.agent, 'obs', None)
@@ -2395,10 +2418,7 @@ BEISPIELE:
                             args = json.loads(raw) if isinstance(raw, str) else raw
                         except Exception as parse_err:
                             log.error(f"[Engine] final_answer JSON invalid: {parse_err} | raw={str(raw)[:300]}")
-                            ctx.working_history.append({
-                                "role": "system",
-                                "content": f"final_answer JSON invalid ({parse_err}). Retry with: final_answer({{\"answer\":\"...\",\"success\":true}})",
-                            })
+                            self._refuse_calls(ctx, f"final_answer JSON invalid ({parse_err}). Retry with: final_answer({{\"answer\":\"...\",\"success\":true}})")
                             if _obs:
                                 _obs.record_tool_end("final_answer", result_summary=f"parse: {parse_err}",
                                                      status="error")
@@ -2407,10 +2427,7 @@ BEISPIELE:
                         success = args.get("success", True)
                         if not final_response:
                             log.warning(f"[Engine] final_answer empty answer field, raw={str(raw)[:200]}")
-                            ctx.working_history.append({
-                                "role": "system",
-                                "content": "final_answer missing 'answer' field. Retry with the actual answer text.",
-                            })
+                            self._refuse_calls(ctx, "final_answer missing 'answer' field. Retry with the actual answer text.")
                             if _obs:
                                 _obs.record_tool_end("final_answer", result_summary="empty answer", status="error")
                             final_response = None
@@ -2420,7 +2437,7 @@ BEISPIELE:
                         # selbst angelegte checklist.md noch offene Punkte hat.
                         _gate = self._notes_gate_message(ctx)
                         if _gate:
-                            ctx.working_history.append({"role": "system", "content": _gate})
+                            self._refuse_calls(ctx, _gate)
                             if _obs:
                                 _obs.record_tool_end("final_answer", result_summary="notes gate", status="error")
                             final_response = None
@@ -2607,6 +2624,8 @@ BEISPIELE:
                 except Exception:
                     chunk.setdefault("tokens_used", 0)
                 chunk.setdefault("tokens_max", self._get_max_context_tokens(ctx))
+                for key, value in ctx.context_load.cache_fields().items():
+                    chunk.setdefault(key, value)
                 chunk.setdefault("narrator_msg", self.live.narrator_msg)
                 chunk.setdefault("narrator_mini_plan", self._narrator._mini.plan_summary)
                 chunk.setdefault("status_msg", self.live.status_msg)
@@ -2720,7 +2739,7 @@ BEISPIELE:
                         for delay in (*delays, None):
                             try:
                                 last_tc = None
-                                last_usage = None
+                                last_usage = extras = None
                                 text = begun = False
                                 if attempt_fn is None:
                                     attempt_fn = await open_stream()
@@ -2730,13 +2749,14 @@ BEISPIELE:
                                     if hasattr(item, "tool_calls"):
                                         last_tc = item.tool_calls
                                         last_usage = getattr(item, "usage", None)
+                                        extras = getattr(item, "history_extras", None)
                                         text = text or bool((getattr(item, "content", None) or "").strip())
                                     elif isinstance(item, str):
                                         text = text or bool(item.strip())
                                 if self.is_sub_agent and not last_tc and not text:
                                     raise EmptyReplyError("the model returned an empty reply")
                                 await multiplex_queue.put(
-                                    {"_type": "done", "tool_calls": last_tc, "usage": last_usage}
+                                    {"_type": "done", "tool_calls": last_tc, "usage": last_usage, "extras": extras}
                                 )
                                 return
                             except ToolValidationError as err:
@@ -2764,7 +2784,7 @@ BEISPIELE:
                                 continue
 
                             if item["_type"] == "done":
-                                tool_calls = item["tool_calls"]
+                                tool_calls, history_extras = item["tool_calls"], item["extras"] or {}
                                 ctx.context_load.end_request(item.get("usage"))
                                 break
 
@@ -2842,11 +2862,16 @@ BEISPIELE:
                             "role": "assistant",
                             "content": collected_content,
                             "tool_calls": tool_calls_dicts,
+                            **history_extras,
                         }
                         ctx.working_history.append(assistant_msg)
 
                         # ── Loop 1: Classify ──────────────────────────────────────────
                         final_tc, normal_tcs, sub_agent_tcs, think_tcs = self._classify_tool_calls(tool_calls, dict_mode=False)
+                        if solo := self._solo_beside_others(tool_calls):      # before tool_start: none of them runs
+                            self._refuse_calls(ctx, solo)
+                            yield enrich({"type": "warning", "message": solo})
+                            continue
 
                         # Emit tool_start for all
                         for tc in (
@@ -2878,10 +2903,7 @@ BEISPIELE:
                                 args = json.loads(raw) if isinstance(raw, str) else raw
                             except Exception as parse_err:
                                 log.error(f"[Engine] final_answer JSON invalid: {parse_err} | raw={str(raw)[:300]}")
-                                ctx.working_history.append({
-                                    "role": "system",
-                                    "content": f"final_answer JSON invalid ({parse_err}). Retry with: final_answer({{\"answer\":\"...\",\"success\":true}})",
-                                })
+                                self._refuse_calls(ctx, f"final_answer JSON invalid ({parse_err}). Retry with: final_answer({{\"answer\":\"...\",\"success\":true}})")
                                 if _obs:
                                     _obs.record_tool_end("final_answer", result_summary=f"parse: {parse_err}",
                                                          status="error")
@@ -2890,10 +2912,7 @@ BEISPIELE:
                             success = args.get("success", True)
                             if not final_response:
                                 log.warning(f"[Engine] final_answer empty answer field, raw={str(raw)[:200]}")
-                                ctx.working_history.append({
-                                    "role": "system",
-                                    "content": "final_answer missing 'answer' field. Retry with the actual answer text.",
-                                })
+                                self._refuse_calls(ctx, "final_answer missing 'answer' field. Retry with the actual answer text.")
                                 if _obs:
                                     _obs.record_tool_end("final_answer", result_summary="empty answer", status="error")
                                 final_response = None
@@ -2903,7 +2922,7 @@ BEISPIELE:
                             # selbst angelegte checklist.md noch offene Punkte hat.
                             _gate = self._notes_gate_message(ctx)
                             if _gate:
-                                ctx.working_history.append({"role": "system", "content": _gate})
+                                self._refuse_calls(ctx, _gate)
                                 yield enrich({"type": "warning", "reason": "notes_gate", "message": _gate,
                                               "open_items": ctx.notes_gate_open})
                                 if _obs:
@@ -3169,6 +3188,8 @@ BEISPIELE:
             except Exception:
                 chunk.setdefault("tokens_used", 0)
             chunk.setdefault("tokens_max", self._get_max_context_tokens(ctx))
+            for key, value in ctx.context_load.cache_fields().items():
+                chunk.setdefault(key, value)
             chunk.setdefault("narrator_msg", self.live.narrator_msg)
             chunk.setdefault("narrator_mini_plan", self._narrator._mini.plan_summary)
             chunk.setdefault("status_msg", self.live.status_msg)
@@ -3315,7 +3336,7 @@ BEISPIELE:
                         yield enrich({"type": "reasoning", "chunk": reasoning})
 
                     # Add assistant message to history
-                    msg_dict = {"role": "assistant", "content": content}
+                    msg_dict = {"role": "assistant", "content": content, **(getattr(response, "history_extras", None) or {})}
                     if hasattr(response, "tool_calls") and response.tool_calls:
                         tool_calls_dicts = []
                         for tc in response.tool_calls:
@@ -3339,6 +3360,10 @@ BEISPIELE:
                     if hasattr(response, "tool_calls") and response.tool_calls:
                         # Classify
                         final_tc, normal_tcs, sub_agent_tcs, think_tcs = self._classify_tool_calls(response.tool_calls, dict_mode=False)
+                        if solo := self._solo_beside_others(response.tool_calls):      # before tool_start: none of them runs
+                            self._refuse_calls(ctx, solo)
+                            yield enrich({"type": "warning", "message": solo})
+                            continue
 
                         # Emit tool_start for all
                         for tc in (
@@ -3364,15 +3389,6 @@ BEISPIELE:
                                 {"type": "tool_start", "name": f_name, "args": f_args}
                             )
 
-                        # Solo tool check
-                        if final_tc and len(response.tool_calls) > 1:
-                            ctx.working_history.append(
-                                {
-                                    "role": "system",
-                                    "content": "Action pattern not valid !!! NO tools called. use final_answer ALONE !",
-                                }
-                            )
-                            continue
                         if final_tc:
                             _obs = getattr(self.agent, 'obs', None)
                             raw = final_tc.function.arguments
@@ -3382,10 +3398,7 @@ BEISPIELE:
                                 args = json.loads(raw) if isinstance(raw, str) else raw
                             except Exception as parse_err:
                                 log.error(f"[Engine] final_answer JSON invalid: {parse_err} | raw={str(raw)[:300]}")
-                                ctx.working_history.append({
-                                    "role": "system",
-                                    "content": f"final_answer JSON invalid ({parse_err}). Retry with: final_answer({{\"answer\":\"...\",\"success\":true}})",
-                                })
+                                self._refuse_calls(ctx, f"final_answer JSON invalid ({parse_err}). Retry with: final_answer({{\"answer\":\"...\",\"success\":true}})")
                                 if _obs:
                                     _obs.record_tool_end("final_answer", result_summary=f"parse: {parse_err}",
                                                          status="error")
@@ -3394,10 +3407,7 @@ BEISPIELE:
                             success = args.get("success", True)
                             if not final_response:
                                 log.warning(f"[Engine] final_answer empty answer field, raw={str(raw)[:200]}")
-                                ctx.working_history.append({
-                                    "role": "system",
-                                    "content": "final_answer missing 'answer' field. Retry with the actual answer text.",
-                                })
+                                self._refuse_calls(ctx, "final_answer missing 'answer' field. Retry with the actual answer text.")
                                 if _obs:
                                     _obs.record_tool_end("final_answer", result_summary="empty answer", status="error")
                                 final_response = None
@@ -3407,7 +3417,7 @@ BEISPIELE:
                             # selbst angelegte checklist.md noch offene Punkte hat.
                             _gate = self._notes_gate_message(ctx)
                             if _gate:
-                                ctx.working_history.append({"role": "system", "content": _gate})
+                                self._refuse_calls(ctx, _gate)
                                 yield enrich({"type": "warning", "reason": "notes_gate", "message": _gate,
                                               "open_items": ctx.notes_gate_open})
                                 if _obs:
@@ -3947,10 +3957,10 @@ BEISPIELE:
 
     def _loop_preamble(self, ctx: ExecutionContext) -> tuple[str | None, list[dict], str]:
         """Iteration bookkeeping + loop warning. Returns warning msg or None."""
+        # Every iteration passes here, after the tool results of the last one. A call without
+        # an answer makes strict providers reject the whole request.
+        _sub._answer_open_tool_calls(ctx.working_history)
         if ctx.steering:
-            # Every iteration passes here, after the tool results of the last one. Calls that got
-            # none (refused final_answer) are answered first: providers reject text in between.
-            _sub._answer_open_tool_calls(ctx.working_history)
             ctx.working_history.extend(
                 {"role": "user", "content": f"[STEERING] {text}"} for text in ctx.steering)
             ctx.steering.clear()
@@ -4096,6 +4106,17 @@ BEISPIELE:
         except (ValueError, RuntimeError) as e:
             return f"ERROR {name}: {e}"
 
+    @staticmethod
+    def _refuse_calls(ctx: ExecutionContext, why: str) -> None:
+        """None of the calls of this turn ran. The reason is their answer, so the history stays valid."""
+        _sub._answer_open_tool_calls(ctx.working_history, f"[not run] {why}")
+
+    @staticmethod
+    def _solo_beside_others(tool_calls: list) -> str:
+        """Why none of these calls may run, or ''. Names are clean after _classify_tool_calls."""
+        names = [tc.function.name for tc in tool_calls]
+        return next((ALONE.format(n) for n in SOLO_TOOLS if n in names and len(names) > 1), "")
+
     def _classify_tool_calls(
         self, tool_calls: list, dict_mode: bool = False,
     ) -> tuple[dict | None, list, list, list]:
@@ -4103,7 +4124,6 @@ BEISPIELE:
         Returns (final_tc, normal_tcs, sub_agent_tcs, think_tcs).
         dict_mode=True for execute_stream (dicts), False for execute (objects).
         """
-        SOLO_TOOLS = {"final_answer", "shift_focus"}
         final_tc = None
         normal_tcs = []
         sub_agent_tcs = []
@@ -4118,7 +4138,7 @@ BEISPIELE:
                 if dict_mode
                 else tc.function.name
             )
-            if f_name in SOLO_TOOLS:
+            if f_name == "final_answer":
                 final_tc = tc
                 break
             elif (
@@ -4433,14 +4453,17 @@ BEISPIELE:
             args_str = tool_call.function.arguments or "{}"
             f_args = _parse_tool_arguments(args_str)
         except Exception as e:
-            return (
+            result = (
                 f"System-Error: Invalid JSON in tool arguments: {e}\n"
                 r"Your tool arguments must be a single valid JSON object. "
                 r"Inside string values, write long text / code / markdown naturally — "
                 r"only \" and \\ and control chars (\n, \t) need escaping. "
                 r"Do NOT escape single quotes (\'). Do NOT wrap the JSON in ``` fences. "
                 f"Raw args received (first 500 chars): {str(tool_call.function.arguments)[:500]}"
-            ), False
+            )
+            # the reason is the answer of this call; without one the history would claim an interruption
+            ctx.working_history.append({"role": "tool", "tool_call_id": f_id, "name": f_name, "content": result})
+            return result, False
         if self.agent.obs: self.agent.obs.record_tool_start(f_name, args_str, call_id=f_id)
         self._narrator.on_tool_start(
             f_name + " " + str(f_args.get(list(f_args.keys())[0], "") if f_args else "")
@@ -4458,7 +4481,9 @@ BEISPIELE:
             if _obs:
                 _obs.record_tool_start(f_name, "loop_detected")
                 _obs.record_tool_end(f_name, result_summary="loop_intervention", status="ok")
-            return ctx.loop_detector.get_intervention_message(), False
+            result = ctx.loop_detector.get_intervention_message()
+            ctx.working_history.append({"role": "tool", "tool_call_id": f_id, "name": f_name, "content": result})
+            return result, False
 
         result = ""
         is_final = False
@@ -5071,13 +5096,17 @@ BEISPIELE:
                 if ctx.working_history
                 else {"role": "system", "content": self.agent.amd.system_message}
             )
+            # Der Aufruf selbst bleibt: gleich kommt sein Ergebnis dahinter. Ebenso der Auftrag, sonst kennt ihn niemand mehr.
+            call = [m for m in ctx.working_history if "shift_focus" in str(m.get("tool_calls"))][-1:]
+            task = ctx.query.split("\n\n--- FOKUS-WECHSEL ---")[0].strip()
             ctx.working_history = [
                 system_prompt,
                 {
                     "role": "system",
                     "content": f"Vorheriger Abschnitt abgeschlossen. Stand: {summary_of_achievements}",
                 },
-                {"role": "user", "content": f"Neues Ziel: {next_objective}. Fahre fort."},
+                {"role": "user", "content": f"Auftrag: {task}\n\nNeues Ziel: {next_objective}. Fahre fort."},
+                *call,
             ]
 
             #  hot-swap — neues Topic-Guide bei Fokus-Wechsel re-injizieren.
@@ -5116,7 +5145,9 @@ BEISPIELE:
             ctx.loop_detector.reset()
             ctx.loop_warning_given = False
 
-            ctx.max_iterations += 10
+            ctx.focus_shifts += 1
+            if ctx.focus_shifts <= FOCUS_BONUS:
+                ctx.max_iterations += 10
 
             # Optional: Tool-Relevanz für neues Ziel neu berechnen
             self._calculate_tool_relevance(ctx, next_objective)

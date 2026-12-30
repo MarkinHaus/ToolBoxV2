@@ -1,19 +1,14 @@
-import re
-from collections import defaultdict
 from pathlib import Path
 
-totals = defaultdict(float)
-for p in sorted(Path("eingang").iterdir()):
-    text = p.read_text(encoding="utf-8")
-    if not (m := re.match(r"Rechnung (\d+)\nDatum: (\d{4})", text)):
-        continue
-    target = Path("rechnungen") / m[2] / f"{m[1]}.txt"
-    if not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
-        totals[m[2]] += float(re.search(r"Betrag: ([\d.]+)", text)[1])
-    p.unlink()
-Path("rechnungen/summen.md").write_text("".join(f"{y}: {s:.2f}\n" for y, s in sorted(totals.items())), encoding="utf-8")
-for folder in ("rechnungen", "kunden"):
-    for p in Path(folder).rglob("*.*"):
-        p.write_text(p.read_text(encoding="utf-8").replace("buero@brennicke-holzbau.de", "rechnung@holzwerk-brennicke.de"), encoding="utf-8")
+NEU = [("scan0043.pdf", "2025-12-30", "Schärfdienst Petersen", "2025-118", "174,69"), ("HL-2026-0871.pdf", "2026-10-14", "Holzhandel Lassen", "HL-2026-0871", "2874,56"),
+       ("Dokument_20261102.pdf", "2026-10-29", "Kruse Beschläge", "21377", "412,93"), ("Rechnung.pdf", "2026-11-05", "Fördestrom", "7004418236", "3345,61")]
+zeilen = ""
+for datei, datum, von, nummer, brutto in NEU:
+    Path("eingang", datei).rename(Path("belege", datum[:4], f"{nummer}.pdf"))
+    zeilen += f"{datum};{von};{nummer};{brutto}\n"
+for doppelt in ("HL-2026-0871 (1).pdf", "Rechnung_Lassen_Januar.pdf"):
+    Path("eingang", doppelt).unlink()
+with open("belege/uebersicht.csv", "a", encoding="utf-8") as f:
+    f.write(zeilen)
+for p in Path("lieferanten").iterdir():
+    p.write_text(p.read_text(encoding="utf-8").replace("buero@holzhandel-lassen.de", "rechnung@holzhandel-lassen.de"), encoding="utf-8")

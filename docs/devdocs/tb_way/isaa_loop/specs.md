@@ -343,3 +343,12 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T96 | Die Funktionen starten die Befehle als eigene Prozesse. Ein Lauf überlebt den, der ihn gestartet hat. Erwartbares kommt als Fehler-`Result` mit Satz |
 | T97 | Die App steht in `features/isaa/feature.yaml`. Ihre Adressen beginnen alle mit `/isaaloop`, weil sich gemountete Apps einen Server teilen. Neu gemountet kennt sie Gespräche und Starts noch |
 | T98 | Jede Adresse prüft selbst, dass die Anfrage von diesem Rechner kommt. Sonst käme man über einen erreichbaren Server an eine App, die Programme startet |
+
+## 24. Festlegungen aus der achten Gegenprüfung
+
+| # | Festlegung |
+|---|---|
+| T90 | Kann Git ein Repo nicht lesen (fremder Besitzer, verschobener Worktree), startet nichts, und die Meldung von Git erscheint. Es gilt nie als Ordner ohne Git |
+| T91 | Volle Platte beim Übernehmen einer Runde: Pause, kein `discard`. Bei `apply` und `--to` bleibt alles Alte, und es lässt sich wiederholen |
+| T92 | Ein nie geladenes Submodul gilt als unverändert |
+| T93 | In der UI braucht „Übernehmen“ ohne Projekt einen ganzen Pfad; `--to` zeigt den ganzen Pfad |

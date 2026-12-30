@@ -420,6 +420,7 @@ class ICli2(App):
         self.completions: list[tuple[str, str, str]] = []
         self._complete_pos = 0
         self.tokens: tuple[int, int] | None = None
+        self.cache_pct: int | None = None                # Prompt-Cache-Treffer des letzten Laufs
         self._tick = 0
         self._stall = False                          # Wachhund hat die aktuelle Blockade schon gesehen
         self._stall_seen: set[str] = set()           # gemeldete Stellen: jede nur einmal
@@ -528,6 +529,7 @@ class ICli2(App):
                 view.iter = (d["iter"], d.get("max_iter") or 0)
             if d.get("tokens") is not None and d.get("tokens_max") and not d.get("sub"):
                 self.tokens = (d["tokens"], d["tokens_max"])
+                self.cache_pct = d.get("cache")
         elif ev.kind == P.RUN_START:
             view = self.pending.pop(d.get("tag", ""), None)
             if view is None:                             # von der Engine gestartet (Job, Resume, …)
@@ -788,6 +790,8 @@ class ICli2(App):
             left = f"[{G.L3_MID}]{SYM['done']}[/] bereit"
         if self.tokens:
             left += f" · {self.tokens[0] / 1000:.1f}k/{self.tokens[1] / 1000:.0f}k tok"
+        if self.cache_pct is not None:
+            left += f" · Cache [{G.L3_MID if self.cache_pct >= 60 else DIM}]{self.cache_pct} %[/]"
         omni = omni_line(self.omni, spin)
         if omni:
             left = f"{omni}  [{DIM}]│[/] {left}"

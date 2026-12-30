@@ -6,7 +6,7 @@ Laeufe: Modelle x Adapter, jeder Auftrag ein eigener Prozess. Der Zustand liegt 
     runs/<lauf>/jobs/<auftrag>/start.json    pid; exklusiv angelegt = genau ein Start
     runs/<lauf>/jobs/<auftrag>/events.jsonl  Fortschritt
     runs/<lauf>/jobs/<auftrag>/step_<n>.json letzter Schritt einer laufenden Aufgabe
-    runs/<lauf>/jobs/<auftrag>/tasks/<id>.json   fertige Aufgabe; `retry` macht nur, was hier fehlt
+    runs/<lauf>/jobs/<auftrag>/tasks/<id>.json   fertige Aufgabe; `retry` macht nur, was hier fehlt. Ab dem zweiten Durchgang <id>~<n>
     runs/<lauf>/jobs/<auftrag>/report.json   fertig
     runs/<lauf>/jobs/<auftrag>/before.json   Bericht vor `retry`; kommt zurueck, wenn das Nachholen abgebrochen wird
 
@@ -32,10 +32,10 @@ from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench import paths, sandbox, start
 from toolboxv2.mods.isaa.base.bench.adapters import BUILTIN, check_target, create_adapter
-from toolboxv2.mods.isaa.base.bench.core import Report, TaskResult, write_atomic
+from toolboxv2.mods.isaa.base.bench.core import MAX_REPEAT, Report, TaskResult, round_key, with_round, write_atomic
 from toolboxv2.mods.isaa.base.bench.harness import kill_tree
 from toolboxv2.mods.isaa.base.bench.llm import join_models, runs_here, split_models
-from toolboxv2.mods.isaa.base.bench.loader import load_tasks, with_prompt
+from toolboxv2.mods.isaa.base.bench.loader import fingerprint, load_tasks, with_prompt
 from toolboxv2.mods.isaa.base.bench.runner import run_task, run_tasks
 from toolboxv2.tb_core import lang
 from toolboxv2.tb_core.lang import N_, T
@@ -84,6 +84,7 @@ def _write(path: Path, obj) -> None:
 
 
 def _finished(job_dir: Path) -> set[str]:
+    """Siehe TaskResult.key."""
     return {p.stem for p in (job_dir / "tasks").glob("*.json")}
 
 
@@ -91,7 +92,7 @@ def _keep(job_dir: Path, r: TaskResult) -> None:
     """Technische Fehler und nicht Bewertetes gelten als fehlend. Rote Checks und Zeitlimit sind ein Ergebnis."""
     if not r.error and not r.grader_error:
         (job_dir / "tasks").mkdir(exist_ok=True)
-        Report("", results=[r]).save(job_dir / "tasks" / f"{r.task_id}.json")
+        Report("", results=[r]).save(job_dir / "tasks" / f"{r.key}.json")
 
 
 def _alive(start: dict) -> bool:
@@ -132,16 +133,18 @@ class RunManager:
 
     def create(self, models: dict[str, str], adapters: list[str], task_dir: str | Path, only: list[str] | None = None,
                timeout: float | None = None, kind: str = "docker", prompts: tuple[str, ...] | list[str] = ("good",),
-               out=None, parallel: bool | None = None) -> str:
+               out=None, parallel: bool | None = None, repeat: int = 1) -> str:
         """Prueft alles, was vorher pruefbar ist (ValueError mit Grund), und legt den Lauf an.
         models: Name -> "fast" oder "fast,complex", siehe llm.split_models.
         timeout: ueberschreibt das Zeitlimit jeder Aufgabe. prompts: "good", "poor" oder beide, je ein Auftrag.
-        parallel: Aufgaben nebeneinander, siehe task_slots.
+        parallel: Aufgaben nebeneinander, siehe task_slots. repeat: so oft jede Aufgabe, fuer Mittel und Spanne.
         out(name) -> Pfad: wohin der Bericht am Ende kopiert wird, auch nach `retry`. None: gar nicht."""
         if not models or not adapters:
             raise ValueError(T("Mindestens ein Modell und ein Adapter nötig"))
         if timeout is not None and not 1 <= float(timeout) <= 7200:
             raise ValueError(T("timeout muss zwischen 1 und 7200 Sekunden liegen"))
+        if type(repeat) is not int or not 1 <= repeat <= MAX_REPEAT:
+            raise ValueError(T("Jede Aufgabe läuft 1 bis {0} Mal", MAX_REPEAT))
         pairs = {}
         for mid, text in models.items():
             fast, complex_ = split_models(text)
@@ -153,8 +156,8 @@ class RunManager:
         for p in prompts:
             with_prompt(tasks, p)
         sandbox.check(kind, tasks)
-        if (vfs := [t.id for t in tasks if t.tools == "vfs"]) and (ext := [a for a in adapters if a not in BUILTIN]):
-            raise ValueError(T("{0} hat kein VFS und kann diese Aufgaben nicht lösen: {1}", ", ".join(ext), ", ".join(vfs)))
+        if (vfs := [t.id for t in tasks if t.tools != "all"]) and (ext := [a for a in adapters if a not in BUILTIN]):
+            raise ValueError(T("{0} hat die Werkzeuge für diese Aufgaben nicht: {1}", ", ".join(ext), ", ".join(vfs)))
         self.sweep_dead()
         run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         jobs = []
@@ -167,7 +170,7 @@ class RunManager:
         run = {"id": run_id, "created": datetime.now().isoformat(timespec="seconds"),
                "task_dir": str(Path(task_dir).resolve()), "only": [t.id for t in tasks],
                "timeout": timeout and float(timeout), "sandbox": kind, "language": lang.language(),
-               "parallel": parallel, "jobs": jobs}
+               "parallel": parallel, "repeat": repeat, "prints": {t.id: fingerprint(t) for t in tasks}, "jobs": jobs}
         for j in jobs:
             (self.root / run_id / "jobs" / j["job_id"]).mkdir(parents=True)
         _write(self.root / run_id / "run.json", run)  # zuletzt: erst damit gibt es den Lauf
@@ -190,7 +193,8 @@ class RunManager:
         cancelled = (d / "cancelled").exists()
         run.setdefault("sandbox", "")
         # Laeufe des alten Frage-Bench haben keine Sandbox und lassen sich nicht nachholen
-        wanted = set(run.get("only") or []) if run["sandbox"] else set()
+        repeat = run.setdefault("repeat", 1)
+        wanted = {round_key(t, n) for t in run.get("only") or [] for n in range(1, repeat + 1)} if run["sandbox"] else set()
         run["jobs"] = [{**j, **self._job_status(d / "jobs" / j["job_id"], cancelled, wanted)} for j in run["jobs"]]
         run["missing"] = sum(j["missing"] for j in run["jobs"])
         states = {j["status"] for j in run["jobs"]}
@@ -204,7 +208,7 @@ class RunManager:
         start = _read(d / "start.json", {"claimed": time.time()}) if (d / "start.json").exists() else None
         own = self._procs.get(d)  # selbst gestartet: poll() ist genau. psutil meldet "zombie", solange Threads noch enden
         alive = own.poll() is None if own else start is not None and _alive(start)
-        out = {"done": 0, "total": 0, "score": None, "report": False, "passed": 0, "apart": 0, "ungraded": 0, "error": "", "errors": 0,
+        out = {"done": 0, "total": 0, "score": None, "range": None, "report": False, "passed": 0, "apart": 0, "ungraded": 0, "error": "", "errors": 0,
                "legacy": False, "pid": (start or {}).get("pid"), "last": "", "steps": []}
         for ev in self.events(d):
             if ev["type"] == "start":
@@ -212,17 +216,17 @@ class RunManager:
             elif ev["type"] == "prepare":
                 out["last"] = ev["text"]
             elif ev["type"] == "task":
-                out.update(done=ev["done"], total=ev["total"], last=ev["task_id"])
+                out.update(done=ev["done"], total=ev["total"], last=with_round(ev["task_id"], ev.get("round", 1), ev.get("rounds", 1)))
                 out["errors"] += bool(ev["error"])
                 out["passed"] += ev.get("passed") is True and not ev.get("behavior")
         missing = wanted - _finished(d)
         if rep := _read(d / "report.json"):
             r = Report.from_dict(rep)
-            out.update(score=r.total, passed=r.tasks_passed, ungraded=r.tasks_ungraded, error=r.error, report=True,
+            out.update(score=r.total, range=r.spread, passed=r.tasks_passed, ungraded=r.tasks_ungraded, error=r.error, report=True,
                        done=len(r.results), legacy=r.legacy, tokens=r.to_dict()["cost"]["total_tokens"],
-                       time_s=r.total_time_s, aborted=bool(r.metadata.get("aborted")))
+                       time_s=r.total_time_s, aborted=r.metadata.get("aborted") and r.metadata.get("abort_reason", "?"))
             out["total"] = out["total"] or len(r.results)
-            missing -= {x.task_id for x in r.results if not x.error and not x.grader_error}
+            missing -= {x.key for x in r.results if not x.error and not x.grader_error}
         out["missing"] = len(missing)
         if alive:  # auch mit Bericht: erst nach dem Prozessende ist der Agent-Ordner frei
             out["status"] = RUNNING
@@ -301,10 +305,10 @@ class RunManager:
                 json.dump({"claimed": time.time()}, f)
         except FileExistsError:
             return False
-        spec = {k: run.get(k) for k in ("task_dir", "only", "timeout", "sandbox", "language")}
-        spec.update(model_id=job["model_id"], model=job["model"], complex=job.get("complex", ""), adapter=job["adapter"], prompt=job.get("prompt", "good"),
+        spec = {k: run.get(k) for k in ("task_dir", "only", "timeout", "sandbox", "language", "repeat")}
+        spec.update(run=run["id"], model_id=job["model_id"], model=job["model"], complex=job.get("complex", ""), adapter=job["adapter"], prompt=job.get("prompt", "good"),
                     key=f"{run['id']}-{job['job_id'].split('_')[0]}", bench_dir=str(paths.bench_dir()),
-                    slots=task_slots(run.get("parallel"), join_models(job["model"], job.get("complex", "")), len(run["only"]),
+                    slots=task_slots(run.get("parallel"), join_models(job["model"], job.get("complex", "")), len(run["only"]) * run["repeat"],
                                      min(self.max_workers, len(run["jobs"]))))
         _write(d / "spec.json", spec)
         import toolboxv2
@@ -357,11 +361,25 @@ class RunManager:
                 raise ValueError(T("In Lauf {0} fehlt nichts", run_id))
             for j in jobs:      # alles Pruefbare, bevor sich etwas aendert
                 check_target(j["adapter"], j["model"], run["sandbox"], j.get("complex", ""))
-            sandbox.check(run["sandbox"], load_tasks(run["task_dir"], run["only"]))
+            sandbox.check(run["sandbox"], self._same_tasks(run))
             for j in jobs:
                 self._reset(d / "jobs" / j["job_id"])
             (d / "cancelled").unlink(missing_ok=True)       # zuletzt: bis hier startet keine andere UI etwas
         return sum(j["missing"] for j in jobs)
+
+    @staticmethod
+    def _same_tasks(run: dict) -> list:
+        """Die Aufgaben eines Laufs, wenn sie noch dieselben sind. Sonst stuende im Bericht Altes neben Neuem."""
+        there = {t.id: t for t in load_tasks(run["task_dir"])}
+        old = run.get("prints")
+        if old is None:         # Laeufe von frueher: Die mitgelieferten Aufgaben sind seitdem alle anders
+            own_ones = Path(run["task_dir"]) != paths.PKG_TASKS.resolve()
+            old = {i: fingerprint(there[i]) if own_ones and i in there else "" for i in run["only"]}
+        changed = [i for i in run["only"] if i not in there or fingerprint(there[i]) != old[i]]
+        if changed:
+            raise ValueError(T("Lauf {0} lässt sich nicht fortsetzen, diese Aufgaben haben sich seitdem geändert: {1}. Bitte neu starten",
+                               run["id"], ", ".join(changed)))
+        return [there[i] for i in run["only"]]
 
     def _reset(self, d: Path) -> None:
         """Auftrag wieder auf „wartet“. Fertige Aufgaben bleiben in tasks/."""
@@ -425,7 +443,8 @@ def _open_job(job_dir: str | Path):
 def run_job(job_dir: str | Path) -> int:
     d, spec, emit = _open_job(job_dir)
     meta = {"adapter": spec["adapter"], "model": spec["model"], "complex": spec.get("complex", ""), "sandbox": spec["sandbox"],
-            "prompt": spec["prompt"]}
+            "prompt": spec["prompt"], "run": spec["run"]}
+    repeat = spec["repeat"]
 
     def say(text):
         emit(type="prepare", text=text)
@@ -435,7 +454,8 @@ def run_job(job_dir: str | Path) -> int:
         in den Kontext. Das Ergebnis hinge davon ab, was vorher lief."""
         env, out, step = dict(os.environ), d / f"task_{i}.json", d / f"step_{i}.json"
         key = sandbox.task_key(spec["key"], i)
-        _write(step, {"text": f"{tasks[i].id}: {T('startet')}"})
+        t = tasks[i % len(tasks)]
+        _write(step, {"text": f"{with_round(t.id, i // len(tasks) + 1, repeat)}: {T('startet')}"})
         home = sandbox.new_work_dir(key)        # nicht unter runs/: der Agent sieht den Pfad (G39)
         if spec["adapter"] in BUILTIN:
             env["TB_HOME"] = str(home)
@@ -448,29 +468,30 @@ def run_job(job_dir: str | Path) -> int:
             _keep(d, res)
             out.unlink()
         else:
-            t = tasks[i]
             res = t.result(error=T("Prozess beendet ohne Bericht: {0}", f"Exit {code}"))
             sandbox.sweep(key, spec["sandbox"])     # nur diese: die anderen laufen noch
         return res
 
     def go() -> Report:
         tasks = with_prompt(load_tasks(spec["task_dir"], spec["only"]), spec["prompt"])
-        emit(type="start", total=len(tasks), apart=sum(bool(t.behavior) for t in tasks))
-        kept = {i: Report.load(d / "tasks" / f"{t.id}.json").results[0] for i, t in enumerate(tasks) if t.id in _finished(d)}
+        total = len(tasks) * repeat
+        emit(type="start", total=total, apart=sum(bool(t.behavior) for t in tasks) * repeat)
+        keys = [round_key(t.id, n) for n in range(1, repeat + 1) for t in tasks]        # Reihenfolge wie in run_tasks
+        kept = {i: Report.load(d / "tasks" / f"{k}.json").results[0] for i, k in enumerate(keys) if k in _finished(d)}
         for origin in dict.fromkeys(t.origin for t in tasks):   # alles Fehlbare vor dem ersten Modellaufruf (G10)
             start.prepare(origin)
         if spec["sandbox"] == "docker":
             sandbox.ensure_image(say)
         slots = spec.get("slots", 1)
-        if len(tasks) - len(kept) > 1:
+        if total - len(kept) > 1:
             say(T("Bis zu {0} Aufgaben gleichzeitig", slots) if slots > 1 else T("Die Aufgaben laufen nacheinander"))
         say(T("Der Agent wird gestartet"))
         report = run_tasks(
             tasks, spec["model_id"], lambda i: kept.get(i) or one(tasks, i),
-            slots=slots, on_task=lambda done, total, r, i: emit(type="task", done=done, total=total, task_id=r.task_id, score=r.score,
-                                                passed=r.passed, behavior=r.behavior,
-                                                error=(r.error or r.grader_error)[:300], stop=r.stop,
-                                                latency_ms=r.latency_ms, kept=i in kept))
+            slots=slots, repeat=repeat, on_task=lambda done, total, r, i: emit(
+                type="task", done=done, total=total, task_id=r.task_id, round=r.round, rounds=repeat, score=r.score,
+                passed=r.passed, behavior=r.behavior, error=(r.error or r.grader_error)[:300], stop=r.stop,
+                latency_ms=r.latency_ms, kept=i in kept))
         report.metadata.update(meta)
         return report
 
@@ -486,13 +507,17 @@ def run_job(job_dir: str | Path) -> int:
 
 
 def run_one(job_dir: str | Path, i: int) -> int:
-    """Eine Aufgabe des Auftrags. Endet der Prozess ohne Ergebnis, meldet das run_job."""
+    """Eine Aufgabe des Auftrags in einem Durchgang, gezaehlt wie in run_tasks. Endet der Prozess ohne Ergebnis, meldet das run_job."""
     d, spec, _ = _open_job(job_dir)
-    task = with_prompt(load_tasks(spec["task_dir"], spec["only"]), spec["prompt"])[i]
+    tasks = with_prompt(load_tasks(spec["task_dir"], spec["only"]), spec["prompt"])
+    task, n_round = tasks[i % len(tasks)], i // len(tasks) + 1
+    name = with_round(task.id, n_round, spec["repeat"])
 
     async def go() -> TaskResult:
         return await run_task(task, await create_adapter(spec["adapter"], spec["model"], spec.get("complex", "")), spec["sandbox"],
                               sandbox.task_key(spec["key"], i), spec["timeout"],
-                              lambda n, name: _write(d / f"step_{i}.json", {"text": f"{task.id}: {n}. {name}"}))
-    Report(spec["model_id"], results=[asyncio.run(go())]).save(d / f"task_{i}.json")
+                              lambda n, tool: _write(d / f"step_{i}.json", {"text": f"{name}: {n}. {tool}"}))
+    res = asyncio.run(go())
+    res.round = n_round
+    Report(spec["model_id"], results=[res]).save(d / f"task_{i}.json")
     return 0

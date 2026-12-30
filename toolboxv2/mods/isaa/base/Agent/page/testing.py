@@ -62,7 +62,7 @@ class ScriptedLLM:
 
     async def stream(
         self, messages: list[dict], tools: list[dict]
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[str | Reply]:
         """Streaming-Pfad: liefert Chunks aus stream_chunks[i].
 
         Wenn keine stream_chunks konfiguriert sind, wird complete() als Fallback
@@ -87,13 +87,7 @@ class ScriptedLLM:
         r = self.actions.pop(0) if self.actions else Reply("(script empty)")
         if r.content:
             yield r.content
-        # Tool-Calls als JSON-Block anhängen damit _parse_streamed sie findet
-        if r.calls:
-            import json
-            block = json.dumps(
-                [{"id": c.id, "name": c.name, "args": c.args} for c in r.calls]
-            )
-            yield f"\n```json\n{block}\n```"
+        yield r
 
 
 class NonStreamingLLM(ScriptedLLM):

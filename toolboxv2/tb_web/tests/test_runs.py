@@ -1,6 +1,9 @@
 """specs.md §7: jede Zeile der beiden Tabellen, mit echten Prozessen und echten Abstuerzen."""
 import time
+import unittest
+from unittest.mock import patch
 
+from .. import runs
 from ._helpers import WebCase
 
 
@@ -337,3 +340,28 @@ class KeepTest(WebCase):
         b = self.spawn().serve(background=True)
         time.sleep(1.5)
         self.assertEqual(b(f"app.runs.get({done!r}).result"), 1)
+
+
+class InterruptedStart(unittest.TestCase):
+
+    def test_ctrl_c_while_starting_leaves_no_runner_behind(self):
+        """Nachgestellt an jeder Stelle, an der start() unterbrochen werden kann. Der Laeufer lief sonst weiter
+        und las aus der schon geschlossenen Datenbank."""
+        real = runs.Runner.start
+        for before in (True, False):
+            made = []
+
+            def start(runner):
+                made.append(runner)
+                if not before:
+                    real(runner)
+                raise KeyboardInterrupt
+
+            with self.subTest(before=before), patch.object(runs, "_ns"), patch.object(runs, "_listen"), \
+                    patch.object(runs, "cleanup"), patch.object(runs.Runner, "_scan"), patch.object(runs.Runner, "start", start):
+                with self.assertRaises(KeyboardInterrupt):
+                    runs.acquire_runner()
+                runs.release_runner()
+                self.assertTrue(made[0]._stop.is_set())
+                self.assertFalse(made[0]._thread and made[0]._thread.is_alive())
+                self.assertEqual((0, None), (runs._users, runs._shared))

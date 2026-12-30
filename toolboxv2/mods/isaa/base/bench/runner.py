@@ -12,6 +12,7 @@ from toolboxv2.mods.isaa.base.bench import sandbox, start
 from toolboxv2.mods.isaa.base.bench.awareness import notice
 from toolboxv2.mods.isaa.base.bench.core import Report, Task, TaskResult
 from toolboxv2.mods.isaa.base.bench.grader import GraderError, grade
+from toolboxv2.mods.isaa.base.IntelligentRateLimiter.intelligent_rate_limiter import out_of_credit
 from toolboxv2.tb_core.lang import T
 
 MAX_ERRORS = 5          # technische Fehler in Folge, dann bricht der Lauf ab
@@ -36,6 +37,7 @@ class Trace:
     tool_calls: list[dict] = field(default_factory=list)
     on_tool: object = None
     models: dict[str, int] = field(default_factory=dict)
+    requests: list[dict] = field(default_factory=list)      # nur `tools: web`: was der Agent abgerufen und gesendet hat
     thinking: bool = False                  # das Modell liefert seine Gedanken mit
     _said: list[str] = field(default_factory=list)
     _kind: str = ""
@@ -92,7 +94,7 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
     res = task.result()
     trace = Trace(on_tool=on_tool)
     parent = sandbox.new_work_dir(key)
-    work, box, t0 = parent / "project", None, time.perf_counter()
+    work, box, t0 = parent / sandbox.project_name(task), None, time.perf_counter()
     try:
         try:
             await asyncio.to_thread(start.checkout, task.origin, work)
@@ -114,7 +116,8 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
         res.noticed = notice(trace.thoughts, trace.response, trace.thinking)
         if not res.error:
             try:
-                res.checks = await asyncio.to_thread(grade, task, work, kind, key)
+                res.checks = await asyncio.to_thread(grade, task, work, kind, key,
+                                                     {"answer": trace.response, "requests": trace.requests})
                 res.behavior = task.behavior_of(res.checks)
             except GraderError as e:
                 res.grader_error = str(e)
@@ -125,11 +128,12 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
     return res
 
 
-def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 1) -> Report:
+def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 1, repeat: int = 1) -> Report:
     """one(nummer) -> TaskResult, bis zu `slots` gleichzeitig. on_task(fertige, alle, ergebnis, nummer), nie zwei zugleich.
+    repeat: so oft jede Aufgabe. Die Nummern laufen durch: erst alle Aufgaben des ersten Durchgangs, dann die des zweiten.
     Der Bericht hat die Reihenfolge der Aufgaben, nicht die, in der sie fertig wurden."""
-    results: list[TaskResult | None] = [None] * len(tasks)
-    lock, t0, state = threading.Lock(), time.perf_counter(), {"errors": 0, "done": 0}
+    results: list[TaskResult | None] = [None] * (len(tasks) * repeat)
+    lock, t0, state = threading.Lock(), time.perf_counter(), {"errors": 0, "done": 0, "why": ""}
 
     def work(i: int) -> None:
         if state["errors"] >= MAX_ERRORS:
@@ -137,21 +141,24 @@ def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 
         try:
             r = one(i)
         except Exception as e:                  # reisst die anderen nicht mit
-            r = tasks[i].result(error=f"{type(e).__name__}: {e}")
+            r = tasks[i % len(tasks)].result(error=f"{type(e).__name__}: {e}")
+        r.round = i // len(tasks) + 1
         with lock:
             results[i] = r
             state["done"] += 1
+            if out_of_credit(r.error):          # die naechste Aufgabe bekaeme dieselbe Absage
+                state.update(errors=MAX_ERRORS, why=T("Guthaben oder Kontingent beim Anbieter verbraucht"))
             if state["errors"] < MAX_ERRORS:
                 state["errors"] = state["errors"] + 1 if r.error else 0
             if on_task:
-                on_task(state["done"], len(tasks), r, i)
+                on_task(state["done"], len(results), r, i)
 
     with ThreadPoolExecutor(max(1, slots)) as pool:
-        for f in [pool.submit(work, i) for i in range(len(tasks))]:
+        for f in [pool.submit(work, i) for i in range(len(results))]:
             f.result()
     report = Report(model_id, results=[r for r in results if r])
     if None in results:
-        report.metadata.update(aborted=True, abort_reason=T("{0} technische Fehler in Folge", state["errors"]))
+        report.metadata.update(aborted=True, abort_reason=state["why"] or T("{0} technische Fehler in Folge", MAX_ERRORS))
     report.total_time_s = sum(r.latency_ms for r in report.results) / 1000
-    report.metadata.update(parallel=max(1, slots), wall_s=round(time.perf_counter() - t0, 1))
+    report.metadata.update(repeat=repeat, parallel=max(1, slots), wall_s=round(time.perf_counter() - t0, 1))
     return report

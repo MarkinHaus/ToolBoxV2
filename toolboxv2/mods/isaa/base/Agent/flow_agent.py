@@ -46,7 +46,6 @@ from toolboxv2.mods.isaa.base.llm_router.compat import (
     stream_chunk_to_shim,
     _Usage,
 )
-from toolboxv2.mods.isaa.base.llm_router.stream_accumulator import StreamAccumulator
 from toolboxv2.mods.isaa.base.llm_router.model_info import ctx_limit, supports_tools
 
 AGENT_VERBOSE = os.environ.get("AGENT_VERBOSE", "false").lower() == "true"
@@ -285,11 +284,13 @@ def _merge_stream_usage(acc: Any, chunk_usage: Any) -> Any:
     fields = ("prompt_tokens", "completion_tokens", "total_tokens",
               "cache_read_tokens", "cache_creation_tokens")
     if acc is None:
-        return _Usage(**{f: int(getattr(chunk_usage, f, 0) or 0) for f in fields})
+        return _Usage(**{f: int(getattr(chunk_usage, f, 0) or 0) for f in fields},
+                      cache_reported=bool(getattr(chunk_usage, "cache_reported", False)))
     for f in fields:
         val = int(getattr(chunk_usage, f, 0) or 0)
         if val > getattr(acc, f):
             setattr(acc, f, val)
+    acc.cache_reported = acc.cache_reported or bool(getattr(chunk_usage, "cache_reported", False))
     return acc
 
 
@@ -400,6 +401,39 @@ def _inject_media_notice(messages: list[dict], removed: list[dict]) -> list[dict
                         break
             break
     return result
+
+def _args_state(text: str) -> str:
+    """Argumente eines Tool-Aufrufs: "ok", "cut" = hoert mittendrin auf, "broken" = zu Ende geschrieben, aber kein JSON."""
+    try:
+        json.loads(text)
+        return "ok"
+    except ValueError:
+        pass
+    depth, in_string, escaped = 0, False, False
+    for ch in text:
+        if escaped:
+            escaped = False
+        elif in_string:
+            escaped, in_string = ch == "\\", ch != '"'
+        elif ch == '"':
+            in_string = True
+        else:
+            depth += (ch in "{[") - (ch in "}]")
+    return "cut" if in_string or depth > 0 or not text.strip() else "broken"
+
+
+def _join_args(head: str, more: str) -> str:
+    """Abgerissene Argumente mit der Fortsetzung. Manche Modelle schicken statt des Rests alles noch einmal."""
+    if more.lstrip().startswith("```"):
+        more = more.strip().strip("`").removeprefix("json").strip("\n")
+    if _args_state(head + more) != "ok":
+        try:
+            if isinstance(json.loads(more), dict):
+                return more
+        except ValueError:
+            pass
+    return head + more
+
 
 def _is_code_truncated(text: str) -> bool:
     """Heuristic: unclosed code fences or unbalanced braces/tags."""
@@ -1049,11 +1083,13 @@ class FlowAgent:
                 continuation_count = 0
 
                 final_text_content = ""
+                final_reasoning = ""
                 final_tool_calls_raw = []
                 accumulated_usage = None
                 # Kontextgroesse laut Provider fuer GENAU die gesendeten Nachrichten
                 # (erste Runde; Continuations senden zusaetzlich Teil-Output).
                 first_context_tokens = None
+                cache_usage: dict[str, int] = {}        # bleibt leer, wenn der Anbieter nichts zum Cache meldet
                 len_final_text_content = 0
 
                 active_cut_off_tool = None
@@ -1110,7 +1146,6 @@ class FlowAgent:
 
                         async def _router_stream_wrapper():
                             """Wrap router.stream() to yield litellm-compatible chunks."""
-                            acc = StreamAccumulator()
                             async for chunk in self.router.stream(
                                 model=llm_kwargs["model"],
                                 messages=llm_kwargs["messages"],
@@ -1119,9 +1154,7 @@ class FlowAgent:
                                 collect_metrics=True,
                                 **_stream_kw,
                             ):
-                                acc.feed(chunk)
                                 yield stream_chunk_to_shim(chunk)
-                            # After stream ends, the accumulated result is available via acc.build()
 
                         response = _router_stream_wrapper()
 
@@ -1136,15 +1169,18 @@ class FlowAgent:
                                 if _obs and _obs.needs_first_token():
                                     _obs.record_llm_first_token()
 
-                                yield chunk
+                                if active_cut_off_tool is None:     # der Rest der Argumente ist kein Text fuer den Nutzer
+                                    yield chunk
                         if result_obj is None:
                             raise RuntimeError("Response result_obj is None")
                         chunk_text = result_obj.content or ""
                         chunk_tool_calls = getattr(result_obj, "tool_calls", []) or []
+                        final_reasoning += result_obj.reasoning_content or ""
                     else:
                         msg_obj = response.choices[0].message
                         chunk_text = msg_obj.content or ""
                         chunk_tool_calls = msg_obj.tool_calls or []
+                        final_reasoning += getattr(msg_obj, "reasoning_content", None) or ""
                         finish_reason = response.choices[0].finish_reason
                         current_usage = response.usage
                     if self.verbose:
@@ -1153,6 +1189,11 @@ class FlowAgent:
                     # --- 1. USAGE MERGEN ---
                     if current_usage and first_context_tokens is None:
                         first_context_tokens = self._usage_context_tokens(
+                            llm_kwargs["model"], current_usage
+                        )
+                    if getattr(current_usage, "cache_reported", False):
+                        cache_usage["cache_read"] = cache_usage.get("cache_read", 0) + current_usage.cache_read_tokens
+                        cache_usage["cache_total"] = cache_usage.get("cache_total", 0) + self._usage_context_tokens(
                             llm_kwargs["model"], current_usage
                         )
                     if current_usage:
@@ -1166,50 +1207,37 @@ class FlowAgent:
 
                     # --- 2. CONTENT & TOOL CALLS MERGEN (unified) ---
 
-                    # A) Text-Content routen
+                    hit_token_limit = finish_reason in ["length", "max_tokens"]
                     if active_cut_off_tool is not None:
-                        # Wir haben tools=None gesetzt → Text IST die Tool-Arg-Fortsetzung
-                        active_cut_off_tool["args"] += chunk_text
+                        # Fortsetzung eines abgerissenen Aufrufs. Verlangt ist Text (tools=None), manche rufen das Tool
+                        # trotzdem noch einmal auf.
+                        native = "".join(tc.function.arguments or "" for tc in chunk_tool_calls[:1])
+                        active_cut_off_tool["args"] = _join_args(active_cut_off_tool["args"], native or chunk_text)
+                        if _args_state(active_cut_off_tool["args"]) != "cut":
+                            final_tool_calls_raw.append(active_cut_off_tool)
+                            active_cut_off_tool = None
                     else:
                         final_text_content += chunk_text
-
-                    # B) Tool-Calls IMMER verarbeiten, unabhängig von active_cut_off_tool
-                    for idx, tc in enumerate(chunk_tool_calls):
-                        if active_cut_off_tool is not None and tc.function and tc.function.arguments:
-                            # Model hat es doch nativ als tool_call geschickt statt als Text
-                            active_cut_off_tool["args"] += tc.function.arguments
-                        else:
-                            tc_dict = {
-                                "id": getattr(tc, "id", f"call_{uuid.uuid4().hex[:8]}"),
-                                "name": tc.function.name,
-                                "args": tc.function.arguments,
-                            }
+                        for idx, tc in enumerate(chunk_tool_calls):
+                            tc_dict = {"id": tc.id or f"call_{uuid.uuid4().hex[:8]}", "name": tc.function.name,
+                                       "args": tc.function.arguments or "", "extra": getattr(tc, "extra_content", None)}
+                            # Abgerissen sein kann nur der letzte. Kaputt, aber zu Ende geschrieben: weitergeben,
+                            # die Ausfuehrung meldet dem Modell den Fehler.
                             is_last_tc = idx == len(chunk_tool_calls) - 1
-                            # Validate JSON for EVERY last tool call, not just on length/max_tokens
-                            if is_last_tc:
-                                try:
-                                    json.loads(tc_dict["args"])
-                                    final_tool_calls_raw.append(tc_dict)
-                                except json.JSONDecodeError:
-                                    active_cut_off_tool = tc_dict
+                            if not tc_dict["args"].strip() and not (is_last_tc and hit_token_limit):
+                                tc_dict["args"] = "{}"          # Aufruf ohne Argumente
+                            if is_last_tc and _args_state(tc_dict["args"]) == "cut":
+                                active_cut_off_tool = tc_dict
                             else:
                                 final_tool_calls_raw.append(tc_dict)
 
-                    # C) Cut-off tool validieren (nach jedem Durchlauf)
-                    if active_cut_off_tool is not None:
-                        try:
-                            json.loads(active_cut_off_tool["args"])
-                            final_tool_calls_raw.append(active_cut_off_tool)
-                            active_cut_off_tool = None
-                        except json.JSONDecodeError:
-                            pass  # noch unvollständig
-
                     # --- 3. STOPP ODER FORTSETZUNG? ---
-                    hit_token_limit = finish_reason in ["length", "max_tokens"]
                     has_truncated_text = _is_code_truncated(final_text_content)
                     has_truncated_tool = active_cut_off_tool is not None
 
-                    needs_resume = hit_token_limit or has_truncated_text or has_truncated_tool
+                    # Fertige Aufrufe laufen jetzt. Wer hier weiterfragt, bekommt sie noch einmal und fuehrt sie doppelt aus.
+                    needs_resume = has_truncated_tool or (
+                        not final_tool_calls_raw and (hit_token_limit or has_truncated_text))
 
                     if not needs_resume:
                         break
@@ -1289,11 +1317,14 @@ class FlowAgent:
                         ]
 
                 # --- NACH DER SCHLEIFE: ZUSAMMENFÜHREN ---
+                if active_cut_off_tool is not None:     # nicht verschweigen: das Modell soll erfahren, dass er nicht lief
+                    final_tool_calls_raw.append(active_cut_off_tool)
                 reconstructed_tool_calls = [
                     _ToolCall(
                         id=tc["id"],
                         type="function",
                         function=_ToolFunction(name=tc["name"], arguments=tc["args"]),
+                        extra_content=tc["extra"],
                     )
                     for tc in final_tool_calls_raw
                 ]
@@ -1301,9 +1332,13 @@ class FlowAgent:
                 final_message = _AssistantMessage(
                     content=final_text_content or None,
                     tool_calls=reconstructed_tool_calls or None,
+                    reasoning_content=final_reasoning or None,
+                    history_extras={"reasoning_content": final_reasoning}
+                    if final_reasoning and self._keeps_reasoning(llm_kwargs["model"]) else None,
                     usage={
                         "context_tokens": first_context_tokens or 0,
                         "completion_tokens": getattr(accumulated_usage, "completion_tokens", 0) or 0,
+                        **cache_usage,
                     },
                 )
 
@@ -1567,8 +1602,13 @@ class FlowAgent:
             cost = completion_response._hidden_params.get("response_cost", 0)
         return cost or (input_tokens / 1000) * 0.002 + (output_tokens / 1000) * 0.01
 
+    def _keeps_reasoning(self, model: str) -> bool:
+        """Will der Anbieter seine Gedanken im Verlauf zurueckhaben?"""
+        resolve = getattr(self.router, "resolve", None)
+        return resolve is not None and "reasoning_content" in getattr(resolve(model)[0], "KEEPS", ())
+
     async def _process_streaming_response(self, response, get_response_message, row=True):
-        result = ""
+        result = reasoning = ""
         tool_calls_acc: dict[int, _ToolCall] = {}
         final_chunk = None
         finish_reason = None
@@ -1583,6 +1623,7 @@ class FlowAgent:
             delta = chunk.choices[0].delta
             content = delta.content or ""
             result += content
+            reasoning += getattr(delta, "reasoning_content", None) or ""
 
             if not row:
                 yield content
@@ -1597,6 +1638,8 @@ class FlowAgent:
                             type="function",
                             function=_ToolFunction(name="", arguments=""),
                         )
+                    if not hasattr(tc, "function") and tc.get("extra_content"):
+                        tool_calls_acc[idx].extra_content = tc["extra_content"]
                     func = tc.function if hasattr(tc, "function") else tc.get("function")
                     if func:
                         name = func.name if hasattr(func, "name") else func.get("name")
@@ -1616,6 +1659,7 @@ class FlowAgent:
             result = _AssistantMessage(
                 content=result or None,
                 tool_calls=list(tool_calls_acc.values()) if tool_calls_acc else None,
+                reasoning_content=reasoning or None,
             )
 
         yield (result, usage, finish_reason)
@@ -1628,8 +1672,8 @@ class FlowAgent:
         all_results = []
         for tc in tool_calls:
             tool_name = tc.function.name
-            tool_args = json.loads(tc.function.arguments or "{}")
             try:
+                tool_args = json.loads(tc.function.arguments or "{}")
                 result = await self.arun_function(tool_name, _session_id=session_id, **tool_args)
             except Exception as e:
                 result = f"Error: {str(e)}"
@@ -2439,6 +2483,7 @@ class FlowAgent:
                         max_iter=chunk.get("max_iter", max_iterations),
                         tokens_used=chunk.get("tokens_used", 0),
                         tokens_max=chunk.get("tokens_max", 0),
+                        cache_pct=chunk.get("cache_pct"),
                     )
 
                 # -- Done / Complete -----------------------------------------------
@@ -4518,6 +4563,7 @@ class FlowAgent:
             "immediate_offload_ratio": immediate_offload_ratio,
             "media_tokens": media_tokens,
             "media_count": media_count,
+            "cache": ctx.context_load.cache_fields() if hasattr(ctx, "context_load") else {},
             "breakdown": {
                 "System Prompt Total": t_sys_total,
                 "Active Tools": t_tools,

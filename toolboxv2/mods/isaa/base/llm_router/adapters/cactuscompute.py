@@ -45,6 +45,7 @@ from ..types import (
     CompletionResult, StreamChunk, EmbedResult, ToolCallData, UsageData,
 )
 from ..stream_metrics import StreamMetrics
+from ..tool_calls import new_id
 
 if TYPE_CHECKING:  # pragma: no cover
     import aiohttp
@@ -265,11 +266,11 @@ class CactusComputeAdapter(ProviderAdapter):
         calls = resp.get("function_calls") or []
         tool_calls = [
             ToolCallData(
-                id=f"needle_{i}",
+                id=new_id(),
                 name=c.get("name", ""),
                 arguments=c.get("arguments", {}) or {},
             )
-            for i, c in enumerate(calls)
+            for c in calls
             if isinstance(c, dict)
         ]
         has_calls = bool(tool_calls)

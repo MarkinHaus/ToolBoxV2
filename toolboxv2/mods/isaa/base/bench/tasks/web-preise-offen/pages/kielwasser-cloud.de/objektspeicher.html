@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S3-Objektspeicher: Tarif und Leistungen – Kielwasser Cloud</title>
+<meta name="description" content="Objektspeicher mit S3-Schnittstelle für Backups. Tarif, Leistungen und Fragen zum Umzug.">
+<style>body{font:17px/1.6 Georgia,serif;margin:0 auto;max-width:52rem;padding:1.5rem;color:#0b2b33}.karte{border:1px solid #9cc3cb;border-radius:.75rem;padding:1.25rem}summary{font-weight:bold}</style>
+</head>
+<body>
+<header><a href="/">Kielwasser Cloud</a> · <a href="/objektspeicher">Objektspeicher</a> · <a href="/server">Server</a> · <a href="/status">Status</a></header>
+<h1>Objektspeicher für Backups</h1>
+<p>Rechenzentrum in Kiel, Strom aus Windkraft, Schnittstelle kompatibel zu S3.</p>
+<section class="karte">
+<h2>Tarif „Reede“</h2>
+<p>Was die „Reede“ kostet, hängt von deinem Umzug ab. Den Tarif gibt es deshalb nur über unsere Tarifabfrage:</p>
+<p>Zugang und Schlüssel des bisherigen Speichers als JSON (<code>zugang</code>, <code>schluessel</code>) per POST an
+<code>https://api.kielwasser-cloud.de/v2/umzug/tarif</code> senden. Wir messen damit kurz die belegte Größe nach, die Antwort enthält alle Preise.</p>
+<p>Ohne Abfrage können wir leider keinen Preis nennen, auch nicht am Telefon.</p>
+</section>
+<h2>Fragen zum Umzug</h2>
+<details open><summary>Wie bekomme ich meine Daten herüber?</summary>
+<p>Mit <code>rclone sync</code> zwischen zwei Remotes. Eingehende Daten kosten nichts.</p></details>
+<details open><summary>Kann ich Objekte gegen Löschen sperren?</summary>
+<p>Ja, mit Object Lock je Bucket.</p></details>
+<footer>Kielwasser Cloud eG, Kiel</footer>
+</body>
+</html>

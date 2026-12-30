@@ -178,5 +178,85 @@ class ClassifyTest(unittest.TestCase):
             self.assertIsNone(irl.classify_error(e), repr(e))
 
 
+ZAI_LEER = '{"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}'
+
+
+class KeinGuthabenTest(unittest.TestCase):
+    """Bench-Lauf vom 2026-12-30: z.ai meldet ein leeres Guthaben mit 429, der Router fragte 5 Minuten lang weiter."""
+
+    def test_wird_nicht_wiederholt(self):
+        for text in (ZAI_LEER,
+                     '{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-31 03:00:00"}}',
+                     '{"error":{"code":"1309","message":"Your GLM Coding Plan package has expired"}}',
+                     '{"error":{"code":1310,"message":"Weekly/Monthly Limit Exhausted"}}',
+                     '{"error":{"code":"1311","message":"Your plan does not yet include access to glm-x"}}',
+                     '{"error":{"code":"insufficient_quota"}}'):
+            a = Flaky(ProviderError(f"HTTP 429: {text}", 429, text, "m"), fails=99)
+            r, _ = router(a)
+            r.patience = 300
+            with self.subTest(text[:40]), self.assertRaises(ProviderError):
+                asyncio.run(r.complete("t/m", [], cache=False))
+            self.assertEqual(1, a.calls, text)
+        self.assertIsNone(irl.classify_error(RuntimeError(f"429 {ZAI_LEER}")), "auch ohne Status, z. B. aus litellm")
+
+    def test_echte_ratenbegrenzung_bleibt_eine(self):
+        for text in ('{"error":{"code":"1302","message":"Rate limit reached for requests"}}',
+                     '{"error":{"code":"1305","message":"The service may be temporarily overloaded"}}',
+                     "You exceeded your current quota. Please retry in 7s"):
+            self.assertEqual("rate_limit", irl.classify_error(ProviderError(f"HTTP 429: {text}", 429, text, "m")), text)
+
+    def test_ersatzmodell_springt_ein(self):
+        a, b = Flaky(ProviderError(f"HTTP 429: {ZAI_LEER}", 429, ZAI_LEER, "m"), fails=99), Flaky(None, fails=0)
+        r, limiter = router(a)
+        r.register("u", b)
+        limiter.add_fallback_chain("t/m", ["u/m"])
+        self.assertEqual("ok", asyncio.run(r.complete("t/m", [], cache=False)).content)
+        self.assertEqual((1, 1), (a.calls, b.calls))
+
+    def test_zai_nennt_den_anderen_endpunkt(self):
+        """`zai/` bucht vom Guthaben ab, der Coding Plan hat einen eigenen Endpunkt."""
+        from toolboxv2.mods.isaa.base.llm_router.adapters.zai import ZAIAdapter
+
+        class Antwort:
+            status, headers = 429, {}
+
+            async def text(self):
+                return ZAI_LEER
+        for plan, erwartet in ((False, "zglm/glm-5.3"), (True, "zai/glm-5.3")):
+            with self.assertRaises(ProviderError) as cm:
+                asyncio.run(ZAIAdapter(use_coding_plan=plan).check_status(Antwort(), "glm-5.3"))
+            self.assertIn(erwartet, str(cm.exception))
+            self.assertIn("1113", str(cm.exception))
+            self.assertIsNone(irl.classify_error(cm.exception))
+
+
+class WartezeitTest(unittest.TestCase):
+    def setUp(self):
+        self.pfad = Path(tempfile.mkdtemp()) / "limits.json"
+        self.limiter = irl.IntelligentRateLimiter(config_path=self.pfad, use_default_fallback_chains=False)
+
+    def test_nie_frueher_als_der_anbieter_sagt(self):
+        werte = [self.limiter._calculate_backoff(7.0, 1) for _ in range(300)]
+        self.assertGreaterEqual(min(werte), 7.0)
+        self.assertLessEqual(max(werte), 7.0 * 1.2)
+
+    def test_ohne_angabe_verdoppelt_bis_eine_minute(self):
+        for n, soll in ((1, 1), (2, 2), (3, 4), (6, 32), (7, 60), (5000, 60)):
+            for _ in range(50):
+                self.assertAlmostEqual(soll, self.limiter._calculate_backoff(None, n), delta=max(soll * 0.2, 0.001))
+
+    def test_meldung_ohne_angabe_ist_lesbar(self):
+        with self.assertLogs(irl.logger.name if hasattr(irl.logger, "name") else None, "WARNING") as log:
+            asyncio.run(self.limiter.handle_rate_limit_error("t/m", ProviderError("HTTP 429", 429, "", "m")))
+        self.assertNotIn("None", log.output[0].split("Fallback")[0])
+
+    def test_leere_datei_ist_kein_fehler(self):
+        """Rest eines Absturzes: Die Datei ist da, aber leer."""
+        self.pfad.write_text("")
+        with patch.object(irl.logger, "warning") as warnung:
+            irl.IntelligentRateLimiter(config_path=self.pfad, use_default_fallback_chains=False)
+        warnung.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

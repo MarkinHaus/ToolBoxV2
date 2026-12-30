@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .openai_compat import OpenAICompatAdapter
-from ..types import CompletionResult
+from ..types import CompletionResult, ProviderError
 
 if TYPE_CHECKING:
     import aiohttp
@@ -19,6 +19,15 @@ class ZAIAdapter(OpenAICompatAdapter):
         base = self.CODING_BASE if use_coding_plan else self.FREE_BASE
         super().__init__(base_url=base, **kw)
         self.use_coding_plan = use_coding_plan
+
+    async def check_status(self, resp, model: str, name: str = "") -> None:
+        try:
+            await super().check_status(resp, model, name)
+        except ProviderError as e:
+            if '"1113"' in e.body:      # Guthaben und Coding Plan sind getrennt, der Schluessel ist derselbe
+                e.args = (f"{e} (" + (f"zglm/ uses the Coding Plan. For the pay-as-you-go balance: zai/{model}" if self.use_coding_plan else
+                                      f"zai/ uses the pay-as-you-go balance. For the Coding Plan: zglm/{model}") + ")",)
+            raise
 
     def _parse_response(self, raw: dict, model: str) -> CompletionResult:
         """Parse response, extracting reasoning_content if present."""

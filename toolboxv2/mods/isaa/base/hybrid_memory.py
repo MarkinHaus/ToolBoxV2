@@ -136,6 +136,12 @@ _MAX_OPEN_CONNS = 64
 _open_conns = threading.local()       # .lru: id(store) -> store, oldest first
 
 
+def fts_query(text: str) -> str:
+    """Freier Text als FTS5-Anfrage: alle Woerter muessen vorkommen. Jedes steht in Anfuehrungszeichen, so ist kein
+    Zeichen (`, ?, §) und kein Wort (AND, NOT, NEAR) mehr Syntax."""
+    return " ".join(f'"{w}"' for w in re.findall(r"\w+", text))
+
+
 class HybridMemoryStore:
     """
     Hybrid Index: SQLite(Meta+FTS5+Relations) + FAISS(Vectors) + MinIO(Backup)
@@ -612,12 +618,7 @@ class HybridMemoryStore:
 
         # ── 2. BM25 via FTS5 ──
         if "bm25" in search_modes:
-            # FTS5-Sanitizer: alle Sonderzeichen (inkl. '?'!), Keywords und
-            # Mehrfach-Spaces entfernen. EINE Variable, die auch in der SQL
-            # verwendet wird (alter Zustand: safe_query fehlte '?',
-            # safe_query_text wurde nicht benutzt -> 'syntax error near "?"').
-            _fts5_unsafe = re.compile(r'[\\/.:"\'(){}\[\]^~*!@#$&|<>=,;?%-]')
-            safe_query = ' '.join(_fts5_unsafe.sub(' ', query_text).split())
+            safe_query = fts_query(query_text)
             if not safe_query:
                 bm25_results = []
                 from toolboxv2 import get_logger
