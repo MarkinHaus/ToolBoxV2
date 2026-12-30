@@ -65,7 +65,7 @@ Der Installer schlägt ihn auf Desktops vor, **vorausgewählt an**. Danach schal
 |---|---|
 | 1 | Aufträge, `workers`, Daemon und Tauri-App gleichzeitig um das Ende bitten |
 | 2 | übrige Dienste und localUI |
-| 3 | nach 10 s je Schritt hart beenden, samt den Kindprozessen, die dazugehören |
+| 3 | nach 10 s je Schritt hart beenden, samt den Kindprozessen, die dazugehören. Was schon zu Ende ist, hält niemanden auf; das Ganze dauert sonst rund 3 s |
 | 4 | noch einmal suchen. Ist nichts übrig, schließt sich das Tray. Sonst bleibt es offen und nennt, was noch läuft |
 
 | Punkt | Regel |
@@ -86,9 +86,9 @@ Werkzeug `cliAdapter/tools/tray.py`, Stufe 3. Damit steht es in `tb help`, in lo
 | Aufruf | Verhalten |
 |---|---|
 | `tb tray` | Desktop: startet das Icon. Sonst öffnet es im Terminal die Seite, ohne Terminal wie `status` |
-| `tb tray status [--json]` | alle TB-Prozesse: Name, Art, Zustand, PID, seit wann; dazu ob das Icon läuft und warum nicht |
+| `tb tray status [--json]` | **alle Dienste** des ServiceManagers, auch die stehenden, dazu alles andere, was läuft: Name, Art, Zustand, PID, seit wann. Ob das Icon läuft und warum nicht. Fertige Aufträge stehen nur in F3. `--json` gibt die Liste, aus der das Menü entsteht |
 | `tb tray start` · `stop` | nur das Icon. `stop` stoppt keine Prozesse |
-| `tb tray proc start\|stop\|restart\|log <name>` | ein Prozess. `log` zeigt, was ein Dienst schreibt; einen solchen Befehl gab es nicht |
+| `tb tray proc start\|stop\|restart\|log <name>` | ein Prozess, auch jeder Dienst aus der Liste. `log` zeigt, was ein Dienst schreibt; einen solchen Befehl gab es nicht |
 | `tb tray quit [--yes]` | wie „Beenden“. Fragt nach, wenn ein Auftrag läuft oder das Profil Server ist; ohne Terminal nur mit `--yes` |
 | `tb tray menu --json` · `do <id>` | das Menü aus §2 und ein Klick darauf. So arbeitet auch das Icon selbst (§6) |
 | `tb tray autostart on\|off` | Dienst `tray` und Eintrag aus §3 |

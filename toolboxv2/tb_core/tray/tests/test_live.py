@@ -132,6 +132,11 @@ class IconTest(LiveCase):
                     self.assertEqual(0, self.tray("do", f"proc:service:ruhe:{what}").returncode)
                     time.sleep(3)
             return self.memory(icon)
+        start = time.monotonic()
+        self.assertEqual(0, self.tray("proc", "stop", "ruhe").returncode)
+        took = time.monotonic() - start
+        print(f"stopping a service: {took:.1f} s", flush=True)
+        self.assertLess(took, 5)
         first, last = changes(2), changes(8)
         print(f"memory: {first:.1f} MB, 16 menus later {last:.1f} MB", flush=True)
         self.assertLessEqual(last - first, 5)

@@ -39,6 +39,9 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
 | Datenordner wurde beim Löschen gleich wieder angelegt | Icon blieb nach dem Deinstallieren | großer Testlauf |
 | `tb tray stop` war fertig, kurz bevor das Icon weg war | Direkt danach lebte es noch | großer Testlauf |
 | Punkte in Auftragsnamen wurden ersetzt | „notes txt“ statt „notes.txt“ | Code gelesen |
+| Seite und `tb tray status` zeigten fertige Aufträge, aber nicht alle Dienste | Dienste waren nicht zu finden, „starten“ ging bei Aufträgen nie | dein Bild |
+| Hilfsprozesse von Python galten als Terminal, wenn der Ordner der Installation `toolboxv2` heißt | mehrmals „tb --multiprocessing-fork“ in der Liste | dein Bild |
+| Auf beendete Prozesse wurde weiter gewartet; unter Windows 5 s je Dienst auf eine Bitte, die nicht ankommt | „Beenden“ dauerte mit localUI 14 s, jetzt 3 s (Linux). Meine frühere Erklärung, localUI schließe nicht von selbst, war falsch | gemessen |
 | `tb tray quit` ohne Mensch am Terminal (Windows) | Absturz statt Hinweis auf `--yes` | echtes Windows |
 
 **Im Installer, schon vorher da und behoben**, weil Start nach der Anmeldung und Deinstallieren sonst nicht gehen:
@@ -79,4 +82,5 @@ Zwei Fehler auf macOS lagen an den Tests, nicht am Tray, und sind dort berichtig
 
 | Punkt | Stand |
 |---|---|
-| „Beenden“ dauert rund 15 s, wenn localUI läuft | schon vor Phase 9 so: localUI schließt nicht von selbst und wird nach 10 s hart beendet |
+| `tb services start daemon` | Der Daemon beendet sich ohne Terminal sofort, auf `master` genauso. Darum hier nur gemeldet |
+| `mcp`, `p2p`, `llm-gateway` | Enden als Dienst sofort: `mcp` und `p2p` brauchen jemanden am anderen Ende, `llm-gateway` einen Unterbefehl. Das Tray meldet, was sie zuletzt geschrieben haben |
