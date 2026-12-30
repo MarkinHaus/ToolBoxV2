@@ -67,12 +67,18 @@ async def run(app, _, tags: str | None = None, summarize: bool = False, **kwargs
         result = subprocess.run(['git', 'diff', '--name-status'], cwd=cwd, capture_output=True)
         changed_files_info = remove_styles(safe_decode(result.stdout).strip()).split('\n') if result.stdout else []
 
-        if not changed_files_info or changed_files_info == ['']:
+        # Deleted with `git rm`: already in the index, so the diff above does not show them
+        result = subprocess.run(['git', 'diff', '--cached', '--no-renames', '--diff-filter=D', '--name-only'], cwd=cwd,
+                                capture_output=True)
+        staged_deletions = safe_decode(result.stdout).splitlines()
+
+        if (not changed_files_info or changed_files_info == ['']) and not staged_deletions:
             print(json.dumps({"success": True, "message": "No modified files to commit."}))
             return
 
         # Parse file changes with their status and prepare for staging
-        file_changes_for_prompt = []
+        file_changes_for_prompt = [f"Deleted file: {file_path}\n---\n(This file was deleted and has no content.)\n---"
+                                   for file_path in staged_deletions]
         files_to_stage = []
 
         for line in changed_files_info:
@@ -91,6 +97,8 @@ async def run(app, _, tags: str | None = None, summarize: bool = False, **kwargs
                 file_changes_for_prompt.append(prompt_entry)
 
             elif status == 'D':  # Deleted files
+                files_to_stage.append(file_path)
+
                 prompt_entry = f"Deleted file: {file_path}\n---\n(This file was deleted and has no content.)\n---"
                 file_changes_for_prompt.append(prompt_entry)
 
