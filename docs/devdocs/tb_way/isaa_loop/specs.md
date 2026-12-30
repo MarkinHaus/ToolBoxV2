@@ -188,3 +188,20 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T19 | Erst nach bestandenem Test zeigt das Programm die Zusammenfassung und fragt. `j` = freigeben, jede andere Antwort geht an den Generator. Jede Änderung am Paket verlangt einen neuen Test |
 | T20 | Ohne Freigabe bleibt ein Entwurf: `start` lehnt ihn ab, `new <paket-ordner>` setzt das Gespräch fort |
 | T21 | Ein Ordner mit fremden Dateien wird nicht angefasst. Unterordner eines Repos: Das Programm trägt selbst die Wurzel ein (T5) |
+
+## 13. Festlegungen aus den Tests (OODA 3, Schritt 3: `parallel`)
+
+`tests/test_parallel.py`. **Wartet auf Freigabe.** Noch nicht gebaut, alle Tests sind rot.
+
+| # | Festlegung |
+|---|---|
+| T22 | Jeder Agent hat eigenen Container, eigenes `/global` und eigenen Stand. `keep` heißt: besser als der **eigene** Stand. Alle arbeiten gleichzeitig, die Evals danach einzeln |
+| T23 | Der fremde Stand liegt als `.peers/best/` im Arbeitsordner, dazu Score und Idee im Auftrag. Er gehört nie zum Ergebnis, auch bei `edit: ["."]` |
+| T24 | Verteilt wird am **Anfang** einer Runde, frühestens in Runde 2 und nur, was noch nicht verteilt wurde |
+| T25 | `n = 2`: verteilt wird nur in den Runden 3, 5, 7 … Der andere bekommt den besten Stand, den es dann gibt |
+| T26 | Vor dem Verteilen einmal nachmessen (S20), der schlechtere Wert gilt. Ist danach ein anderer Stand der beste, geht der hinaus (auch nachgemessen) |
+| T27 | `adopted`: das Ergebnis gleicht einem schon gemessenen fremden Stand. Es wird nicht neu gemessen, wird aber der eigene Stand |
+| T28 | Plateau zählt den **Gesamt-Besten**. Verbessert sich nur ein schwächerer Agent, läuft der Zähler weiter |
+| T29 | Absturz, Strg+C oder totes Modell bei **einem** Agent: Die ganze Runde zählt nicht und beginnt für alle neu, jeder mit seinem Stand |
+| T30 | `exchange.jsonl` im Lauf-Ordner: Runde, von wem, an wen, Commit, Score. Nur für dich, die Agents sehen es nicht |
+| T31 | `status` zeigt den Besten und dazu jeden Agent mit seinem Score |
