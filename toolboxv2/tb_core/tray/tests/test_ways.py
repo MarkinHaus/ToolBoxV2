@@ -179,6 +179,62 @@ class BusyFileTest(TrayCase):
         self.assertEqual(["", "Hallo", ""], [shell.note() for _ in range(3)])
 
 
+@BAR
+class ReviewTest(BarCase):
+    """What reading everything once more found (phase 9)."""
+
+    def test_an_open_menu_never_hits_another_entry(self):
+        self.service()
+        self.start()
+        self.bar.until(lambda: self.bar.find("Prozesse", "● ruhe"), 4, "the service")
+
+        def numbers(rows, way=()):
+            out = {}
+            for id, label, _, kids in rows:
+                name = (*way, label.lstrip("●○ ").split(" · ")[0])
+                out |= ({id: name} if label else {}) | numbers(kids, name)
+            return out
+        before = numbers(self.bar.menu())
+        self.service("anders")                                          # sorted before the first one
+        self.bar.until(lambda: self.bar.find("Prozesse", "● anders"), 4, "the second service")
+        after = numbers(self.bar.menu())
+        self.assertGreater(len(after), len(before))
+        self.assertEqual({}, {i: (before[i], after[i]) for i in before if after.get(i, before[i]) != before[i]})
+
+    def test_tb_exe_is_a_tb(self):
+        from toolboxv2.tb_core.tray.processes import _what
+        self.assertEqual(("localui", ""), _what(["/x/Scripts/tb.exe", "local-ui"]))
+        self.assertEqual(("localui", ""), _what(["/x/python.exe", "/x/Scripts/tb.exe", "local-ui"]))
+        self.assertEqual(("daemon", "main"), _what(["/x/Scripts/tb.exe", "-bg"]))
+        self.assertIsNone(_what(["/x/other.exe", "local-ui"]))
+
+    def test_the_app_is_still_known_after_the_clock_was_set(self):
+        from toolboxv2.tb_core.tray import processes
+        info = self.home.path / ".info"
+        info.mkdir(parents=True, exist_ok=True)
+        born = processes._since(os.getpid())
+        with mock.patch.dict(os.environ, TB_HOME=str(self.home.path)):
+            for shift, there in ((1.0, True), (60.0, False)):
+                (info / "app.json").write_text(json.dumps({"exe": sys.executable, "pid": os.getpid(), "born": born + shift}))
+                self.assertEqual(there, processes.app()["running"], shift)
+
+
+@unittest.skipUnless(shutil.which("gio"), "needs gio, which starts programs like GNOME does")
+class LoginLineTest(TrayCase):
+
+    def test_a_folder_with_every_nasty_character(self):
+        """The desktop reads the line of the autostart entry itself, not a shell."""
+        from toolboxv2.tb_core.tray import autostart
+        nasty = self.home.root / """Jörg's "100% $HOME` & Co"""
+        with mock.patch.dict(os.environ, TB_HOME=str(nasty), XDG_CONFIG_HOME=str(self.home.root / "c")), \
+                mock.patch.object(autostart, "_login", lambda: [sys.executable, "-c", "import os; "
+                                  f"open({str(self.home.root / 'seen')!r}, 'w').write(os.environ['TB_HOME'])"]):
+            autostart._linux(True)
+            subprocess.run(["gio", "launch", autostart._linux_file()], check=True, capture_output=True)
+        wait_for(lambda: (self.home.root / "seen").exists() and (self.home.root / "seen").read_text(), 10, "it was started")
+        self.assertEqual(str(nasty), (self.home.root / "seen").read_text())
+
+
 class DesktopWorkerTest(TrayCase):
 
     def test_programs_asked_by_the_app(self):

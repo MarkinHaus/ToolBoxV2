@@ -1,16 +1,27 @@
 """The entry that runs `tb --sm` after the login of this person. No admin rights, nothing of others is touched."""
 import os
 import plistlib
-import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+from toolboxv2.tb_manifest import info_dir
 
 from ..lang import T
 from .processes import ProcessError
 
 NAME = "ToolBoxV2"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+LOGIN = '''"""Started by Windows after the login (tb tray autostart on)."""
+import os
+import runpy
+import sys
+
+sys.path.pop(0)
+sys.stdout = sys.stderr = open(__file__ + ".log", "w", encoding="utf-8")      # there is no window
+os.environ["TB_HOME"] = {home!r}
+runpy.run_module("toolboxv2", run_name="__main__")
+'''
 
 
 def _home():
@@ -30,16 +41,20 @@ def _windows(on):
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
         if on:
-            python, *rest = _login()
-            code = f"import os,runpy,sys;os.environ['TB_HOME']={_home()!r};sys.argv[1:]=['--sm'];" \
-                   "runpy.run_module('toolboxv2',run_name='__main__')"
-            winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(
-                [python, "-c", code] if rest[0] == "-m" else [python, *rest]))
+            cmd = _login()
+            if cmd[1] == "-m":              # Windows takes at most 260 characters here, and python.exe opens a window
+                file = info_dir() / "login.py"
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(LOGIN.format(home=_home()), encoding="utf-8")
+                quiet = Path(cmd[0]).with_name("pythonw.exe")
+                cmd = [str(quiet) if quiet.exists() else cmd[0], str(file), "--sm"]
+            winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(cmd))
         else:
             try:
                 winreg.DeleteValue(key, NAME)
             except FileNotFoundError:
                 pass
+            (info_dir() / "login.py").unlink(missing_ok=True)
 
 
 def _mac_file():
@@ -56,6 +71,13 @@ def _mac(on):
         "ProgramArguments": _login()}))
 
 
+def _quote(word):
+    """For Exec= (Desktop Entry Specification): double quotes only, and % starts a field code."""
+    for c in '\\"`$':
+        word = word.replace(c, "\\" + c)
+    return '"' + word.replace("\\", "\\\\").replace("%", "%%") + '"'
+
+
 def _linux_file():
     return Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / "toolboxv2.desktop"
 
@@ -65,7 +87,7 @@ def _linux(on):
     if not on:
         return path.unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    run = shlex.join(["env", f"TB_HOME={_home()}", *_login()])
+    run = " ".join(map(_quote, ["env", f"TB_HOME={_home()}", *_login()]))
     path.write_text(f"[Desktop Entry]\nType=Application\nName=ToolBox\nExec={run}\nTerminal=false\n", encoding="utf-8")
 
 

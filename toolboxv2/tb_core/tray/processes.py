@@ -44,7 +44,7 @@ def _since(pid):
 
 def _what(argv):
     """(kind, name) of a command line, None if it is no `tb`."""
-    names = [os.path.basename(a).lower() for a in argv]
+    names = [os.path.basename(a).lower().removesuffix(".exe") for a in argv]
     if {"--tray", "--tb-tray"} & {*argv[:4]}:           # packed: the icon and its clicks (tray.command)
         return "own", ""
     if any(n.startswith("tb-worker") for n in names[:1]) or "toolboxv2.tb_core.localui.desktop" in names:
@@ -99,7 +99,8 @@ def app():
         from .desktop_app import installed_path
         exe = str(installed_path() or "") or None
     pid = said.get("pid")
-    there = bool(pid and _since(pid) == said.get("born"))
+    now = _since(pid) if pid else None
+    there = bool(now and abs(now - (said.get("born") or 0)) < 2)       # the clock of Linux may be set meanwhile
     return {"installed": bool(exe), "exe": exe, "running": there, "pid": pid if there else None,
             "version": said.get("version"), "since": said.get("born") if there else None}
 
@@ -125,8 +126,9 @@ def find(everything=False):
         out.append(Proc("app", T("ToolBox-App"), "app", "running", a["pid"], a["since"]))
     rows = _scan(everything)
     ours = known | {r[0] for r in rows if r[2] != "cli"}
+    twice = {(pid, name) for pid, _, _, name, _ in rows}     # Windows: tb.exe and a venv start the real one with the same line
     for pid, parents, kind, name, since in rows:
-        if pid in known or parents & ours:
+        if pid in known or parents & ours or any((x, name) in twice for x in parents):
             continue
         id = {"localui": "localui", "daemon": f"daemon:{name}"}.get(kind, f"cli:{pid}")
         label = {"localui": T("localUI"), "daemon": T("Daemon")}.get(kind, name)

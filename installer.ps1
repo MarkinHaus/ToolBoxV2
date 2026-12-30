@@ -788,6 +788,18 @@ MINIO_SECRET_KEY=
 # ============================================================
 # UPDATE
 # ============================================================
+# `tb tray <args>` of this installation; only where the tray of tb_core/tray has run (older ones have no such commands).
+function Invoke-InstalledTray {
+    param([string]$TrayArgs)
+    $data = Get-YamlField "$INSTALL_PATH\install.manifest" "toolbox_home" $INSTALL_PATH
+    $tb = @("$INSTALL_PATH\bin\tb.exe", "$INSTALL_PATH\Scripts\tb.exe", "$env:LOCALAPPDATA\toolboxv2\bin\tb.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $tb -or -not (Test-Path "$data\.info\tray.lock")) { return "" }
+    $before = $env:TB_HOME
+    $env:TB_HOME = $data
+    try { return (& cmd /c "`"$tb`" tray $TrayArgs 2>&1" | Out-String) } finally { $env:TB_HOME = $before }
+}
+
 function Action-Update {
     Step "Update"
     $manifest = "$INSTALL_PATH\install.manifest"
@@ -796,6 +808,9 @@ function Action-Update {
     $script:RUNTIME       = Get-YamlField $manifest "runtime"
     $script:UV_BIN        = Get-YamlField $manifest "uv_path"
     $script:PYTHON_BIN    = Get-YamlField $manifest "python_path"
+    # Windows locks the files of a running program: the icon has to go before they are replaced
+    $icon = (Invoke-InstalledTray "status --json") -match '"icon": \{"running": true'
+    if ($icon) { Invoke-InstalledTray "stop" | Write-Host }
 
     switch ($INSTALL_MODE) {
         "native"  { $v = Install-Native; Phase-WriteManifests $v }
@@ -829,6 +844,7 @@ function Action-Update {
             Log "Updated from source"
         }
     }
+    if ($icon) { Invoke-InstalledTray "start" | Write-Host }
 }
 
 # ============================================================
@@ -844,6 +860,9 @@ function Action-Uninstall {
 
     Warn "This will remove ToolBoxV2 from: $homePath"
     if (-not (Confirm-User "Continue with uninstall?")) { Fail "Aborted." }
+
+    Invoke-InstalledTray "autostart off" | Write-Host
+    Invoke-InstalledTray "quit --yes" | Write-Host
 
     switch ($mode) {
         "docker" {

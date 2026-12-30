@@ -982,6 +982,8 @@ action_update() {
   RUNTIME=$(yaml_get "$manifest" "runtime")
   UV_BIN=$(yaml_get "$manifest" "uv_path")
   PYTHON_BIN=$(yaml_get "$manifest" "python_path")
+  local icon=""                 # the running icon would go on with the old program
+  if installed_tray status --json 2>/dev/null | grep -q '"icon": {"running": true'; then icon=1; installed_tray stop >&2 || true; fi
 
   case "$INSTALL_MODE" in
     native)
@@ -1025,6 +1027,20 @@ action_update() {
       log "Updated from source"
       ;;
   esac
+  if [ -n "$icon" ]; then installed_tray start >&2 || warn "The tray icon did not come back - run 'tb tray'"; fi
+}
+
+# ============================================================
+# THE RUNNING TOOLBOX
+# ============================================================
+# `tb <args>` of this installation; only where the tray of tb_core/tray has run (older ones have no such commands).
+installed_tray() {
+  local home_path bin
+  home_path=$(yaml_get "${INSTALL_PATH}/install.manifest" "toolbox_home" "$INSTALL_PATH")
+  bin="${INSTALL_PATH}/bin/tb"
+  [ -x "$bin" ] || bin="$(bin_dir)/tb"
+  [ -f "${home_path}/.info/tray.lock" ] && [ -x "$bin" ] || return 1
+  TB_HOME="$home_path" "$bin" tray "$@" </dev/null
 }
 
 # ============================================================
@@ -1042,6 +1058,9 @@ action_uninstall() {
 
   warn "This will remove ToolBoxV2 from: ${home_path}"
   confirm "Continue with uninstall?" || fail "Aborted."
+
+  installed_tray autostart off >&2 || true
+  installed_tray quit --yes >&2 || true
 
   case "$mode" in
     docker)

@@ -25,6 +25,9 @@ def open_terminal(argv=()):
     cmd = tb(*argv)
     if cmd is None:
         raise ProcessError(T("Die ToolBox ist nicht installiert, nur die App"))
+    if sys.platform == "darwin":            # the shell in Terminal does not get our environment
+        from toolboxv2.tb_manifest import home
+        cmd = ["env", f"TB_HOME={home()}", *cmd]
     if sys.platform == "win32":
         python = cmd[0].replace("pythonw.exe", "python.exe")
         subprocess.Popen([python, *cmd[1:]], creationflags=subprocess.CREATE_NEW_CONSOLE)

@@ -121,6 +121,7 @@ EXCLUDED = {
 ONLINE = frozenset({
     # tb_core/tray: Windows-Python in Wine, echte Tray-Leiste
     'toolboxv2/tb_core/tray/tests/test_real_app.py',            # Tauri app
+    'toolboxv2/tb_core/tray/tests/test_live.py',                # Windows and macOS themselves
     'toolboxv2/tb_core/tray/tests/test_windows.py',
     'toolboxv2/tb_core/tray/tests/test_panel.py',
     'toolboxv2/tests/test_localui/test_all_functions.py',

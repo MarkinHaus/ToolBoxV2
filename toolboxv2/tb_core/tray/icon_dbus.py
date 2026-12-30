@@ -103,10 +103,11 @@ class Item(ServiceInterface):
 class Menu(ServiceInterface):
     def __init__(self, click):
         super().__init__("com.canonical.dbusmenu")
-        self.click, self.rev, self.rows = click, 1, {0: ({}, [], "")}
+        self.click, self.rev, self.rows, self.ids, self.new = click, 1, {0: ({}, [], "")}, {}, itertools.count(1)
 
     def fill(self, entries):
-        self.rows, new = {}, itertools.count(1)
+        # An entry keeps its number for good: a click in a menu that is still open must not hit another one.
+        self.rows = {}
 
         def add(id, entry, children):
             props = {}
@@ -119,7 +120,8 @@ class Menu(ServiceInterface):
                 props["children-display"] = Variant("s", "submenu")
             kids = []
             for e in children:
-                kid = next(new)
+                kid = (self.ids.get(e["id"]) if e["id"] else None) or next(self.new)
+                self.ids[e["id"]] = kid
                 add(kid, e, e["children"])
                 kids.append(kid)
             self.rows[id] = props, kids, entry["id"] if entry and not children else ""
@@ -177,7 +179,7 @@ class Menu(ServiceInterface):
 
 class Icon:
     def __init__(self, shell):
-        self.shell, self.tasks = shell, set()
+        self.shell, self.tasks, self.again = shell, set(), asyncio.Event()
 
     async def call(self, dest, path, interface, member, signature="", body=()):
         r = await self.bus.call(Message(destination=dest, path=path, interface=interface, member=member,
@@ -221,6 +223,7 @@ class Icon:
             print(err, file=sys.stderr, flush=True)
             await self.note(err)
         self.shell.seen = None
+        self.again.set()
 
     async def run(self):
         self.bus = await MessageBus().connect()
@@ -244,7 +247,11 @@ class Icon:
                 await self.refresh()
             if text := self.shell.note():
                 await self.note(text)
-            await asyncio.sleep(self.shell.look_s)
+            try:                            # a click ends the wait: what it did shows at once
+                await asyncio.wait_for(self.again.wait(), self.shell.look_s)
+            except asyncio.TimeoutError:
+                pass
+            self.again.clear()
         return ""
 
     def owner(self, m):

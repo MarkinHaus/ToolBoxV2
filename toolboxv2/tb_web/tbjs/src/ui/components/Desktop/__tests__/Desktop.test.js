@@ -2,7 +2,7 @@
  * Desktop Components Tests
  * ========================
  *
- * Tests for , DesktopStatusBar, MobileBottomNav
+ * Tests for DesktopStatusBar, MobileBottomNav
  */
 
 import {
