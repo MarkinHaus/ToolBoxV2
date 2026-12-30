@@ -26,7 +26,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const picked = new Set();
-let cfg, current = location.hash.slice(1) || null;
+let cfg, runerr = {}, current = location.hash.slice(1) || null;
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const d = await r.json();
@@ -80,8 +80,11 @@ function drawRun(r) {
   $("run").hidden = false;
   $("run").replaceChildren(h("div", {class: "row"}, h("h2", {style: "margin:0"}, T`Lauf ${r.id}`), state(r.status), box(r.sandbox),
       busy && h("button", {type: "button", onclick: () => api(u + "cancel", {}).then(refresh)}, T`Abbrechen`),
+      !busy && r.missing > 0 && h("button", {type: "button", title: T`Nicht gelaufen, technischer Fehler oder nicht bewertet. Fertiges bleibt.`,
+        onclick: () => { runerr = {}; api(u + "retry", {}).catch(e => { runerr = {[r.id]: e.message}; }).then(refresh); }}, T`Fehlende nachholen (${r.missing})`),
       has && h("a", {href: u + "dashboard.html", target: "_blank"}, T`Bericht öffnen`),
       has && h("a", {href: u + "dashboard.html?laden=1"}, T`HTML laden`), has && h("a", {href: u + "reports.zip"}, T`ZIP laden`)),
+    h("p", {class: "err", role: "alert"}, runerr[r.id]),
     h("div", {class: "scroll"}, h("table", {}, h("thead", {}, h("tr", {}, [T`Modell`, T`Status`, T`Fortschritt`, "", T`Bestanden`, T`Score`, ""].map(t => h("th", {scope: "col"}, t)))),
       h("tbody", {}, r.jobs.map(j => h("tr", {"data-job": j.model_id},
         h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, [j.adapter, j.model, j.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),

@@ -23,6 +23,11 @@ Der erste Lauf mit allen Aufgaben zeigte den Gedächtnis-Fehler (G33): Die Muste
 `master` brachte ein System-Wissen für Agenten mit, dessen Werkzeuge den heutigen Code lesen. Im Bench ist es aus (G8), mit Test.
 isaa-, Kern- und Web-Tests gegen das reine `master`: **neu rot: 0** (vorher wie nachher dieselben 146).
 
+## Nachholen (G34, G35)
+
+`bench retry` und der Knopf in der Web-UI. Geprüft über Befehl und Web-UI, einmal mit Docker im Browser: technischer Fehler, Abbruch,
+getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter Anbieter-Ausfall ist nicht geprüft.
+
 ## Blockiert (nicht geprüft)
 
 | Was | Grund | So prüfst du es |

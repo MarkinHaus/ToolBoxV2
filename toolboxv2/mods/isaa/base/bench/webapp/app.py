@@ -125,6 +125,13 @@ def build_app(manager: RunManager | None = None):
         m.cancel(run_id)
         return m.status(run_id)
 
+    @app.post("/api/runs/{run_id}/retry")
+    @_guarded
+    async def retry(run_id: str):
+        m.retry(run_id)
+        m.tick()
+        return m.status(run_id)
+
     @app.get("/api/runs/{run_id}/log/{job_id}")
     @_guarded
     async def log(run_id: str, job_id: str):

@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench import paths
-from toolboxv2.mods.isaa.base.bench.runs import DONE, RunManager, job_label, safe_name
+from toolboxv2.mods.isaa.base.bench.runs import DONE, RunManager, job_label, retry_command, safe_name
 from toolboxv2.tb_core.lang import N_, T
 
 STOPS = {"timeout": N_("Zeitlimit erreicht"), "steps": N_("Schritt-Grenze erreicht"), "empty": N_("leere Schlussantwort")}
@@ -29,7 +29,7 @@ def print_event(job: dict, ev: dict) -> None:
         print(f"  {who} {ev['text']}", flush=True)
     elif ev["type"] == "task":
         icon = {True: "✓", False: "✗", None: "?"}[ev["passed"]] if not ev["error"] or ev["passed"] is None else "!"
-        note = "  ".join(filter(None, [T(STOPS[ev["stop"]]) if ev["stop"] else "", ev["error"][:160]]))
+        note = "  ".join(filter(None, [T("schon fertig") if ev.get("kept") else "", T(STOPS[ev["stop"]]) if ev["stop"] else "", ev["error"][:160]]))
         print(f"  {who} [{ev['done']}/{ev['total']}] {icon} {ev['task_id']:22s} {ev['score'] * 100:3.0f}  "
               f"{ev['latency_ms'] / 60000:5.1f} min  {note}".rstrip(), flush=True)
 
@@ -55,21 +55,28 @@ def multi_benchmark(models: dict[str, str], task_dir: str | Path = paths.PKG_TAS
         return done
 
     manager = RunManager(max_workers=max_workers)
-    run_id = manager.create(todo, adapters, task_dir, only, timeout, kind, prompts)
+    run_id = manager.create(todo, adapters, task_dir, only, timeout, kind, prompts,
+                            lambda label: None if (p := output_dir / f"{safe_name(label)}.json") in done else p)
     print("  " + T("Lauf {0}: {1} Modelle × {2} Adapter", run_id, len(todo), len(adapters)))
     run = manager.wait(run_id, print_event)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    out = list(done)
+    return done + deliver(manager, run)
+
+
+def deliver(manager: RunManager, run: dict) -> list[Path]:
+    """Berichte eines Laufs dorthin kopieren, wo sie bestellt wurden. Fehlt etwas, steht da, wie man es nachholt."""
+    out = []
     for j in run["jobs"]:
-        src = manager.run_dir(run_id) / "jobs" / j["job_id"] / "report.json"
-        dst = output_dir / f"{safe_name(j['model_id'])}.json"
-        if dst in done:
-            continue
+        src, dst = manager.run_dir(run["id"]) / "jobs" / j["job_id"] / "report.json", Path(j.get("out") or "")
         if j["status"] != DONE:
             print(f"  ✗ {j['model_id']}: {j['error']}")
-        if src.exists():
+        # ein gescheiterter Auftrag ueberschreibt keinen vorhandenen Bericht
+        if j.get("out") and src.exists() and (j["status"] == DONE or not dst.exists()):
+            dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
             out.append(dst)
+    if run["missing"]:
+        print("  " + T("Fehlende Aufgaben: {0} (nicht gelaufen, technischer Fehler oder nicht bewertet). Nachholen: {1}",
+                       run["missing"], retry_command(run["id"])))
     return out
 
 

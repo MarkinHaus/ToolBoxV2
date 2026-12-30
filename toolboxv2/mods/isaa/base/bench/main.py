@@ -1,7 +1,7 @@
 """
 Befehle des Bench. Ohne Unterbefehl: Menue.
 
-    python -m toolboxv2.mods.isaa.base.bench run|multirun|ui|dashboard|validate|new|list
+    python -m toolboxv2.mods.isaa.base.bench run|multirun|retry|ui|dashboard|validate|new|list
 """
 from __future__ import annotations
 
@@ -60,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dashboard", "-d", default="dashboard.html")
     p.add_argument("--title", default="")
 
+    p = add("retry", cmd_retry, T("Fehlende Aufgaben eines Laufs nachholen, Fertiges bleibt"))
+    p.add_argument("run", nargs="?", help=T("Name des Laufs, sonst der letzte, in dem etwas fehlt"))
+
     p = add("ui", cmd_ui, T("Web-UI, nur auf diesem Rechner erreichbar"))
     p.add_argument("--port", type=int, default=8791)
 
@@ -84,22 +87,45 @@ def build_parser() -> argparse.ArgumentParser:
 # -- Befehle: async, Rueckgabe = Exit-Code -------------------------------------
 
 async def cmd_run(a) -> int:
-    from toolboxv2.mods.isaa.base.bench.core import Report
-    from toolboxv2.mods.isaa.base.bench.multirun import print_event
+    from toolboxv2.mods.isaa.base.bench.multirun import deliver, print_event
     from toolboxv2.mods.isaa.base.bench.runs import DONE, RunManager, safe_name
     mid = a.model_id or a.model
     output = Path(a.output or f"report_{safe_name(mid)}.json")
     manager = RunManager()
-    run_id = manager.create({mid: a.model}, [a.adapter], a.task_dir, a.task, a.timeout, a.sandbox, [a.prompt])
+    run_id = manager.create({mid: a.model}, [a.adapter], a.task_dir, a.task, a.timeout, a.sandbox, [a.prompt],
+                            lambda label: output)
     print(f"  Sandbox: {a.sandbox} ({T(sandbox.LABELS[a.sandbox])})", flush=True)
-    job = manager.wait(run_id, print_event)["jobs"][0]
-    src = manager.run_dir(run_id) / "jobs" / job["job_id"] / "report.json"
-    if job["status"] != DONE:
-        raise ValueError(job["error"])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, output)
-    rep = Report.load(src)
-    print("\n  " + T("{0} von {1} bestanden, Score {2}", rep.tasks_passed, len(rep.graded), f"{rep.total:.0f}"))
+    run = manager.wait(run_id, print_event)
+    if run["jobs"][0]["status"] == DONE:
+        _summary(manager, run)
+    deliver(manager, run)
+    return 0 if run["jobs"][0]["status"] == DONE else 1
+
+
+async def cmd_retry(a) -> int:
+    from toolboxv2.mods.isaa.base.bench.multirun import deliver, print_event
+    from toolboxv2.mods.isaa.base.bench.runs import RUNNING, WAITING, RunManager
+    manager = RunManager()
+    run_id = a.run or next((r["id"] for r in manager.list() if r["missing"] and r["status"] not in (WAITING, RUNNING)), None)
+    if run_id is None:
+        raise ValueError(T("Kein Lauf, in dem etwas fehlt"))
+    print("  " + T("Lauf {0}, wird nachgeholt: {1}", run_id, manager.retry(run_id)), flush=True)
+    run = manager.wait(run_id, print_event)
+    _summary(manager, run)
+    deliver(manager, run)
+    return 1 if run["missing"] else 0
+
+
+def _summary(manager, run: dict) -> None:
+    from toolboxv2.mods.isaa.base.bench.core import Report
+    for j in run["jobs"]:
+        src = manager.run_dir(run["id"]) / "jobs" / j["job_id"] / "report.json"
+        if src.exists():
+            _print_report(Report.load(src), j)
+
+
+def _print_report(rep, job: dict) -> None:
+    print(f"\n  [{job['model_id']}] " + T("{0} von {1} bestanden, Score {2}", rep.tasks_passed, len(rep.graded), f"{rep.total:.0f}"))
     for r in rep.results:
         for c in r.checks:
             if not c.passed:
@@ -108,8 +134,8 @@ async def cmd_run(a) -> int:
             print("    ? " + T("{0} nicht bewertet, zählt nicht: {1}", r.task_id, r.grader_error[:400]))
     if rep.metadata.get("aborted"):
         print("  " + T("ABGEBROCHEN: {0}", rep.metadata["abort_reason"]))
-    print("  " + T("Bericht: {0}", output))
-    return 0
+    if job.get("out"):
+        print("  " + T("Bericht: {0}", job["out"]))
 
 
 async def cmd_multirun(a) -> int:

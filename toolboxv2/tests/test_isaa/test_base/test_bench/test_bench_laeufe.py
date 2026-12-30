@@ -283,6 +283,57 @@ class FehlerTest(_Lauf):
         self.assertEqual([100.0, 0.0], [lies(self.u.root / "out" / f"{n}.json")["total"] for n in ("eins", "zwei")])
         self.assertIn("eins", (self.u.root / "d.html").read_text(encoding="utf-8"))
 
+    def test_nachholen_macht_nur_was_fehlt(self):
+        """G34: technischer Fehler und ausgefallener Grader laufen neu, Bestandenes und ehrlich Verlorenes nicht."""
+        for t in ("a-gut", "b-rot", "c-fehler", "d-grader"):
+            self.u.task(t, prompt=f"AUFGABE {t}: schreibe antwort.txt")
+        checks = self.u.tasks / "d-grader" / "checks.py"
+        heil = checks.read_text()
+        checks.write_text("raise RuntimeError('kaputt')")
+        kaputt, dran = [True], []
+
+        def modell(prompt, body):
+            if not body.get("tools"):
+                return "ok"
+            t = re.search(r"AUFGABE ([\w-]+)", json.dumps(body["messages"]))[1]
+            dran.append(t)
+            if t == "c-fehler" and kaputt[0]:
+                return 401
+            plan = [("load_tools", {"tools": ["shell"]}),
+                    ("shell", {"command": f"echo {57 if t == 'b-rot' else 56} > antwort.txt"}),
+                    ("final_answer", {"answer": "fertig", "success": True})]
+            return ("CALL", *plan[min(sum(len(m.get("tool_calls") or []) for m in body["messages"]), 2)])
+        self.u.llm.models["gut"] = modell
+        self.assertEqual(0, self.run_cli().returncode, self.log)
+        lauf = re.search(r"retry (\S+)", self.log)[1]
+        self.assertIn("Fehlende Aufgaben: 2", self.log)
+        vorher = {r["task_id"]: r for r in lies(self.out)["results"]}
+
+        checks.write_text(heil)
+        dran.clear()
+        r = self.u.cli("retry")
+        self.assertEqual(1, r.returncode, "c-fehler fehlt noch: " + r.stdout + r.stderr)
+        self.assertEqual({"c-fehler", "d-grader"}, set(dran))
+        platte = next(self.u.home.rglob("jobs/*/report.json"))
+        d = lies(platte)
+        next(r for r in d["results"] if r["task_id"] == "b-rot")["latency_ms"] = 5000000
+        platte.write_text(json.dumps(d))
+        vorher["b-rot"]["latency_ms"] = 5000000
+        kaputt[0] = False
+        dran.clear()
+        r = self.u.cli("retry", lauf)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertEqual({"c-fehler"}, set(dran))
+        neu = {r["task_id"]: r for r in lies(self.out)["results"]}
+        self.assertEqual({"a-gut": True, "b-rot": False, "c-fehler": True, "d-grader": True},
+                         {k: v["passed"] for k, v in neu.items()})
+        self.assertEqual([vorher[k] for k in ("a-gut", "b-rot")], [neu[k] for k in ("a-gut", "b-rot")])
+        self.assertGreater(lies(self.out)["cost"]["total_time_s"], 5000, "Zeit der behaltenen Aufgaben zaehlt mit")
+        with self.subTest("nichts mehr zu tun"):
+            for args in ((), (lauf,)):
+                r = self.u.cli("retry", *args)
+                self.assertEqual((1, False), (r.returncode, "Traceback" in r.stdout + r.stderr))
+
     def test_guter_und_schlechter_prompt_im_vergleich(self):
         """Dieselbe Aufgabe, dieselben Checks, nur der Auftrag ist hastig hingeschrieben (G27, G28)."""
         self.u.task(prompt="Schreibe das Ergebnis von 7*8 in antwort.txt.", prompt_poor="rechne mal 7*8 -> antwort.txt")

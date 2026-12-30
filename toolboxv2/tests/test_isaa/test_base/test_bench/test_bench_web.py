@@ -141,7 +141,7 @@ class WebTest(unittest.TestCase):
         alt, neu, lokal = (self.fertiger_lauf(x) for x in (ALTER_BERICHT, bericht("a"), bericht("b", "local")))
         with self.subTest("Alte Laeufe bleiben sichtbar"):
             j = self.http(f"/api/runs/{alt.split('/')[0]}")["jobs"][0]
-            self.assertEqual((75.0, True), (j["score"], j["legacy"]))
+            self.assertEqual((75.0, True, 0), (j["score"], j["legacy"], j["missing"]))
             self.assertIn(b"logik-1", self.http(f"/api/runs/{alt.split('/')[0]}/dashboard.html", raw=True))
         with self.subTest("nicht mit neuen vergleichen"), self.assertRaises(urllib.error.HTTPError) as cm:
             self.http(f"/api/compare.html?jobs={alt},{neu}")
@@ -177,6 +177,62 @@ class WebTest(unittest.TestCase):
         self.http(f"/api/runs/{rid}/cancel", {})
         self.warte(rid, ("abgebrochen",), 15)
 
+    def warte_auf_modell(self, n=1):
+        ende = time.time() + 60
+        while len(self.u.llm.asked("gut")) < n and time.time() < ende:
+            time.sleep(0.1)
+
+    def test_nach_abbruch_nachholen_und_fertiges_behalten(self):
+        """G34, G35: Abbruch in der zweiten Aufgabe, die erste laeuft nicht noch einmal."""
+        self.u.task("zweite", prompt="ZWEITE Aufgabe: 7*8 in antwort.txt")
+        haengt, erste = [True], []
+
+        def modell(prompt, body):
+            if not body.get("tools"):
+                return "ok"
+            if "ZWEITE" not in json.dumps(body["messages"]):
+                erste.append(1)
+            elif haengt[0]:
+                haengt.append(1)
+                return time.sleep(30) or "x"
+            plan = [("load_tools", {"tools": ["shell"]}), ("shell", {"command": "echo 56 > antwort.txt"}),
+                    ("final_answer", {"answer": "fertig", "success": True})]
+            return ("CALL", *plan[min(sum(len(m.get("tool_calls") or []) for m in body["messages"]), 2)])
+        self.u.llm.models["gut"] = modell
+
+        def bis_zweite_haengt(n):
+            ende = time.time() + 60
+            while len(haengt) < n and time.time() < ende:
+                time.sleep(0.1)
+            self.assertGreaterEqual(len(haengt), n)
+        rid = self.lauf("gut")
+        bis_zweite_haengt(2)
+        with self.subTest("nicht waehrend er laeuft"), self.assertRaises(urllib.error.HTTPError) as cm:
+            self.http(f"/api/runs/{rid}/retry", {})
+        self.assertEqual(400, cm.exception.code)
+        self.http(f"/api/runs/{rid}/cancel", {})
+        self.assertEqual(1, self.warte(rid, ("abgebrochen",), 15)["missing"])
+        einmal, haengt[0] = len(erste), False
+        self.http(f"/api/runs/{rid}/retry", {})
+        d = self.warte(rid)
+        self.assertEqual((0, 2, 2, 80.0), (d["missing"], d["jobs"][0]["passed"], d["jobs"][0]["total"], d["jobs"][0]["score"]))
+        self.assertEqual(einmal, len(erste))
+
+    def test_abgebrochenes_nachholen_behaelt_den_bericht(self):
+        """G35"""
+        self.u.task("zweite")
+        self.u.llm.models["gut"] = lambda p, b: 401
+        rid = self.lauf("gut")
+        self.assertEqual(2, self.warte(rid)["missing"])
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
+        n = len(self.u.llm.asked("gut"))
+        self.http(f"/api/runs/{rid}/retry", {})
+        self.warte_auf_modell(n + 1)
+        self.http(f"/api/runs/{rid}/cancel", {})
+        d = self.warte(rid, ("fertig",), 15)
+        self.assertEqual((2, 0.0), (d["missing"], d["jobs"][0]["score"]))
+        self.assertIn(b"401", self.http(f"/api/runs/{rid}/dashboard.html", raw=True))
+
     @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
     def test_toter_prozess_heisst_nicht_laeuft(self):
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
@@ -187,6 +243,9 @@ class WebTest(unittest.TestCase):
         os.kill(self.http(f"/api/runs/{rid}")["jobs"][0]["pid"], signal.SIGKILL)
         d = self.warte(rid, ("fehlgeschlagen",), 15)
         self.assertTrue(d["jobs"][0]["error"])
+        self.modelle()
+        self.http(f"/api/runs/{rid}/retry", {})
+        self.assertEqual(100.0, self.warte(rid)["jobs"][0]["score"])
 
     @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
     def test_naechster_lauf_raeumt_auf_wenn_ui_und_auftrag_zugleich_starben(self):

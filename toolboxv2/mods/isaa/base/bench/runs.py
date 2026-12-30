@@ -5,7 +5,9 @@ Laeufe: Modelle x Adapter, jeder Auftrag ein eigener Prozess. Der Zustand liegt 
     runs/<lauf>/cancelled                    Marke
     runs/<lauf>/jobs/<auftrag>/start.json    pid; exklusiv angelegt = genau ein Start
     runs/<lauf>/jobs/<auftrag>/events.jsonl  Fortschritt
+    runs/<lauf>/jobs/<auftrag>/tasks/<id>.json   fertige Aufgabe; `retry` macht nur, was hier fehlt
     runs/<lauf>/jobs/<auftrag>/report.json   fertig
+    runs/<lauf>/jobs/<auftrag>/before.json   Bericht vor `retry`; kommt zurueck, wenn das Nachholen abgebrochen wird
 
 CLI und Web-UI sehen dieselben Laeufe; ein Neustart der UI verliert nichts (Specs S25).
 """
@@ -60,6 +62,10 @@ def job_label(model_id: str, adapter: str, adapters, prompt: str) -> str:
     return "_".join([model_id, *([adapter] if len(set(adapters)) > 1 else []), *([prompt] if prompt != "good" else [])])
 
 
+def retry_command(run_id: str) -> str:
+    return f"python -m {MODULE} retry {run_id}"
+
+
 def safe_name(name: str) -> str:
     return re.sub(r"[^\w.-]", "_", name).strip(".") or "_"
 
@@ -73,6 +79,17 @@ def _read(path: Path, default=None):
 
 def _write(path: Path, obj) -> None:
     write_atomic(path, json.dumps(obj, indent=2, ensure_ascii=False))
+
+
+def _finished(job_dir: Path) -> set[str]:
+    return {p.stem for p in (job_dir / "tasks").glob("*.json")}
+
+
+def _keep(job_dir: Path, r: TaskResult) -> None:
+    """Technische Fehler und nicht Bewertetes gelten als fehlend. Rote Checks und Zeitlimit sind ein Ergebnis."""
+    if not r.error and not r.grader_error:
+        (job_dir / "tasks").mkdir(exist_ok=True)
+        Report("", results=[r]).save(job_dir / "tasks" / f"{r.task_id}.json")
 
 
 def _alive(start: dict) -> bool:
@@ -97,9 +114,11 @@ class RunManager:
     # -- anlegen ---------------------------------------------------------------
 
     def create(self, models: dict[str, str], adapters: list[str], task_dir: str | Path, only: list[str] | None = None,
-               timeout: float | None = None, kind: str = "docker", prompts: tuple[str, ...] | list[str] = ("good",)) -> str:
+               timeout: float | None = None, kind: str = "docker", prompts: tuple[str, ...] | list[str] = ("good",),
+               out=None) -> str:
         """Prueft alles, was vorher pruefbar ist (ValueError mit Grund), und legt den Lauf an.
-        timeout: ueberschreibt das Zeitlimit jeder Aufgabe. prompts: "good", "poor" oder beide, je ein Auftrag."""
+        timeout: ueberschreibt das Zeitlimit jeder Aufgabe. prompts: "good", "poor" oder beide, je ein Auftrag.
+        out(name) -> Pfad: wohin der Bericht am Ende kopiert wird, auch nach `retry`. None: gar nicht."""
         if not models or not adapters:
             raise ValueError(T("Mindestens ein Modell und ein Adapter nötig"))
         if timeout is not None and not 1 <= float(timeout) <= 7200:
@@ -120,7 +139,8 @@ class RunManager:
             for a, prompt in product(dict.fromkeys(adapters), dict.fromkeys(prompts)):
                 label = job_label(mid, a, adapters, prompt)
                 jobs.append({"job_id": f"{len(jobs):02d}_{safe_name(label)}"[:80], "model_id": label,
-                             "model": model, "adapter": a, "prompt": prompt})
+                             "model": model, "adapter": a, "prompt": prompt,
+                             "out": str(Path(o).resolve()) if out and (o := out(label)) else ""})
         run = {"id": run_id, "created": datetime.now().isoformat(timespec="seconds"),
                "task_dir": str(Path(task_dir).resolve()), "only": [t.id for t in tasks],
                "timeout": timeout and float(timeout), "sandbox": kind, "language": lang.language(), "jobs": jobs}
@@ -145,14 +165,17 @@ class RunManager:
         run = _read(d / "run.json")
         cancelled = (d / "cancelled").exists()
         run.setdefault("sandbox", "")
-        run["jobs"] = [{**j, **self._job_status(d / "jobs" / j["job_id"], cancelled)} for j in run["jobs"]]
+        # Laeufe des alten Frage-Bench haben keine Sandbox und lassen sich nicht nachholen
+        wanted = set(run.get("only") or []) if run["sandbox"] else set()
+        run["jobs"] = [{**j, **self._job_status(d / "jobs" / j["job_id"], cancelled, wanted)} for j in run["jobs"]]
+        run["missing"] = sum(j["missing"] for j in run["jobs"])
         states = {j["status"] for j in run["jobs"]}
         run["status"] = next((s for s in (RUNNING, WAITING, CANCELLED, FAILED) if s in states), DONE)
         if run["status"] == WAITING and states != {WAITING}:
             run["status"] = RUNNING
         return run
 
-    def _job_status(self, d: Path, cancelled: bool) -> dict:
+    def _job_status(self, d: Path, cancelled: bool, wanted: set[str]) -> dict:
         # gerade angelegt und noch leer = startet
         start = _read(d / "start.json", {"claimed": time.time()}) if (d / "start.json").exists() else None
         own = self._procs.get(d)  # selbst gestartet: poll() ist genau. psutil meldet "zombie", solange Threads noch enden
@@ -168,12 +191,15 @@ class RunManager:
                 out.update(done=ev["done"], total=ev["total"], last=ev["task_id"])
                 out["errors"] += bool(ev["error"])
                 out["passed"] += ev.get("passed") is True
+        missing = wanted - _finished(d)
         if rep := _read(d / "report.json"):
             r = Report.from_dict(rep)
             out.update(score=r.total, passed=r.tasks_passed, ungraded=len(r.results) - len(r.graded), error=r.error,
                        done=len(r.results), legacy=r.legacy, tokens=r.to_dict()["cost"]["total_tokens"],
                        time_s=r.total_time_s, aborted=bool(r.metadata.get("aborted")))
             out["total"] = out["total"] or len(r.results)
+            missing -= {x.task_id for x in r.results if not x.error and not x.grader_error}
+        out["missing"] = len(missing)
         if alive:  # auch mit Bericht: erst nach dem Prozessende ist der Agent-Ordner frei
             out["status"] = RUNNING
         elif rep:
@@ -279,12 +305,48 @@ class RunManager:
         with self._lock:
             (d / "cancelled").touch()
             for j in self.status(run_id)["jobs"]:
-                if j["status"] == WAITING:
-                    continue
-                start = _read(d / "jobs" / j["job_id"] / "start.json", {})
+                job = d / "jobs" / j["job_id"]
+                start = _read(job / "start.json", {})
                 if j["status"] == RUNNING and start.get("pid") and _alive(start):
                     kill_tree(start["pid"])
-                self._sweep(d / "jobs" / j["job_id"])
+                if start:
+                    self._sweep(job)
+                if (job / "before.json").exists() and not (job / "report.json").exists():
+                    os.replace(job / "before.json", job / "report.json")
+
+    def retry(self, run_id: str) -> int:
+        """Macht nur, was fehlt: nicht gelaufen, technischer Fehler, nicht bewertet. Rueckgabe: Anzahl der Aufgaben."""
+        d = self.run_dir(run_id)
+        with self._lock:
+            run = self.status(run_id)
+            if run["status"] in (WAITING, RUNNING):
+                raise ValueError(T("Lauf {0} läuft noch", run_id))
+            jobs = [j for j in run["jobs"] if j["missing"]]
+            if not jobs:
+                raise ValueError(T("In Lauf {0} fehlt nichts", run_id))
+            for j in jobs:      # alles Pruefbare, bevor sich etwas aendert
+                check_target(j["adapter"], j["model"], run["sandbox"])
+            sandbox.check(run["sandbox"], load_tasks(run["task_dir"], run["only"]))
+            for j in jobs:
+                self._reset(d / "jobs" / j["job_id"])
+            (d / "cancelled").unlink(missing_ok=True)       # zuletzt: bis hier startet keine andere UI etwas
+        return sum(j["missing"] for j in jobs)
+
+    def _reset(self, d: Path) -> None:
+        """Auftrag wieder auf „wartet“. Fertige Aufgaben bleiben in tasks/."""
+        self._procs.pop(d, None)
+        self._sweep(d)
+        shutil.rmtree(d / "home", ignore_errors=True)
+        if (d / "report.json").exists():
+            r = Report.load(d / "report.json")
+            for x in r.results:
+                _keep(d, x)
+            if r.error:
+                (d / "report.json").unlink()
+            else:
+                os.replace(d / "report.json", d / "before.json")
+        for name in ("events.jsonl", "swept", "start.json"):     # start.json zuletzt: danach darf er starten
+            (d / name).unlink(missing_ok=True)
 
     def wait(self, run_id: str, on_event=None) -> dict:
         """Bis zum Ende fahren. on_event(job, ereignis). Strg+C bricht den Lauf ab."""
@@ -294,6 +356,7 @@ class RunManager:
                 return self._wait(run_id, on_event, seen)
         except KeyboardInterrupt:
             self.cancel(run_id)
+            print("\n  " + T("Fehlende Aufgaben nachholen: {0}", retry_command(run_id)))
             raise
 
     def _wait(self, run_id: str, on_event, seen: dict[str, int]) -> dict:
@@ -345,6 +408,7 @@ def run_job(job_dir: str | Path) -> int:
                               stdin=subprocess.DEVNULL).returncode
         if out.exists():
             res = Report.load(out).results[0]
+            _keep(d, res)
             out.unlink()
         else:
             t = tasks[i]
@@ -356,16 +420,18 @@ def run_job(job_dir: str | Path) -> int:
     def go() -> Report:
         tasks = with_prompt(load_tasks(spec["task_dir"], spec["only"]), spec["prompt"])
         emit(type="start", total=len(tasks))
+        kept = {i: Report.load(d / "tasks" / f"{t.id}.json").results[0] for i, t in enumerate(tasks) if t.id in _finished(d)}
         for origin in dict.fromkeys(t.origin for t in tasks):   # alles Fehlbare vor dem ersten Modellaufruf (G10)
             start.prepare(origin)
         if spec["sandbox"] == "docker":
             sandbox.ensure_image(say)
         say(T("Der Agent wird gestartet"))
         report = run_tasks(
-            tasks, spec["model_id"], lambda i: one(tasks, i),
+            tasks, spec["model_id"], lambda i: kept.get(i) or one(tasks, i),
             on_task=lambda done, total, r: emit(type="task", done=done, total=total, task_id=r.task_id, score=r.score,
                                                 passed=r.passed, error=(r.error or r.grader_error)[:300], stop=r.stop,
-                                                latency_ms=r.latency_ms))
+                                                latency_ms=r.latency_ms, kept=done - 1 in kept))
+        report.total_time_s += sum(r.latency_ms for r in kept.values()) / 1000
         report.metadata.update(meta)
         return report
 

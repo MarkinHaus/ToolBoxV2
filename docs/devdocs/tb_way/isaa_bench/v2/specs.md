@@ -191,6 +191,13 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 |---|---|
 | G33 | Jede Aufgabe läuft mit einem frischen Agenten ohne Gedächtnis. Das Ergebnis hängt nicht davon ab, was vorher lief |
 
+**Nachholen:**
+
+| # | Regel |
+|---|---|
+| G34 | `bench retry [lauf]` und der Knopf in der Web-UI machen nur, was in einem Lauf fehlt: nicht gelaufen, technischer Fehler, nicht bewertet. Rote Checks und Zeitlimit sind ein Ergebnis und bleiben, sonst ließe sich so lange wiederholen, bis es passt |
+| G35 | Abbruch oder Absturz verliert keine fertige Aufgabe. Wird das Nachholen abgebrochen, ist der vorige Bericht wieder da |
+
 ## 8. Nicht enthalten
 
 | Was | Grund |
