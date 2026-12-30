@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -92,7 +93,7 @@ class Talk:
     """`new --json` as a process; its lines are the talk."""
 
     def __init__(self, folder: Path, source: str, models: list[str]):
-        self.id, self.folder, self.events, self.ask = uuid.uuid4().hex[:12], folder, [], None
+        self.id, self.folder, self.events, self.steps, self.ask = uuid.uuid4().hex[:12], folder, [], [], None
         self.process = _spawn("new", folder, "--json", *(["--source", source] if source else []),
                               *models,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -106,23 +107,32 @@ class Talk:
                 assert isinstance(got, dict)
             except (ValueError, AssertionError):        # the last words of a command that fails
                 got = {"say": line}
-            if "ask" in got:
+            if "step" in got:
+                self._step(**got["step"])
+            elif "ask" in got:
+                self._step("end")
                 self.ask = got
             elif got.get("say", "x").strip():
                 self.events.append({"who": "end" if "approved" in got else "program", "text": got.get("say", "")})
         self.process.wait()
+
+    def _step(self, tool: str, **what) -> None:
+        """Like a line in the log of a round, see agent.py"""
+        self.steps.append({"t": round(time.time(), 1), "tool": tool, **what})
 
     def answer(self, text: str) -> None:
         if self.ask is None or self.process.poll() is not None:
             raise ValueError(T("Der Generator arbeitet noch"))
         self.events.append({"who": "user", "text": text})
         self.ask = None
+        self._step("begin")
         self.process.stdin.write((json.dumps(text) + "\n").encode())
         self.process.stdin.flush()
 
-    def view(self, after: int = 0) -> dict:
+    def view(self, after: int = 0, steps: int = 0) -> dict:
         over = self.process.poll() is not None
         return {"id": self.id, "folder": str(self.folder), "events": self.events[after:], "count": len(self.events),
+                "steps": self.steps[steps:],
                 "state": "over" if over else "working" if self.ask is None else "approve" if self.ask["approval"] else "asks",
                 "approved": bool(over and self.process.returncode == 0)}
 
@@ -390,8 +400,8 @@ def build_app():
 
     @app.get(API + "/talks/{talk_id}")
     @_guarded
-    async def hear(talk_id: str, after: int = 0):
-        return talks[talk_id].view(int(after))
+    async def hear(talk_id: str, after: int = 0, steps: int = 0):
+        return talks[talk_id].view(int(after), int(steps))
 
     @app.post(API + "/talks/{talk_id}")
     @_guarded
