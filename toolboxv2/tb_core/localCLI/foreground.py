@@ -30,6 +30,7 @@ _USUAL = {"25": b"h", "7": b"h"}                    # cursor and line wrap are o
 # Questions to the terminal: asked again on the way back, the answer would look like typed.
 _QUESTION = re.compile(rb"\x1b\[\??[56]n|\x1b\[[>=]?0?c|\x1b\[\?u|\x1b\[\?\d+\$p|\x1b\]\d+;\?(?:\x07|\x1b\\)")
 _CODES = re.compile(rb"\x1b\[[^@-~]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+ALONE = "import sys; sys.path = [p for p in sys.path if p]; "      # python -c would import from the folder one is in
 CTTY = "" if WINDOWS else "import fcntl, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
 
 

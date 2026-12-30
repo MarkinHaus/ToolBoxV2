@@ -104,7 +104,7 @@ def cli(device, menu=False):
             print(text, file=sys.stderr)
     argv = [ssh, *command(device, [], tty=True)[1:]]
     if not foreground.WINDOWS:
-        argv = [sys.executable, "-c", foreground.CTTY + "import os, sys; os.execv(sys.argv[1], sys.argv[1:])", *argv]
+        argv = [sys.executable, "-c", foreground.ALONE + foreground.CTTY + "import os, sys; os.execv(sys.argv[1], sys.argv[1:])", *argv]
     # without a desktop here F7 goes on to the device, which tells the command for a computer that has one
     browser = (lambda: tunnels.show(device)) if desktop() else None
     return foreground.run(argv, dict(os.environ), device["name"], browser, menu, done)

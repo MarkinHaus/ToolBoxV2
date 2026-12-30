@@ -108,6 +108,7 @@ Danach haben zwei Prüf-Agenten (Sicherheit, Fehler) den Stand unabhängig gepr�
 | `LocalForward` oder `RequestTTY` in der SSH-Konfiguration verhinderte F7 | `RepairTest` |
 | Zwei CLIs zum selben Gerät warfen sich gegenseitig aus dem Browser | `GateTest` |
 | Mehrere Tabs bei schnellem F7; lange Meldung abgeschnitten; Meldung weg nach F6; falscher Grund „Schlüssel“ | `SessionTest` |
+| Ein bösartiges Gerät konnte die CLI mit offenen Verbindungen lahmlegen; F7 lud eine `webbrowser.py` aus dem aktuellen Ordner | `DoorTest` |
 | Text des Browsers im Bild; Zeitpläne liefen in der Tunnel-Instanz | durchgesehen, ohne eigenen Test |
 
 | Windows (Windows-Python 3.12 unter Wine) | Stand |

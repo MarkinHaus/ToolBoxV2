@@ -2,6 +2,7 @@
 
 Real: sshd, a second ToolBox, the tunnel, HTTP. The browser program only notes the address it is given.
 """
+import contextlib
 import http.client
 import json
 import os
@@ -12,9 +13,11 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
 
@@ -125,6 +128,41 @@ class DoorTest(unittest.TestCase):
             self.skipTest("no IPv6 here")
         probe.close()
         self.assertIn("302", self.send(f"GET / HTTP/1.1\r\nHost: c0.localhost:{self.door.port}\r\n\r\n", "::1"))
+
+    def test_a_device_that_never_closes_cannot_use_up_this_process(self):
+        """A page can start and drop requests as fast as it likes."""
+        door = tunnels.Door("c1")
+        self.addCleanup(door.close)
+        behind, held = socket.socket(socket.AF_UNIX), []
+        self.addCleanup(behind.close)
+        behind.bind(door.behind)
+        behind.listen(200)
+
+        def hold():
+            while True:
+                try:
+                    held.append(behind.accept()[0])
+                except OSError:
+                    return
+        threading.Thread(target=hold, daemon=True).start()
+        before = threading.active_count()
+        head = f"GET / HTTP/1.1\r\nHost: c1.localhost:{door.port}\r\n\r\n".encode()
+        for _ in range(200):
+            with socket.create_connection(("127.0.0.1", door.port), timeout=10) as s:
+                s.sendall(head)
+        wait_for(lambda: len(held) == 200, 10, "all have got through")
+        wait_for(lambda: threading.active_count() <= before, 10, "nothing is left of them")
+        kept = [socket.create_connection(("127.0.0.1", door.port), timeout=10) for _ in range(100)]
+        time.sleep(.5)
+        self.assertLessEqual(threading.active_count(), before + 2 * tunnels.CONNECTIONS)
+        [s.close() for s in (*kept, *held)]
+
+    def test_the_folder_one_is_in_gives_no_code(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"BROWSER": "true"}):
+            Path(folder, "webbrowser.py").write_text("open('ran', 'w')\nopen = lambda url: True\n")
+            with contextlib.chdir(folder):
+                tunnels._browser("http://c0.localhost:1/")
+            self.assertEqual(["webbrowser.py"], os.listdir(folder))
 
     def test_close_leaves_nothing(self):
         folder = self.door.folder

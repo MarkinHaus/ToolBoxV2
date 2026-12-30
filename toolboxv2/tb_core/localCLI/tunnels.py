@@ -16,14 +16,17 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 
 from ..cliAdapter import ToolError
 from ..lang import T
 from . import devices
+from .foreground import ALONE
 
 START_S, KEY_S = 60, 15
+CONNECTIONS = 64                                    # at once; a browser uses 6 and one per WebSocket
 _KEY = re.compile(r"[\w-]{43}", re.ASCII)
 _open, _locks, _lock = {}, {}, threading.Lock()
 # a session or console of its own: Ctrl+C in the terminal is not meant for it
@@ -60,7 +63,7 @@ def show(device):
 
 def _browser(url):
     """In a process of its own: what the browser prints must not land on the screen."""
-    p = subprocess.Popen([sys.executable, "-c", "import sys, webbrowser; sys.exit(not webbrowser.open(sys.stdin.read()))"],
+    p = subprocess.Popen([sys.executable, "-c", ALONE + "import webbrowser; sys.exit(not webbrowser.open(sys.stdin.read()))"],
                          stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **_APART)
     p.stdin.write(url.encode())
     p.stdin.close()
@@ -115,6 +118,7 @@ class Door:
         else:
             self.folder = tempfile.mkdtemp(prefix="tb-f7-")         # 0700
             self.behind = self.forward = f"{self.folder}/s"
+        self.closed, self.free = False, threading.Semaphore(CONNECTIONS)
         self.listeners, self.port = self._listen()
         self.host = f"{name}.localhost:{self.port}"
         for s in self.listeners:
@@ -151,14 +155,25 @@ class Door:
         raise ToolError(T("Kein freier Port für den Tunnel"))
 
     def _accept(self, listener):
-        while True:
+        while not self.closed:
+            self.free.acquire()
+            browser = None
             try:
                 browser = listener.accept()[0]
-            except OSError:                                         # closed
-                return
-            threading.Thread(target=self._serve, args=(browser,), daemon=True).start()
+                threading.Thread(target=self._serve, args=(browser,), daemon=True).start()
+            except (OSError, RuntimeError):                         # closed, or this process has no more files or threads
+                self.free.release()
+                if browser:
+                    browser.close()
+                time.sleep(0.1)
 
     def _serve(self, browser):
+        try:
+            self._pass(browser)
+        finally:
+            self.free.release()
+
+    def _pass(self, browser):
         with browser:
             try:
                 browser.settimeout(30)
@@ -188,6 +203,7 @@ class Door:
         return hosts == [self.host.encode()] and first.split(b" ")[1:2] != [] and first.split(b" ")[1].startswith(b"/")
 
     def close(self):
+        self.closed = True
         for s in self.listeners:
             try:
                 s.shutdown(socket.SHUT_RDWR)                        # wakes accept()
@@ -202,13 +218,17 @@ def _copy(a, b):
     try:
         while data := a.recv(1 << 16):
             b.sendall(data)
-        b.shutdown(socket.SHUT_WR)
     except OSError:
-        for s in (a, b):
-            try:
-                s.shutdown(socket.SHUT_RDWR)                        # the other direction ends as well
-            except OSError:
-                pass
+        pass
+    _cut(a, b)                                                      # no half closed ones: a browser has none
+
+
+def _cut(*ends):
+    for s in ends:
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 class Tunnel:
