@@ -26,6 +26,8 @@ Die Teile sind da, aber das Tray **zeigt nur an, und das teils falsch**. Es kann
 | F8 | Das Tray im Daemon fragt Port 6587. Dort antwortet kein HTTP, jede Abfrage wartet 1,5 s | ✔ |
 | F9 | Beim Start prüft nichts, ob die Tauri-App schon ihr Tray zeigt: zwei Icons möglich | ◆ `wanted()` |
 | F10 | macOS verlangt das Tray im Hauptthread. Daemon und `tb -init web` starten es in einem Nebenthread | ◆ pystray-Doku, ❓ kein Mac |
+| F16 | **Nach dem Systemstart startet nichts von selbst:** `tb --sm` wird nur über ein Handmenü eingetragen, kein Installer tut es | ◆ `__main__.py:273–365` |
+| F17 | Unter Linux entsteht dabei ein *System*-Dienst. Er hat keinen Desktop, ein Tray kann dort nicht erscheinen | ◆ |
 
 ## 4. Befunde: Stoppen
 
@@ -44,9 +46,11 @@ F13 wiegt mit „Beenden stoppt alles“ schwerer als heute und muss vorher gel�
 | System | Ergebnis |
 |---|---|
 | **Windows** | ✔ Wine 9, Python 3.12 (Windows), pystray 0.19.5: Icon sichtbar, Menü per Rechtsklick-Nachricht, Mausklick auf einen Eintrag beendet einen echten Prozess, Tray endet sauber. Das war ein Probe-Skript, noch nicht das TB-Tray |
-| **Linux** | ✔ Icon unter X11, Menü fehlt (F6). ❓ GTK/AppIndicator und D-Bus. GNOME zeigt Trays nur mit Erweiterung |
+| **Linux** | pystray: Icon unter X11, Menü fehlt (F6). **Eigenes Modul über D-Bus** ✔ im echten `xfce4-panel`: Icon, Untermenü, neuer Text, Klick beendet einen echten Prozess. Einzige Abhängigkeit `dbus-fast` (2,6 MB, reines pip-Paket). ❓ KDE; GNOME zeigt Trays nur mit Erweiterung |
 | **macOS** | ❓ hier nicht prüfbar. Braucht einen Mac oder einen macOS-Runner bei GitHub Actions |
 | **Server, SSH** | kein Icon möglich, dort gilt `tb tray` im Terminal |
+
+**Für alle Systeme gilt:** Das Menü muss bei jeder Änderung neu geschickt werden, denn beim Öffnen fragt nicht jedes System nach (F3; `xfce4-panel` holte beim Öffnen keinen neuen Text).
 
 **Grenzen von Wine:** Es ersetzt kein echtes Windows. Taskleiste, Autostart, Meldungen und `pythonw` prüfen wir in Phase 9 einmal von Hand. Zwei Eigenheiten für das Testskript: saubere Umgebung (`env -i`), und stdin darf nicht `/dev/null` sein.
 

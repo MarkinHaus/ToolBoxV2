@@ -1,7 +1,7 @@
 # tray — Phase 3: Entscheidungen
 
 Stand: 2026-12-30 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md). Jede Antwort wird zu einer E-Nummer und geht in Phase 4 nach `specs.md`.
-**Gate: deine Antworten auf §3.**
+**Abgeschlossen.** Q1–Q4 hat der Owner beantwortet (E8–E12). Q5–Q12 stehen mit der Empfehlung in [`specs.md`](specs.md) und gelten mit deren Freigabe.
 
 ## 1. Entschieden
 
@@ -14,6 +14,11 @@ Stand: 2026-12-30 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.m
 | E5 | Auf Servern gibt es dieselbe Bedienung als Tray-CLI, über den cliAdapter in localCLI angebunden | Owner, 30.12. |
 | E6 | **Nur „Beenden“, kein „Alles stoppen“.** „Beenden“ stoppt alle TB-Prozesse und schließt dann das Tray | Owner, 30.12. |
 | E7 | Anpassung des Tauri-Trays kommt später; der Entwurf sieht sie vor | Owner, 29.12. |
+| E8 | „CLI-Oberfläche in der App“ = **localUI im Tauri-Fenster**. Das Terminal bleibt ein eigenes Fenster | Q1, 30.12. |
+| E9 | „Beenden“ stoppt auch laufende Aufträge und die Tauri-App. **Läuft ein Auftrag, fragt es vorher nach.** Eine offene CLI bleibt offen | Q2, 30.12. |
+| E10 | Linux: **eigenes D-Bus-Modul**, keine Systempakete. Die Probe ist bestanden (P2 §5) | Q3, 30.12. |
+| E11 | Start nach dem Systemstart **über die Dienste**; bei der Installation ist das vorausgewählt. Außerdem starten CLI und localUI das Tray | Q4, 30.12. |
+| E12 | **Ein Schalter im Manifest** für das ganze Tray, Vorgabe an. Start ist idempotent: Es gibt immer nur eines | Q4, 30.12. |
 
 ## 2. Vorschlag für den Schnitt
 
@@ -37,7 +42,7 @@ Aufträge (1 läuft) ▸      ● build all ▸ Stoppen
 Beenden                   → stoppt alle Prozesse, schließt das Tray
 ```
 
-## 3. Fragen
+## 3. Fragen (Stand vor den Antworten)
 
 | # | Frage | Empfehlung |
 |---|---|---|
