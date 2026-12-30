@@ -56,7 +56,8 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
 
 | Prüfung | Ergebnis |
 |---|---|
-| `tb --test desktop` | 93 von 93 grün, auf dem letzten Stand des Codes |
+| `tb --test desktop` | 95 von 95 grün, auf dem letzten Stand des Codes |
+| Meldungen | Linux: kommen über D-Bus an · Windows Server 2025: Windows meldet zurück, dass die Meldung erscheint. Mit `app.notifications: off` erscheint auf beiden keine · macOS: `test_macos_shows_a_message`, noch ohne Ergebnis |
 | Speicher im Leerlauf | Linux 18,0 MB · Windows 19,5 MB · macOS 34 bis 56 MB, je nach Lauf. Grenze: 150 MB (von dir gelockert, vorher 35 MB) |
 | Speicher über die Zeit | Wächst nicht: gleich nach 16 Menüwechseln auf Windows (16,5 MB) und macOS (34,0 MB), unter Linux nach 30 (19 bis 21 MB, von Hand) |
 | CPU im Leerlauf | Linux 0,025 % · Windows 0,052 % · macOS 0,039 %. Grenze: 0,3 % |
@@ -83,4 +84,5 @@ Zwei Fehler auf macOS lagen an den Tests, nicht am Tray, und sind dort berichtig
 | Punkt | Stand |
 |---|---|
 | `tb services start daemon` | Der Daemon beendet sich ohne Terminal sofort, auf `master` genauso. Darum hier nur gemeldet |
+| `POST /tray/notify`, `TrayClient.notify()` | Niemand zeigt das an: Das Icon liest es nicht, die App übergeht es. Es ruft auch niemand auf |
 | `mcp`, `p2p`, `llm-gateway` | Enden als Dienst sofort: `mcp` und `p2p` brauchen jemanden am anderen Ende, `llm-gateway` einen Unterbefehl. Das Tray meldet, was sie zuletzt geschrieben haben |
