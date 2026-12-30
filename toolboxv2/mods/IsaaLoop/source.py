@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from toolboxv2.tb_core.lang import T
 
-from .package import Package, git_root
+from .package import Package, git_env, git_root
 
 MAX_BYTES = 200 * 1024 ** 2
 JUNK = {"__pycache__", ".pytest_cache", ".git"}
@@ -39,7 +39,7 @@ def git(folder, *args, env=None, input=None, text=True):
                         "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.relative=false",
                         "-c", "diff.context=3", "-c", "diff.interHunkContext=0",
                         *map(str, args)],
-                       cwd=folder, capture_output=True, input=input, env={**os.environ, **(env or {})})
+                       cwd=folder, capture_output=True, input=input, env={**git_env(), **(env or {})})
     if r.returncode:
         raise SourceError(f"git {' '.join(map(str, args[:3]))}: {r.stderr.decode(errors='replace').strip()[-800:]}")
     return r.stdout.decode(errors="surrogateescape").strip() if text else r.stdout
@@ -74,8 +74,13 @@ def _inside(path: PurePosixPath, folders) -> bool:
 
 def changes(project: Path) -> list[str]:
     """Paths that differ from HEAD, new files included, ignored ones not."""
+    return [name for _, name in _status(project)]
+
+
+def _status(project: Path) -> list[tuple[str, str]]:
+    """(two letters of git, path)"""
     out = git(project, "status", "--porcelain=v1", "-z", "--no-renames", "-uall", text=False)
-    return [os.fsdecode(x[3:]) for x in out.split(b"\0") if x]
+    return [(x[:2].decode(), os.fsdecode(x[3:])) for x in out.split(b"\0") if x]
 
 
 class Workspace:
@@ -117,7 +122,7 @@ class Workspace:
             else:
                 self._commit(self.repo, "start")
             if changed and with_changes:
-                self._take_changes(root, changed)
+                self._take_changes(root)
         else:
             if root.is_dir():                           # without a project, `start` may be missing: from nothing
                 data = self.folder.parent.parent        # the project may contain the folder with the runs
@@ -149,7 +154,7 @@ class Workspace:
         except SourceError:                             # not ignored
             return False
 
-    def _take_changes(self, root: Path, changed: list[str]) -> None:
+    def _take_changes(self, root: Path) -> None:
         """A commit of what the user has not committed. Git makes it itself, as `git add` would, but in a copy of its
         index and with the store of the run: line endings, filters, rights and links are its affair, and the project
         stays as it is."""
@@ -163,11 +168,18 @@ class Workspace:
         ends = git(root, "config", "--get-all", "core.autocrlf").split()[:-1]      # the last one is that of git() above
         ask = ("-c", f"core.autocrlf={ends[-1] if ends else 'false'}", "-c", "core.safecrlf=false", "-c", "core.splitIndex=false")
 
+        status = _status(root)
+        new = {n for how, n in status if how == "??"}
+        subs = {x.partition("\t")[2] for x in git(root, "ls-files", "-s", "-z", env=env).split("\0") if x.startswith("160000")}
+        subs = {n for n in subs if os.path.lexists(root / n / ".git")}         # still a repository of its own
+        dropped = {n for how, n in status if how == "D "}       # the user does not want them in git any more
+
         def gone(name):                                 # also when a folder or a link took the place of it or of its folder
             path = root / name
-            return not os.path.lexists(path) or any((root / p).is_symlink() for p in PurePosixPath(name).parents if p.name) \
-                or path.is_dir() and not path.is_symlink() and not os.path.lexists(path / ".git")
-        names = [n for n in changed if not n.endswith("/")]                 # "/": another repository, never added
+            return name in dropped and name not in new or not os.path.lexists(path) \
+                or any((root / p).is_symlink() for p in PurePosixPath(name).parents if p.name) \
+                or path.is_dir() and not path.is_symlink() and name not in subs
+        names = list(dict.fromkeys(n for _, n in status if not n.endswith("/")))    # "/": another repository, never added
         for how, some in ((["--force-remove"], [n for n in names if gone(n)]),
                           (["--ignore-skip-worktree-entries", "--add", "--replace"], [n for n in names if not gone(n)])):
             git(root, *ask, "update-index", *how, "-z", "--stdin", input=b"".join(os.fsencode(n) + b"\0" for n in some), env=env)
@@ -208,6 +220,9 @@ class Workspace:
         """The files of a commit, without git."""
         _remove(folder)
         folder.mkdir(parents=True)
+        return self._fill(commit, folder)
+
+    def _fill(self, commit: str, folder: Path) -> Path:
         index = {"GIT_INDEX_FILE": str(self.folder / f"index-{uuid.uuid4().hex[:8]}")}
         try:
             git(self.repo, "read-tree", commit, env=index)
@@ -323,7 +338,7 @@ class Workspace:
 
     # -- give back --------------------------------------------------------------------
     def diff(self, a: str, b: str) -> str:
-        return git(self.repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", a, b)
+        return git(self.repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", a, b)
 
     def changed(self, a: str, b: str) -> list[str]:
         return [x for x in git(self.repo, "diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if x]
@@ -331,7 +346,7 @@ class Workspace:
     def to_branch(self, head: str, best: str, message: str) -> str:
         """One commit on top of the commit the run started from ("" = the first one). Neither the files nor HEAD of the project change."""
         root, branch = self.package.root, f"loop/{self.package.name}"
-        patch = git(self.repo, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color",
+        patch = git(self.repo, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short",
                     head or git(self.repo, "hash-object", "-t", "tree", "--stdin", input=b""), best, text=False)
         with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
             index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
@@ -359,10 +374,21 @@ class Workspace:
         except SourceError:
             return False
 
-    def _blob(self, commit: str, name: str):
-        """(content, mode) or None. The content of a link is where it leads."""
-        mode, kind, *_ = (git(self.repo, "ls-tree", "-z", commit, "--", name) or "- -").split(None, 2)
-        return (git(self.repo, "show", f"{commit}:{name}", text=False), mode) if kind == "blob" else None
+    def _blobs(self, commits: list[str], names: list[str]) -> dict:
+        """{commit: {name: (content, mode)}} for files and links. The content of a link is where it leads."""
+        names, found = set(names), {}
+        for commit in commits:
+            lines = (x.split(" ", 2) for x in git(self.repo, "ls-tree", "-r", "-z", commit).split("\0") if x)
+            found[commit] = {name: (id_, mode) for mode, kind, rest in lines if kind == "blob"
+                             for id_, _, name in [rest.partition("\t")] if name in names}
+        ids = sorted({id_ for files in found.values() for id_, _ in files.values()})
+        out = git(self.repo, "cat-file", "--batch", input="".join(x + "\n" for x in ids).encode(), text=False)
+        content, at = {}, 0
+        for id_ in ids:                                 # "<id> blob <size>", the content, an empty line
+            begin = out.index(b"\n", at) + 1
+            end = begin + int(out[at:begin].split()[2])
+            content[id_], at = out[begin:end], end + 1
+        return {c: {n: (content[id_], mode) for n, (id_, mode) in files.items()} for c, files in found.items()}
 
     def to_folder(self, base: str, best: str) -> list[str]:
         """Copy the changes into a project without git. Files that changed since the start stop everything."""
@@ -370,14 +396,15 @@ class Workspace:
         # What was copied before is ours too, also by a copy that broke off
         states = [base, best] + (note.read_text().split() if note.exists() else [])
         names = sorted({n for s in states for n in self.changed(s, best)})
-        new = {n: self._blob(best, n) for n in names}
+        blobs = self._blobs(list(dict.fromkeys(states)), names)
+        new = {n: blobs[best].get(n) for n in names}
         gone = {n for n in names if new[n] is None}
 
         def untouched(name: str, state: str) -> bool:
-            now, old = root / name, self._blob(state, name)
-            for p in PurePosixPath(name).parents:
-                if p.name and (root / p).is_symlink():  # a folder takes the place of a link: nothing is there yet
-                    return old is None and p.as_posix() in gone
+            now, old = root / name, blobs[state].get(name)
+            for p in PurePosixPath(name).parents:       # a link or a file stands where its folder would be: it is not there
+                if p.name and ((root / p).is_symlink() or os.path.lexists(root / p) and not (root / p).is_dir()):
+                    return old is None and (p.as_posix() in gone or name in gone)
             if old is None:                             # a folder may stand there, if all of it is ours
                 return not os.path.lexists(now) or now.is_dir() and not now.is_symlink() and all(
                     ours(f.relative_to(root).as_posix()) for f in now.rglob("*") if f.is_symlink() or not f.is_dir())
@@ -399,6 +426,8 @@ class Workspace:
     @staticmethod
     def _copy(root: Path, new: dict, gone: set) -> None:
         for name in sorted(gone):                       # a link before what seems to be in it
+            if any((root / p).is_symlink() for p in PurePosixPath(name).parents if p.name):
+                continue
             if os.path.lexists(root / name) and ((root / name).is_symlink() or not (root / name).is_dir()):
                 (root / name).unlink()
         for name in new:
@@ -427,4 +456,5 @@ class Workspace:
     def to_new(self, best: str, folder: Path) -> None:
         if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
             raise SourceError(T("{0} ist nicht leer", folder))
-        self.export(best, folder)
+        folder.mkdir(parents=True, exist_ok=True)       # an empty one stays, somebody may stand in it
+        self._fill(best, folder)

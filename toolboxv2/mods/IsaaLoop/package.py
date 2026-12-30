@@ -1,5 +1,6 @@
 """The loop package: agenttask.md, eval.py, env.yaml, optional holdout/ and start/ (specs §3)."""
 import math
+import os
 import subprocess
 from pathlib import Path
 from typing import Annotated, Literal, Optional
@@ -94,8 +95,15 @@ class Package(Strict):
         return gain > 0 and (gain >= self.score.min_delta or math.isclose(gain, self.score.min_delta, rel_tol=1e-9))
 
 
+def git_env() -> dict:
+    """The environment for git. An alias or a hook of git hands down which repository it was called in, that is not ours."""
+    return {k: v for k, v in os.environ.items() if k not in (
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_IMPLICIT_WORK_TREE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE")}
+
+
 def git_root(folder: Path) -> Optional[Path]:
-    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True)
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, env=git_env(), capture_output=True, text=True)
     return Path(r.stdout.strip()).resolve() if r.returncode == 0 else None
 
 
@@ -130,7 +138,7 @@ def _visible(root: Path, folder: Path) -> bool:
     """Would it be part of the state that the agents get?"""
     if git_root(root) is None:
         return True
-    return bool(subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "--", folder.relative_to(root)], cwd=root,
+    return bool(subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "--", folder.relative_to(root)], cwd=root, env=git_env(),
                                capture_output=True).stdout)
 
 

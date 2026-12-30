@@ -286,6 +286,8 @@ class Generator:
                 env["source"] = {"path": str(self.project.root)} | env["source"]
             content = yaml.safe_dump(env, allow_unicode=True, sort_keys=False)
         file = self.folder / path
+        if file.resolve() != file:
+            return f"Error: {path} leads out of the package through a link of the user. It is only read"
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(content, encoding="utf-8")
         try:

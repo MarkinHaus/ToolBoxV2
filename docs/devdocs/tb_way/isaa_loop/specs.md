@@ -316,3 +316,11 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 |---|---|
 | T85 | Bei `--with-changes` erstellt Git den Ausgangsstand selbst, in einer Kopie seines Index (ersetzt das eigene Kopieren hinter T79 und T84). Index und Dateien des Projekts bleiben unberührt |
 | T86 | Weder `start` noch `apply` schreibt oder löscht durch einen Link hindurch |
+
+## 23. Festlegungen aus der siebten Gegenprüfung
+
+| # | Festlegung |
+|---|---|
+| T87 | Der Loop arbeitet nur in dem Repo, das im Paket steht. Was ein Git-Alias oder Hook an Variablen (`GIT_DIR` und andere) mitgibt, gilt nicht |
+| T88 | Was der Nutzer gerade aus Git herausnimmt (`git rm --cached` und ignoriert, etwa `.env`), sieht kein Agent und steht nicht im Branch |
+| T89 | Der Generator schreibt nicht durch Links, die der Nutzer ins Paket gelegt hat |

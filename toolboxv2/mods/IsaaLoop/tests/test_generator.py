@@ -206,6 +206,19 @@ class Generator(LoopTest):
         self.assertEqual("1\n", (project / "src/value.txt").read_text())
         self.assertTrue((self.package / "holdout/a.txt").exists())
 
+    def test_it_writes_through_no_link_of_the_user(self):
+        data = self.e.root / "daten"
+        data.mkdir()
+        (data / "x").write_text("vom Nutzer")
+        self.package.mkdir()
+        from toolboxv2.mods.IsaaLoop.generator import Generator as Writer
+        g = Writer(self.package, None, "openai/loop", print)
+        (self.package / "holdout").symlink_to(data)
+        (self.package / "eval.py").symlink_to(data / "x")
+        for path in ("holdout/x", "eval.py"):
+            self.assertIn("link", g.write(path, "neu"))
+        self.assertEqual("vom Nutzer", (data / "x").read_text())
+
     def test_the_tools(self):
         self.new([say("?")], "ziel", source=self.e.project(), code=None)
         names = {t["function"]["name"] for t in self.model.first[0]["tools"]}

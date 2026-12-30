@@ -401,6 +401,97 @@ class Files(LoopTest):
             loop.sweep()
         self.assertEqual([], list(drafts.iterdir()))
 
+    def test_called_from_an_alias_or_a_hook_of_git(self):
+        project, other = self.e.project(), self.e.root / "anderes"
+        self.e.files(other)
+        git(other, "init", "-q")
+        self.commit(other)
+        (other / "README.md").write_text("vom Nutzer")
+        state = lambda: (git(other, "rev-parse", "HEAD"), git(other, "status", "--porcelain"), (other / ".git/config").read_bytes(),
+                         (other / ".git/index").read_bytes(), git(other, "for-each-ref"))
+        before = state()
+        with mock.patch.dict(os.environ, GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other), GIT_PREFIX="",
+                             GIT_INDEX_FILE=str(other / ".git/index")):
+            self.begin(project)
+            (self.box / "src/value.txt").write_text("2")
+            self.space.to_branch(self.base, self.back(), "x")
+        self.assertEqual(before, state())
+        self.assertEqual("2", git(project, "show", "loop/tempo:src/value.txt"))
+
+    def test_a_file_that_leaves_git_stays_out(self):
+        project = self.e.project()
+        self.commit(project, src__env="KEY=beispiel", src__neu="alt")
+        git(project, "rm", "-q", "--cached", "src/env", "src/neu")
+        (project / ".gitignore").write_text("env\n")
+        (project / "src/env").write_text("KEY=geheim")
+        self.begin(project, with_changes=True)
+        self.assertEqual((False, "alt"), ((self.box / "src/env").exists(), (self.box / "src/neu").read_text()))
+
+    def test_a_repository_took_the_place_of_a_file(self):
+        project = self.e.project()
+        self.commit(project, src__x="alt")
+        (project / "src/x").unlink()
+        self.e.files(project / "src/x")
+        git(project / "src/x", "init", "-q")
+        self.commit(project / "src/x")
+        self.begin(project, with_changes=True)
+        self.assertFalse((self.box / "src/x").exists())
+
+    def test_a_file_of_the_user_where_a_folder_should_be(self):
+        project = self.e.project(with_git=False)
+        self.begin(project)
+        (project / "src/tools").write_text("vom Nutzer")
+        (self.box / "src/a").write_text("a")
+        (self.box / "src/tools").mkdir()
+        (self.box / "src/tools/t").write_text("t")
+        with self.assertRaisesRegex(SourceError, "src/tools/t"):
+            self.space.to_folder(self.base, self.back())
+        self.assertFalse((project / "src/a").exists())
+
+    def test_a_folder_becomes_the_link_again(self):
+        project = self.e.project(with_git=False)
+        (project / "src/dir").mkdir()
+        (project / "src/dir/f").write_text("vom Nutzer")
+        (project / "src/l").symlink_to("dir")
+        self.begin(project)
+        (self.box / "src/l").unlink()
+        (self.box / "src/l").mkdir()
+        (self.box / "src/l/f").write_text("neu")
+        self.space.to_folder(self.base, self.back())
+        shutil.rmtree(self.box / "src/l")
+        (self.box / "src/l").symlink_to("dir")
+        for number in ("5", "6"):
+            (self.box / "src/value.txt").write_text(number)
+            self.space.to_folder(self.base, self.back())
+            self.assertEqual(("dir", "vom Nutzer", number), (os.readlink(project / "src/l"), (project / "src/dir/f").read_text(),
+                                                            (project / "src/value.txt").read_text()))
+
+    def test_an_empty_folder_stays_the_same(self):
+        self.begin(self.e.project())
+        target = self.e.root / "leer"
+        target.mkdir(0o700)
+        before = target.stat()
+        self.space.to_new(self.base, target)
+        self.assertEqual((before.st_ino, before.st_mode), (target.stat().st_ino, target.stat().st_mode))
+        self.assertTrue((target / "src/value.txt").exists())
+
+    def test_a_moved_submodule_reaches_the_branch(self):
+        project, other = self.e.project(), self.e.root / "anderes"
+        self.e.files(other)
+        git(other, "init", "-q")
+        self.commit(other)
+        git(project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(other), "src/sub")
+        self.commit(project)
+        self.commit(project / "src/sub", neu="x")
+        git(project, "config", "diff.submodule", "log")
+        config = self.e.root / "gitconfig"
+        config.write_text("[diff]\n\tsubmodule = log\n")
+        with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config)):
+            self.begin(project, with_changes=True)
+            (self.box / "src/value.txt").write_text("2")
+            self.space.to_branch(git(project, "rev-parse", "HEAD"), self.back(), "x")
+        self.assertIn(git(project / "src/sub", "rev-parse", "HEAD"), git(project, "ls-tree", "loop/tempo", "src/sub"))
+
     def test_nothing_is_deleted_through_a_link(self):
         project = self.e.project(with_git=False)
         (project / "src/dir").mkdir()

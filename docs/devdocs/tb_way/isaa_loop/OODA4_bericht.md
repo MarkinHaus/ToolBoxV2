@@ -227,3 +227,18 @@ Wieder ein neuer Prüfer: **13 Fehler, keiner schwer (5 mittel, 8 klein), alle b
 | Klein: sparse checkout, split index, `core.fileMode=false` (WSL), Dateinamen mit CR, zwei Prozesse beim Aufräumen | die ersten vier erledigt dieselbe Umstellung |
 
 Zur Kontrolle: Der neue Stand stimmt in 30 Repo-Zuständen (Konflikt, sparse, Submodule, sha256, Zeilenenden und mehr) mit `git add` überein. Einzige Absicht: Fremde, nicht eingecheckte Repos im Projekt bleiben draußen.
+
+## Siebte Gegenprüfung
+
+Auftrag: jede Stelle, die schreibt oder löscht. **8 Fehler (1 schwer, 2 mittel, 5 klein), alle behoben**. Rund 1000 zufällige Folgen von Änderungen und Abbrüchen bei `apply` ohne Git blieben ohne Schaden.
+
+| Fund | Lösung |
+|---|---|
+| **Schwer:** Aus einem Git-Alias in einem verlinkten Worktree gestartet, arbeitete der Loop im Repo des Nutzers und konnte dort Änderungen verwerfen | geerbte Git-Variablen gelten nicht |
+| Eine gerade aus Git genommene `.env` ging mit `--with-changes` an das Modell und in den Branch | bleibt draußen |
+| Der Generator schrieb durch einen Link (`holdout`) in Daten des Nutzers | wird abgelehnt |
+| Klein: `apply --to .` ersetzte den Ordner, drei Sonderfälle bei `apply`, ein Repo anstelle einer Datei | behoben |
+
+Dazu ist `apply` ohne Git bei vielen Dateien schneller.
+
+**Bekannte Grenze:** Ein Klon mit `--filter` und zugleich sparse checkout geht nicht, weil dem Klon Dateien fehlen. `start` bricht dann mit der Meldung von Git ab.
