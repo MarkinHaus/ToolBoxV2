@@ -369,6 +369,41 @@ class ReviewTest(BarCase):
                 self.assertEqual(there, processes.app()["running"], shift)
 
 
+@BAR
+class NotificationsTest(BarCase):
+    """`app.notifications` in the manifest (specs.md §2)."""
+
+    def test_the_switch_works_without_a_new_start(self):
+        self.manifest(app={"profile": "developer", "notifications": False})
+        self.start()
+        log = self.home.path / ".info" / "tray.log"
+        self.job("short")
+        note = self.home.path / ".info" / "tray.note"
+        note.write_text("stumm", encoding="utf-8")
+        for text in ("stumm", "Nap short"):
+            self.bar.until(lambda t=text: t in log.read_text(errors="replace"), 40, f"{text} in the log")
+        self.assertEqual([], self.bar.notes)
+
+        self.manifest(app={"profile": "developer"})                     # on is the default
+        time.sleep(5)
+        note.write_text("laut", encoding="utf-8")
+        self.bar.until(lambda: any("laut" in n for n in self.bar.notes), 5, "a message")
+        self.assertEqual(1, len(self.bar.notes))
+
+
+class NotificationsSwitchTest(TrayCase):
+
+    def test_localui_switches_it(self):
+        ui = UI(self.home)
+        self.addCleanup(ui.stop)
+        ui.ready()
+        self.assertIs(True, ui.http("GET", "/api/local/settings")[1]["tray"]["notifications"])
+        for on in (False, True):
+            code, got = ui.http("POST", "/api/local/tray", {"notifications": on})
+            self.assertEqual((200, on), (code, got["tray"]["notifications"]), got)
+            self.assertIs(on, json.loads(self.tray("menu", "--json").stdout)["notifications"])
+
+
 class JobNameTest(unittest.TestCase):
 
     def test_only_a_function_loses_its_dot(self):

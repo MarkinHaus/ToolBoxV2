@@ -222,11 +222,12 @@ def tray_settings():
     from toolboxv2.tb_manifest import get_manifest
 
     from ..tray import autostart, why_not
-    return {"enabled": get_manifest(reload=True).tray.enabled, "autostart": autostart.is_on(), "reason": why_not()}
+    m = get_manifest(reload=True)
+    return {"enabled": m.tray.enabled, "autostart": autostart.is_on(), "notifications": m.app.notifications, "reason": why_not()}
 
 
-def set_tray(enabled=None, on=None):
-    """enabled: the icon at all, on this machine. on: after the login of this person."""
+def set_tray(enabled=None, on=None, notifications=None):
+    """enabled: the icon at all, on this machine. on: after the login of this person. notifications: its messages."""
     from toolboxv2.tb_manifest import ManifestError, set_values
 
     from .. import tray
@@ -235,6 +236,8 @@ def set_tray(enabled=None, on=None):
         if enabled is not None:
             set_values({"tray.enabled": enabled})
             tray.ensure()                           # switched off, the icon closes itself
+        if notifications is not None:
+            set_values({"app.notifications": notifications})
         if on is not None:
             autostart.switch(bool(on))
     except (ManifestError, OSError, processes.ProcessError) as e:

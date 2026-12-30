@@ -132,3 +132,29 @@ def read(pid):
     _key(ESC)
     _wait(lambda: popup not in _popups(), 5, "menu closes")
     return rows
+
+
+def messages():
+    """What Windows itself keeps of the messages it showed (its notification centre)."""
+    import os
+    import shutil
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+    folder = Path(os.environ["LOCALAPPDATA"], "Microsoft", "Windows", "Notifications")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as copy:
+        for file in folder.glob("wpndatabase.db*"):
+            try:
+                shutil.copy(file, copy)
+            except OSError as e:
+                print(file.name, e, flush=True)
+        db = sqlite3.connect(Path(copy, "wpndatabase.db"))
+        try:
+            return [bytes(x).decode("utf-8", "replace") if isinstance(x, bytes) else str(x)
+                    for x, in db.execute("select Payload from Notification where Type = 'toast'")]
+        finally:
+            db.close()
+
+
+def shown(text):
+    return any(text in m for m in messages())

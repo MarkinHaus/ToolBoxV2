@@ -41,3 +41,16 @@ def in_the_dock(pid):
 
 def windows(pid):
     return _in(pid, "name of windows").split(", ")
+
+
+def messages():
+    """What stands in the messages on the screen."""
+    try:
+        return script('tell application "System Events" to tell process "NotificationCenter" to get '
+                      '{value of static texts, description} of entire contents of windows')
+    except AssertionError as e:
+        return str(e)
+
+
+def shown(text):
+    return text in messages()

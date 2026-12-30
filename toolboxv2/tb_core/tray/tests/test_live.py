@@ -142,6 +142,23 @@ class IconTest(LiveCase):
         self.assertLessEqual(last - first, 5)
         self.icon_log_is_empty()
 
+    def test_a_message_is_shown(self):
+        """The real message of the system, for a job that ended (specs.md §2)."""
+        icon = self.start()
+        self.job("short")
+        try:
+            wait_for(lambda: M.shown("Nap short"), 60, "the message on the screen")
+        finally:
+            self.picture("message")
+            print("messages:", M.messages(), flush=True)
+        self.manifest(app={"profile": "developer", "notifications": False})
+        time.sleep(6)
+        (self.home.path / ".info" / "tray.note").write_text("ganz stumm", encoding="utf-8")
+        wait_for(lambda: "ganz stumm" in (self.home.path / ".info" / "tray.log").read_text(errors="replace"), 10, "in the log")
+        time.sleep(4)
+        self.assertFalse(M.shown("ganz stumm"))
+        self.assertTrue(alive(icon))
+
     def test_switched_off_and_on(self):
         icon = self.start()
         self.manifest(tray={"enabled": False})
