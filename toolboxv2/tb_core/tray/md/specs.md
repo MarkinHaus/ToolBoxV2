@@ -30,6 +30,7 @@ Beenden
 | Icon | das Favicon der ToolBox (`localUI/static/favicon.ico`), dieselbe Datei wie im Browser, keine Kopie |
 | Prozesse | die laufenden und die mit Autostart, höchstens 15. „Log“ öffnet das Protokoll im Terminal |
 | Aufträge | die letzten fünf, wie in localCLI. Endet einer nach mehr als 10 s, kommt eine Meldung |
+| Meldungen | zeigt das System selbst an, auf jedem Desktop: Auftrag zu Ende, Klick fehlgeschlagen. `app.notifications` im Manifest (`on`/`off`, vorgegeben `on`) schaltet sie aus, ohne Neustart; dann stehen sie nur in `.info/tray.log`. Meldungen der Web-Oberfläche (`tbjs`) betrifft das nicht |
 | Beenden | §4. Läuft ein Auftrag, wird der Eintrag zum Untermenü mit **einer** Zeile: „1 Auftrag läuft: trotzdem beenden“. Das geht auf jedem System ohne eigenes Fenster |
 | Aktuell | Das Tray prüft alle 2 s und schickt das Menü nur dann neu, wenn sich etwas geändert hat. Nach einem Klick sofort |
 | Öffnen | mit links und mit rechts. Das Menü steht, bevor die Leiste das Icon kennt: GNOME liest ein leeres nie wieder |
@@ -173,7 +174,7 @@ Das Rust-Tray wird entfernt (E13). Die App hat dann kein eigenes Icon und kein e
 | `GET /tray/menu` | das Menü aus §2 als JSON |
 | `POST /tray/command` `{"command": "menu", "args": {"id": …}}` | führt einen Eintrag aus |
 | `/tray/state` | wie heute, dazu `app: {installed, running, version}` und `icon`: gibt es ein Icon, oder kommt noch eines |
-| `POST /api/local/tray` | Schalter der Einstellungen: `{"enabled": …}` (Manifest), `{"autostart": …}` |
+| `POST /api/local/tray` | Schalter der Einstellungen: `{"enabled": …}` und `{"notifications": …}` (Manifest), `{"autostart": …}` |
 
 Alle schreibenden Routen gelten nur für diesen Rechner, neu auch `/tray/status` und `/tray/notify`, ebenso die Anmeldung der App. Eine Webseite im Browser dieses Rechners wird abgewiesen.
 Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
@@ -191,7 +192,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
 | `__main__.py` | alter Runner `tray` entfällt, das Werkzeug ersetzt ihn |
 | `tb_manifest/schema.py` | Abschnitt `tray` |
 | `installer.sh`, `installer.ps1`, Fenster-Installer, Einrichtung im Browser | Auswahl „Nach der Anmeldung starten“, vorausgewählt, nur auf Desktops und nie im Profil Server. Eine genaue Modulliste ohne Tray in der Konfigurationsdatei bleibt, wie sie ist |
-| localUI, Einstellungen | Schalter für `tray.enabled` und Autostart |
+| localUI, Einstellungen | Schalter für `tray.enabled`, `app.notifications` und Autostart |
 | `localCLI/specs.md` §5 | verweist hierher |
 | Importregel | `utils.extras.fallback_tray` fällt aus `CORE_DEBT`, nichts kommt dazu |
 | Bestehende Tests | Importpfad; die erfundene Antwort (F2) wird durch die echte ersetzt. In `gui_tray/test_rust_tray_source.py` entfallen die fünf Prüfungen des Rust-Menüs, das Verhalten beim Schließen bleibt geprüft. `test_cli_more.py::NoticeTest` greift in den alten Thread und wird durch die echte Meldung ersetzt (`tray/tests/test_menu.py`) |
@@ -217,6 +218,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
 | A14 | Jeder Text deutsch und englisch | Wächter |
 | A15 | Das Icon ist das Favicon | Linux |
 | A16 | Das Icon-Fenster gehört dem Hauptthread; der Prozess ist weder CLI noch Daemon | Wine, Windows; macOS: ohne Hauptthread kein Icon |
+| A18 | Eine Meldung erscheint wirklich auf dem Bildschirm; ausgeschaltet erscheint keine | Linux: D-Bus; Windows, macOS: Runner |
 | A17 | Leerlauf: höchstens 150 MB (Linux 35 MB) ohne Wachstum, höchstens 0,3 % CPU, kein Kindprozess | alle |
 
 Jede Prüfung bekommt eine Gegenprobe. Bereich `tb --test desktop`; Wine und Panel laufen als Stufe `online` und werden mit Grund übersprungen, wenn die Programme fehlen. Windows und macOS prüft `.github/workflows/tray.yml` bei jeder Änderung am Tray, dort auch Installieren, Aktualisieren und Deinstallieren mit dem echten Installer.

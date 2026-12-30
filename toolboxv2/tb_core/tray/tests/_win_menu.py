@@ -1,5 +1,6 @@
 """Reads and clicks the tray menu on Windows (also inside Wine), like a person: right click, then the entry."""
 import ctypes
+import subprocess
 import time
 from ctypes import wintypes
 
@@ -134,27 +135,22 @@ def read(pid):
     return rows
 
 
+TOASTS = """
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$all = [Windows.Automation.Condition]::TrueCondition
+$root = [Windows.Automation.AutomationElement]::RootElement
+foreach ($w in $root.FindAll('Children', $all)) {
+  if ($w.Current.ClassName -notin 'Windows.UI.Core.CoreWindow', 'tooltips_class32') { continue }
+  $w.Current.Name; foreach ($e in $w.FindAll('Descendants', $all)) { $e.Current.Name } }
+"""
+
+
 def messages():
-    """What Windows itself keeps of the messages it showed (its notification centre)."""
-    import os
-    import shutil
-    import sqlite3
-    import tempfile
-    from pathlib import Path
-    folder = Path(os.environ["LOCALAPPDATA"], "Microsoft", "Windows", "Notifications")
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as copy:
-        for file in folder.glob("wpndatabase.db*"):
-            try:
-                shutil.copy(file, copy)
-            except OSError as e:
-                print(file.name, e, flush=True)
-        db = sqlite3.connect(Path(copy, "wpndatabase.db"))
-        try:
-            return [bytes(x).decode("utf-8", "replace") if isinstance(x, bytes) else str(x)
-                    for x, in db.execute("select Payload from Notification where Type = 'toast'")]
-        finally:
-            db.close()
+    """What stands in the messages on the screen, read like a screen reader does."""
+    p = subprocess.run(["powershell", "-NoProfile", "-Command", TOASTS], capture_output=True, timeout=60)
+    return p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
 
 
 def shown(text):
-    return any(text in m for m in messages())
+    return text in messages()

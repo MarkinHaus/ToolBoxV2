@@ -452,7 +452,7 @@ class SwitchTest(BarCase):
         ui.ready()
         self.bar.icon()
         self.assertIs(True, ui.http("GET", "/tray/state")[1]["icon"])
-        self.assertEqual({"enabled": True, "autostart": False, "reason": ""}, ui.get("settings")["tray"])
+        self.assertEqual({"enabled": True, "autostart": False, "notifications": True, "reason": ""}, ui.get("settings")["tray"])
         entry = self.home.root / "xdg" / "c" / "autostart" / "toolboxv2.desktop"
         for on in (True, False):
             self.assertIs(on, ui.http("POST", "/api/local/tray", {"autostart": on})[1]["tray"]["autostart"])
