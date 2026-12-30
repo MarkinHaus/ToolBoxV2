@@ -58,7 +58,7 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
 | Speicher über die Zeit | Wächst nicht: gleich nach 16 Menüwechseln auf Windows (16,5 MB) und macOS (34,0 MB), unter Linux nach 30 (19 bis 21 MB, von Hand) |
 | CPU im Leerlauf | Linux 0,025 % · Windows 0,052 % · macOS 0,039 %. Grenze: 0,3 % |
 | Echte App unter Linux | 2 von 2 grün |
-| Gegenproben zu den neuen Tests | Jede wurde rot, bis auf eine: Sie ist gleichwertig, eine zweite Bedingung fängt den Fall ab |
+| Gegenproben zu den neuen Tests | Jede wurde rot, bis auf eine: Sie ist gleichwertig, eine zweite Bedingung fängt den Fall ab. Ohne Gegenprobe: der Test zum Wachsen des Speichers, er läuft nur auf Windows und macOS |
 | Nachbarn, zusammen mit dem aktuellen `master` | Ein Test war nur bei uns rot (`test_cmd_init_creates_manifest`, beim Aufräumen seines Ordners), in Wiederholungen immer grün. Alle anderen roten sind es auf `master` auch. Gemessen vor dem letzten Abgleich mit `master` |
 
 Die eingefrorenen Tray-Tests sind unverändert. Zwei davon laufen nicht überall:
