@@ -44,8 +44,8 @@ class Shell:
 
     look_s, ico = 2, Path(__file__).parents[1] / "localUI" / "static" / "favicon.ico"
 
-    def __init__(self, info, tray):
-        self.info, self.tray = Path(info), tray
+    def __init__(self, info, tray, held=None):
+        self.info, self.tray, self.held = Path(info), tray, held
         self.menu, self.seen, self.running = {"entries": [], "pids": [], "paths": []}, None, []
 
     def tell(self, **state):
@@ -77,7 +77,11 @@ class Shell:
             return ""
 
     def stopped(self):
-        if not self.info.is_dir():      # uninstalled: nobody could reach this icon any more
+        try:                            # uninstalled: nobody could reach this icon any more. A folder made since is not ours
+            lock = os.stat(self.info / "tray.lock") if self.held else None
+            if lock and not os.path.samestat(lock, os.fstat(self.held.fileno())):
+                return True
+        except FileNotFoundError:
             return True
         try:
             os.unlink(self.info / "tray.stop")
@@ -108,7 +112,7 @@ def main(info, *tray):
         time.sleep(0.05)
     if held is None:
         return 0
-    shell = Shell(info, tray)
+    shell = Shell(info, tray, held)
     shell.stopped()                 # a request from before this start
     shell.tell(ready=False)
     name = "icon_dbus" if sys.platform.startswith("linux") else "icon_pystray"

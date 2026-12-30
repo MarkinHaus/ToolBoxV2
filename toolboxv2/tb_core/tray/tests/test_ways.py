@@ -115,6 +115,13 @@ class IconTest(BarCase):
         shutil.rmtree(self.home.path)
         self.gone(icon, 8, "icon")
 
+    def test_an_uninstalled_toolbox_while_a_menu_is_built(self):
+        """The `tb tray menu` that runs just then makes the folder again: it is another one."""
+        icon = self.start()
+        shutil.rmtree(self.home.path)
+        (self.home.path / ".info").mkdir(parents=True)
+        self.gone(icon, 8, "icon")
+
     def test_a_full_machine_costs_nothing_more(self):
         """The check every 2 s asks for known numbers only; a search over all programs grows with them."""
         import psutil
