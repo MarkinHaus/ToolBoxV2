@@ -126,6 +126,7 @@ ONLINE = frozenset({
     'toolboxv2/tests/test_localui/test_ui_more.py',
     'toolboxv2/tests/test_localui/test_webrequest.py',
     'toolboxv2/tests/test_localui/test_workshop.py',
+    'toolboxv2/tests/test_localui/test_cli_tunnel.py::BrowserTest',
     # isaa bench: echter Browser, Docker (baut beim ersten Lauf das Image)
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_docker.py',
@@ -178,6 +179,9 @@ SLOW = frozenset({
     'toolboxv2/tb_core/localUI/tests/test_menu.py::TerminalTest',
     'toolboxv2/tests/test_localui/test_menu_more.py',
     'toolboxv2/tests/test_localui/test_ask_lock.py',
+    'toolboxv2/tests/test_localui/test_cli_tunnel.py::TunnelTest',
+    'toolboxv2/tests/test_localui/test_cli_tunnel.py::RefusedTest',
+    'toolboxv2/tests/test_localui/test_cli_tunnel.py::HostTest',
     # localCLI, cliAdapter: `tb` im Pseudo-Terminal, Auftraege als echte Prozesse
     'toolboxv2/tb_core/localCLI/tests/test_calls.py',
     'toolboxv2/tb_core/localCLI/tests/test_jobs.py',

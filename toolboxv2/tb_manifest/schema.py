@@ -233,7 +233,12 @@ class ManagerConfig(BaseModel):
     pid_file: str = Field(default="")
     log_file: str = Field(default="")
     rolling_update_delay: int = Field(default=5)
-    live_ui_host: str = Field(default="127.0.0.1")
+    live_ui_host: str = Field(
+        default="127.0.0.1",
+        description="Where localUI listens. Only this machine; another address is refused until localUI has a sign-in")
+    live_ui_accounts: List[str] = Field(
+        default_factory=list,
+        description="Accounts that may open localUI of this device with F7 besides the one signed in here: anna,bert or * for all")
     # Dedicated port for the '/' live-UI owner. THIS is the port the tray icon,
     # the Tauri shell and the browser fallback all open — see
     # toolboxv2/tb_web/endpoint.py. Was 8700 here while every other
@@ -241,6 +246,12 @@ class ManagerConfig(BaseModel):
     # with itself.
     live_ui_port: int = Field(default=8467)
     live_ui_replicas: int = Field(default=2)  # 1 owner + (n-1) standby for failover
+
+    @field_validator("live_ui_accounts", mode="before")
+    @classmethod
+    def _one_line(cls, value):
+        """`tb manifest set … anna,bert` writes text."""
+        return [n.strip() for n in value.split(",") if n.strip()] if isinstance(value, str) else value
 
 
 

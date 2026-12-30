@@ -1,0 +1,357 @@
+"""F7: localUI of another device in the browser of this one (localCLI/specs.md §4, localUI/specs.md §6a).
+
+Real: sshd, a second ToolBox, the tunnel, HTTP. The browser program only notes the address it is given.
+"""
+import http.client
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import time
+import unittest
+from unittest import mock
+from urllib.parse import urlsplit
+
+from toolboxv2.tb_core.localCLI.tests._terminal import (DOWN, ENTER, ESC, F5, F6, F7, NO_PTY, CLICase, SSHServer, Terminal,
+                                                        marked)
+from toolboxv2.tb_core.localUI import tunnel
+from toolboxv2.tb_core.localUI.tests._helpers import UI, Home, free_port, wait_for
+from toolboxv2.tb_web import access
+
+BROWSER = '#!/bin/sh\nprintf "%s\\n" "$1" >> {0}\n'
+SHIFT_F7 = "\x1b[18;2~"
+
+
+def ask(url, path="/", method="GET", **headers):
+    """One request like the browser sends it; `*.localhost` is this machine."""
+    u = urlsplit(url)
+    c = http.client.HTTPConnection("127.0.0.1", u.port, timeout=30)
+    try:
+        c.request(method, path, b"{}" if method == "POST" else None, {"Host": u.netloc, **headers})
+        r = c.getresponse()
+        return r.status, r.headers, r.read().decode("utf-8", "replace")
+    finally:
+        c.close()
+
+
+class GateTest(unittest.TestCase):
+
+    def ask(self, gate, path="/", query="", cookie=""):
+        return gate({"PATH_INFO": path, "QUERY_STRING": query, "HTTP_COOKIE": cookie})
+
+    def test_a_key_is_good_once_and_for_two_minutes(self):
+        gate = tunnel.Gate()
+        key, late, wrong_place = gate.key(), gate.key(), gate.key()
+        self.assertEqual(403, self.ask(gate)[0])
+        self.assertEqual(403, self.ask(gate, query="key=x")[0])
+        self.assertEqual(403, self.ask(gate, "/api/local/ping", f"key={wrong_place}")[0])
+        status, headers, _ = self.ask(gate, query=f"key={key}")
+        self.assertEqual((302, "/"), (status, headers["Location"]))
+        self.assertRegex(headers["Set-Cookie"], "HttpOnly; SameSite=Strict")
+        cookie = headers["Set-Cookie"].split(";")[0]
+        self.assertNotIn(key, cookie)
+        self.assertIsNone(self.ask(gate, "/api/local/ping", cookie=f"a=b; {cookie}"))
+        self.assertEqual(403, self.ask(gate, query=f"key={key}")[0])
+        for bad in ("tb_tunnel=", "tb_tunnel=ä", "tb_tunnel", cookie[:-1], "=;;\x00"):
+            self.assertEqual(403, self.ask(gate, cookie=bad)[0], bad)
+        now = time.monotonic()
+        with mock.patch.object(tunnel.time, "monotonic", lambda: now + 121):
+            self.assertEqual(403, self.ask(gate, query=f"key={late}")[0])
+
+    def test_a_page_of_the_device_is_a_stranger_for_localui_here(self):
+        """Every port of localhost is trusted; the device has a name of its own, so its pages are not."""
+        here = {"REQUEST_METHOD": "POST", "REMOTE_ADDR": "127.0.0.1", "HTTP_HOST": "localhost:8467"}
+        self.assertIsNotNone(access.csrf_rejection({**here, "HTTP_ORIGIN": "http://c0.localhost:8468"}))
+        there = {**here, "HTTP_HOST": "c0.localhost:8468"}
+        self.assertIsNone(access.csrf_rejection({**there, "HTTP_ORIGIN": "http://c0.localhost:8468"}))
+        self.assertIsNotNone(access.csrf_rejection({**there, "HTTP_ORIGIN": "http://nas.localhost:8469"}))
+        self.assertTrue(access.is_localhost(there))
+        for foreign in ("c0.localhost.evil.test:8468", "evillocalhost:8468"):
+            self.assertFalse(access.is_localhost({**here, "HTTP_HOST": foreign}), foreign)
+
+
+@NO_PTY
+class TunnelCase(CLICase):
+
+    def setUp(self):
+        super().setUp()
+        self.sshd = SSHServer(self)
+        self.home.extra["PATH"] = self.sshd.path
+        self.seen = self.home.root / "opened"
+        browser = self.home.root / "browser"
+        browser.write_text(BROWSER.format(shlex.quote(str(self.seen))))
+        browser.chmod(0o755)
+        self.home.extra.update(BROWSER=f"{browser} %s", DISPLAY=":99")
+
+    def device(self, name="web1", tb="tb"):
+        self.home.python(f"from toolboxv2.tb_core.localCLI import devices\n"
+                         f"if devices.find({name!r}): devices.remove({name!r})\n"
+                         f"devices.save({name!r}, {self.sshd.target!r}, port={self.sshd.port}, tb={tb!r})\nout(1)")
+
+    def other(self, name="web1", manifest=""):
+        home = Home()
+        self.addCleanup(home.close)
+        (home.path / "tb-manifest.yaml").write_text(f"app:\n  profile: developer\n{manifest}")
+        self.device(name, self.sshd.toolbox(home))
+        return home
+
+    def opened(self, n=1, timeout=60, t=None):
+        """The n-th address the browser was given; the terminal is read meanwhile."""
+        def there():
+            if t:
+                t.pump(0)
+            lines = self.seen.read_text().splitlines() if self.seen.exists() else []
+            return len(lines) >= n and lines[n - 1]
+        try:
+            return wait_for(there, timeout, f"browser opens ({n})")
+        except AssertionError:
+            self.fail(f"browser was not opened:\n{t and t.text()}")
+
+    def enter(self, url):
+        status, headers, _ = ask(url, "/?" + urlsplit(url).query)
+        self.assertEqual(302, status)
+        return headers["Set-Cookie"].split(";")[0]
+
+    def closed(self, url):
+        def gone():
+            with socket.socket() as s:
+                return s.connect_ex(("127.0.0.1", urlsplit(url).port)) != 0
+        wait_for(gone, 15, "tunnel is closed")
+
+    def processes(self, home):
+        import psutil
+        found = []
+        for p in psutil.process_iter(["pid"]):
+            try:
+                if p.environ().get("TB_HOME") == str(home.path) and "--tunnel" in p.cmdline():
+                    found.append(p.pid)
+            except (psutil.Error, OSError):
+                continue
+        return found
+
+
+class TunnelTest(TunnelCase):
+
+    def test_from_the_cli_of_the_device(self):
+        there = self.other("web_1")
+        there.mod("NurDort", 'from toolboxv2 import get_app\nName = "NurDort"\nexport = get_app("NurDort.E").tb\n\n\n'
+                             '@export(mod_name=Name, version="1")\ndef hallo() -> str:\n    """Hallo."""\n    return "da"\n')
+        t = self.open("@web_1")
+        self.assertIn("F7 Browser", t.text())
+        t.press(F7)
+        url = self.opened(t=t)
+        self.assertRegex(url, r"^http://web-1\.localhost:\d+/\?key=[\w-]{43}$")
+        t.until("web_1 im Browser geöffnet")
+        self.assertNotIn(urlsplit(url).query[4:], t.raw)         # the key is nobody's business
+        for path in ("/", "/api/local/ping", "/api/local/catalog", "/static/shell.js", "/ws/any", "/account"):
+            self.assertEqual(403, ask(url, path)[0], path)
+        cookie = self.enter(url)
+        self.assertEqual(403, ask(url, "/?" + urlsplit(url).query)[0])
+        self.assertEqual(200, ask(url, Cookie=cookie)[0])
+        status, _, text = ask(url, "/api/local/catalog", Cookie=cookie)
+        self.assertEqual(200, status, text[:300])
+        self.assertIn("NurDort", text)
+        # F7 again: the same tunnel with another key; the CLI over there is drawn again and still works
+        t.press(F7)
+        again = self.opened(2, t=t)
+        self.assertEqual(urlsplit(url).port, urlsplit(again).port)
+        self.assertNotEqual(url, again)
+        self.enter(again)
+        t.gone("im Browser geöffnet", 15)
+        self.assertTrue(self.processes(there))
+        t.press(ESC)
+        self.assertEqual(0, t.exit())
+        self.closed(url)
+        wait_for(lambda: not self.processes(there), 15, "localUI over there ends")
+
+    def test_from_the_list_and_f6_leads_back(self):
+        self.other("a1")
+        self.device("b2", str(self.sshd.root / "tb"))
+        t = self.open()
+        t.press(F5)
+        t.until("b2")
+        t.until(marked("a1"), 15)
+        t.press(DOWN)
+        t.until(marked("b2"), 15)
+        t.press(F7)
+        url = self.opened(t=t)
+        self.assertIn("//b2.localhost:", url)
+        t.until("⇄ b2", 15)
+        t.press(ENTER)                                          # its CLI, with the same tunnel
+        t.until("SSH", 40)
+        t.press(F7)
+        self.assertEqual(urlsplit(url).port, urlsplit(self.opened(2, t=t)).port)
+        t.press(F6)
+        t.until("● b2 läuft", 15)
+        t.press(F6)
+        t.until("SSH", 15)
+        t.settle()
+        t.press(ESC)
+        t.until("⇄ b2", 20)
+        t.kill()                                                # even a hard end leaves nothing behind
+        self.closed(url)
+
+    def test_ctrl_c_does_not_close_the_tunnel(self):
+        self.other()
+        t = self.open()
+        t.press(F5)
+        t.until(marked("web1"))
+        t.press(F7)
+        url = self.opened(t=t)
+        t.press(ENTER)
+        t.until("SSH", 40)
+        for _ in range(3):
+            t.press("\x03")
+            time.sleep(.1)
+        t.until("⇄ web1", 30)
+        self.assertEqual(403, ask(url)[0])
+
+    def test_without_a_desktop_the_device_names_the_command(self):
+        self.other()
+        del self.home.extra["DISPLAY"]
+        t = self.open("@web1", cols=250)
+        t.press(F7)
+        t.until("local-ui --tunnel", 20)
+        line = t.line("local-ui --tunnel").strip()
+        t.kill()
+        port = re.search(r"--port (\d+)", line)[1]
+        here = free_port()                                      # both computers are the same one in this test
+        self.assertIn(f"-L 127.0.0.1:{port}:127.0.0.1:{port} ", line)
+        line = line.replace(f"-L 127.0.0.1:{port}:", f"-L 127.0.0.1:{here}:")
+        mine = Terminal(self, ["/bin/sh", "-c", line], self.home.env(), self.home.root, cols=200)
+        mine.until("/?key=", 60)
+        url = re.search(r"http://\S+\.localhost:\d+/\?key=[\w-]+", mine.text())[0].replace(f":{port}/", f":{here}/")
+        self.enter(url)
+        mine.press(ENTER)
+        mine.until(lambda s: s.count("/?key=") == 2, 15)
+        mine.press("\x03")
+        mine.exit()
+        self.closed(url)
+
+
+class RefusedTest(TunnelCase):
+
+    def message(self, text):
+        t = self.open(cols=200)
+        t.press(F5)
+        t.until(marked("web1"))
+        t.press(F7)
+        t.until(text, 60)
+        self.assertFalse(self.seen.exists())
+        t.press(ESC)
+        t.until("Enter starten")
+        return t
+
+    def signed_in(self, home, name, level=1):
+        """A user of this ToolBox and the session that `tb login` leaves."""
+        home.python(f"""
+import asyncio
+from toolboxv2 import get_app
+from toolboxv2.mods.CloudM.LogInSystem import _LOGIN, _cli_ns
+from toolboxv2.mods.CloudM.auth.jwt_tokens import _generate_tokens
+from toolboxv2.mods.CloudM.auth.models import UserData
+from toolboxv2.mods.CloudM.auth.user_store import _save_user
+user = UserData(user_id="usr_" + {name!r}, username={name!r}, email="a@example.org", level={level})
+asyncio.run(_save_user(get_app(), user))
+_cli_ns().set_json(_LOGIN + {name!r}, {{**_generate_tokens(user), "level": {level}}})
+out(1)""")
+
+    def test_another_account(self):
+        there = self.other()
+        self.signed_in(there, "Anna")
+        self.message("Dort ist Anna angemeldet, hier niemand")
+        self.signed_in(self.home, "Bert")
+        self.message("Dort ist Anna angemeldet, hier Bert")
+        p = there.tb("manifest", "set", "services.manager.live_ui_accounts", "carl,bert")
+        self.assertEqual(0, p.returncode, p.stdout + p.stderr)
+        t = self.open()
+        t.press(F5)
+        t.until(marked("web1"))
+        t.press(F7)
+        self.enter(self.opened(t=t))
+
+    def test_the_same_account(self):
+        """And the admin of `tb login` over there is the admin in the browser."""
+        self.signed_in(self.other(), "Anna", -1)
+        self.signed_in(self.home, "anna")
+        t = self.open()
+        t.press(F5)
+        t.until(marked("web1"))
+        t.press(F7)
+        url = self.opened(t=t)
+        person = json.loads(ask(url, "/api/local/settings", Cookie=self.enter(url))[2])["person"]
+        self.assertEqual((True, "Anna"), (person["admin"], person["name"]))
+
+    def test_reasons(self):
+        self.device(tb=self.sshd.program("old", "#!/bin/sh\necho 'unrecognized arguments: --tunnel' >&2\nexit 2\n"))
+        self.message("zu alt")
+        self.device(tb="/gibts/nicht/tb")
+        self.message("nicht gefunden")
+        self.sshd.client("stranger")
+        self.message("SSH-Schlüssel")
+
+    def test_a_server_that_allows_no_tunnel(self):
+        config = self.sshd.root / "sshd_config"
+        self.sshd.close()
+        config.write_text(config.read_text() + "AllowTcpForwarding no\n")
+        self.sshd.log = open(self.sshd.root / "sshd.log", "wb")
+        self.sshd.proc = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-e", "-f", config],
+                                          stdin=subprocess.DEVNULL, stdout=self.sshd.log, stderr=self.sshd.log)
+        wait_for(self.sshd._listens, 10, "sshd listens")
+        there = self.other()
+        self.message("AllowTcpForwarding")
+        wait_for(lambda: not self.processes(there), 15, "localUI over there ends")
+
+
+class BrowserTest(TunnelCase):
+
+    def test_seen_and_used_in_a_real_browser(self):
+        """The address F7 opens, in Chromium: every part loads through the tunnel, a function runs over there."""
+        from playwright.sync_api import sync_playwright
+        there = self.other("c0")
+        t = self.open()
+        t.press(F5)
+        t.until(marked("c0"))
+        t.press(F7)
+        url = self.opened(t=t)
+        with sync_playwright() as pw:
+            page = pw.chromium.launch(executable_path=os.getenv("PW_CHROMIUM") or None).new_page()
+            errors, refused = [], []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("response", lambda r: refused.append((r.status, r.url)) if r.status >= 400 else None)
+            page.goto(url)
+            page.locator("[data-kind=function][data-name='Probe.add'], nav, header").first.wait_for()
+            self.assertEqual(url.split("?")[0], page.url.split("#")[0])
+            post = """([path, data]) => fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                              body: JSON.stringify(data)}).then(r => r.json())"""
+            run = page.evaluate(post, ["/api/local/run", {"kind": "function", "name": "Probe.add", "args": {"a": 40, "b": 2}}])
+
+            def done():
+                runs = page.evaluate("fetch('/api/local/runs').then(r => r.json())")["runs"]
+                return next((r for r in runs if r["id"] == run["run_id"] and r["status"] != "running"), None)
+            self.assertIn("42", json.dumps(wait_for(done, 60, "the run ends")))
+            page.goto(url.split("?")[0] + "account")
+            self.assertEqual(([], []), (errors, refused))
+            page.context.clear_cookies()
+            self.assertEqual(403, page.goto(url).status)
+        self.assertTrue(self.processes(there))
+
+
+class HostTest(CLICase):
+
+    def test_the_manifest_cannot_open_localui_to_the_network(self):
+        (self.home.path / "tb-manifest.yaml").write_text(
+            "app:\n  profile: developer\nservices:\n  manager:\n    live_ui_host: 0.0.0.0\n")
+        ui = UI(self.home).ready()
+        self.addCleanup(ui.stop)
+        self.assertIn("CRITICAL SECURITY FAILURE", ui.text())
+        import psutil
+        listens = {c.laddr.ip for c in psutil.Process(ui.proc.pid).net_connections() if c.status == "LISTEN"}
+        self.assertEqual({"127.0.0.1"}, listens)
+
+
+if __name__ == "__main__":
+    unittest.main()

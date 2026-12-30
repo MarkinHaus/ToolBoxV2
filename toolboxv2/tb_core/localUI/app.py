@@ -452,10 +452,25 @@ def serve(tb_app=None, port=None, browser=True):
     return 0
 
 
+def only_here(host):
+    """Where localUI may listen: this machine, whatever the manifest says. Everything local counts as its owner."""
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(T("CRITICAL SECURITY FAILURE: services.manager.live_ui_host = {0} würde localUI ohne Anmeldung ins Netz "
+                "stellen. Es bleibt bei {1}", host, HOST), file=sys.stderr, flush=True)
+    return HOST
+
+
 def main(argv=None):
     from toolboxv2 import get_app
+    from toolboxv2.tb_web.endpoint import resolve_local_ui_endpoint
     p = argparse.ArgumentParser(prog="tb local-ui", description=T("Lokale Oberfläche im Browser öffnen"))
     p.add_argument("--port", type=int, help=T("Wunschport (Vorgabe: 8467)"))
     p.add_argument("--no-browser", action="store_true", help=T("nur starten, Browser nicht öffnen"))
+    p.add_argument("--tunnel", action="store_true", help=T("für F7 von einem anderen Gerät: nur mit Schlüssel, endet mit der Verbindung"))
+    p.add_argument("--account", default="", help=T("mit --tunnel: Konto des anderen Geräts"))
     a = p.parse_args(argv)
+    if a.tunnel:
+        from . import tunnel
+        return tunnel.serve(a.port, a.account)
+    only_here(resolve_local_ui_endpoint()[0])
     return serve(get_app("localUI"), a.port, not a.no_browser)

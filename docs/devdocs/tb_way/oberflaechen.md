@@ -13,6 +13,17 @@
 
 Nichts davon führt eine eigene Liste. Neues erscheint, weil es richtig angemeldet ist, nicht weil es jemand einträgt.
 
+## Auch von einem anderen Gerät
+
+Was in localUI geht, geht auch auf einem Server ohne Desktop: F5, dann F7 (oder `tb @c0`, dann F7) öffnet dessen localUI im
+Browser des eigenen PCs, durch einen SSH-Tunnel. Regeln: [localCLI §4](../../../toolboxv2/tb_core/localCLI/specs.md), Schutz: [localUI §6a](../../../toolboxv2/tb_core/localUI/specs.md).
+
+Dafür muss jede neue Seite:
+
+- relative Adressen benutzen (`/api/…`), nie `localhost:8467`,
+- die Prüfung „nur dieser Rechner“ aus `tb_web.access` oder `localUI/local_only.py` nehmen, keine eigene,
+- nur `127.0.0.1` öffnen. Ohne Anmeldung kommt nichts ins Netz.
+
 ## Was in welchem Schritt dazukommt
 
 | OODA | Zusätzlich |
@@ -47,4 +58,5 @@ Die Tests unten starten einen echten Server und einen Browser, deshalb `--online
 | `test_webrequest.py` | Funktionen mit Anfrage laufen ohne Web, niemand gibt sich als jemand anderes aus |
 | `test_language.py` | Jeder Text hat beide Sprachen. Prüft ganz `tb_core` und jede Datei, die `T` benutzt, ohne Liste |
 | `test_language_ui.py`, `test_setup_page.py` | Kein deutscher Rest auf den echten Seiten, in der CLI, in `/setup` und `/account` |
+| `test_cli_tunnel.py` | F7: localUI eines Geräts im eigenen Browser, über echtes `ssh`; nur mit Schlüssel, danach bleibt nichts übrig |
 | `test_workshop.py`, `test_focus_flow.py` | Bauen, Starten und Ansehen in der Werkstatt |

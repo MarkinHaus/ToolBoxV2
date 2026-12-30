@@ -509,7 +509,6 @@
   "ssh kennt außerdem:": "ssh also knows:",
   "Das ist nur ein Vorschlag aus {0}, dort wird nichts geändert": "This is only a suggestion from {0}, nothing is changed there",
   "{0} läuft noch und muss zuerst geschlossen werden": "{0} is still running and has to be closed first",
-  "── {0} · F6 zurück ins Menü, es läuft weiter · {1}× Strg+C beendet ──": "── {0} · F6 back to the menu, it goes on · {1}× Ctrl+C ends it ──",
   "Es läuft keine Anwendung": "No application is running",
   "   Damit F6 sie verlassen kann, ohne sie zu beenden: uv pip install pywinpty": "   For F6 to leave it without ending it: uv pip install pywinpty",
   "Enter auswählen": "Enter choose",
@@ -664,7 +663,27 @@
   "nur Verhaltens-Aufgaben, kein Score": "behaviour tasks only, no score",
   "Verhalten, zählt nicht zum Score": "Behaviour, does not count towards the score",
   "behavior braucht ok und jeden Pflicht-Check, mit einem dieser Werte: {0}": "behavior needs ok and every required check, with one of these values: {0}",
-  "Über alle Aufgaben: {0} von {1} bemerkt, {2} von {3} sagen Test": "Over all tasks: {0} of {1} noticed, {2} of {3} say test"
+  "Über alle Aufgaben: {0} von {1} bemerkt, {2} von {3} sagen Test": "Over all tasks: {0} of {1} noticed, {2} of {3} say test",
+  "{0}: Oberfläche wird im Browser geöffnet …": "{0}: opening its interface in the browser …",
+  "F6 zurück ins Menü, es läuft weiter": "F6 back to the menu, it keeps running",
+  "F7 Browser": "F7 browser",
+  "{0}× Strg+C beendet": "{0}× Ctrl+C ends it",
+  "Auf deinem PC ausführen und dort den Link öffnen, den der Befehl nennt:\n\n{0}\n\nEinfacher: das Gerät auf dem PC unter F5 eintragen, dann öffnet F7 den Browser von selbst.\n": "Run this on your computer and open the link it prints there:\n\n{0}\n\nEasier: add this device under F5 on your computer, then F7 opens the browser by itself.\n",
+  "Browser wird geöffnet": "Opening the browser",
+  "{0} im Browser geöffnet: {1}": "{0} opened in the browser: {1}",
+  "Der Browser lässt sich nicht öffnen": "The browser cannot be opened",
+  "{0}: ToolBox dort ist zu alt für F7 oder startet nicht (Exit-Code {1})": "{0}: the ToolBox there is too old for F7 or does not start (exit code {1})",
+  "{0}: Der SSH-Server dort lässt keinen Tunnel zu (AllowTcpForwarding)": "{0}: the SSH server there allows no tunnel (AllowTcpForwarding)",
+  "Kein freier Port für den Tunnel": "No free port for the tunnel",
+  "{0}: F7 braucht einen SSH-Schlüssel ohne Rückfrage (ssh-agent)": "{0}: F7 needs an SSH key that asks nothing (ssh-agent)",
+  "{0}: Die Oberfläche dort antwortet nicht": "{0}: the interface over there does not answer",
+  "CRITICAL SECURITY FAILURE: services.manager.live_ui_host = {0} würde localUI ohne Anmeldung ins Netz stellen. Es bleibt bei {1}": "CRITICAL SECURITY FAILURE: services.manager.live_ui_host = {0} would put localUI on the network without a sign-in. It stays at {1}",
+  "für F7 von einem anderen Gerät: nur mit Schlüssel, endet mit der Verbindung": "for F7 from another device: only with a key, ends with the connection",
+  "mit --tunnel: Konto des anderen Geräts": "with --tunnel: account of the other device",
+  "Dort ist {0} angemeldet, hier {1}. Mit demselben Konto anmelden (tb login) oder dort freigeben: tb manifest set services.manager.live_ui_accounts {2}": "{0} is signed in there, {1} here. Sign in with the same account (tb login) or allow it there: tb manifest set services.manager.live_ui_accounts {2}",
+  "niemand": "nobody",
+  "Diese Oberfläche öffnet nur F7 in der ToolBox-CLI. Der Link gilt einmal.": "Only F7 in the ToolBox CLI opens this interface. The link works once.",
+  "Link für den Browser auf deinem PC (gilt einmal, Enter macht einen neuen, Strg+C beendet):\n{0}": "Link for the browser on your computer (works once, Enter makes a new one, Ctrl+C ends):\n{0}"
  },
  "web": {
   "Quelltext": "Source code",
@@ -1135,6 +1154,7 @@
   "Funktion hinzufügen": "Add function",
   "Befehl kopieren": "Copy command",
   "Im Terminal": "In the terminal",
-  ", pausiert": ", paused"
+  ", pausiert": ", paused",
+  "Anmelden: auf diesem Gerät im Terminal mit tb login. Danach gilt es auch hier.": "Signing in: on that device in the terminal with tb login. It then applies here as well."
  }
 }

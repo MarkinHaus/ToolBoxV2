@@ -137,7 +137,8 @@ def main(argv=None) -> int:
                         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     if a.verbose:
         os.environ["TB_DEBUG"] = "1"
-    serve(a.host, a.port, a.standby, a.with_parent)
+    from .app import only_here
+    serve(only_here(a.host), a.port, a.standby, a.with_parent)
     return 0
 
 

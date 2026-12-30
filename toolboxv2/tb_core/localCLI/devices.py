@@ -1,6 +1,7 @@
 """Other ToolBoxes, reached through the `ssh` of the system. Stored: name, address, port, path of `tb`. Never a key."""
 import re
 import shlex
+from ..cliAdapter import ToolError
 from ..lang import T
 
 FIELDS = ("name", "target", "port", "tb")
@@ -58,14 +59,14 @@ def remove(name):
     _ns().update_json("devices", lambda rows: [d for d in rows or [] if d["name"] != name])
 
 
-def command(device, argv, tty, ask=True):
-    """Argument list for `ssh`. ask=False: never a question, for the state in the background.
+def command(device, argv, tty, ask=True, more=()):
+    """Argument list for `ssh`. ask=False: never a question, for the state in the background. more: options for `ssh`.
 
     Port 22 is left out: `-p` would win over the Port that the ssh config has for this name.
     """
     port = [] if device["port"] == 22 else ["-p", str(device["port"])]
     quiet = [] if ask else ["-o", "BatchMode=yes"]
-    return ["ssh", *port, "-o", "ConnectTimeout=8", *quiet, *(["-t"] if tty else []), "--",
+    return ["ssh", *port, "-o", "ConnectTimeout=8", *quiet, *more, *(["-t"] if tty else []), "--",
             device["target"], shlex.join([device["tb"], *argv])]
 
 
@@ -81,6 +82,32 @@ def explain(code, stderr, device):
     if code in (126, 127):
         return T("{0}: {1} wurde dort nicht gefunden", device['name'], device['tb'])
     return None
+
+
+def cli(device, menu=False):
+    """The CLI over there in a terminal of its own, so that F7 opens its localUI in the browser here. -> exit code
+
+    menu: this CLI is around it, F6 leads back to it.
+    """
+    import os
+    import shutil
+    import sys
+
+    from . import foreground, tunnels
+    from .menu import desktop
+    ssh = shutil.which("ssh")
+    if not ssh or foreground.WINDOWS and not foreground._has_winpty():
+        return connect(device, [])
+
+    def done(code, output):
+        if text := explain(code, output, device):
+            print(text, file=sys.stderr)
+    argv = [ssh, *command(device, [], tty=True)[1:]]
+    if not foreground.WINDOWS:
+        argv = [sys.executable, "-c", foreground.CTTY + "import os, sys; os.execv(sys.argv[1], sys.argv[1:])", *argv]
+    # without a desktop here F7 goes on to the device, which tells the command for a computer that has one
+    browser = (lambda: tunnels.show(device)) if desktop() else None
+    return foreground.run(argv, dict(os.environ), device["name"], browser, menu, done)
 
 
 def connect(device, argv):
@@ -144,4 +171,10 @@ def main(argv):
     if device is None:
         print(T("Das Gerät {0!r} gibt es nicht. `tb @` listet alle", name), file=sys.stderr)
         return 1
-    return connect(device, rest)
+    if rest or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return connect(device, rest)
+    try:
+        return cli(device)
+    except ToolError as e:                  # 3x Ctrl+C
+        print(e, file=sys.stderr)
+        return 130

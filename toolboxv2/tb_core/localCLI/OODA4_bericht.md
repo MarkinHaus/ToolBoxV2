@@ -88,13 +88,18 @@ Verhalten: specs.md §2. Tests: `tests/test_localui/test_cli_background.py`, ech
 | 3× Strg+C | nur ab der Tastenauswertung geprüft: Die Wine-Konsole endet bei Strg+C selbst, auch mit einem Miniprogramm |
 | Microsofts `conpty.dll` aus `pywinpty`, neue Fenstergröße, das Aussehen, Windows Terminal | **nicht geprüft**, Wine kann das nicht. Dort lief Wines eigenes ConPTY |
 
-## F6 verlässt eine Anwendung, ohne sie zu beenden
+## F7 öffnet localUI eines Geräts im eigenen Browser
 
-Sie läuft in einem eigenen Terminal (`foreground.py: Session`), Linux und macOS mit `pty`, Windows mit ConPTY über `pywinpty`.
-Verhalten: specs.md §2. Tests: `tests/test_localui/test_cli_background.py`, echte Abläufe im echten Terminal.
+Ein SSH-Tunnel, eine eigene localUI dort, ein Einmal-Schlüssel. Verhalten: specs.md §4, Schutz: localUI/specs.md §6a.
+Tests: `tests/test_localui/test_cli_tunnel.py`, mit echtem `sshd`, zweiter ToolBox und Chromium.
 
-| Windows | Stand |
+| Fund | Behoben |
 |---|---|
-| Ganze CLI mit Windows-Python 3.12 unter Wine: starten, F6 hinaus und hinein, Alt+6, Eingaben, zweite Anwendung, Beenden mit Rückfrage | geht |
-| 3× Strg+C | nur ab der Tastenauswertung geprüft: Die Wine-Konsole endet bei Strg+C selbst, auch mit einem Miniprogramm |
-| Microsofts `conpty.dll` aus `pywinpty`, neue Fenstergröße, das Aussehen, Windows Terminal | **nicht geprüft**, Wine kann das nicht. Dort lief Wines eigenes ConPTY |
+| Windows: Ein `Include /pfad` in der SSH-Konfiguration ließ F5 mit „Non-relative patterns are unsupported“ ausfallen | ja |
+
+| Windows (Windows-Python 3.12 unter Wine) | Stand |
+|---|---|
+| Ganze CLI: F5, Zustand über echtes `ssh.exe` (OpenSSH 9.8, MSYS2), F7, Browser-Aufruf, Eintritt mit Schlüssel | geht |
+| F7 und Alt+7 in der Sitzung, Tunnel über `ssh.exe`, Ende ohne Reste | geht, mit einem kleinen Programm anstelle der CLI des Geräts |
+| CLI des Geräts in der Sitzung | **nicht geprüft**: MSYS2-`ssh.exe` startet in Wines ConPTY nicht („Win32 error 6“) |
+| Microsofts `ssh.exe`, Microsofts `conpty.dll`, Windows Terminal | **nicht geprüft** |
