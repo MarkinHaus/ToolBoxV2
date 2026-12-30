@@ -1,0 +1,47 @@
+# IsaaLoop
+
+Ein isaa-Agent verbessert ein Projekt Runde für Runde in einer Sandbox. Ein festes `eval.py` entscheidet, was bleibt. Regeln: [`specs.md`](../../../docs/devdocs/tb_way/isaa_loop/specs.md).
+
+```bash
+python -m toolboxv2.mods.IsaaLoop start <paket> --model <anbieter/modell>
+```
+
+| Befehl | Wirkung |
+|---|---|
+| `check <paket>` | nennt alles, was fehlt; startet nichts |
+| `start <paket>` | misst den Ausgangsstand, dann laufen die Runden. Strg+C pausiert |
+| `status [lauf] [--json]` | alle Läufe oder einer |
+| `pause` · `resume` · `stop [lauf]` | nach der Runde anhalten · weiter · endgültig beenden |
+| `apply [lauf]` | besten Stand übernehmen: Branch `loop/<name>`, Dateien nach Rückfrage, oder `--to <ordner>` |
+
+Quelle (`source` in `env.yaml`):
+
+| Fall | `path` | `edit` | Ergebnis |
+|---|---|---|---|
+| Git-Repo oder ein Teil davon | Wurzel des Repos | `[src/teil]` | Branch `loop/<name>` |
+| frisches Repo nach `git init`, noch ohne Commit | Wurzel | `["."]` | Branch `loop/<name>` mit dem ersten Commit |
+| Ordner ohne Git | Ordner | `[teil]` | Dateien nach Rückfrage |
+| kein Projekt | weglassen | `["."]`, Startdateien optional in `start/` | `apply --to <ordner>` |
+
+Beim leeren Start muss `eval.py` auch den leeren Stand bestehen lassen, z. B. `result(True, 0.0)`.
+
+Offene Änderungen im Git-Projekt: `start` verlangt `--with-changes` (sie gehören zum Ausgangsstand) oder `--only-committed` (sie bleiben außen vor).
+
+## Paket
+
+| Datei | Inhalt |
+|---|---|
+| `agenttask.md` | Aufgabe für den Agent |
+| `env.yaml` | Quelle, Image, Zeiten, Score, Ende; Beispiel in den Specs §3 |
+| `eval.py` | Messung, siehe unten |
+| `holdout/` | optional, sieht nur `eval.py` |
+| `start/` | Startdateien, wenn es kein Projekt gibt |
+
+```python
+from loop_eval import BASE, NEW, run, result
+
+tests = run(["python", "-m", "pytest", "-q"], cwd=NEW)
+result(tests.returncode == 0, score=1.0, metrics={}, notes=tests.stdout[-500:])
+```
+
+Projekt-Code immer über `run(…)` starten: Er läuft als anderer Nutzer und kann weder `holdout/` lesen noch das Ergebnis schreiben. Ein `import` des Projekts in `eval.py` hebt diesen Schutz auf.

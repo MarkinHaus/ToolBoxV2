@@ -1,6 +1,6 @@
 # Specs: isaa loop (OODA 2)
 
-> **Source of Truth**, freigegeben 2026-12-30. Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md) und deine Antworten. Stand: Tests zu Schritt 1 geschrieben (§11), **warten auf Freigabe**.
+> **Source of Truth**, freigegeben 2026-12-30. Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md) und deine Antworten. Stand: Schritt 1 gebaut, siehe [`OODA4_bericht.md`](OODA4_bericht.md).
 
 ## 1. Entscheidungen
 
@@ -23,7 +23,8 @@
 | S1 | Jeder Lauf hat ein **eigenes** Git-Repo im Lauf-Ordner. Deins wird nur gelesen, bis du übernimmst |
 | S2 | Git-Repo: Stand ist `HEAD`. Nicht committete Änderungen: Rückfrage, ob sie mit sollen |
 | S3 | Teil eines Projekts: `edit` nennt die änderbaren Pfade. Das übrige Repo ist sichtbar (Importe!), Änderungen daran werden verworfen |
-| S4 | Ordner ohne Git: Kopie, erster Commit ist der Ausgangsstand. Kein Projekt: der Generator legt ein kleines Startgerüst an |
+| S4 | Ordner ohne Git: Kopie, erster Commit ist der Ausgangsstand. Kein Projekt: `start/` im Paket, darf fehlen |
+| S4a | **Leerer Start**: ein Repo ohne Commit oder gar kein Projekt geht auch. `edit: ["."]`, `apply` legt den ersten Commit auf `loop/<name>` an. `eval.py` muss den leeren Stand bestehen lassen (z. B. Score 0) |
 | S5 | Je Agent ein Worktree auf dem Host. `.git` kommt nie in den Container, nur der Manager committet |
 | S6 | Dateien aus dem Container sind fremde Daten: keine Symlinks, keine Pfade nach außen, Größenlimit |
 | S7 | `apply`: Git → Branch `loop/<name>` in deinem Repo, ohne Merge. Sonst → Diff zeigen, nach Bestätigung kopieren |

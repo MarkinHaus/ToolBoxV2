@@ -1,0 +1,222 @@
+"""python -m toolboxv2.mods.IsaaLoop check|start|status|pause|resume|stop|apply"""
+import argparse
+import json
+import os
+import signal
+import sys
+import time
+import traceback
+from pathlib import Path
+
+from toolboxv2.tb_core.lang import T
+
+ERRORS = 1
+
+
+_terminal = None
+
+
+def say(*text) -> None:
+    print(*text, file=_terminal or sys.stdout, flush=True)
+
+
+def _quiet() -> Path:
+    """Everything that isaa and its libraries print goes to a file; the terminal is for say()."""
+    global _terminal
+    from .loop import root
+    log = root().parent / "log.txt"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if log.exists() and log.stat().st_size > 20 * 1024 ** 2:
+        log.replace(log.with_suffix(".old.txt"))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    _terminal = os.fdopen(os.dup(1), "w", encoding=sys.stdout.encoding, errors="replace")
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.dup2(fd, 1)
+    os.dup2(fd, 2)
+    os.close(fd)
+    return log
+
+
+def _ask(question: str) -> str:
+    print(question, end="", file=_terminal or sys.stdout, flush=True)
+    return sys.stdin.readline().strip().lower()
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m toolboxv2.mods.IsaaLoop",
+                                description=T("Ein Agent verbessert ein Projekt Runde für Runde, ein festes Eval entscheidet."))
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def add(name, fn, text, run=True):
+        s = sub.add_parser(name, help=text, description=text)
+        s.set_defaults(fn=fn)
+        if run:
+            s.add_argument("run", nargs="?", help=T("Name eines Laufs oder sein Anfang; ohne: der letzte"))
+        else:
+            s.add_argument("package", type=Path, help=T("Ordner mit agenttask.md, eval.py und env.yaml"))
+            s.add_argument("--model", default=os.getenv("COMPLEXMODEL", ""), help=T("Modell des Agents, anbieter/name"))
+        return s
+    add("check", check, T("Paket und Rechner prüfen, nichts starten"), run=False)
+    s = add("start", start, T("Ausgangsstand messen und loslegen; Strg+C pausiert"), run=False)
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--with-changes", dest="changes", action="store_const", const=True,
+                   help=T("Änderungen, die nicht committet sind, gehören zum Ausgangsstand"))
+    g.add_argument("--only-committed", dest="changes", action="store_const", const=False,
+                   help=T("Der Ausgangsstand ist der letzte Commit"))
+    add("status", status, T("Läufe zeigen")).add_argument("--json", action="store_true", help=T("für Programme"))
+    add("pause", pause, T("Nach der laufenden Runde anhalten"))
+    add("resume", resume, T("Nach der letzten fertigen Runde weitermachen"))
+    add("stop", stop, T("Endgültig beenden, der beste Stand bleibt"))
+    s = add("apply", apply, T("Den besten Stand übernehmen"))
+    s.add_argument("--yes", action="store_true", help=T("nicht nachfragen"))
+    s.add_argument("--to", type=Path, help=T("in einen neuen Ordner statt ins Projekt"))
+    return p
+
+
+def check(a) -> int:
+    from . import loop, package
+    p = package.load(a.package)
+    if problems := loop.missing(p, a.model):
+        raise loop.LoopError("\n".join(problems))
+    say(T("{0}: alles da", p.name))
+    return 0
+
+
+def start(a) -> int:
+    from . import loop
+    say(T("Ausgangsstand wird gemessen …"))
+    return _follow(loop.create(a.package, a.model, a.changes))
+
+
+def resume(a) -> int:
+    from . import loop
+    return _follow(loop.get(a.run))
+
+
+def _line(row: dict) -> str:
+    score = "-" if row["score"] is None else f"{row['score']:g}"
+    text = " ".join((row["idea"] or row["notes"]).split())[:100]
+    return f"{row['round']:>4}  {row['decision']:<8} {score:>10}  {text}"
+
+
+def _follow(run) -> int:
+    """Work on the run in this process until it is over or paused."""
+    from toolboxv2.tb_web import runs
+
+    from . import loop
+    job, pressed = loop.begin(run), []
+    runner = runs.Runner()
+
+    def ctrl_c(*_):
+        pressed.append(1)
+        loop.interrupted.set()
+        runner._interrupt(job.id)
+    signal.signal(signal.SIGINT, ctrl_c)
+    say(T("Lauf {0}, Modell {1}. Strg+C pausiert.", run.id, run.info["model"]))
+    shown = 0
+    runner.start()
+    while True:
+        over = job.status in (*runs.OVER, runs.PAUSED) and not runner.busy
+        for row in run.rows[shown:]:
+            say(_line(row))
+            shown += 1
+        if over:
+            break
+        time.sleep(0.2)
+    runner.stop()
+    (run.folder / "worker.json").unlink(missing_ok=True)
+    s = run.summary()
+    _show(s)
+    if pressed:
+        return 130
+    return 0 if s["state"] == runs.DONE or (s["state"] == runs.PAUSED and not s["reason"]) else ERRORS
+
+
+def _show(s: dict) -> None:
+    from toolboxv2.tb_web import runs
+    names = {runs.WAITS: T("wartet"), runs.RUNS: T("läuft"), runs.DONE: T("fertig"), runs.FAILED: T("fehler"),
+             runs.CANCELLED: T("abgebrochen"), runs.PAUSED: T("pausiert"), "unterbrochen": T("unterbrochen")}
+    say(T("{0}: {1}, Runde {2}, Score {3} (Anfang {4})", s["id"], names[s["state"]], s["round"],
+            f"{s['best']['score']:g}", f"{s['base']['score']:g}") + (f" · {s['reason']}" if s["reason"] else ""))
+
+
+def status(a) -> int:
+    from . import loop
+    if a.json:
+        say(json.dumps(loop.get(a.run).summary(), ensure_ascii=False))
+    elif a.run:
+        run = loop.get(a.run)
+        _show(run.summary())
+        for row in run.rows:
+            say(_line(row))
+    else:
+        runs = loop.every()
+        for run in runs:
+            _show(run.summary())
+        if not runs:
+            say(T("Es gibt noch keinen Lauf"))
+    return 0
+
+
+def pause(a) -> int:
+    from . import loop
+    run = loop.get(a.run)
+    loop.pause(run)
+    say(T("{0} hält nach der laufenden Runde an", run.id))
+    return 0
+
+
+def stop(a) -> int:
+    from . import loop
+    run = loop.get(a.run)
+    loop.stop(run)
+    _show(run.summary())
+    return 0
+
+
+def apply(a) -> int:
+    from . import loop
+    from .source import SourceError, Workspace
+    run = loop.get(a.run)
+    package, info, best = run.package, run.info, run.state["best"]
+    space = Workspace(run.folder, package)
+    if best["commit"] == info["base"]:
+        raise loop.LoopError(T("Es gibt nichts zu übernehmen, der Ausgangsstand ist noch der beste"))
+    if a.to:
+        space.to_new(best["commit"], a.to.expanduser().resolve())
+        say(T("Kopiert nach {0}", a.to))
+        return 0
+    if package.source.path is None:
+        raise SourceError(T("Der Lauf hat kein Projekt. Gib mit --to <ordner> an, wohin das Ergebnis soll."))
+    if info["head"] is not None:
+        branch = space.to_branch(info["head"], best["commit"], T("isaa loop {0}: Score {1} statt {2} nach {3} Runden", run.id,
+                                                                 f"{best['score']:g}", f"{run.state['base']['score']:g}",
+                                                                 best["round"]))
+        look = f"git diff HEAD {branch}" if info["head"] else f"git checkout {branch}"
+        say(T("Branch {0} in {1} angelegt. Ansehen: {2}", branch, package.root, look))
+        return 0
+    say(space.diff(info["base"], best["commit"]))
+    if not a.yes and _ask(T("In {0} kopieren? [j/N] ", package.root)) not in ("j", "ja", "y", "yes"):
+        say(T("Nichts kopiert"))
+        return ERRORS
+    names = space.to_folder(info["base"], best["commit"])
+    say(T("Kopiert: {0}", ", ".join(names)))
+    return 0
+
+
+def main(argv=None) -> int:
+    a = parser().parse_args(argv)
+    log = _quiet()
+    from . import evalrun, loop, package, source
+    try:
+        return a.fn(a)
+    except (loop.LoopError, package.PackageError, source.SourceError, evalrun.DockerError) as e:
+        say(e)
+        return ERRORS
+    except KeyboardInterrupt:
+        return 130
+    except Exception as e:
+        traceback.print_exc()
+        say(T("Unerwarteter Fehler: {0}. Einzelheiten in {1}", f"{type(e).__name__}: {e}", log))
+        return ERRORS

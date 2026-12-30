@@ -12,6 +12,7 @@ from unittest import mock
 
 from toolboxv2 import get_app
 from toolboxv2.mods.isaa.base.Agent.builder import AgentConfig, FlowAgentBuilder
+from toolboxv2.mods.isaa.base.Agent.execution_engine import ExecutionContext
 from toolboxv2.mods.isaa.base.Agent.flow_agent import _SHARED_TOOLS
 from toolboxv2.mods.isaa.base.Agent.vfs_memory_bridge import GLOBAL_INDEX_SPACE, VFSMemoryIndexer
 from toolboxv2.mods.isaa.base.patch import sandbox_backend as sb
@@ -125,6 +126,32 @@ class Isolated(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Host-weit geteilt", guide)
         self.assertNotIn("sync ins VFS", guide)
         self.assertIn("nur lesbar", guide)
+
+    async def test_sub_agents_docker_and_lsp_can_be_switched_off(self):
+        for on in (True, False):
+            b = self.builder(f"{self.name}_{on}").with_only_custom_tools(keep=["sandbox_shell"])
+            if not on:
+                b.with_sub_agents(False).with_docker(False).with_lsp(False)
+            agent, session = await self.session(b, sid=f"s_{on}")
+            engine = agent._get_execution_engine()
+            engine._current_session = session
+            names = {t["function"]["name"] for t in engine._get_tool_definitions(ExecutionContext(session_id=f"s_{on}"))}
+            self.assertEqual(on, "spawn_sub_agent" in names)
+            self.assertIn("sandbox_shell", names)
+        self.assertEqual((False, False), (agent.amd.enable_docker, agent.amd.enable_lsp))
+
+    async def test_a_port_that_somebody_else_took_is_tried_again(self):
+        calls = []
+
+        def docker(*args, **kw):
+            calls.append(args)
+            taken = args[0] == "run" and sum(c[0] == "run" for c in calls) == 1
+            return mock.Mock(returncode=125 if taken or args[0] == "inspect" else 0, stdout="",
+                             stderr="bind: address already in use" if taken else "")
+        with mock.patch.object(sb, "_docker", docker), mock.patch.object(sb, "STATE_DIR", self.tmp):
+            got = sb.DockerLifecycle(self.name)._ensure()
+        self.assertTrue(got["success"], got)
+        self.assertEqual(["inspect", "run", "rm", "run", "exec"], [c[0] for c in calls])
 
     async def test_config_survives_saving(self):
         config = (self.builder().with_only_custom_tools(keep=["look_at"]).with_private_global(self.tmp / "g")

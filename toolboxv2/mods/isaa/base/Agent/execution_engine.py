@@ -1913,6 +1913,7 @@ class ExecutionEngine(SubAgentResumeExtension):
         _engine_cfg = get_engine_config()
         self.taskmap_preinject = _engine_cfg.taskmap_preinject
         self.notes_gate = _engine_cfg.notes_gate
+        self.loop_detection = True  # False: the same call again is fine, e.g. polling a long job in a sandbox
 
         # Sub-agent state
         self.is_sub_agent = is_sub_agent
@@ -4045,10 +4046,15 @@ BEISPIELE:
         """Sub-agents of the chat that ran last."""
         return self._sub_managers.get(getattr(self._current_session, "session_id", None))
 
+    def _may_spawn(self) -> bool:
+        return not self.is_sub_agent and getattr(getattr(self.agent, "amd", None), "sub_agents", True) is not False
+
     async def _sub_agent_tool(self, ctx: ExecutionContext, name: str, args: dict) -> str:
         """spawn_sub_agent, wait_for, resume_sub_agent, sub_agents_status -> text for the main agent"""
         if self.is_sub_agent:
             return "ERROR: Sub-agents cannot spawn or steer other sub-agents! Max depth is 1."
+        if not self._may_spawn():
+            return "ERROR: This agent has no sub-agents (with_sub_agents(False))."
         manager = self._sub_managers.get(ctx.session_id)
         if manager is None:
             return "ERROR: SubAgentManager not initialized."
@@ -4247,7 +4253,7 @@ BEISPIELE:
         # ── Pre-call bookkeeping (same as _execute_tool_call) ──
         async with ctx.lock:
             ctx.tools_used.append(f_name)
-            loop_detected = ctx.loop_detector.record(f_name, f_args)
+            loop_detected = self.loop_detection and ctx.loop_detector.record(f_name, f_args)
 
         if loop_detected:
             _obs = getattr(self.agent, 'obs', None)
@@ -4450,7 +4456,7 @@ BEISPIELE:
             # Track tool usage
             ctx.tools_used.append(f_name)
             # Loop detection (record before execution)
-            loop_detected = ctx.loop_detector.record(f_name, f_args)
+            loop_detected = self.loop_detection and ctx.loop_detector.record(f_name, f_args)
 
         if loop_detected:
             _obs = getattr(self.agent, 'obs', None)
@@ -6004,7 +6010,7 @@ BEISPIELE:
         definitions.extend(SKILL_DISCOVERY_TOOLS)
 
         # 3. Sub-agent tools (ONLY for main agent)
-        if not self.is_sub_agent:
+        if self._may_spawn():
             definitions.extend(SUB_AGENT_TOOLS)
             definitions.append(RESUME_SUB_AGENT_TOOL)
 
@@ -6165,8 +6171,9 @@ BEISPIELE:
                 "- Done item -> flip `- [ ]` to `- [x]`.",
                 "- Before final_answer read checklist.md and findings.md; every `- [ ]` is done or listed in open.md with a reason.",
                 "",
-                "- Sub-Agent Management: spawn_sub_agent, wait_for, resume_sub_agent",
-                "  → If a sub-agent stops with max_iterations, paused or failed, resume_sub_agent continues exactly there",
+                *(["- Sub-Agent Management: spawn_sub_agent, wait_for, resume_sub_agent",
+                   "  → If a sub-agent stops with max_iterations, paused or failed, resume_sub_agent continues exactly there",
+                   ] if self._may_spawn() else []),
                 "",
                 "TASK GUIDES (task_guid tool):",
                 "- At the START of complex tasks: call task_guid(action='get', query='<short task description>').",

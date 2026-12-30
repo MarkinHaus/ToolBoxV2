@@ -26,6 +26,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -144,7 +145,8 @@ def _docker(*args: str, timeout: float = 120) -> subprocess.CompletedProcess:
 
 
 def _free_port(lo: int = PORT_RANGE[0], hi: int = PORT_RANGE[1]) -> int:
-    for port in range(lo, hi + 1):
+    first = random.randint(lo, hi)              # not the lowest: another TB_HOME, with its own lock, looks too
+    for port in (*range(first, hi + 1), *range(lo, first)):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             if s.connect_ex(("127.0.0.1", port)) != 0:
                 return port
@@ -267,22 +269,26 @@ class DockerLifecycle:
         if state in ("exited", "created", "paused"):
             _docker("rm", "-f", self.container, timeout=30)
 
-        port = _free_port()
         vol_args: list[str] = []
         for host, cont in mounts:
             Path(host).mkdir(parents=True, exist_ok=True)
             vol_args += ["-v", f"{host}:{cont}"]
-        run = _docker(
-            "run", "-d", "--name", self.container,
-            "--security-opt", "seccomp=unconfined",
-            "--restart", "unless-stopped",
-            "--label", "tb.sandbox=1", "--label", f"tb.agent={self.agent_name}",
-            "-p", f"127.0.0.1:{port}:8080",      # the API has no password: only this machine
-            *(f"--{k}={v}" for k, v in self.limits.items()),
-            *vol_args,
-            AIO_IMAGE,
-            timeout=120,
-        )
+        for _ in range(5):
+            port = _free_port()
+            run = _docker(
+                "run", "-d", "--name", self.container,
+                "--security-opt", "seccomp=unconfined",
+                "--restart", "unless-stopped",
+                "--label", "tb.sandbox=1", "--label", f"tb.agent={self.agent_name}",
+                "-p", f"127.0.0.1:{port}:8080",      # the API has no password: only this machine
+                *(f"--{k}={v}" for k, v in self.limits.items()),
+                *vol_args,
+                AIO_IMAGE,
+                timeout=120,
+            )
+            if run.returncode == 0 or not re.search("already (in use|allocated)", run.stderr):
+                break
+            _docker("rm", "-f", self.container, timeout=30)      # somebody else was faster; docker left it behind
         if run.returncode != 0:
             return _err(f"docker run failed: {run.stderr[-500:]}")
 
@@ -568,7 +574,8 @@ class AIOSandboxBackend:
         p = self._job_paths(label)
         out = self._exec_raw(
             f"mkdir -p '{p['dir']}'; "
-            f"if [ -f '{p['pid']}' ] && kill -0 $(cat '{p['pid']}') 2>/dev/null; "
+            # The exit file counts first: without an init in the container a finished job stays as a zombie
+            f"if [ ! -f '{p['exit']}' ] && [ -f '{p['pid']}' ] && kill -0 $(cat '{p['pid']}') 2>/dev/null; "
             f"then echo RUN; else echo IDLE; fi; "
             f"([ -f '{p['log']}' ] && wc -c < '{p['log']}') || echo 0; "
             f"([ -f '{p['exit']}' ] && cat '{p['exit']}') || echo NA",

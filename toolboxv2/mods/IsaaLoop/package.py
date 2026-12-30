@@ -1,0 +1,148 @@
+"""The loop package: agenttask.md, eval.py, env.yaml, optional holdout/ and start/ (specs §3)."""
+import math
+import subprocess
+from pathlib import Path
+from typing import Annotated, Literal, Optional
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from toolboxv2.tb_core.lang import T
+
+Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+Count = Annotated[int, Field(gt=0)]
+
+
+class PackageError(ValueError):
+    """Everything that is wrong with a package, one problem per line."""
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Source(Strict):
+    path: Optional[str] = None                  # None: the folder start/ of the package
+    edit: Annotated[list[str], Field(min_length=1)]
+    forbid: list[str] = []
+
+
+class Limits(Strict):
+    cpus: Optional[Positive] = None
+    memory: Optional[Annotated[str, Field(pattern=r"^\d+[bkmgBKMG]?$")]] = None
+
+
+class Time(Strict):
+    round_min: Positive
+    eval_min: Positive
+
+
+class Mode(Strict):
+    agents: Count = 1
+    share: Literal["half", "all", "none"] = "half"
+    team: Literal["off", "shared", "isolated"] = "off"
+
+    @field_validator("team", mode="before")
+    @classmethod
+    def _off(cls, v):
+        return "off" if v is False else v       # YAML reads a bare `off` as False
+
+
+class Score(Strict):
+    direction: Literal["max", "min"]
+    min_delta: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0
+    repeat: Count = 1
+
+
+class Stop(Strict):
+    rounds: Optional[Count] = None
+    plateau: Optional[Count] = None             # rounds in a row without an improvement
+    score: Optional[Annotated[float, Field(allow_inf_nan=False)]] = None
+    tokens: Optional[Count] = None
+    hours: Optional[Positive] = None
+
+
+class Package(Strict):
+    name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
+    source: Source
+    image: Annotated[str, Field(min_length=1, pattern=r"^[^\s-]\S*$")]
+    setup: list[str] = []
+    limits: Limits = Limits()
+    network: bool = True
+    time: Time
+    mode: Mode = Mode()
+    score: Score
+    stop: Stop
+    seed: int = 1
+
+    _folder: Path = None
+
+    @property
+    def folder(self) -> Path:
+        return self._folder
+
+    @property
+    def root(self) -> Path:
+        """The project on this machine; it is only read until `apply`."""
+        path = self.source.path
+        return (self.folder / "start" if path is None else self.folder / Path(path).expanduser()).resolve()
+
+    def better(self, score: float, than: float) -> bool:
+        gain = score - than if self.score.direction == "max" else than - score
+        # 0.3 - 0.2 is a little less than 0.1
+        return gain > 0 and (gain >= self.score.min_delta or math.isclose(gain, self.score.min_delta, rel_tol=1e-9))
+
+
+def git_root(folder: Path) -> Optional[Path]:
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True)
+    return Path(r.stdout.strip()).resolve() if r.returncode == 0 else None
+
+
+def _paths(package: Package) -> list[str]:
+    root, out = package.root, []
+    if not root.is_dir() and package.source.path is None and package.source.edit == ["."]:
+        return []                                       # from nothing
+    if not root.is_dir():
+        return [T("source.path: Ordner {0} gibt es nicht", root)]
+    if package.source.path is not None and (top := git_root(root)) and top != root:
+        inner = root.relative_to(top)
+        edit = ", ".join((inner / e).as_posix() for e in package.source.edit)
+        out.append(T("source.path liegt in einem Git-Repo. Nimm dessen Wurzel: path: {0}, edit: [{1}]", top, edit))
+    for field, names in (("edit", package.source.edit), ("forbid", package.source.forbid)):
+        for name in names:
+            path = Path(name)
+            if path.is_absolute() or ".." in path.parts or ".git" in path.parts:
+                out.append(T("source.{0}: {1} muss ein Pfad innerhalb der Quelle sein", field, name))
+            elif not (root / path).exists() and field == "edit":
+                out.append(T("source.{0}: {1} gibt es in {2} nicht", field, name, root))
+            elif not (root / path).resolve().is_relative_to(root):
+                out.append(T("source.{0}: {1} ist ein Link nach außerhalb", field, name))
+    return out
+
+
+def load(folder) -> Package:
+    """Read and check a package. PackageError names every problem at once."""
+    folder = Path(folder).expanduser().resolve()
+    if not folder.is_dir():
+        raise PackageError(T("Paket-Ordner {0} gibt es nicht", folder))
+    problems = [T("{0} fehlt", n) for n in ("agenttask.md", "eval.py", "env.yaml") if not (folder / n).is_file()]
+    package = None
+    if (folder / "env.yaml").is_file():
+        try:
+            package = Package.model_validate(yaml.safe_load((folder / "env.yaml").read_text(encoding="utf-8")) or {})
+        except yaml.YAMLError as e:
+            problems.append(f"env.yaml: {e}")
+        except ValidationError as e:
+            problems += [f"env.yaml: {'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()]
+    if package:
+        package._folder = folder
+        problems += _paths(package)
+        if not package.stop.model_dump(exclude_none=True):
+            problems.append(T("stop: mindestens ein Ende angeben (rounds, plateau, score, tokens oder hours)"))
+        if package.mode.agents > 1 or package.mode.team != "off":
+            problems.append(T("mode: mehrere Agents und Teams gibt es noch nicht, nur agents: 1 und team: off"))
+        if not package.network:
+            problems.append(T("network: false gibt es für den Agent noch nicht; das Eval läuft immer ohne Netz"))
+    if problems:
+        raise PackageError("\n".join(problems))
+    return package

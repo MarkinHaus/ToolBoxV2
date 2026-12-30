@@ -511,8 +511,14 @@ class AgentConfig(BaseModel):
 
     # Isolation, see with_only_custom_tools / with_private_global / with_sandbox
     keep_tools: Optional[list[str]] = None
+    sub_agents: bool = True
     private_global: Optional[str] = None
     sandbox: Optional[dict[str, Any]] = None
+
+    # Docker VFS and LSP of the sessions. None = the default of AgentModelData
+    enable_docker: Optional[bool] = None
+    enable_lsp: Optional[bool] = None
+    docker_config: Optional[DockerConfig] = None
 
     # Rule config path
     rule_config_path: Optional[str] = None
@@ -1151,6 +1157,11 @@ class FlowAgentBuilder:
         iprint(f"Added tools from module {module.__name__}")
         return self
 
+    def with_sub_agents(self, enabled: bool = True) -> "FlowAgentBuilder":
+        """May the agent start sub-agents (spawn_sub_agent and the tools around it)? Not called: yes."""
+        self.config.sub_agents = enabled
+        return self
+
     def with_docker_vfs(self, config: DockerConfig | None = None) -> "FlowAgentBuilder":
         """Enable Docker VFS"""
         self.config.docker_config = config or DockerConfig()
@@ -1517,9 +1528,15 @@ class FlowAgentBuilder:
                     enable_jobs=self.config.enable_jobs,
                     system_knowledge=self.config.system_knowledge,
                     keep_tools=self.config.keep_tools,
+                    sub_agents=self.config.sub_agents,
+                    docker_config=self.config.docker_config,
                     private_global=self.config.private_global,
                     sandbox=self._sandbox_options(),
                 )
+                if self.config.enable_docker is not None:
+                    amd.enable_docker = self.config.enable_docker
+                if self.config.enable_lsp is not None:
+                    amd.enable_lsp = self.config.enable_lsp
                 # Select the execution engine (v3 default | page drop-in).
                 amd.engine = getattr(self.config, "engine", "v3")
 

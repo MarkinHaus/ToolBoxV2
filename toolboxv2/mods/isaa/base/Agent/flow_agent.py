@@ -421,7 +421,12 @@ def _choose_session_tools(amd: AgentModelData, tools: list[dict]) -> list[dict]:
     unknown = wanted - {t["name"] for t in tools}
     if unknown:
         raise ValueError(f"agent '{amd.name}': unknown built-in tools {sorted(unknown)}")
-    return [t for t in tools if t["name"] in wanted]
+    # chosen on purpose, so in the schema of every request and not behind load_tools
+    return [{**t, "category": [*_as_list(t.get("category")), "core"]} for t in tools if t["name"] in wanted]
+
+
+def _as_list(value) -> list:
+    return [value] if isinstance(value, str) else [*(value or [])]
 
 
 class FlowAgent:

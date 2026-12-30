@@ -1,0 +1,261 @@
+"""The repository of a run: taken from the project, changed by the agents, given back by `apply` (specs §2)."""
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+
+from toolboxv2.tb_core.lang import T
+
+from .package import Package, git_root
+
+MAX_BYTES = 200 * 1024 ** 2
+JUNK = {"__pycache__", ".pytest_cache", ".git"}
+
+
+class SourceError(RuntimeError):
+    pass
+
+
+class Undecided(SourceError):
+    """The project has changes that are not committed, and nobody said what to do with them."""
+
+
+class TooLarge(SourceError):
+    pass
+
+
+def git(folder, *args, env=None, input=None, text=True):
+    """No hooks, no signing, no lock files in a repository that is only read."""
+    r = subprocess.run(["git", "--no-optional-locks", "-c", f"core.hooksPath={os.devnull}", "-c", "commit.gpgsign=false",
+                        "-c", "core.autocrlf=false", "-c", "core.quotepath=false", "-c", "protocol.file.allow=always",
+                        *map(str, args)],
+                       cwd=folder, capture_output=True, input=input, env={**os.environ, **(env or {})})
+    if r.returncode:
+        raise SourceError(f"git {' '.join(map(str, args[:3]))}: {r.stderr.decode(errors='replace').strip()[-800:]}")
+    return r.stdout.decode(errors="surrogateescape").strip() if text else r.stdout
+
+
+EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"        # the empty tree, git knows it without storing it
+AUTHOR = ("-c", "user.name=isaa loop", "-c", "user.email=isaa-loop@localhost")
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _inside(path: PurePosixPath, folders) -> bool:
+    return any(path.is_relative_to(PurePosixPath(f)) for f in folders)
+
+
+def changes(project: Path) -> list[str]:
+    """Paths that differ from HEAD, new files included, ignored ones not."""
+    out = git(project, "status", "--porcelain=v1", "-z", "--no-renames", "-uall", text=False)
+    return [os.fsdecode(x[3:]) for x in out.split(b"\0") if x]
+
+
+class Workspace:
+    """folder/repo: the history of the run; folder/tree: the checkout the results of the agent go into."""
+
+    def __init__(self, folder: Path, package: Package):
+        self.folder, self.package = Path(folder), package
+        self.repo, self.tree = self.folder / "repo", self.folder / "tree"
+
+    # -- take -----------------------------------------------------------------------
+    def create(self, with_changes=None) -> dict:
+        """-> {"base": commit to start from, "head": commit of the project, "" = a repository without one, None = no git}"""
+        root, head = self.package.root, None
+        is_git = self.package.source.path is not None and git_root(root) is not None
+        changed = []
+        if is_git:
+            try:
+                head = git(root, "rev-parse", "HEAD")
+            except SourceError:
+                head = ""                               # just made by `git init`
+            changed = changes(root)
+            if changed and with_changes is None:
+                raise Undecided(T("In {0} sind {1} Änderungen nicht committet. Mit --with-changes gehören sie zum "
+                                  "Ausgangsstand, mit --only-committed nicht.", root, len(changed)))
+        self.repo.mkdir(parents=True)
+        git(self.repo, "init", "-q")
+        git(self.repo, "config", "gc.auto", "0")
+        if is_git:
+            if head:
+                git(self.repo, "fetch", "-q", "--no-tags", "--depth", "1", root.as_uri(), "HEAD")
+                git(self.repo, "checkout", "-q", "--detach", head)
+            else:
+                self._commit(self.repo, "start")
+            if changed and with_changes:
+                for name in changed:
+                    _remove(self.repo / name)
+                    if os.path.lexists(root / name) and not (root / name).is_dir():
+                        (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(root / name, self.repo / name, follow_symlinks=False)
+                self._commit(self.repo, "changes that were not committed")
+        else:
+            if root.is_dir():                           # without a project, `start` may be missing: from nothing
+                shutil.copytree(root, self.repo, symlinks=True, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
+            self._commit(self.repo, "start")
+        base = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "update-ref", "refs/loop/base", base)
+        git(self.repo, "worktree", "add", "-q", "--detach", self.tree, base)
+        return {"base": base, "head": head}
+
+    @staticmethod
+    def _commit(tree: Path, message: str) -> str:
+        git(tree, "add", "-A")
+        git(tree, *AUTHOR, "commit", "-q", "--allow-empty", "-m", message)
+        return git(tree, "rev-parse", "HEAD")
+
+    # -- to the agent and back ------------------------------------------------------
+    def export(self, commit: str, folder: Path) -> Path:
+        """The files of a commit, without git."""
+        _remove(folder)
+        folder.mkdir(parents=True)
+        index = {"GIT_INDEX_FILE": str(self.folder / f"index-{os.getpid()}")}
+        try:
+            git(self.repo, "read-tree", commit, env=index)
+            git(self.repo, "checkout-index", "-a", f"--prefix={folder}/", env=index)
+        finally:
+            Path(index["GIT_INDEX_FILE"]).unlink(missing_ok=True)
+        return folder
+
+    def pack(self, commit: str, target: Path) -> Path:
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            files = self.export(commit, Path(tmp) / "f")
+            with tarfile.open(target, "w") as tar:
+                tar.add(files, arcname=".")
+        return target
+
+    def take(self, archive: Path, commit: str, base: str, message: str):
+        """Put the edit paths of an archive from the sandbox on top of `commit`. -> new commit, None = no change.
+
+        The archive is foreign data: only plain files count, only below the edit paths, never below forbid."""
+        source, tree = self.package.source, self.tree
+        git(tree, "checkout", "-q", "--detach", "--force", commit)
+        git(tree, "clean", "-qfdx")
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            links = self._unpack(archive, Path(tmp))
+            for name in source.edit:
+                target, new = tree / name, Path(tmp) / name
+                if PurePosixPath(name) == PurePosixPath("."):
+                    for old in tree.iterdir():
+                        if old.name != ".git":
+                            _remove(old)
+                    shutil.copytree(new, tree, dirs_exist_ok=True)
+                    continue
+                _remove(target)
+                if new.is_dir():
+                    shutil.copytree(new, target)
+                elif new.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(new, target)
+        for line in git(tree, "ls-tree", "-r", "-z", commit).split("\0"):       # links that were there before
+            mode, _, rest = line.partition(" ")
+            name = rest.partition("\t")[2]
+            if mode == "120000" and links.get(name) == git(tree, "show", f"{commit}:{name}"):
+                git(tree, "checkout", "-q", commit, "--", name)
+        for name in source.forbid:
+            _remove(tree / name)
+            if git(tree, "ls-tree", base, "--", name):
+                git(tree, "checkout", "-q", base, "--", name)
+        new = self._commit(tree, message)
+        return None if git(tree, "rev-parse", f"{new}^{{tree}}") == git(tree, "rev-parse", f"{commit}^{{tree}}") else new
+
+    def _unpack(self, archive: Path, folder: Path) -> dict:
+        source, total, links = self.package.source, 0, {}
+        with tarfile.open(archive, "r:") as tar:
+            for member in tar:
+                path = PurePosixPath(member.name)
+                if path.is_absolute() or ".." in path.parts or JUNK & {*path.parts} \
+                        or not _inside(path, source.edit) or _inside(path, source.forbid):
+                    continue
+                target = folder / path
+                if member.issym():
+                    links[path.as_posix()] = member.linkname
+                elif member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                elif member.isreg():
+                    total += member.size
+                    if total > MAX_BYTES:
+                        raise TooLarge(T("Das Ergebnis ist größer als {0} MB", MAX_BYTES // 1024 ** 2))
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with target.open("wb") as f:
+                        shutil.copyfileobj(tar.extractfile(member), f)
+                    target.chmod(0o755 if member.mode & 0o100 else 0o644)
+        return links
+
+    def remember(self, commit: str, number: int) -> None:
+        """Discarded states stay readable too."""
+        git(self.repo, "update-ref", f"refs/loop/round-{number}", commit)
+
+    # -- give back --------------------------------------------------------------------
+    def diff(self, a: str, b: str) -> str:
+        return git(self.repo, "diff", "--no-ext-diff", "--no-color", a, b)
+
+    def changed(self, a: str, b: str) -> list[str]:
+        return [x for x in git(self.repo, "diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if x]
+
+    def to_branch(self, head: str, best: str, message: str) -> str:
+        """One commit on top of the commit the run started from ("" = the first one). Neither the files nor HEAD of the project change."""
+        root, branch = self.package.root, f"loop/{self.package.name}"
+        patch = git(self.repo, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-color", head or EMPTY, best, text=False)
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+            git(root, "read-tree", *([head] if head else ["--empty"]), env=index)
+            if patch:
+                git(root, "apply", "--cached", "--whitespace=nowarn", "-", env=index, input=patch)
+            tree = git(root, "write-tree", env=index)
+        commit = git(root, *(AUTHOR if not self._has_user(root) else ()), "commit-tree", tree,
+                     *(["-p", head] if head else []), "-m", message)
+        try:
+            git(root, "update-ref", f"refs/heads/{branch}", commit, "0" * len(commit))      # only if it is new
+        except SourceError:
+            raise SourceError(T("Den Branch {0} gibt es schon. Benenne ihn um oder lösche ihn, dann noch einmal.",
+                                branch)) from None
+        return branch
+
+    @staticmethod
+    def _has_user(root: Path) -> bool:
+        try:
+            return bool(git(root, "config", "user.email") and git(root, "config", "user.name"))
+        except SourceError:
+            return False
+
+    def _blob(self, commit: str, name: str):
+        """(content, mode) or None"""
+        line = git(self.repo, "ls-tree", commit, "--", name)
+        return (git(self.repo, "show", f"{commit}:{name}", text=False), line.split(" ")[0]) if line else None
+
+    def to_folder(self, base: str, best: str) -> list[str]:
+        """Copy the changes into a project without git. Files that changed since the start stop everything."""
+        root, names = self.package.root, self.changed(base, best)
+        moved = []
+        for name in names:
+            now, old = root / name, self._blob(base, name)
+            if not now.parent.resolve().is_relative_to(root) or now.is_symlink():
+                same = False
+            else:
+                same = (now.is_file() and now.read_bytes() == old[0]) if old else not now.exists()
+            if not same:
+                moved.append(name)
+        if moved:
+            raise SourceError(T("Seit dem Start geändert, nichts wurde kopiert: {0}", ", ".join(moved)))
+        for name in names:
+            new = self._blob(best, name)
+            if new is None:
+                (root / name).unlink()
+                continue
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(new[0])
+            (root / name).chmod(0o755 if new[1] == "100755" else 0o644)
+        return names
+
+    def to_new(self, best: str, folder: Path) -> None:
+        if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+            raise SourceError(T("{0} ist nicht leer", folder))
+        self.export(best, folder)
