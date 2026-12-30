@@ -4,7 +4,7 @@ Stand: 2026-12-30 · nach [`specs.md`](specs.md) §9 · Lesezeit: 5 Minuten
 
 **Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · 7 Validieren · 8 Umstellen · **▶ 9 Validieren**
 
-**Ergebnis:** Windows und Linux sind geprüft und grün. **Auf macOS ist ein Test offen** (§4), darum ist Phase 9 noch nicht fertig.
+**Ergebnis:** Windows und Linux sind geprüft und grün. **Auf macOS fehlt noch die Bestätigung eines Tests** (§4), darum ist Phase 9 noch nicht fertig.
 
 ## 1. Wo geprüft
 
@@ -13,7 +13,7 @@ Stand: 2026-12-30 · nach [`specs.md`](specs.md) §9 · Lesezeit: 5 Minuten
 | Windows (Server 2025, echt) | Icon, Menü, Klicks, Beenden, Start nach der Anmeldung | grün |
 | | echte Tauri-App: HUD, Fenster, Schließen, Starten, Beenden | grün |
 | | echter Installer: installieren, aktualisieren, deinstallieren | grün, nichts bleibt übrig |
-| macOS (echt) | dasselbe | Installer und App grün, Start nach der Anmeldung grün, **ein Menü-Klick rot** (§4) |
+| macOS (echt) | dasselbe | Installer und App grün, Start nach der Anmeldung grün, **Menü-Klicks noch nicht bestätigt** (§4) |
 | KDE Plasma 5 | echte Leiste: Klick links und rechts, Beenden | grün, von Hand |
 | GNOME 46 | mit Erweiterung: Menü und Stoppen. Ohne: `tb tray start` nennt den Grund | grün, von Hand |
 | Xfce | echte Anmeldesitzung startet Icon und Dienst; Leiste mit Maus | grün |
@@ -53,8 +53,8 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
 
 | Prüfung | Ergebnis |
 |---|---|
-| `tb --test desktop` | 87 von 87 grün; danach kam noch ein Test dazu (Dateinamen in Aufträgen), einzeln grün |
-| Leerlauf | Windows 19,3 MB und 0,000 % CPU · Linux 18,0 MB und 0,025 % · macOS noch nicht gemessen. Grenzen: 35 MB, 0,3 % |
+| `tb --test desktop` | 88 von 88 grün, auf dem letzten Stand des Codes |
+| Leerlauf | Windows 19,6 MB und 0,000 % CPU · Linux 18,0 MB und 0,025 % · macOS noch nicht gemessen. Grenzen: 35 MB, 0,3 % |
 | Echte App unter Linux | 2 von 2 grün |
 | Gegenproben zu den neuen Tests | Jede wurde rot, bis auf eine: Sie ist gleichwertig, eine zweite Bedingung fängt den Fall ab |
 | Nachbarn, zusammen mit dem aktuellen `master` | Ein Test war nur bei uns rot (`test_cmd_init_creates_manifest`, beim Aufräumen seines Ordners), in Wiederholungen immer grün. Alle anderen roten sind es auf `master` auch. Gemessen vor dem letzten Abgleich mit `master` |
@@ -70,6 +70,6 @@ Die eingefrorenen Tray-Tests sind unverändert. Zwei davon laufen nicht überall
 
 | Punkt | Stand |
 |---|---|
-| macOS: nach „Stoppen“ fand der Test das Untermenü „Prozesse“ nicht mehr | Ursache unbekannt: Menü oder Bedienhilfe-Schnittstelle. Der nächste Lauf protokolliert den Menübaum |
-| macOS: Verbrauch im Leerlauf | wird im selben Test gemessen, kam noch nicht dran |
+| macOS: Menü-Klicks (`test_a_day`) | War rot. Ursache war der Test: Er suchte „Prozesse“ und traf die graue Kopfzeile „ToolBox · 0 Prozesse laufen“. Auf einem echten Mac nachgewiesen, Test berichtigt, Tray unverändert. **Der berichtigte Test lief dort noch nicht**, GitHub hatte keinen Mac frei |
+| macOS: Verbrauch im Leerlauf | wird im selben Test gemessen, fehlt darum auch noch |
 | „Beenden“ dauert rund 15 s, wenn localUI läuft | schon vor Phase 9 so: localUI schließt nicht von selbst und wird nach 10 s hart beendet |
