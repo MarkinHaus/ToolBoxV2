@@ -137,6 +137,11 @@ def _bar(cur: int, total: int, w: int = 8) -> str:
     return SYM["bar_fill"] * f + SYM["bar_empty"] * (w - f)
 
 
+def _cache_color(pct: int) -> str:
+    """Farbe in C. Wenig Treffer ist kein Fehler: der erste Aufruf fuellt den Cache erst."""
+    return "green" if pct >= 60 else "amber" if pct >= 30 else "white"
+
+
 def _fmt_elapsed(secs: float) -> str:
     s = int(secs)
     if s < 60:
@@ -238,6 +243,10 @@ class TaskView:
     max_iter: int = 0
     tokens_used: int = 0
     tokens_max: int = 0
+    # Prompt-Cache des Laufs in Tokens; cache_total 0: der Anbieter hat nichts gemeldet
+    cache_read: int = 0
+    cache_total: int = 0
+    cache_last_pct: int = 0
     phase: str = "running"
     last_tool: str = ""
     last_tool_ok: bool = True
@@ -256,6 +265,10 @@ class TaskView:
     swarm_phase: str = ""
 
     final_answer: str = ""
+
+    @property
+    def cache_pct(self) -> Optional[int]:
+        return round(100 * self.cache_read / self.cache_total) if self.cache_total else None
 
     def _get_iter(self, n: int) -> IterView:
         if n not in self._iter_map:
@@ -297,6 +310,9 @@ def ingest_chunk(tv: TaskView, chunk: dict) -> None:
     sub_id = chunk.get("_sub_agent_id", "")
     if sub_id:
         tv._sub_color(sub_id)
+    if chunk.get("cache_total") and not sub_id:    # Sub-Agenten haben ihren eigenen Cache
+        tv.cache_read, tv.cache_total = chunk["cache_read"], chunk["cache_total"]
+        tv.cache_last_pct = chunk["cache_last_pct"]
 
     t = chunk.get("type", "")
     iv = tv._get_iter(tv.iteration) if tv.iteration > 0 else None
@@ -541,6 +557,9 @@ def _append_task_line(out: list, tv: TaskView, focused: bool, pad: str = " " * 1
     bar = _bar(tv.tokens_used, tv.tokens_max, 8)
     out.append((bg + "bg:#67e8f9", bar))
     out.append((bg + fg_dim, f" {ctx_pct:3d}% "))
+    if tv.cache_pct is not None and not tv.is_swarm_sub:
+        out.append((bg + fg_dim, "cache "))
+        out.append((bg + f"bg:{C[_cache_color(tv.cache_pct)]}", f"{tv.cache_pct:3d}% "))
 
     # Persona (nur auf Non-Summary, Non-Sub)
     if tv.persona and tv.persona != "default" and not tv.is_swarm_sub and not tv.is_swarm_summary:
@@ -1677,6 +1696,17 @@ def show_xray_v3(data: dict):
         f"   ·   {limit - t_eff:,} frei ({(limit - t_eff) / limit * 100:.1f}%)</style>"
     ))
     c_print(HTML(""))
+
+    # ── PROMPT-CACHE ──
+    cache = data.get("cache") or {}
+    if cache:
+        pct, last = cache["cache_pct"], cache["cache_last_pct"]
+        c_print(HTML(
+            f"  <style fg='{C[_cache_color(pct)]}'>◈ Prompt-Cache:</style> <style fg='{PTColors.WHITE}'>{pct}% aus dem Cache gelesen</style>"
+            f"<style fg='{PTColors.GREY}'>   ·   letzter Aufruf {last}%"
+            f"   ·   {cache['cache_read']:,} von {cache['cache_total']:,} gelesenen Token</style>"
+        ))
+        c_print(HTML(""))
 
     # ── TRIGGER ANZEIGE ──
     c_print(HTML(
@@ -4808,6 +4838,7 @@ class ISAA_Host:
                         max_iter=chunk.get("max_iter", -1),
                         tokens_used=chunk.get("tokens_used", 0),
                         tokens_max=chunk.get("tokens_max", 0),
+                        cache_pct=chunk.get("cache_pct"),
                     )))
 
                 # -- Context step (page engine: action / fold / validate) ----------
@@ -12464,6 +12495,8 @@ class ISAA_Host:
                                 parent_tv.max_iter = sum(s.max_iter for s in sub_tvs)
                                 parent_tv.tokens_used = sum(s.tokens_used for s in sub_tvs)
                                 parent_tv.tokens_max = sum(s.tokens_max for s in sub_tvs)
+                                parent_tv.cache_read = sum(s.cache_read for s in sub_tvs)
+                                parent_tv.cache_total = sum(s.cache_total for s in sub_tvs)
 
                                 # Phase/Tool vom aktivsten Sub übernehmen
                                 active = next((s for s in sub_tvs if s.status == "running"), None)

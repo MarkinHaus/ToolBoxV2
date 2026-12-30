@@ -10,6 +10,7 @@ class UsageData:
     total_tokens: int = 0
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
+    cache_reported: bool = False    # the provider says how much came from its cache, 0 included
 
 
 @dataclass

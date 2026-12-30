@@ -650,6 +650,10 @@ body.is-running .isa-logo,
 .step-l2 .kv-tree > li { padding-left: 0; }
 .step-l2 pre { font-size: var(--text-xs, 9px); margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 400px; overflow-y: auto; }
 
+.l2-meta-row .k { width: 130px; flex: none; }
+@media (max-width: 767px) { .l2-meta-row .k { width: 92px; } }
+.l2-content .k, .l2-tool-head { font-size: 12px; }
+.l2-content pre { margin-top: 4px; }
 .step-l2-section { margin-bottom: var(--space-3, 12px); }
 .step-l2-section h4 {
   margin: 0 0 var(--space-2, 8px) 0;
@@ -1311,15 +1315,26 @@ button.rf-item:hover .rf-agent { text-decoration: underline; }
 .rb-thought[aria-expanded="true"] { white-space: normal; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
 .rb-meta { display: flex; align-items: center; gap: var(--space-3, 12px); margin-left: auto; flex: none; font-variant-numeric: tabular-nums; opacity: 0.75; font-size: 12px; white-space: nowrap; }
 .rb-ctx { display: flex; align-items: center; gap: 6px; }
+.rb-ctx-name { display: none; }
 .rb-ctx-bar { display: block; width: 48px; height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, currentColor 22%, transparent); }
 .rb-ctx-bar i { display: block; height: 100%; background: var(--primary, #4a9eff); }
 .rb-ctx[data-full="true"] .rb-ctx-bar i { background: var(--warning, #ffb454); }
 .rb-notes { display: flex; flex-wrap: wrap; gap: 4px var(--space-3, 12px); margin-top: 4px; font-size: 12px; opacity: 0.8; }
 /* narrow: the thought gets its own line instead of three letters between phase and step */
 @container (max-width: 560px) {
-  .rb-run { flex-wrap: wrap; row-gap: 4px; }
+  .rb-run { flex-wrap: wrap; row-gap: 6px; }
+  .rb-phase { flex: 1 1 0; max-width: none; }
+  .rb-meta { display: contents; }
+  .rb-meta > * { font-size: 12px; white-space: nowrap; color: color-mix(in srgb, currentColor 75%, transparent); }
   .rb-thought { order: 1; flex-basis: 100%; }
+  .rb-run::after { content: ""; order: 2; flex-basis: 100%; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); }
+  /* step left, context in the middle, cache right */
+  .rb-step, .rb-ctx, .rb-cache { order: 3; }
+  .rb-ctx { margin: 0 auto; }
+  .rb-ctx-name { display: inline; }
 }
+/* very narrow: the number is enough */
+@container (max-width: 310px) { .rb-ctx-bar { display: none; } }
 .rb-stopped { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3, 12px); }
 .rb-resume:disabled { opacity: 0.5; cursor: default; }
 

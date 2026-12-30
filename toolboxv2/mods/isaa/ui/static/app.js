@@ -20,6 +20,10 @@
     'Läuft': 'Running',
     'Schritt {0}/{1}': 'Step {0}/{1}',
     'Kontext-Füllstand': 'Context used',
+    'Kontext': 'Context',
+    'Cache {0} %': 'Cache {0}%',
+    'Prompt-Cache: {0} % der Eingabe dieses Laufs kamen aus dem Cache des Anbieters, beim letzten Aufruf {1} %.':
+      'Prompt cache: {0}% of this run’s input came from the provider’s cache, {1}% in the last call.',
     'Laufzeit': 'Running time',
     'pausiert nach diesem Schritt': 'pauses after this step',
     'Hinweis wartet auf den nächsten Schritt': 'Hint waits for the next step',
@@ -226,7 +230,8 @@
         <button type="button" class="rb-thought" aria-expanded="false"></button>
         <span class="rb-meta">
           <span class="rb-step"></span>
-          <span class="rb-ctx" title="${escape(T`Kontext-Füllstand`)}"><span class="rb-ctx-bar"><i></i></span><span class="rb-ctx-pct"></span></span>
+          <span class="rb-ctx" title="${escape(T`Kontext-Füllstand`)}"><span class="rb-ctx-name">${escape(T`Kontext`)}</span><span class="rb-ctx-bar"><i></i></span><span class="rb-ctx-pct"></span></span>
+          <span class="rb-cache" hidden></span>
           <span class="rb-time" title="${escape(T`Laufzeit`)}"></span>
         </span>
       </div>
@@ -289,6 +294,14 @@
       q('.rb-ctx-bar i').style.width = Math.max(0, Math.min(100, pct)) + '%';
       q('.rb-ctx').dataset.full = pct >= 80 ? 'true' : 'false';
       setText(q('.rb-ctx-pct'), `${pct > 0 && pct < 10 ? Math.round(pct * 10) / 10 : Math.round(pct)} %`);
+    }
+    const cache = q('.rb-cache');
+    const hits = live && typeof live.cache_pct === 'number' ? live.cache_pct : null;
+    cache.hidden = hits === null;
+    if (hits !== null) {
+      setText(cache, T`Cache ${hits} %`);
+      const about = T`Prompt-Cache: ${hits} % der Eingabe dieses Laufs kamen aus dem Cache des Anbieters, beim letzten Aufruf ${live.cache_last_pct} %.`;
+      if (cache.title !== about) cache.title = about;
     }
     setText(q('.rb-time'), live ? duration(live.started_at) : '');
 

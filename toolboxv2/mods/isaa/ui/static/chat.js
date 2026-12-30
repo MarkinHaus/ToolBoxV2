@@ -15,6 +15,8 @@
   'use strict';
 
   window.ISAA.texts({
+    'Prompt-Cache': 'Prompt cache',
+    '{0} % bei diesem Aufruf · {1} % im ganzen Lauf': '{0}% in this call · {1}% over the whole run',
     'Hinweis': 'Hint',
     'Fortgesetzt': 'Resumed',
     'Pausiert': 'Paused',
@@ -343,7 +345,7 @@
   }
 
 function extractStepMeta(step) {
-    const m = { iter: null, max_iter: null, tokens_used: null, tokens_max: null,
+    const m = { iter: null, max_iter: null, tokens_used: null, tokens_max: null, cache_pct: null, cache_last_pct: null,
                 persona_model: null, narrator_msg: '', narrator_mini_plan: '' };
     const skills = new Set();
     for (const f of step.rawFrames) {
@@ -351,6 +353,7 @@ function extractStepMeta(step) {
       if (typeof f.max_iter === 'number') m.max_iter = f.max_iter;
       if (typeof f.tokens_used === 'number') m.tokens_used = f.tokens_used;
       if (typeof f.tokens_max === 'number') m.tokens_max = f.tokens_max;
+      if (typeof f.cache_pct === 'number') { m.cache_pct = f.cache_pct; m.cache_last_pct = f.cache_last_pct; }
       if (typeof f.persona_model === 'string' && f.persona_model) m.persona_model = f.persona_model;
       if (typeof f.narrator_msg === 'string' && f.narrator_msg.trim()) m.narrator_msg = f.narrator_msg;
       if (typeof f.narrator_mini_plan === 'string' && f.narrator_mini_plan.trim()) m.narrator_mini_plan = f.narrator_mini_plan;
@@ -373,10 +376,9 @@ function extractStepMeta(step) {
 
   function renderStepMeta(step) {
     const m = extractStepMeta(step);
-    const kStyle = 'min-width:130px;flex-shrink:0';
     const row = (k, v, dim) =>
       `<div class="l2-meta-row" style="display:flex;gap:8px;font-size:12px${dim ? ';opacity:.55' : ''}">
-        <span class="k" style="${kStyle}">${k}</span><span class="v">${v}</span></div>`;
+        <span class="k">${k}</span><span class="v">${v}</span></div>`;
     let html = '<div class="step-l2-section l2-meta" style="display:flex;flex-direction:column;gap:4px">';
     if (m.narrator_msg) html += row('Narrator', escape(m.narrator_msg));
     if (m.narrator_mini_plan) html += row('Plan', escape(m.narrator_mini_plan));
@@ -387,6 +389,7 @@ function extractStepMeta(step) {
       ctx.push(`Tokens ${m.tokens_used.toLocaleString()}${m.tokens_max != null ? ' / ' + m.tokens_max.toLocaleString() : ''}${pct != null ? ' (' + pct + '%)' : ''}`);
     }
     if (ctx.length) html += row('Kontext &amp; Zustand', escape(ctx.join(' · ')));
+    if (m.cache_pct != null) html += row(T`Prompt-Cache`, escape(T`${m.cache_last_pct} % bei diesem Aufruf · ${m.cache_pct} % im ganzen Lauf`));
     const mod = [];
     if (m.skills && m.skills.length) mod.push('Skills: ' + m.skills.map(escape).join(', '));
     if (m.persona_model) mod.push('Model: ' + escape(m.persona_model));
