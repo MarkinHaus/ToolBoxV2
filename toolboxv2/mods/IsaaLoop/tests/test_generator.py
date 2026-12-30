@@ -127,8 +127,8 @@ class Generator(LoopTest):
     def test_going_on_later(self):
         project = self.e.project()
         out = self.new([say("FRAGE-EINS")], "ziel", "ANTWORT-EINS", source=project, code=None)
-        self.assertIn(f"tb isaa-loop new {self.package} --model openai/loop", out)          # works when it is pasted
-        self.assertIn(f"tb isaa-loop new {self.package}", self.e.start(self.package, code=1))
+        self.assertIn(f"tb -c IsaaLoop new {self.package} --kwargs model=openai/loop", out)          # works when it is pasted
+        self.assertIn(f"tb -c IsaaLoop new {self.package}", self.e.start(self.package, code=1))
         steps = [*files(), self_test(), say("Fertig.")]
         self.model = self.e.model()
         self.model.rounds = [steps, steps]                  # the talk so far may arrive as messages or as text

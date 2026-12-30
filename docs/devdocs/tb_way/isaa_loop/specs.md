@@ -161,7 +161,7 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 
 | # | Festlegung |
 |---|---|
-| T1 | Aufruf: `tb isaa-loop <befehl>` (`python -m toolboxv2.mods.IsaaLoop` geht auch). Ohne Lauf-Angabe gilt der letzte Lauf |
+| T1 | Aufruf: `tb -c IsaaLoop <funktion>`. Dahinter arbeitet `python -m toolboxv2.mods.IsaaLoop <befehl>`. Ohne Lauf-Angabe gilt der letzte Lauf |
 | T2 | `eval.py` nutzt `from loop_eval import NEW, BASE, HOLDOUT, run, result`. `run` startet Kandidaten-Code als anderer Nutzer, `result` beendet das Eval |
 | T3 | Offene Änderungen im Repo: `--with-changes` oder `--only-committed`, sonst kein Start |
 | T4 | Kein Projekt: das Paket bringt den Ordner `start/` mit (darf fehlen, S4a), `apply` braucht `--to <ordner>` |
@@ -338,8 +338,8 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 
 | Nr. | Regel |
 |---|---|
-| T94 | `tb isaa-loop` ist ein Runner in `__main__.py`, gebunden an das Feature `isaa`, und startet ohne App. Menü und CLI-Studio lesen ihn wie jeden Befehl. Kein Werkzeug im `cliAdapter`: Dort bringen Mods nichts mit |
-| T95 | `module.py` meldet `check`, `start`, `resume`, `status`, `pause`, `stop`, `apply` und `ui` an. Der Mod-Lader holt sie über `Tools` in `__init__.py`. Ein normaler Import des Pakets legt **keine** App an |
+| T94 | Ein Mod wie die anderen: `tb -c IsaaLoop <funktion>`, **kein** eigener `tb`-Befehl. `new` und `ui` bekommen das Terminal, ohne Terminal sagt `new`, wo es weitergeht. Hinweise nennen Angaben so, wie man sie hinter `--kwargs` tippt |
+| T95 | `module.py` meldet `new`, `check`, `start`, `resume`, `status`, `pause`, `stop`, `apply` und `ui` an. Der Mod-Lader holt sie über `Tools` in `__init__.py`. Ein normaler Import des Pakets legt **keine** App an |
 | T96 | Die Funktionen starten die Befehle als eigene Prozesse. Ein Lauf überlebt den, der ihn gestartet hat. Erwartbares kommt als Fehler-`Result` mit Satz |
 | T97 | Die App steht in `features/isaa/feature.yaml`. Ihre Adressen beginnen alle mit `/isaaloop`, weil sich gemountete Apps einen Server teilen. Neu gemountet kennt sie Gespräche und Starts noch |
 | T98 | Jede Adresse prüft selbst, dass die Anfrage von diesem Rechner kommt. Sonst käme man über einen erreichbaren Server an eine App, die Programme startet |

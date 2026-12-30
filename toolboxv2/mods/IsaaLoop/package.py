@@ -106,7 +106,7 @@ def git_env() -> dict:
 
 def command(action: str, folder: Path, model: str = "") -> str:
     """A command that works when it is pasted."""
-    return f"tb isaa-loop {action} {shlex.quote(str(folder))}" + (f" --model {model}" if model else "")
+    return f"tb -c IsaaLoop {action} {shlex.quote(str(folder))}" + (f" --kwargs model={model}" if model else "")
 
 
 def git_root(folder: Path) -> Optional[Path]:

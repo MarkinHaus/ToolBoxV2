@@ -1,4 +1,4 @@
-"""tb isaa-loop new|check|start|status|pause|resume|stop|apply|ui"""
+"""python -m toolboxv2.mods.IsaaLoop new|check|start|status|pause|resume|stop|apply|ui: the processes behind module.py and web.py"""
 import argparse
 import json
 import os
@@ -57,7 +57,7 @@ def _positive(kind):
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="tb isaa-loop",
+    p = argparse.ArgumentParser(prog="python -m toolboxv2.mods.IsaaLoop",
                                 description=T("Ein Agent verbessert ein Projekt Runde für Runde, ein festes Eval entscheidet."))
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -277,7 +277,7 @@ def apply(a) -> int:
         say(T("Kopiert nach {0}", to))
         return 0
     if package.source.path is None:
-        raise SourceError(T("Der Lauf hat kein Projekt. Gib mit --to <ordner> an, wohin das Ergebnis soll."))
+        raise SourceError(T("Der Lauf hat kein Projekt. Gib mit to=<ordner> an, wohin das Ergebnis soll."))
     if info["head"] is not None:
         branch = space.to_branch(info["head"], best["commit"], T("isaa loop {0}: Score {1} statt {2} nach {3} Runden", run.id,
                                                                  f"{best['score']:.8g}", f"{run.state['base']['score']:.8g}",
@@ -292,13 +292,6 @@ def apply(a) -> int:
     names = space.to_folder(info["base"], best["commit"])
     say(T("Kopiert: {0}", ", ".join(names)))
     return 0
-
-
-def run() -> int:
-    """`tb isaa-loop` and `python -m`"""
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(errors="replace")            # a Windows console may lack …
-    return main()
 
 
 def main(argv=None) -> int:

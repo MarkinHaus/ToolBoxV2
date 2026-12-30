@@ -106,8 +106,8 @@ class Workspace:
                 head = ""                               # just made by `git init`
             changed = changes(root)
             if changed and with_changes is None:
-                raise Undecided(T("In {0} sind {1} Änderungen nicht committet. Mit --with-changes gehören sie zum "
-                                  "Ausgangsstand, mit --only-committed nicht.", root, len(changed)))
+                raise Undecided(T("In {0} sind {1} Änderungen nicht committet. Mit changes=with-changes gehören sie zum "
+                                  "Ausgangsstand, mit changes=only-committed nicht.", root, len(changed)))
         self.repo.mkdir(parents=True)
         git(self.repo, "init", "-q", f"--object-format={git(root, 'rev-parse', '--show-object-format') if is_git else 'sha1'}")
         git(self.repo, "config", "gc.auto", "0")
