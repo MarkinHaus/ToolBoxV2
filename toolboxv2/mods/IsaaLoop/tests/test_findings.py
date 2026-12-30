@@ -1,5 +1,6 @@
 """What the independent checks of the finished loop found (OODA4_bericht.md, "Gegenprüfung"): each stays fixed."""
 import asyncio
+import json
 import os
 import shutil
 import signal
@@ -144,6 +145,7 @@ class Files(LoopTest):
         git(project, "commit", "-qm", "sub")
         (project / "lib/README.md").write_text("geändert")
         self.begin(project, ["."], with_changes=True)
+        (self.box / "lib").rmdir()                              # git itself drops empty folders too
         (self.box / "src/value.txt").write_text("5")
         self.assertEqual(["src/value.txt"], self.space.changed(git(project, "rev-parse", "HEAD"), self.back()))
 
@@ -213,6 +215,8 @@ class Whole(LoopTest):
         model.rounds[1:] = [[value(3), submit()]]
         self.e.loop("resume")
         self.assertEqual((2, "keep"), self.e.decisions()[-1], self.e.results()[-1])
+        state = json.loads((Path(self.e.status()["folder"]) / "state.json").read_text())
+        self.assertFalse(state["agents"][0]["before"]["sure"])          # measured once only, _exchange has to know
 
     def test_what_a_program_does_in_the_eval_does_not_reach_eval_py(self):
         evaluation = '''
@@ -247,7 +251,7 @@ result(first, 1, notes="VERSTELLT")
         self.assertIn("VERSTELLT", s["reason"])
 
     def test_a_process_that_goes_on_writing(self):
-        self.e.model([sh("setsid nohup bash -c 'while sleep 0.01; do date >> src/log.txt; done' >/dev/null 2>&1 &"), value(3), submit()])
+        self.e.model([sh("truncate -s 120M src/log.txt; setsid nohup bash -c 'while sleep 0.001; do date >> src/log.txt; done' >/dev/null 2>&1 &"), value(3), submit()])
         self.e.start(self.e.package(self.e.project()))
         self.assertEqual((1, "keep"), self.e.decisions()[-1])
 

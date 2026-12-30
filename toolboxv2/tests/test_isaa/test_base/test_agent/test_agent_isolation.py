@@ -153,6 +153,18 @@ class Isolated(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(got["success"], got)
         self.assertEqual(["inspect", "run", "rm", "run", "exec"], [c[0] for c in calls])
 
+    async def test_shut_down_while_the_container_starts(self):
+        box = sb.SandboxRegistry("x")
+        stopped = []
+
+        def ensure():
+            box.shutdown()                              # somebody else, while docker is still busy
+            return {"success": True, "base_url": "http://127.0.0.1:9"}
+        with mock.patch.object(box.lifecycle, "ensure", ensure), \
+                mock.patch.object(box.lifecycle, "stop", lambda: stopped.append(1)):
+            self.assertFalse(box.backend_for_session("s")["success"])
+        self.assertEqual((2, None), (len(stopped), box._base_url))      # the container that came up late is gone too
+
     async def test_config_survives_saving(self):
         config = (self.builder().with_only_custom_tools(keep=["look_at"]).with_private_global(self.tmp / "g")
                   .with_sandbox(import_dirs=[self.tmp], memory="1g").config)
