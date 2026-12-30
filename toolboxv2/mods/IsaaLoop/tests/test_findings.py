@@ -329,7 +329,7 @@ result(first, 1, notes="VERSTELLT")
         self.assertIn("VERSTELLT", s["reason"])
 
     def test_a_process_that_goes_on_writing(self):
-        self.e.model([sh("truncate -s 120M src/log.txt; setsid nohup bash -c 'while sleep 0.001; do date >> src/log.txt; done' >/dev/null 2>&1 &"), value(3), submit()])
+        self.e.model([sh("truncate -s 120M src/log.txt; setsid nohup timeout 15 bash -c 'while sleep 0.001; do date >> src/log.txt; done' >/dev/null 2>&1 &"), value(3), submit()])
         self.e.start(self.e.package(self.e.project()))
         self.assertEqual((1, "keep"), self.e.decisions()[-1])
 
