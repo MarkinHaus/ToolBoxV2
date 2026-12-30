@@ -271,6 +271,8 @@ class Talking(WebCase):
         t = self.talk([say("FRAGE-1"), say("nie")], source=str(self.e.project()))
         self.answer("ZIEL-MARKE", "asks")
         self.refused(400, "/api/talks", {"package": "mein"})          # nobody else works on it meanwhile
+        folder = self.http(f"/api/talks/{self.id}")["folder"]           # not in a terminal either
+        self.assertIn(folder, self.e.loop("new", folder, "--model", "openai/loop", input="ja\n", code=1))
         self.http(f"/api/talks/{self.id}/stop", {})
         self.assertFalse(self.waits("over")["approved"])
         self.refused(400, f"/api/talks/{self.id}", {"text": "zu spät"})

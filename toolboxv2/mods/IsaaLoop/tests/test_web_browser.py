@@ -58,6 +58,7 @@ class Browser(WebCase):
         self.sees("#talkbox", "Zeile A\nZeile B")
         self.click("Freigeben")
         self.sees("#saybuttons", "Freigegeben")
+        self.assertFalse(self.page.locator("#saylabel").is_visible())
 
         self.e.model([sh(f"echo {PNG} | base64 -d > bild.png; echo MARKE-LOG"), call("look", path="bild.png", question="?"),
                       value(3), submit("IDEE-1 <i>x</i>")], [value(2), submit("IDEE-2")])

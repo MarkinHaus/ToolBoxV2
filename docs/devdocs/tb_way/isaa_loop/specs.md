@@ -247,7 +247,7 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T49 | `start` und `resume` nehmen `--rounds N` (insgesamt) und `--minutes M` (je Runde). Geändert wird nur die Kopie des Pakets im Lauf |
 | T50 | `resume --rounds` setzt auch einen fertigen Lauf fort. Der Zähler „so lange nichts verbessert“ beginnt dann neu |
 | T51 | Ist eine andere Grenze erreicht (Score, Tokens, Stunden), bleibt der Lauf beendet und der Befehl sagt welche. Mit `stop` beendet heißt endgültig |
-| T52 | Dieselben Einstellungen im Browser: beim Start und neben „Weiter“ |
+| T52 | Im Browser: Runden und Minuten beim Start, Runden neben „Weiter“ |
 | T53 | Bis 760 px Breite zeigt die Seite **einen** Bereich, die Reiter liegen unten. Tabellen werden zu Karten, nichts ragt seitlich hinaus. Breiter bleibt alles wie vorher |
 
 ## 17. Festlegungen aus der Gegenprüfung
@@ -300,3 +300,12 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T78 | Bricht das Kopieren in einen Ordner ohne Git ab, lässt es sich einfach wiederholen |
 | T79 | Geänderte Dateien mit Git-Filter übernimmt `--with-changes` so, wie Git sie speichern würde |
 | T80 | Getippte Runden und Modelle bleiben in der UI stehen, bis der Lauf weitergeht |
+
+## 21. Festlegungen aus der vierten Gegenprüfung
+
+| # | Festlegung |
+|---|---|
+| T81 | Bilder sieht sich Fast an. Nur ein gesetztes `$IMAGEMODEL` geht vor, nie ein Modell aus der isaa-Einstellung |
+| T82 | An einem Paket arbeitet immer nur ein Gespräch. Ein zweites wird abgelehnt und nennt den Prozess |
+| T83 | `apply` ohne Git ersetzt jede Datei als Ganzes. Auch nach mehreren abgebrochenen oder neuen Ständen gilt nur als Änderung des Nutzers, was wirklich von ihm ist |
+| T84 | `--with-changes` übernimmt jede geänderte Datei so, wie Git sie speichern würde, auch bei Zeilenenden (erweitert T79) |

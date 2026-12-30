@@ -809,7 +809,8 @@
   "Kein Modell angegeben. Nimm --model anbieter/name oder setze $FASTMODEL und $COMPLEXMODEL": "No model given. Use --model provider/name or set $FASTMODEL and $COMPLEXMODEL",
   "Modell {0} hat in der ganzen Runde nicht geantwortet": "Model {0} did not answer in the whole round",
   "Nicht alles ließ sich kopieren: {0}. Behebe das, dann noch einmal übernehmen": "Not everything could be copied: {0}. Fix that, then apply again",
-  "Von Git ignoriert, zählt nicht: {0}.": "Ignored by git, does not count: {0}."
+  "Von Git ignoriert, zählt nicht: {0}.": "Ignored by git, does not count: {0}.",
+  "An {0} arbeitet schon ein anderes Gespräch, Prozess {1}": "Another talk is already working on {0}, process {1}"
  },
  "web": {
   "Quelltext": "Source code",

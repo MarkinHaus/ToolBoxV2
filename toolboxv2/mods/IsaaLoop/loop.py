@@ -21,7 +21,7 @@ from toolboxv2.tb_core.lang import T
 from toolboxv2.mods.isaa.base.bench.core import write_atomic
 from toolboxv2.tb_web import runs
 
-from .agent import Agent, ModelDead, SandboxDead, check_models
+from .agent import Agent, ModelDead, SandboxDead, check_models, forget
 from .evalrun import DockerError, Eval, Verdict, alive, docker, image, processors, sandbox_image
 from .package import PackageError, Package, load
 from .source import SourceError, Workspace
@@ -52,11 +52,40 @@ def _alive(who: dict) -> bool:
         return False
 
 
-def mine(folder: Path, container: str = "") -> None:
-    """This process works in the folder. When it dies without cleaning up, sweep() does it."""
+def owner(**more) -> str:
     import psutil
-    write_atomic(folder / "owner.json", json.dumps({"pid": os.getpid(), "created": psutil.Process().create_time(),
-                                                    "container": container}))
+    return json.dumps({"pid": os.getpid(), "created": psutil.Process().create_time(), **more})
+
+
+def mine(folder: Path, container: str = "", agent: str = "") -> None:
+    """This process works in the folder. When it dies without cleaning up, sweep() does it."""
+    write_atomic(folder / "owner.json", owner(container=container, agent=agent))
+
+
+@contextmanager
+def alone(place: Path, name):
+    """Only one process at a time talks about a package. `place`: the lock file, `name`: for the message"""
+    part = place.with_suffix(f".{uuid.uuid4().hex}")
+    part.write_text(owner(), encoding="utf-8")
+    try:
+        while True:
+            try:
+                os.link(part, place)                    # only one can create it, and it is never half written
+                break
+            except FileExistsError:
+                try:
+                    who = json.loads(place.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    continue
+                if _alive(who):
+                    raise LoopError(T("An {0} arbeitet schon ein anderes Gespräch, Prozess {1}", name, who["pid"])) from None
+                place.unlink(missing_ok=True)
+        try:
+            yield
+        finally:
+            place.unlink(missing_ok=True)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def sweep() -> None:
@@ -65,12 +94,14 @@ def sweep() -> None:
         if (folder / "run.json").exists():
             continue
         try:
-            owner = json.loads((folder / "owner.json").read_text(encoding="utf-8"))
+            who = json.loads((folder / "owner.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if not _alive(owner):
-            if owner["container"]:
-                docker("rm", "-f", owner["container"])
+        if not _alive(who):
+            if who["container"]:
+                docker("rm", "-f", who["container"])
+            if who["agent"]:
+                forget(who["agent"])
             shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -577,9 +608,9 @@ async def _judge(run: Run, package: Package, space: Workspace, test: Eval, mine:
         return row(other["commit"], Verdict(True, other["score"], notes=work.notes), "adopted" if better else "discard")
     await asyncio.to_thread(space.remember, new, f"{number}-{mine['agent']}" if many else number)
     verdict = await _measured(test, new)
+    verdict.notes = " ".join(x for x in (verdict.notes, work.notes) if x)
     if verdict.crashed:
         return row(new, verdict, "crash")
-    verdict.notes = " ".join(x for x in (verdict.notes, work.notes) if x)
     better = verdict.passed and package.better(verdict.score, mine["score"])
     return row(new, verdict, "keep" if better else "discard")
 

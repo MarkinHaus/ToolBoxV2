@@ -21,7 +21,7 @@ from toolboxv2.tb_core.lang import T
 
 from .agent import Clock, forget, open_session
 from .evalrun import DockerError, Eval, alive, image
-from .loop import LoopError, _measure, mine, on_signals, root, sweep
+from .loop import LoopError, _measure, alone, mine, on_signals, root, sweep
 from .package import DRAFT, Package, PackageError, git_root, load
 from .source import SourceError, Workspace, git
 
@@ -207,7 +207,7 @@ class Generator:
 
         from .agent import web_search, with_models
         self.tmp = Path(tempfile.mkdtemp(prefix="new-", dir=self._drafts()))
-        mine(self.tmp)
+        mine(self.tmp, agent=self.name)
         builder = (with_models(FlowAgentBuilder(AgentConfig(name=self.name)), self.model)
                    .with_system_message(ROLE).with_checkpointing(False)
                    .with_only_custom_tools().with_sub_agents(False).with_docker(False).with_lsp(False)
@@ -381,6 +381,12 @@ def _up(x: float) -> float:
 
 def talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
     """The whole dialog. True: approved. ask(question, approval) -> line, None = the input has ended"""
+    folder = Path(folder).expanduser().resolve()
+    with alone(Generator._drafts() / f"{hashlib.sha256(str(folder).encode()).hexdigest()[:24]}.lock", folder):
+        return _talk(folder, source, model, say, ask)
+
+
+def _talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
     from .agent import check_models
     g = Generator(folder, source, model, say)
     try:

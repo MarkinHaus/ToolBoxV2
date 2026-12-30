@@ -365,7 +365,12 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
                     if not file.read_bytes()[:4].startswith(IMAGES):
                         return f"Error: {path} is not a picture"
                     journal.picture(file, who)
-                    return await agent.look_at(str(file), question)
+                    if os.environ.get("IMAGEMODEL"):
+                        return await agent.look_at(str(file), question)
+                    # isaa would take a model of its own config that nobody has chosen for this run
+                    return await agent.a_run_llm_completion(
+                        messages=[{"role": "user", "content": f"[media:{file}]\n\n{question}"}],
+                        model=agent.amd.fast_llm_model, stream=False, with_context=False)
                 except TooLarge as e:
                     return f"Error: {e}"
                 finally:

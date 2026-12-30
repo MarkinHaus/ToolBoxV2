@@ -125,11 +125,7 @@ class Workspace:
                     if name not in folders and os.path.lexists(root / name):
                         (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(root / name, self.repo / name, follow_symlinks=False)
-                for name in self._filtered(root, changed):
-                    if (self.repo / name).is_file() and not (self.repo / name).is_symlink():    # as git would store it
-                        blob = git(root, "hash-object", "-w", "--path", name, "--", root / name,
-                                   env={"GIT_OBJECT_DIRECTORY": str(self.repo / ".git/objects")})
-                        (self.repo / name).write_bytes(git(self.repo, "cat-file", "blob", blob, text=False))
+                self._as_stored(root, [n for n in changed if (self.repo / n).is_file() and not (self.repo / n).is_symlink()])
                 self._commit(self.repo, "changes that were not committed")
         else:
             if root.is_dir():                           # without a project, `start` may be missing: from nothing
@@ -161,6 +157,21 @@ class Workspace:
             return is_git and git(root, "check-ignore", "-q", "--", name) == ""
         except SourceError:                             # not ignored
             return False
+
+    def _as_stored(self, root: Path, names: list[str]) -> None:
+        """Files of the user -> as git would commit them: line endings, LFS and other filters"""
+        ends = git(root, "config", "--get-all", "core.autocrlf").split()[:-1]      # the last one is that of git() above
+        ask = ("-c", f"core.autocrlf={ends[-1] if ends else 'false'}", "-c", "core.safecrlf=false", "hash-object")
+        many = [n for n in names if "\n" not in n and not n.startswith('"')]
+        lines = "".join(n + "\n" for n in many).encode(errors="surrogateescape")
+        store = {"GIT_OBJECT_DIRECTORY": str(self.repo / ".git/objects")}
+        blobs = dict(zip(many, git(root, *ask, "-w", "--stdin-paths", input=lines, env=store).split()))
+        plain = dict(zip(many, git(root, *ask, "--no-filters", "--stdin-paths", input=lines).split()))
+        for n in set(names) - set(many):
+            blobs[n], plain[n] = git(root, *ask, "-w", "--path", n, "--", n, env=store), ""
+        for n in names:
+            if blobs[n] != plain[n]:
+                (self.repo / n).write_bytes(git(self.repo, "cat-file", "blob", blobs[n], text=False))
 
     @staticmethod
     def _filtered(root: Path, names: list[str]) -> list[str]:
@@ -350,7 +361,7 @@ class Workspace:
         """Copy the changes into a project without git. Files that changed since the start stop everything."""
         root, note = self.package.root, self.folder / "applied"
         # What was copied before is ours too, also by a copy that broke off
-        states = [base, best] + ([note.read_text()] if note.exists() else [])
+        states = [base, best] + (note.read_text().split() if note.exists() else [])
         names = sorted({n for s in states for n in self.changed(s, best)})
         new = {n: self._blob(best, n) for n in names}
         gone = {n for n in names if new[n] is None}
@@ -367,11 +378,11 @@ class Workspace:
             return old[1] != "120000" and now.is_file() and now.read_bytes() == old[0]
         if moved := [n for n in names if not any(untouched(n, s) for s in states)]:
             raise SourceError(T("Seit dem Start geändert, nichts wurde kopiert: {0}", ", ".join(moved)))
+        note.write_text("\n".join(dict.fromkeys(states[1:])))
         try:
             self._copy(root, new, gone)
         except OSError as e:
             raise SourceError(T("Nicht alles ließ sich kopieren: {0}. Behebe das, dann noch einmal übernehmen", e)) from None
-        note.write_text(best)
         return names
 
     @staticmethod
@@ -392,9 +403,15 @@ class Workspace:
             if mode == "120000":
                 target.symlink_to(os.fsdecode(content))
                 continue
-            target.write_bytes(content)
-            rights = target.stat().st_mode & 0o777
-            target.chmod(rights | 0o111 if mode == "100755" else rights & ~0o111)
+            part = target.with_name(f".{uuid.uuid4().hex}.part")    # a full disk must not cut off the old file
+            try:
+                part.write_bytes(content)
+                rights = (target if target.exists() else part).stat().st_mode & 0o777
+                part.chmod(rights | 0o111 if mode == "100755" else rights & ~0o111)
+                os.replace(part, target)
+            except OSError:
+                part.unlink(missing_ok=True)
+                raise
 
     def to_new(self, best: str, folder: Path) -> None:
         if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):

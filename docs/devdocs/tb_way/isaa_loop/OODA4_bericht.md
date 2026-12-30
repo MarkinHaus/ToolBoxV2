@@ -191,3 +191,15 @@ Wieder ein neuer Prüfer: **13 Fehler, keiner schwer (5 mittel, 8 klein), alle b
 | Abgebrochenes `apply` ohne Git sperrte jedes weitere | wiederholbar |
 | Von Git ignorierte Dateien fielen ohne Hinweis weg | Runde und Agent erfahren es |
 | `kill -9` in der ersten Messung ließ Ordner und Container liegen | nächster Start räumt auf |
+
+## Vierte Gegenprüfung
+
+**7 Fehler, keiner schwer (5 mittel, 2 klein), alle behoben**. Die mittleren:
+
+| Fund | Lösung |
+|---|---|
+| Bilder gingen ohne `$IMAGEMODEL` an ein lokales ollama | Fast sieht sie an |
+| Volle Platte bei `apply` ohne Git schnitt die alte Datei ab | die alte bleibt ganz |
+| Abgebrochenes `apply`, dann bessere Runde: jedes weitere gesperrt | alle eigenen Stände gelten |
+| Zwei Gespräche am selben Entwurf überschrieben sich | nur eins gleichzeitig |
+| Zeilenenden (`eol=crlf`) bei `--with-changes` falsch | wie Git sie speichert |

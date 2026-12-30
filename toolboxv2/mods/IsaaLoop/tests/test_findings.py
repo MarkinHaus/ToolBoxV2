@@ -261,14 +261,22 @@ class Files(LoopTest):
         new, write = self.back(), Path.write_bytes
 
         def full(path, data):
-            if path == project / "src/value.txt":
+            if data == b"5":
+                write(path, b"")
                 raise OSError(28, "No space left")
             return write(path, data)
+        old = (project / "src/value.txt").read_text()
         with mock.patch.object(Path, "write_bytes", full), self.assertRaisesRegex(SourceError, "No space left"):
             self.space.to_folder(self.base, new)
-        self.assertTrue((project / "src/a.txt").exists())
-        self.space.to_folder(self.base, new)
-        self.assertEqual("5", (project / "src/value.txt").read_text())
+        self.assertEqual(["src/a.txt", "src/value.txt"], sorted(n for n in self.space.changed(self.base, new)))
+        self.assertEqual(("a", old), ((project / "src/a.txt").read_text(), (project / "src/value.txt").read_text()))
+        self.assertFalse(list(project.rglob("*.part")))
+        (self.box / "src/a.txt").write_text("b")        # a better state before it was repeated
+        self.space.to_folder(self.base, self.back())
+        self.assertEqual(("b", "5"), ((project / "src/a.txt").read_text(), (project / "src/value.txt").read_text()))
+        (project / "src/a.txt").write_text("vom Nutzer")
+        with self.assertRaisesRegex(SourceError, "src/a.txt"):
+            self.space.to_folder(self.base, new)
 
     def test_a_gitignore_counts_only_with_git(self):
         project = self.e.project(with_git=False)
@@ -289,6 +297,25 @@ class Files(LoopTest):
         (project / "src/a.up").write_text("zwei\n")
         self.begin(project, with_changes=True)
         self.assertEqual("ZWEI\n", (self.box / "src/a.up").read_text())
+
+    def test_line_endings_of_changed_files(self):
+        project = self.e.project()
+        self.commit(project, **{".gitattributes": "*.bat text eol=crlf\n", "src__x.bat": "eins\nzwei\n"})
+        for name in ("x.bat", "neu\nzeile.bat", "bild.png"):
+            (project / "src" / name).write_bytes(b"eins\r\nzwei\ndrei\r\n")
+        git(project, "config", "core.safecrlf", "true")
+        self.begin(project, with_changes=True)
+        self.assertEqual([b"eins\nzwei\ndrei\n"] * 2 + [b"eins\r\nzwei\ndrei\r\n"],
+                         [(self.box / "src" / n).read_bytes() for n in ("x.bat", "neu\nzeile.bat", "bild.png")])
+        self.assertEqual("", git(project, "diff", "--cached"))
+
+    def test_line_endings_that_only_the_user_sets(self):
+        project = self.e.project()
+        self.commit(project, src__x="eins\n")
+        git(project, "config", "core.autocrlf", "true")
+        (project / "src/x").write_bytes(b"eins\r\nzwei\r\n")
+        self.begin(project, with_changes=True)
+        self.assertEqual(b"eins\nzwei\n", (self.box / "src/x").read_bytes())
 
     def test_diffs_without_context_and_names_like_patterns(self):
         project = self.e.project()
@@ -440,8 +467,11 @@ result(first, 1, notes="VERSTELLT")
         (project / ".gitignore").write_text("lib/\n")
         git(project, "add", "-A")
         git(project, "commit", "-qm", "ignore")
-        model = self.e.model([sh("mkdir src/lib; echo x > src/lib/n.txt"), submit()], [submit()])
-        self.e.start(self.e.package(project, stop={"rounds": 2}))
+        model = self.e.model([sh("mkdir src/lib; echo x > src/lib/n.txt"), submit()], [submit()],
+                             [sh("mkdir src/lib; echo x > src/lib/n.txt; echo 7 > src/value.txt"), submit()])
+        self.e.start(self.e.package(project, stop={"rounds": 3}))
+        self.assertEqual("crash", self.e.results()[3]["decision"])
+        self.assertIn("src/lib/", self.e.results()[3]["notes"])
         self.assertIn("src/lib/", self.e.results()[1]["notes"])
         self.assertIn(".gitignore", model.prompt(1))
         self.assertIn("src/lib/", model.prompt(2))

@@ -89,6 +89,7 @@ class Rounds(LoopTest):
         self.go([sh(f"echo {png} | base64 -d > bild.png"), call("look", path="bild.png", question="Was ist da?"),
                  value(2), submit()])
         self.assertIn(png, str(self.e.llm.requests))
+        self.assertNotIn("Error executing look", str(self.e.llm.requests))
 
     def test_no_key_in_the_container(self):
         self.go([value(2), sh("env > src/env.txt"), submit()])

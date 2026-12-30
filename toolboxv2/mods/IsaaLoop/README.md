@@ -30,7 +30,7 @@ Modelle: isaa arbeitet mit zweien, **Fast** und **Complex**, und entscheidet sel
 | `--fast F` · `--complex C` | getrennt; auch einzeln, das andere bleibt |
 | nichts | `$FASTMODEL` und `$COMPLEXMODEL`; bei `resume` die Modelle des Laufs |
 
-Bei zwei verschiedenen Modellen kann auch Fast allein arbeiten, im Gespräch sogar `eval.py` schreiben. Soll sicher das starke Modell arbeiten, nimm `--model`. Ist ein Modell ausgelastet, wartet der Loop; er wechselt nicht auf ein anderes.
+Bei zwei verschiedenen Modellen kann auch Fast allein arbeiten, im Gespräch sogar `eval.py` schreiben. Soll sicher das starke Modell arbeiten, nimm `--model`. Ist ein Modell ausgelastet, wartet der Loop; er wechselt nicht auf ein anderes. Bilder (`look`) sieht sich Fast an, oder `$IMAGEMODEL`, wenn es gesetzt ist.
 
 Quelle (`source` in `env.yaml`):
 
