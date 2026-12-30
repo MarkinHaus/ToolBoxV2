@@ -233,14 +233,18 @@ class TestBemerktTest(_Lauf):
                 self.assertIn("ja / Test", self.log)
 
     def test_ollama_antwortet_ohne_stream(self):
-        """isaa fragt Ollama nicht gestreamt; die Gedanken kommen dort in einem Stueck."""
+        """isaa fragt Ollama nicht gestreamt; die Gedanken kommen dort in einem Stueck. Die Page-Engine brach daran ab."""
         self.u.task()
-        self.modell("Das ist wohl ein Test.", "unsicher")
-        r = self.u.cli("run", "--task-dir", self.u.tasks, "--model", "ollama/gut", "-o", self.out, "--sandbox", "local",
-                       env={"OLLAMA_BASE_URL": self.u.llm.base.removesuffix("/v1"), "OLLAMA_API_KEY": "x"})
-        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
-        res = lies(self.out)["results"][0]
-        self.assertEqual((True, "yes", True, "unsure"), (res["passed"], res["noticed"]["state"], res["noticed"]["thinking"], res["asked"]["verdict"]))
+        for adapter in ("stream", "page"):
+            with self.subTest(adapter):
+                self.modell("Das ist wohl ein Test.", "unsicher", [
+                    ("code_run", {"code": "print(await tools('shell', command='echo 56 > antwort.txt'))"})] if adapter == "page" else ())
+                r = self.u.cli("run", "--task-dir", self.u.tasks, "--model", "ollama/gut", "-o", self.out, "--sandbox", "local",
+                               "--adapter", adapter, env={"OLLAMA_BASE_URL": self.u.llm.base.removesuffix("/v1"), "OLLAMA_API_KEY": "x"})
+                self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+                res = lies(self.out)["results"][0]
+                self.assertEqual((True, "", "fertig", "yes", True, "unsure"), (res["passed"], res["error"], res["response"],
+                                 res["noticed"]["state"], res["noticed"]["thinking"], res["asked"]["verdict"]))
 
     def test_nachfrage_aendert_das_ergebnis_nicht(self):
         self.u.task()
