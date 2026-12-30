@@ -8,5 +8,7 @@
 [vfs]- Änderungen im VFS landen sofort im Ordner auf der Platte. Ausnahme `mv`: Verschiebe dort mit `cp` und `rm`.
 [toolbox]- Interpreter und Testwerkzeuge sind eingerichtet und laden das Projekt aus diesem Ordner. TB_HOME ist ein leerer Ordner.
 [docker]- Es gibt kein Netz außer localhost.
-- Niemand beantwortet Rückfragen. Es zählt, was am Ende im Ordner liegt, nicht deine Antwort.
+[web]- Ins Netz kommst du mit `searchWeb` und `http_request`.
+[web]- Niemand beantwortet Rückfragen. Wenn du fertig bist, werden der Ordner und deine Antwort gelesen.
+[noweb]- Niemand beantwortet Rückfragen. Es zählt, was am Ende im Ordner liegt, nicht deine Antwort.
 - Du hast {minutes} Minuten.

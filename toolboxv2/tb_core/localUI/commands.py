@@ -29,7 +29,7 @@ GROUPS = {
     "Services, Workers & Infra": ("services", "workers", "http_worker", "llm-gateway", "mcp",
                                   "p2p", "LiveSync", "tray", "ytss"),
     N_("Konfiguration & Daten"): ("manifest", "db", "data", "access", "venv", "depsy"),
-    N_("Flows & Automatisierung"): ("flow", "run", "isaa-loop"),
+    N_("Flows & Automatisierung"): ("flow", "run"),
     "Build, Docker & Dev": ("build", "version", "docker-image", "docksh", "gui", "jsx", "mkdocs", "analyze"),
 }
 OTHER, DANGER_ZONE = N_("Weitere"), "⚠️ Danger Zone"

@@ -403,7 +403,7 @@ RUNNER_KEYS = sorted({
     "help", "!", "version", "venv", "db", "gui", "p2p", "status", "browser", "mcp", "login", "logout", "run", "mods",
     "flow", "user", "workers", "build", "http_worker", "access", "services",
     "registry", "llm-gateway", "mkdocs", "analyze", "docksh", "depsy", "docker-image", "fl", "jsx", "ytss",
-    "LiveSync", "local-cli", "local-ui", "isaa-loop",
+    "LiveSync", "local-cli", "local-ui",
 } | set(tool_names()))
 
 DEFAULT_MODI = "local-cli"
@@ -428,19 +428,13 @@ def split_args_by_runner(
     return args, None, []
 
 
-_WITHOUT_APP = ["obs", "help", "!", "status", "local-cli", "isaa-loop", *tool_names()]
+_WITHOUT_APP = ["obs", "help", "!", "status", "local-cli", *tool_names()]
 
 
 def _status(argv=None) -> int:
     """Short overview: version, device, profile, services, errors, jobs. --json for programs."""
     from toolboxv2.tb_core.localCLI import status
     return status.main(sys.argv[1:] if argv is None else argv)
-
-
-def _isaa_loop() -> int:
-    """Agents improve a project round by round, a fixed eval decides what stays."""
-    from toolboxv2.mods.IsaaLoop.cli import run
-    return run()
 
 
 def _flush_exit(rc):
@@ -819,7 +813,6 @@ def show_interactive_guide():
     │    flow          Execute flows from file / directory                       │
     │    gui           Desktop GUI (feature: desktop)                            │
     │    http_worker   Single web worker: HTTP, WS, SSE (feature: web)           │
-    │    isaa-loop     Agents improve a project in rounds (feature: isaa)        │
     │    jsx           JSX dev server                                            │
     │    local-cli     Terminal menu (same as `tb` without arguments)            │
     │    local-ui      Local UI in the browser (--port N, --no-browser)          │
@@ -2352,7 +2345,6 @@ def runner_setup():
         "LiveSync": lambda: __import__(
             "toolboxv2.mods.CloudM.LiveSync.cli", fromlist=["main"]
         ).main(),
-        "isaa-loop": _isaa_loop,
     }
 
     runner.update({name: lambda name=name: _run_tool(name, sys.argv[1:]) for name in tool_names()})
@@ -2379,8 +2371,7 @@ def _build_guarded_runners(runner: dict) -> dict:
 
     # isaa-abhängige Runner
     if not _feature_enabled("isaa"):
-        for key in ("mcp", "isaa-loop"):
-            runner[key] = _missing_feature("isaa")
+        runner["mcp"] = _missing_feature("isaa")
 
     # desktop-abhängige Runner
     if not _feature_enabled("desktop"):
@@ -2452,8 +2443,7 @@ def main_runner():
             print("tb obs was replaced by tb logs (see: tb logs -h)", file=sys.stderr)
             _flush_exit(2)
         sys.argv = [sys.argv[0], *rest]
-        _flush_exit({"help": _help, "!": _help, "status": lambda: _status(rest),
-                     "isaa-loop": lambda: _build_guarded_runners({"isaa-loop": _isaa_loop})["isaa-loop"]()}.get(name, _open_cli)()
+        _flush_exit({"help": _help, "!": _help, "status": lambda: _status(rest)}.get(name, _open_cli)()
                     if name not in tool_names() else _run_tool(name, rest))
 
     elif "--print-root" in sys.argv:

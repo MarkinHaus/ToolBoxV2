@@ -1,18 +1,33 @@
-"""IsaaLoop as a part of the ToolBox: `tb isaa-loop`, `tb -c IsaaLoop …`, the local UI (specs T94-T98)."""
+"""IsaaLoop as a part of the ToolBox: `tb -c IsaaLoop …`, the local UI (specs T94-T98)."""
+import os
+import shlex
+import subprocess
 import sys
+import threading
 import unittest
 from pathlib import Path
 
+if sys.platform != "win32":
+    import pty
+
 sys.path.insert(0, str(Path(__file__).parent))
 from loop_env import LoopTest, submit, until, value          # noqa: E402
+from test_generator import say                               # noqa: E402
+from toolboxv2.mods.IsaaLoop.package import command          # noqa: E402
 from toolboxv2.tb_core.localUI.tests._helpers import UI      # noqa: E402
 
-FUNCTIONS = {"check", "start", "resume", "status", "pause", "stop", "apply", "ui"}
+FUNCTIONS = {"new", "check", "start", "resume", "status", "pause", "stop", "apply", "ui"}
+
+
+def _read(fd):
+    try:
+        return os.read(fd, 4096)
+    except OSError:                                              # Linux: the other end is gone
+        return b""
 
 
 class Case(LoopTest):
     def tb(self, *args, code=0, **env):
-        import subprocess
         r = subprocess.run([sys.executable, "-m", "toolboxv2", *map(str, args)], cwd=self.e.root, env=self.e.env(**env),
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=90)
         out = r.stdout + r.stderr
@@ -21,15 +36,34 @@ class Case(LoopTest):
 
 
 class Terminal(Case):
-    def test_the_command(self):
-        self.assertIn("Es gibt noch keinen Lauf", self.tb("isaa-loop", "status"))
-        self.assertIn("isaa-loop", self.tb("help"))
+    def test_a_mod_like_the_others(self):
+        self.assertNotIn("isaa-loop", self.tb("help").lower())      # no command of its own
+        self.assertIn("Terminal", self.tb("-c", "IsaaLoop", "new", "paket", code=1))
+
+    @unittest.skipIf(sys.platform == "win32", "pty")
+    def test_the_talk_in_a_terminal(self):
+        """The command that the program itself names, pasted into a terminal; the folder has a space."""
+        self.e.model([say("FRAGE-EINS")])
+        line = shlex.split(command("new", self.e.root / "mein paket", "openai/loop"))
+        ours, theirs = pty.openpty()
+        p = subprocess.Popen([sys.executable, "-m", "toolboxv2", *line[1:]], cwd=self.e.root, env=self.e.env(),
+                             stdin=theirs, stdout=theirs, stderr=theirs)
+        os.close(theirs)
+        self.addCleanup(p.kill)
+        seen, text = "", iter(("ziel\n", "\x04"))       # Ctrl+D
+        for mark in ("Was soll besser werden?", "FRAGE-EINS"):
+            while mark not in seen or not seen.endswith("> "):
+                seen += os.read(ours, 4096).decode(errors="replace")
+            os.write(ours, next(text).encode())
+        threading.Thread(target=lambda: [None for _ in iter(lambda: _read(ours), b"")], daemon=True).start()
+        self.assertEqual(1, p.wait(60))
+        self.assertTrue((self.e.root / "mein paket").is_dir())
 
     def test_functions(self):
         self.e.model([value(5), submit()])
         self.e.package(self.e.project())
         # a relative path is the one of the terminal
-        self.tb("-c", "IsaaLoop", "start", "--kwargs", "package=paket", "model=openai/loop", "rounds=1")
+        self.tb("-c", "IsaaLoop", "start", "paket", "--kwargs", "model=openai/loop", "rounds=1")
         done = until(lambda: (s := self.e.status())["state"] == "fertig" and s, 60)
         out = self.tb("-c", "IsaaLoop", "status")
         self.assertIn(done["id"], out)
@@ -54,9 +88,6 @@ class Local(Case):
         self.assertEqual({f"IsaaLoop.{f}" for f in FUNCTIONS},
                          {i["name"] for i in items if i["kind"] == "function" and i["mod"] == "IsaaLoop"})
         self.assertEqual(["IsaaLoop"], [i["name"] for i in items if i["kind"] == "app" and "loop" in i["name"].lower()])
-        entry = next(e for e in ui.get("cli")["entries"] if e["id"] == "isaa-loop start")     # the terminal menu reads the same
-        self.assertEqual("isaa", entry["feature"]["name"])
-        self.assertIn("rounds", [f["dest"] for f in entry["fields"]])
 
         # Next to isaa, that has addresses of the same names
         self.assertTrue(ui.post("run", kind="app", name="isaa")["url"])
