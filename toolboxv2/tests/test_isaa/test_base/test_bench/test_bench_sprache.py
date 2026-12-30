@@ -5,7 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parents[2] / "test_localui"))
+sys.path.insert(0, str(Path(__file__).parents[3] / "test_localui"))
 from test_language import GERMAN, places, template  # noqa: E402
 
 from toolboxv2.mods.isaa.base.bench.dashboard import WEB, render  # noqa: E402

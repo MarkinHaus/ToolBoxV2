@@ -24,16 +24,20 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
+from itertools import product
 from pathlib import Path
 
-from toolboxv2.mods.isaa.base.bench import paths
-from toolboxv2.mods.isaa.base.bench.adapters import (
-    AGENT_ADAPTERS, adapter_reports_tools, check_target, create_adapter, select_tasks)
-from toolboxv2.mods.isaa.base.bench.core import JudgeProfile, Report, write_atomic
+from toolboxv2.mods.isaa.base.bench import paths, sandbox, start
+from toolboxv2.mods.isaa.base.bench.adapters import BUILTIN, check_target, create_adapter
+from toolboxv2.mods.isaa.base.bench.core import Report, TaskResult, write_atomic
 from toolboxv2.mods.isaa.base.bench.harness import kill_tree
-from toolboxv2.mods.isaa.base.bench.judge import judge_models
+from toolboxv2.mods.isaa.base.bench.loader import load_tasks, with_prompt
+from toolboxv2.mods.isaa.base.bench.runner import run_task, run_tasks
+from toolboxv2.tb_core import lang
+from toolboxv2.tb_core.lang import N_, T
 
-WAITING, RUNNING, DONE, FAILED, CANCELLED = "wartet", "läuft", "fertig", "fehlgeschlagen", "abgebrochen"
+WAITING, RUNNING, DONE, FAILED, CANCELLED = (
+    N_("wartet"), N_("läuft"), N_("fertig"), N_("fehlgeschlagen"), N_("abgebrochen"))
 MODULE = "toolboxv2.mods.isaa.base.bench"
 
 
@@ -49,6 +53,11 @@ def ctrl_c():
         yield
     finally:
         signal.signal(signal.SIGINT, before)
+
+
+def job_label(model_id: str, adapter: str, adapters, prompt: str) -> str:
+    """Name im Bericht. Nur was vom Ueblichen abweicht, steht dabei."""
+    return "_".join([model_id, *([adapter] if len(set(adapters)) > 1 else []), *([prompt] if prompt != "good" else [])])
 
 
 def safe_name(name: str) -> str:
@@ -87,29 +96,34 @@ class RunManager:
 
     # -- anlegen ---------------------------------------------------------------
 
-    def create(self, models: dict[str, str], adapters: list[str], task_dir: str | Path, suite: str | Path = "",
-               modalities: list[str] | None = None, timeout: float = 120.0, mode: str = "standard") -> str:
-        """Prueft alles, was vorher pruefbar ist (ValueError/OSError mit Grund), und legt den Lauf an."""
+    def create(self, models: dict[str, str], adapters: list[str], task_dir: str | Path, only: list[str] | None = None,
+               timeout: float | None = None, kind: str = "docker", prompts: tuple[str, ...] | list[str] = ("good",)) -> str:
+        """Prueft alles, was vorher pruefbar ist (ValueError mit Grund), und legt den Lauf an.
+        timeout: ueberschreibt das Zeitlimit jeder Aufgabe. prompts: "good", "poor" oder beide, je ein Auftrag."""
         if not models or not adapters:
-            raise ValueError("Mindestens ein Modell und ein Adapter noetig")
-        if not 1 <= float(timeout) <= 7200:
-            raise ValueError("timeout muss zwischen 1 und 7200 Sekunden liegen")
-        modalities = modalities or ["text"]
+            raise ValueError(T("Mindestens ein Modell und ein Adapter nötig"))
+        if timeout is not None and not 1 <= float(timeout) <= 7200:
+            raise ValueError(T("timeout muss zwischen 1 und 7200 Sekunden liegen"))
         for a in dict.fromkeys(adapters):
             for m in models.values():
-                check_target(a, m)
-            if not select_tasks(task_dir, suite, modalities, adapter_reports_tools(a))[0]:
-                raise ValueError(f"Keine passende Aufgabe fuer Adapter '{a}' in {task_dir}")
+                check_target(a, m, kind)
+        tasks = load_tasks(task_dir, only)
+        for p in prompts:
+            with_prompt(tasks, p)
+        sandbox.check(kind, tasks)
+        if (vfs := [t.id for t in tasks if t.tools == "vfs"]) and (ext := [a for a in adapters if a not in BUILTIN]):
+            raise ValueError(T("{0} hat kein VFS und kann diese Aufgaben nicht lösen: {1}", ", ".join(ext), ", ".join(vfs)))
+        self.sweep_dead()
         run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         jobs = []
         for mid, model in models.items():
-            for a in dict.fromkeys(adapters):
-                label = f"{mid}_{a}" if len(set(adapters)) > 1 else mid
+            for a, prompt in product(dict.fromkeys(adapters), dict.fromkeys(prompts)):
+                label = job_label(mid, a, adapters, prompt)
                 jobs.append({"job_id": f"{len(jobs):02d}_{safe_name(label)}"[:80], "model_id": label,
-                             "model": model, "adapter": a})
+                             "model": model, "adapter": a, "prompt": prompt})
         run = {"id": run_id, "created": datetime.now().isoformat(timespec="seconds"),
-               "task_dir": str(Path(task_dir).resolve()), "suite": str(Path(suite).resolve()) if suite else "",
-               "modalities": modalities, "timeout": float(timeout), "mode": mode, "jobs": jobs}
+               "task_dir": str(Path(task_dir).resolve()), "only": [t.id for t in tasks],
+               "timeout": timeout and float(timeout), "sandbox": kind, "language": lang.language(), "jobs": jobs}
         for j in jobs:
             (self.root / run_id / "jobs" / j["job_id"]).mkdir(parents=True)
         _write(self.root / run_id / "run.json", run)  # zuletzt: erst damit gibt es den Lauf
@@ -130,6 +144,7 @@ class RunManager:
         d = self.run_dir(run_id)
         run = _read(d / "run.json")
         cancelled = (d / "cancelled").exists()
+        run.setdefault("sandbox", "")
         run["jobs"] = [{**j, **self._job_status(d / "jobs" / j["job_id"], cancelled)} for j in run["jobs"]]
         states = {j["status"] for j in run["jobs"]}
         run["status"] = next((s for s in (RUNNING, WAITING, CANCELLED, FAILED) if s in states), DONE)
@@ -142,26 +157,23 @@ class RunManager:
         start = _read(d / "start.json", {"claimed": time.time()}) if (d / "start.json").exists() else None
         own = self._procs.get(d)  # selbst gestartet: poll() ist genau. psutil meldet "zombie", solange Threads noch enden
         alive = own.poll() is None if own else start is not None and _alive(start)
-        out = {"done": 0, "total": 0, "score": None, "provisional": False, "open_checks": 0, "judge_ok": None,
-               "error": "", "errors": 0, "pid": (start or {}).get("pid"), "last": ""}
+        out = {"done": 0, "total": 0, "score": None, "passed": 0, "ungraded": 0, "error": "", "errors": 0,
+               "legacy": False, "pid": (start or {}).get("pid"), "last": ""}
         for ev in self.events(d):
             if ev["type"] == "start":
                 out["total"] = ev["total"]
-            elif ev["type"] == "judge":
-                out["judge_ok"] = ev["ok"]
+            elif ev["type"] in ("prepare", "tool"):
+                out["last"] = ev["text"]
             elif ev["type"] == "task":
                 out.update(done=ev["done"], total=ev["total"], last=ev["task_id"])
                 out["errors"] += bool(ev["error"])
-                out["open_checks"] += ev["open"]
-        rep = _read(d / "report.json")
-        if rep:
-            out.update(score=rep["total"], provisional=rep["provisional"], open_checks=rep["open_checks"],
-                       error=rep["error"], tokens=rep["cost"]["total_tokens"], cost=rep["cost"]["total_cost"],
-                       time_s=rep["cost"]["total_time_s"], aborted=bool(rep["metadata"].get("aborted")),
-                       skipped=len(rep["metadata"].get("skipped_tasks", [])),
-                       judge_detail=(rep.get("judge") or {}).get("detail", ""))
-            if rep.get("judge"):
-                out["judge_ok"] = rep["judge"]["ok"]
+                out["passed"] += ev.get("passed") is True
+        if rep := _read(d / "report.json"):
+            r = Report.from_dict(rep)
+            out.update(score=r.total, passed=r.tasks_passed, ungraded=len(r.results) - len(r.graded), error=r.error,
+                       done=len(r.results), legacy=r.legacy, tokens=r.to_dict()["cost"]["total_tokens"],
+                       time_s=r.total_time_s, aborted=bool(r.metadata.get("aborted")))
+            out["total"] = out["total"] or len(r.results)
         if alive:  # auch mit Bericht: erst nach dem Prozessende ist der Agent-Ordner frei
             out["status"] = RUNNING
         elif rep:
@@ -172,7 +184,7 @@ class RunManager:
             out["status"] = WAITING
         else:
             out["status"] = FAILED
-            out["error"] = "Prozess beendet ohne Bericht: " + (self.log(d)[-400:].strip() or "kein Log")
+            out["error"] = T("Prozess beendet ohne Bericht: {0}", self.log(d)[-400:].strip() or T("kein Log"))
         return out
 
     @staticmethod
@@ -208,8 +220,25 @@ class RunManager:
             for d, p in list(self._procs.items()):
                 if p.poll() is not None:
                     del self._procs[d]
+                    self._sweep(d)
                     if (d / "report.json").exists():
                         shutil.rmtree(d / "home", ignore_errors=True)
+
+    @staticmethod
+    def _sweep(d: Path) -> None:
+        """Container, Prozesse und Ordner eines beendeten Auftrags."""
+        spec = _read(d / "spec.json", {})
+        if spec.get("key"):
+            sandbox.sweep(spec["key"], spec["sandbox"])
+
+    def sweep_dead(self) -> None:
+        """Reste von Auftraegen, deren Prozess starb, als niemand zusah (Absturz, Neustart des Rechners)."""
+        for start in self.root.glob("*/jobs/*/start.json"):
+            d = start.parent
+            if not (d / "report.json").exists() and not (d / "swept").exists() and d not in self._procs \
+                    and not _alive(_read(start, {"claimed": time.time()})):
+                self._sweep(d)
+                (d / "swept").touch()
 
     def _start(self, run: dict, job: dict, d: Path) -> bool:
         import psutil
@@ -218,17 +247,18 @@ class RunManager:
                 json.dump({"claimed": time.time()}, f)
         except FileExistsError:
             return False
-        spec = {k: run[k] for k in ("task_dir", "suite", "modalities", "timeout", "mode")}
-        spec.update(model_id=job["model_id"], model=job["model"], adapter=job["adapter"],
-                    judge_profile=str(paths.judge_profile_file()), harness_file=str(paths.harness_file()))
+        spec = {k: run.get(k) for k in ("task_dir", "only", "timeout", "sandbox", "language")}
+        spec.update(model_id=job["model_id"], model=job["model"], adapter=job["adapter"], prompt=job.get("prompt", "good"),
+                    key=f"{run['id']}-{job['job_id'].split('_')[0]}", bench_dir=str(paths.bench_dir()))
         _write(d / "spec.json", spec)
         import toolboxv2
         src = str(Path(toolboxv2.__file__).resolve().parents[1])
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
                "PYTHONPATH": os.pathsep.join(p for p in (os.environ.get("PYTHONPATH", ""), src) if p)}
-        env["BENCH_JUDGE_MODEL"] = ",".join(judge_models())  # samt Fallbacks aus icli, die nur hier lesbar sind
-        if job["adapter"] in AGENT_ADAPTERS:  # der Agent des Nutzers bleibt unberuehrt (Specs S3)
-            env["TB_HOME"] = str(d / "home")
+        if job["adapter"] in BUILTIN:  # der Agent des Nutzers bleibt unberuehrt (Specs S3)
+            # auch die Nebenaufrufe des Agenten (Skill-Auswahl, Zusammenfassen) macht das gemessene Modell
+            env.update(dict.fromkeys(("BLITZMODEL", "FASTMODEL", "COMPLEXMODEL", "SUMMARYMODEL"), job["model"]))
+            env["TB_HOME"] = str(d / "home")        # je Aufgabe ein eigener darunter, siehe run_job
             (d / "home").mkdir(exist_ok=True)
         # eigene Prozessgruppe: Strg+C in der UI beendet laufende Auftraege nicht
         group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
@@ -254,6 +284,7 @@ class RunManager:
                 start = _read(d / "jobs" / j["job_id"] / "start.json", {})
                 if j["status"] == RUNNING and start.get("pid") and _alive(start):
                     kill_tree(start["pid"])
+                self._sweep(d / "jobs" / j["job_id"])
 
     def wait(self, run_id: str, on_event=None) -> dict:
         """Bis zum Ende fahren. on_event(job, ereignis). Strg+C bricht den Lauf ab."""
@@ -283,38 +314,79 @@ class RunManager:
 
 # -- der Auftrag selbst (eigener Prozess) --------------------------------------
 
-def run_job(job_dir: str | Path) -> int:
+def _open_job(job_dir: str | Path):
     d = Path(job_dir)
     spec = json.loads((d / "spec.json").read_text(encoding="utf-8"))
-    paths.harness_file = lambda: Path(spec["harness_file"])  # TB_HOME kann hier der frische Agent-Ordner sein
+    paths.bench_dir = lambda: Path(spec["bench_dir"])   # TB_HOME ist hier ein frischer Agent-Ordner
+    lang.use(spec["language"])
 
     def emit(**ev):
         with open(d / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    return d, spec, emit
 
-    async def go() -> Report:
-        profile = _read(Path(spec["judge_profile"]))
-        tasks, _ = select_tasks(spec["task_dir"], spec["suite"], spec["modalities"],
-                                adapter_reports_tools(spec["adapter"]))
+
+def run_job(job_dir: str | Path) -> int:
+    d, spec, emit = _open_job(job_dir)
+    meta = {"adapter": spec["adapter"], "model": spec["model"], "sandbox": spec["sandbox"],
+            "prompt": spec["prompt"]}
+
+    def say(text):
+        emit(type="prepare", text=text)
+
+    def one(tasks, i) -> TaskResult:
+        """Eigener Prozess und eigenes TB_HOME je Aufgabe: isaa merkt sich Geloestes und schriebe es sonst der naechsten
+        in den Kontext. Das Ergebnis hinge davon ab, was vorher lief."""
+        env, out = dict(os.environ), d / f"task_{i}.json"
+        if spec["adapter"] in BUILTIN:
+            env["TB_HOME"] = str(d / "home" / str(i))
+            Path(env["TB_HOME"]).mkdir(parents=True)
+        code = subprocess.run([sys.executable, "-m", MODULE, "_job", str(d), str(i)], env=env, cwd=d,
+                              stdin=subprocess.DEVNULL).returncode
+        if out.exists():
+            res = Report.load(out).results[0]
+            out.unlink()
+        else:
+            t = tasks[i]
+            res = TaskResult(t.id, t.level, title=t.title, title_en=t.title_en, prompt=t.prompt,
+                             error=T("Prozess beendet ohne Bericht: {0}", f"Exit {code}"))
+            sandbox.sweep(spec["key"], spec["sandbox"])
+        return res
+
+    def go() -> Report:
+        tasks = with_prompt(load_tasks(spec["task_dir"], spec["only"]), spec["prompt"])
         emit(type="start", total=len(tasks))
-        adapter = await create_adapter(
-            spec["adapter"], spec["model"], task_dir=spec["task_dir"], suite_path=spec["suite"],
-            model_modalities=spec["modalities"], timeout=spec["timeout"],
-            judge_profile=JudgeProfile.from_dict(profile) if profile else None,
-            on_judge=lambda info: emit(type="judge", ok=info["ok"], model=info["model"], detail=info["detail"]),
-            on_progress=lambda done, total, tid, ok, r: emit(
-                type="task", done=done, total=total, task_id=tid, score=r.score, error=r.error[:300],
-                open=r.open_checks, latency_ms=r.latency_ms))
-        report = await adapter.benchmark(model_id=spec["model_id"], mode=spec["mode"])
-        report.metadata.update(adapter=spec["adapter"], model=spec["model"])
+        for origin in dict.fromkeys(t.origin for t in tasks):   # alles Fehlbare vor dem ersten Modellaufruf (G10)
+            start.prepare(origin)
+        if spec["sandbox"] == "docker":
+            sandbox.ensure_image(say)
+        say(T("Der Agent wird gestartet"))
+        report = run_tasks(
+            tasks, spec["model_id"], lambda i: one(tasks, i),
+            on_task=lambda done, total, r: emit(type="task", done=done, total=total, task_id=r.task_id, score=r.score,
+                                                passed=r.passed, error=(r.error or r.grader_error)[:300], stop=r.stop,
+                                                latency_ms=r.latency_ms))
+        report.metadata.update(meta)
         return report
 
     try:
-        report = asyncio.run(go())
+        report = go()
     except Exception as e:
-        import traceback
-        traceback.print_exc()
-        report = Report(model_id=spec["model_id"], suite_id="", mode=spec["mode"],
-                        error=f"{type(e).__name__}: {e}", metadata={"adapter": spec["adapter"], "model": spec["model"]})
+        if not isinstance(e, ValueError):       # ValueError: Eingabe oder Umgebung, der Text reicht
+            import traceback
+            traceback.print_exc()
+        report = Report(spec["model_id"], metadata=meta, error=str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}")
     report.save(d / "report.json")
     return 1 if report.error else 0
+
+
+def run_one(job_dir: str | Path, i: int) -> int:
+    """Eine Aufgabe des Auftrags. Endet der Prozess ohne Ergebnis, meldet das run_job."""
+    d, spec, emit = _open_job(job_dir)
+    task = with_prompt(load_tasks(spec["task_dir"], spec["only"]), spec["prompt"])[i]
+
+    async def go() -> TaskResult:
+        return await run_task(task, await create_adapter(spec["adapter"], spec["model"]), spec["sandbox"], spec["key"],
+                              spec["timeout"], lambda n, name: emit(type="tool", text=f"{task.id}: {n}. {name}"))
+    Report(spec["model_id"], results=[asyncio.run(go())]).save(d / f"task_{i}.json")
+    return 0

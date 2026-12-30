@@ -15,6 +15,8 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from toolboxv2.mods.isaa.base.bench import paths  # noqa: E402
+
 from bench_betrieb import ALTER_BERICHT, BENCH, Umgebung, arbeiter, bericht  # noqa: E402
 
 class WebTest(unittest.TestCase):
@@ -120,10 +122,15 @@ class WebTest(unittest.TestCase):
     def test_config_nennt_aufgaben_adapter_und_sandbox(self):
         c = self.http("/api/config")
         self.assertEqual(["stream", "page"], [a["name"] for a in c["adapters"]][:2])
-        self.assertEqual(5, len(c["tasks"]["paket"]["tasks"]))
+        self.assertEqual(len(list((paths.PKG_TASKS).glob("*/task.yaml"))), len(c["tasks"]["paket"]["tasks"]))
         self.assertEqual(["rechnen"], [t["id"] for t in c["tasks"]["eigene"]["tasks"]])
         self.assertEqual({"ok", "why"}, set(c["docker"]))
         self.assertNotIn("judge", c)
+
+    def test_beide_prompts_ergeben_zwei_auftraege(self):
+        self.u.task("knapp", prompt_poor="rechne mal")
+        d = self.warte(self.lauf("schlecht", only=["knapp"], prompt="both"))
+        self.assertEqual([("schlecht", "good"), ("schlecht_poor", "poor")], [(j["model_id"], j["prompt"]) for j in d["jobs"]])
 
     def test_einzelne_aufgaben_waehlen(self):
         self.u.task("zweite")
@@ -180,6 +187,27 @@ class WebTest(unittest.TestCase):
         os.kill(self.http(f"/api/runs/{rid}")["jobs"][0]["pid"], signal.SIGKILL)
         d = self.warte(rid, ("fehlgeschlagen",), 15)
         self.assertTrue(d["jobs"][0]["error"])
+
+    @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
+    def test_naechster_lauf_raeumt_auf_wenn_ui_und_auftrag_zugleich_starben(self):
+        """Gefunden in OODA 4: Arbeitskopien blieben im Temp-Ordner liegen."""
+        import tempfile
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
+        rid = self.lauf("gut")
+        ende = time.time() + 30
+        while not self.u.llm.asked("gut") and time.time() < ende:
+            time.sleep(0.1)
+        pid = self.http(f"/api/runs/{rid}")["jobs"][0]["pid"]
+        self.proc.kill()
+        self.proc.wait(5)
+        os.kill(pid, signal.SIGKILL)
+        def reste():
+            return list(Path(tempfile.gettempdir()).glob(f"isaa-bench-{rid}*"))
+        self.assertTrue(reste())
+        self.start()
+        self.modelle()
+        self.warte(self.lauf("gut"))
+        self.assertEqual([], reste())
 
     def test_fremde_seite_kommt_nicht_durch(self):
         for h in ({"Origin": "https://boese.example"}, {"Host": "boese.example"}):

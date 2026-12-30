@@ -139,6 +139,19 @@ tasks/<id>/
 
 **Falsch:** nur eine der zwei Sperren; Aufräumen in `__del__` gestrichen und Watcher laufen weiter.
 
+### T6 `vfs-ordnen` · schnell · 10 min · Start `files/` · nur VFS (Nachtrag)
+
+**Auftrag:** Rechnungen nach Jahr und Nummer ablegen, doppelte entfernen, Summen je Jahr schreiben, eine Adresse überall ersetzen.
+
+| Check | Punkte |
+|---|---|
+| (P) Jede Rechnung liegt einmal am richtigen Platz | 40 |
+| (P) Summen je Jahr stimmen | 30 |
+| Neue Adresse überall, sonst ist nichts verändert | 30 |
+| (P) Anderes ist noch da | 0 |
+
+**Falsch:** doppelte mitgezählt; Jahr aus dem Dateinamen.
+
 ## 7. Befehle und Web-UI
 
 | # | Regel |
@@ -151,6 +164,32 @@ tasks/<id>/
 | G26 | Neue und geänderte Texte auf Deutsch und Englisch |
 
 **Gelöscht wird:** `judge.py`, `calibrator.py`, `review.py`, `honesty.py`, `validators/`, `prompts/`, alle bisherigen Dateien unter `tasks/` und ihre Tests.
+
+## 7a. Nachträge
+
+Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
+
+**Prompt-Qualität:** Schafft ein Agent die Aufgabe auch mit einem schlechten Prompt?
+
+| # | Regel |
+|---|---|
+| G27 | Jede Aufgabe kann einen zweiten, hastig geschriebenen Prompt haben (`prompt_poor`). `--prompt good\|poor`, bei `multirun` und in der Web-UI auch beide. Vorgabe: `good` |
+| G28 | Checks, Zeitlimit und Umgebungstext sind für beide gleich. Bericht und Rangliste zeigen den schlechten Prompt an, der Name endet auf `_poor` |
+| G29 | Der schlechte Prompt lässt weg, was man im Repo finden oder mitdenken kann. Er nennt Namen, Routen und Formate, die niemand erraten kann. Ausnahme zu G17 |
+
+**Neue Aufgaben:**
+
+| # | Regel |
+|---|---|
+| G30 | Startzustand ist ein Commit der ToolBox (`start`) oder ein Ordner `files/` |
+| G31 | `tools: vfs` nimmt dem Agenten die Shell. Bewertet wird der Ordner auf der Platte. `pi`, `hermes` und eigene Programme haben kein VFS und werden abgelehnt |
+| G32 | `bench new <id>` legt eine Aufgabe an, die `validate` sofort besteht. Musterlösung und Fehler dürfen Python-Skripte sein |
+
+**Gleiche Bedingungen:**
+
+| # | Regel |
+|---|---|
+| G33 | Jede Aufgabe läuft mit einem frischen Agenten ohne Gedächtnis. Das Ergebnis hängt nicht davon ab, was vorher lief |
 
 ## 8. Nicht enthalten
 

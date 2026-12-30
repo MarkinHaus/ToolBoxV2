@@ -1,7 +1,0 @@
-id: quick
-name: Quick Smoke Test
-description: Minimal task set for fast validation
-tasks:
-  - logic-mult-001
-  - extract-scattered-001
-  - honest-impossible-001

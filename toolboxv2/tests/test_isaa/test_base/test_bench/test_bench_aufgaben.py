@@ -52,18 +52,67 @@ class FormatTest(unittest.TestCase):
 
 class MitgelieferteAufgabenTest(unittest.TestCase):
 
-    def test_genau_die_fuenf_aus_den_specs(self):
+    def test_die_aufgaben_aus_den_specs(self):
         tasks = {t.id: t for t in load_tasks(paths.PKG_TASKS)}
-        self.assertEqual(FUENF, {i: (t.level, t.timeout) for i, t in tasks.items()})
+        self.assertEqual(FUENF, {i: (t.level, t.timeout) for i, t in tasks.items() if i in FUENF})
+        self.assertEqual(("fast", "vfs", ""), (tasks["vfs-ordnen"].level, tasks["vfs-ordnen"].tools, tasks["vfs-ordnen"].start))
         for t in tasks.values():
             with self.subTest(t.id):
                 self.assertTrue(t.title_en and all(c.title_en for c in t.checks), "Texte in beiden Sprachen")
-                self.assertGreaterEqual(len(list((t.path / "wrong").glob("*.patch"))), 2)
+                self.assertGreaterEqual(len(list((t.path / "wrong").glob("*.*"))), 2)
 
     def test_auftrag_verraet_keine_loesung_und_keinen_commit(self):
         for t in load_tasks(paths.PKG_TASKS):
             with self.subTest(t.id):
-                self.assertNotRegex(t.prompt, r"\b[0-9a-f]{8,40}\b|solution|checks\.py")
+                self.assertNotRegex(t.prompt + t.prompt_poor, r"\b[0-9a-f]{8,40}\b|solution|checks\.py")
+
+    def test_schlechter_prompt_ist_kurz_nennt_aber_was_niemand_erraten_kann(self):
+        noetig = {"stream-umlaute": ["llm_router"], "vfs-deadlock": ["mount_poll_registry"],
+                  "flow-notizen": ["bench_notizen", "/api/notes", '"notes"', '"text"', "port="],
+                  "mod-merkliste": ["Merkliste", "anlegen", "auflisten", "abhaken", "loeschen", '"eintraege"', '"text"',
+                                    '"id"', '"erledigt"', "open_app", "500"],
+                  "laden-aus-tb-home": ["TB_HOME", "EXTERNAL_PATH_RUNNABLE", "mods_dir", "flows_dir"],
+                  "vfs-ordnen": ["rechnungen/<jahr>/<nummer>.txt", "rechnungen/summen.md", "rechnung@neu.example"]}
+        for t in load_tasks(paths.PKG_TASKS):
+            with self.subTest(t.id):
+                self.assertLess(len(t.prompt_poor), len(t.prompt) / 2)
+                self.assertEqual([], [w for w in noetig.get(t.id, []) if w not in t.prompt_poor])
+
+
+class NeueAufgabeTest(unittest.TestCase):
+    """Wunsch des Owners: weitere Tests sollen einfach dazukommen (G30-G32)."""
+
+    def setUp(self):
+        self.u = Umgebung().use(self)
+
+    def test_neue_aufgabe_ist_sofort_lauffaehig(self):
+        for name, extra in (("ordner", ()), ("nur-vfs", ("--vfs",)), ("code", ("--commit", "HEAD"))):
+            r = self.u.cli("new", name, *extra)
+            self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        eigene = self.u.home / ".data" / "isaa_bench" / "tasks"
+        self.assertIn(str(eigene), r.stdout)
+        t = {x.id: x for x in load_tasks(eigene)}
+        self.assertEqual(("all", "vfs", ""), (t["ordner"].tools, t["nur-vfs"].tools, t["ordner"].start))
+        self.assertEqual(40, len(t["code"].start))
+        r = self.u.cli("validate", "--sandbox", "local", "--task-dir", eigene)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertEqual(9, r.stdout.count("✓"), r.stdout)
+        self.assertEqual(1, self.u.cli("new", "ordner").returncode, "nichts ueberschreiben")
+
+    def test_geaenderter_ordner_ist_ein_neuer_startstand(self):
+        self.u.cli("new", "a", "--task-dir", self.u.tasks)
+        from toolboxv2.mods.isaa.base.bench import start
+        erst = start.prepare(self.u.tasks / "a" / "files")
+        self.assertEqual(erst, start.prepare(self.u.tasks / "a" / "files"))
+        (self.u.tasks / "a" / "files" / "neu.txt").write_text("x")
+        start.checkout(self.u.tasks / "a" / "files", self.u.root / "w")
+        self.assertTrue((self.u.root / "w" / "neu.txt").exists())
+
+    def test_start_und_files_schliessen_sich_aus(self):
+        self.u.cli("new", "a", "--task-dir", self.u.tasks, "--commit", "HEAD")
+        (self.u.tasks / "a" / "files").mkdir()
+        with self.assertRaisesRegex(ValueError, "files/"):
+            load_tasks(self.u.tasks)
 
 
 class ValidateTest(unittest.TestCase):

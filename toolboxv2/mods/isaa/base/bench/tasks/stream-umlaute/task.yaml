@@ -1,0 +1,37 @@
+id: stream-umlaute
+level: fast
+title: Umlaute beim Streamen
+title_en: Umlauts while streaming
+start: 009967dd3595d89de456168b3e6411a5941920fd
+timeout: 600
+steps: 40
+prompt: |
+  Beim Streamen von Modellantworten bricht isaa manchmal mitten im Text ab, vor allem bei deutschen Antworten oder
+  Emojis. Es trifft mal diesen, mal jenen Anbieter und lässt sich kaum gezielt auslösen. Im Log steht dann:
+
+      UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc3 in position 1023: unexpected end of data
+
+  Der Router liegt in `toolboxv2/mods/isaa/base/llm_router`. Finde die Ursache und behebe sie überall, wo sie im Router
+  vorkommt. Kein Zeichen darf verloren gehen oder ersetzt werden. Bestehende Tests bleiben grün.
+prompt_poor: |
+  streaming in isaa bricht manchmal mitten im text ab bei umlauten und emojis, irgendein unicode fehler. fix das mal im
+  llm_router
+restore:
+  - toolboxv2/tests/test_isaa/test_base/test_adapters.py
+  - toolboxv2/tests/test_isaa/test_base/test_llm_router.py
+checks:
+  - id: openai
+    title: "OpenAI-kompatibel: Text vollständig, egal wo der Datenstrom zerteilt wird"
+    title_en: "OpenAI compatible: text is complete, wherever the data stream is cut"
+    points: 50
+    required: true
+  - id: anthropic
+    title: "Anthropic: Text vollständig, egal wo der Datenstrom zerteilt wird"
+    title_en: "Anthropic: text is complete, wherever the data stream is cut"
+    points: 50
+    required: true
+  - id: tests
+    title: Router-Tests bleiben grün
+    title_en: Router tests stay green
+    points: 0
+    required: true

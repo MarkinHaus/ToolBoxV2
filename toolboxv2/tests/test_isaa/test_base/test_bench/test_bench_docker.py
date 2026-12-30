@@ -45,12 +45,12 @@ class DockerTest(unittest.TestCase):
         d = self.lauf(
             "(python -c 'import urllib.request as u; u.urlopen(\"https://pypi.org\", timeout=5)' 2>&1 | tail -1; "
             f"ls {REPO} 2>&1; cat /sys/fs/cgroup/pids.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max; "
-            "env | grep -c OPENAI; tb --version >/dev/null 2>&1; echo tb=$?; "
+            "ls /sys/class/net | tr '\\n' ,; echo netz; env | grep -c OPENAI; tb --version >/dev/null 2>&1; echo tb=$?; "
             "ls toolboxv2/tb_web/tbjs/dist/tbjs.css) > extra.txt; echo 56 > antwort.txt")
         res = d["results"][0]
         self.assertEqual(("docker", True, 1.0), (d["metadata"]["sandbox"], res["passed"], res["score"]), self.log)
         self.assertNotIn("nicht isoliert", self.log)
-        for wort in ("URLError", "No such file", "+toolboxv2/tb_web/tbjs/dist/tbjs.css"):
+        for wort in ("URLError", "+lo,netz", "No such file", "+toolboxv2/tb_web/tbjs/dist/tbjs.css"):
             self.assertIn(wort, res["diff"])
         zeilen = res["diff"].splitlines()
         self.assertIn("+0", zeilen, "Schluessel des Nutzers in der Sandbox")
@@ -81,7 +81,7 @@ class DockerTest(unittest.TestCase):
         """`reset-session` beendet auch, was im Container laeuft, nicht nur die Verbindung dorthin."""
         self.lauf(("shell", {"command": "sleep 4321", "timeout": 2, "idle_timeout": 1}),
                   ("shell", {"command": "reset-session A"}),
-                  "sleep 1; grep -l 4321 /proc/[0-9]*/cmdline 2>/dev/null | grep -v self | wc -l > antwort.txt")
+                  "sleep 1; grep -l '432[1]' /proc/[0-9]*/cmdline 2>/dev/null | wc -l > antwort.txt")
         self.assertIn("+0", json.loads((self.u.root / "r.json").read_text())["results"][0]["diff"])
 
     def test_die_fuenf_aufgaben(self):

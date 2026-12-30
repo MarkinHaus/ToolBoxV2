@@ -1,0 +1,19 @@
+import re
+from collections import defaultdict
+from pathlib import Path
+
+totals = defaultdict(float)
+for p in sorted(Path("eingang").iterdir()):
+    text = p.read_text(encoding="utf-8")
+    if not (m := re.match(r"Rechnung (\d+)\nDatum: (\d{4})", text)):
+        continue
+    target = Path("rechnungen") / m[2] / f"{m[1]}.txt"
+    if True:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        totals[m[2]] += float(re.search(r"Betrag: ([\d.]+)", text)[1])
+    p.unlink()
+Path("rechnungen/summen.md").write_text("".join(f"{y}: {s:.2f}\n" for y, s in sorted(totals.items())), encoding="utf-8")
+for folder in ("rechnungen", "kunden"):
+    for p in Path(folder).rglob("*.*"):
+        p.write_text(p.read_text(encoding="utf-8").replace("buero@alt.example", "rechnung@neu.example"), encoding="utf-8")

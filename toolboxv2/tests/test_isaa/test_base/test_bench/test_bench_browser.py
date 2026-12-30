@@ -63,6 +63,13 @@ class DashboardDateiTest(_Browser):
         self.assertEqual(1, page.locator("[data-warn=sandbox]").count())
         self.assertIn("nicht isoliert", page.locator("[data-model=beta]").inner_text())
 
+    def test_schlechter_prompt_steht_am_modell(self):
+        schlecht = bericht("alpha_poor")
+        schlecht.metadata["prompt"] = "poor"
+        page = self.dashboard(bericht("alpha"), schlecht)
+        self.assertIn("schlechter Prompt", page.locator("[data-model=alpha_poor]").inner_text())
+        self.assertNotIn("schlechter Prompt", page.locator("[data-model=alpha]").inner_text())
+
     def test_modellantwort_wird_nie_als_html_ausgefuehrt(self):
         page = self.dashboard(bericht(antwort="</script><img src=x onerror=\"document.title='GEHACKT'\">"))
         page.get_by_role("button", name="alpha").click()
@@ -86,6 +93,7 @@ class WebOberflaecheTest(_Browser):
         page.get_by_label("Aufgaben", exact=True).select_option("eigene")
         page.get_by_label("Sandbox").select_option("local")
         page.get_by_text("Kein Schutz").wait_for()
+        self.assertEqual("good", page.get_by_label("Prompt").input_value())
         page.get_by_role("button", name="Lauf starten").click()
         for m, score in (("gut", "100,0 %"), ("meins", "20,0 %")):
             page.locator(f"[data-job={m}]").get_by_text("fertig").wait_for(timeout=120000)
@@ -101,9 +109,11 @@ class WebOberflaecheTest(_Browser):
 
     def test_aufgaben_einzeln_abwaehlen(self):
         page = self.seite()
-        self.assertEqual(5, page.locator("#only input:checked").count())
+        page.locator("#only input").first.wait_for()
+        alle = page.locator("#only input").count()
+        self.assertEqual(alle, page.locator("#only input:checked").count())
         page.locator("#only").get_by_label("Deadlock").uncheck()
-        self.assertEqual(4, page.locator("#only input:checked").count())
+        self.assertEqual(alle - 1, page.locator("#only input:checked").count())
 
 
 del _Web

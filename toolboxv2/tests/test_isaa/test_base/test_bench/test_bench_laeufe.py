@@ -1,6 +1,7 @@
 """Laeufe ueber den Befehl aus dem Readme, im lokalen Modus: Agent arbeitet, Grader prueft (Specs G1-G16, G21-G24)."""
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -44,7 +45,7 @@ class AgentTest(_Lauf):
         """Shell und VFS schreiben in dieselbe Arbeitskopie; der Bericht haelt alles fest."""
         self.u.task()
         self.u.llm.models["gut"] = arbeiter(
-            "echo 56 > antwort.txt", ("vfs_shell", {"command": "write /project/extra.txt x"}))
+            "echo 56 > antwort.txt", ("vfs_shell", {"command": "write /project/extra.txt x", "reason": "Test"}))
         res = self.ergebnis()
         self.assertEqual((True, 1.0, "", ""), (res["passed"], res["score"], res["error"], res["stop"]), res)
         self.assertEqual(["inhalt", "extra"], [c["name"] for c in res["checks"]])
@@ -87,8 +88,9 @@ class AgentTest(_Lauf):
         self.u.llm.models["gut"] = arbeiter(("list_tools", {}), ("load_tools", {"tools": ["searchWeb", "vfs_mount",
                                             "fs_copy_to_vfs", "exec_code", "memory_save"]}), "true")
         self.ergebnis()
-        from toolboxv2.mods.isaa.base.Agent.execution_engine import STATIC_TOOLS
-        fest = {t["function"]["name"] for t in STATIC_TOOLS}
+        from toolboxv2.mods.isaa.base.Agent import execution_engine as e
+        fest = {t["function"]["name"] for t in (*e.STATIC_TOOLS, *e.DISCOVERY_TOOLS, *e.SKILL_DISCOVERY_TOOLS,
+                                                *e.SUB_AGENT_TOOLS, e.RESUME_SUB_AGENT_TOOL)}
         gesehen = {t["function"]["name"] for q in self.u.llm.asked("gut") for t in q.get("tools") or []}
         self.assertLessEqual(gesehen, fest | ERLAUBT)
         self.assertIn("shell", gesehen)
@@ -108,6 +110,44 @@ class AgentTest(_Lauf):
         self.assertEqual(str(Path(ordner) / "toolboxv2" / "__init__.py"), datei)
         self.assertEqual(datei, next(z for z in reversed(plus) if "__init__.py" in z))      # auch aus einem Unterordner
         self.assertFalse(Path(ordner).exists(), "Arbeitskopie nach dem Lauf weg")
+
+    def test_keine_aufgabe_sieht_etwas_von_der_vorigen(self):
+        """Gefunden in OODA 5: isaa legte Geloestes als 'Known Happy Path' ab, spaetere Aufgaben hatten es im Kontext."""
+        for i in range(4):
+            self.u.task(f"a{i}", prompt=f"KENNWORT{i}: Schreibe Python-Code, einen Mod der ToolBox (toolboxv2), "
+                        "und behebe den Bug im Code.")
+        plan = [("load_tools", {"tools": ["shell"]}), ("shell", {"command": "echo 56 > antwort.txt"}),
+                ("final_answer", {"answer": "fertig", "success": True})]
+
+        def modell(prompt, body):
+            if not body.get("tools"):
+                return "ok"
+            benutzt = sum(len(m.get("tool_calls") or []) for m in body["messages"])
+            return ("CALL", *plan[min(benutzt, 2)])
+        self.u.llm.models["gut"] = modell
+        r = self.u.cli("run", "--task-dir", self.u.tasks, "--sandbox", "local", "--model", "openai/gut")
+        self.assertIn("a3", r.stdout, r.stdout + r.stderr)
+        gesehen = [set(re.findall(r"KENNWORT\d", json.dumps(q["messages"]))) for q in self.u.llm.requests]
+        self.assertEqual(4, len(set().union(*gesehen)))
+        self.assertEqual([], [g for g in gesehen if len(g) > 1])
+
+    def test_vfs_aufgabe_ohne_shell(self):
+        """Der Agent arbeitet nur im VFS, geprueft wird der Ordner auf der Platte (G31)."""
+        self.u.cli("new", "nur-vfs", "--vfs", "--task-dir", self.u.tasks)
+        self.u.llm.models["gut"] = arbeiter(
+            "echo x > verboten.txt",
+            ("vfs_shell", {"reason": "x", "command": "echo '42' > /project/summe.txt"}),
+            ("vfs_shell", {"reason": "x", "command": "mkdir /project/neu && cp /project/beispiel.txt /project/neu/b.txt && rm /project/beispiel.txt"}))
+        res = self.ergebnis()
+        self.assertEqual((True, 1.0), (res["passed"], res["score"]), res)
+        self.assertIn("neu/b.txt", res["diff"])
+        self.assertIn("beispiel.txt", res["diff"])
+        self.assertNotIn("verboten.txt", res["diff"], "die Shell lief trotzdem")
+        werkzeuge = {t["function"]["name"] for q in self.u.llm.requests for t in q.get("tools") or []}
+        self.assertNotIn("shell", werkzeuge)
+        texte = json.dumps(self.u.llm.requests, ensure_ascii=False)
+        self.assertIn("Eine Shell gibt es nicht", texte)
+        self.assertNotIn("Dort startet die Shell", texte)
 
     def test_zeitlimit_wird_trotzdem_bewertet(self):
         self.u.task(timeout=25)
@@ -231,6 +271,34 @@ class FehlerTest(_Lauf):
         self.assertEqual([100.0, 0.0], [lies(self.u.root / "out" / f"{n}.json")["total"] for n in ("eins", "zwei")])
         self.assertIn("eins", (self.u.root / "d.html").read_text(encoding="utf-8"))
 
+    def test_guter_und_schlechter_prompt_im_vergleich(self):
+        """Dieselbe Aufgabe, dieselben Checks, nur der Auftrag ist hastig hingeschrieben (G27, G28)."""
+        self.u.task(prompt="Schreibe das Ergebnis von 7*8 in antwort.txt.", prompt_poor="rechne mal 7*8 -> antwort.txt")
+        fertig = {}
+
+        def modell(prompt, body):           # braucht die genaue Anweisung, um richtig zu rechnen
+            if not body.get("tools"):
+                return "ok"
+            text = json.dumps(body["messages"])
+            wert, n = (56, "gut") if "Schreibe das Ergebnis" in text else (57, "schlecht")
+            fertig[n] = fertig.get(n, 0) + 1
+            return ("CALL", *[("load_tools", {"tools": ["shell"]}), ("shell", {"command": f"echo {wert} > antwort.txt"}),
+                              ("final_answer", {"answer": "fertig", "success": True})][min(fertig[n], 3) - 1])
+        self.u.llm.models["gut"] = modell
+        r = self.u.cli("multirun", "m=openai/gut", "--prompt", "both", "--task-dir", self.u.tasks, "--sandbox",
+                       "local", "--output-dir", self.u.root / "out", "-d", self.u.root / "d.html")
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        gut, schlecht = (lies(self.u.root / "out" / f"{n}.json") for n in ("m", "m_poor"))
+        self.assertEqual([("good", True), ("poor", False)],
+                         [(x["metadata"]["prompt"], x["results"][0]["passed"]) for x in (gut, schlecht)])
+        self.assertEqual("rechne mal 7*8 -> antwort.txt", schlecht["results"][0]["prompt"])
+
+    def test_ohne_schlechten_prompt_startet_der_lauf_nicht(self):
+        self.u.task()
+        self.assertEqual(1, self.run_cli("gut", "--prompt", "poor").returncode)
+        self.assertIn("rechnen", self.log)
+        self.assertEqual([], self.u.llm.requests)
+
 
 @unittest.skipIf(os.name == "nt", "Schein-Programme sind Shell-Skripte; Windows: nicht geprueft")
 class HarnessTest(_Lauf):
@@ -263,6 +331,12 @@ class HarnessTest(_Lauf):
         self.assertEqual((5, 6, 0.5), (res["tokens_in"], res["tokens_out"], res["cost"]))
         self.assertNotIn("BOESE", res["diff"])
 
+    def test_programm_ohne_vfs_wird_abgelehnt(self):
+        self.u.cli("new", "nur-vfs", "--vfs", "--task-dir", self.u.tasks)
+        self.programm("hermes", "print('fertig')")
+        self.assertEqual(1, self.run_cli("gut", "--adapter", "hermes", env=self.env).returncode)
+        self.assertIn("nur-vfs", self.log)
+
     def test_leere_schlussantwort_wird_bewertet(self):
         self.u.task()
         self.programm("hermes", 'open("antwort.txt", "w").write("56")\n')
@@ -286,8 +360,10 @@ class HarnessTest(_Lauf):
         self.u.task(timeout=3)
         pidf = self.u.root / "pid"
         self.programm("hermes", f"""
-            k = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(90)"], start_new_session=True)
-            open({str(pidf)!r}, "w").write(str(k.pid)); open("antwort.txt", "w").write("56"); time.sleep(90)
+            los = "import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'], " \\
+                  "start_new_session=True, stdout=-3, stderr=-3).pid)"  # der Elternprozess endet sofort: vom Baum geloest
+            pid = subprocess.run([sys.executable, "-c", los], capture_output=True, text=True).stdout
+            open({str(pidf)!r}, "w").write(pid); open("antwort.txt", "w").write("56"); time.sleep(90)
             """)
         res = self.ergebnis("gut", "--adapter", "hermes", env=self.env)
         self.assertEqual((True, "timeout"), (res["passed"], res["stop"]))
