@@ -239,11 +239,9 @@ class Icon:
                         (f"type='signal',member='NameOwnerChanged',arg0='{BAR}'",))
         await self.refresh()
         self.shell.tell(ready=True)
-        while not self.shell.stopped() and self.bus.connected:
+        while self.shell.menu.get("enabled", True) and not self.shell.stopped() and self.bus.connected:
             if self.shell.look():
                 await self.refresh()
-                if not self.shell.menu.get("enabled", True):
-                    break
             if text := self.shell.note():
                 await self.note(text)
             await asyncio.sleep(self.shell.look_s)

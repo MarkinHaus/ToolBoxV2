@@ -238,7 +238,7 @@ Manifest `app.language`: `de` (Vorgabe) oder `en`. Beschrieben in [`lang/README.
 | `tb_manifest/schema.py` | Feld `paths.flows_dir` (Vorgabe `./flows`) |
 | `mods/isaa` (Bau des Agenten) | E20: Tool-Liste registrieren |
 | `__main__.py` | Runner `local-ui` |
-| `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py` | E2 |
+| `init_onboarding.py`, `tauri_integration.py` | E2 (das Tray steht in `tb_core/tray`) |
 | `utils/clis/local_cli.py` | E19 |
 | `conftest.py`, `pyproject.toml` | Testbereich `localui`; `static/` ins Wheel, `tests/` nicht |
 

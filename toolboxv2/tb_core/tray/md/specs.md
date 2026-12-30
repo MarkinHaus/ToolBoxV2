@@ -143,7 +143,7 @@ class Entry:
 | Grenze Speicher | höchstens **35 MB** (Linux; heute 54 MB und mehr). Entwurf gemessen: 18,7 MB. Unter 5 MB ginge nur ohne Python, das ist verworfen |
 | Grenze CPU im Leerlauf | höchstens **0,3 %** eines Kerns. Entwurf gemessen: 0,025 % |
 | Windows, macOS | gleiche Bauart. In Wine lässt sich Speicher nicht messen, darum erst in Phase 9 auf echten Geräten |
-| Verpackte App | der Sidecar lädt heute ganz `toolboxv2`: rund 55 MB. In Phase 8 muss `--tray` davor abzweigen |
+| Verpackte App | die ausgelieferte App enthält keinen Sidecar `tb-worker` mehr, sie startet das installierte `tb`. Dann gilt dieselbe Grenze. Nur ein alter, mit `tb gui build-worker` gepackter Worker lädt ganz `toolboxv2` (rund 55 MB) |
 
 Fehler: `ProcessError` (geht nicht, mit Grund) und `NoDesktop` (kein Icon möglich, mit Grund). Beide stehen im Log, nichts wird verschluckt.
 
@@ -155,17 +155,19 @@ Das Rust-Tray wird entfernt (E13). Die App hat dann kein eigenes Icon und kein e
 
 | Richtung | Weg |
 |---|---|
-| App meldet sich an | `GET /tray/events` an der localUI mit den Kopfzeilen `X-ToolBox-App: <Version>` und `X-ToolBox-Exe: <Pfad>`. Kopfzeilen statt Adresse, damit keine Webseite einen Programmpfad unterschieben kann. Solange die Verbindung steht, gilt die App als „läuft“ |
+| App meldet sich an | `GET /tray/events` an der localUI mit den Kopfzeilen `X-ToolBox-App: <Version>` und `X-ToolBox-Exe: <Pfad>`. dazu `X-ToolBox-Pid`. Kopfzeilen statt Adresse, damit keine Webseite einen Programmpfad unterschieben kann. Solange die Verbindung steht, gilt die App als „läuft“ |
 | Tray an App | Ereignis `{"type": "app", "do": "show" \| "mode_app" \| "mode_hud" \| "quit"}`, dazu wie heute `open_url` |
 | App starten | gestartet wird der Pfad, unter dem sich die App zuletzt gemeldet hat, sonst der von `tb gui install`. So wird auch eine App gefunden, die über ihren eigenen Installer kam |
 | App startet zuerst | Ihr Sidecar ruft `tray.ensure()` auf. Verpackt gibt es kein `python -m`, darum startet er sich selbst mit `tb-worker --tray`. Klicks, Terminal und Autostart laufen über das installierte `tb` (`<TB_HOME>/bin`, sonst `PATH`). Fehlt es, nennt das Tray den Grund |
 | App ohne ToolBox | Vor der Installation gibt es kein Tray, nur das Fenster des Installers |
+| Hauptfenster geschlossen | Die App läuft weiter, das Tray holt sie zurück. Gibt es kein Icon, beendet sie sich mit dem Fenster, sonst liefe sie unsichtbar weiter |
 
 | Route | Zweck |
 |---|---|
 | `GET /tray/menu` | das Menü aus §2 als JSON |
 | `POST /tray/command` `{"command": "menu", "args": {"id": …}}` | führt einen Eintrag aus |
-| `/tray/state` | wie heute, dazu `app: {installed, running, version}` |
+| `/tray/state` | wie heute, dazu `app: {installed, running, version}` und `icon`: gibt es ein Icon, oder kommt noch eines |
+| `POST /api/local/tray` | Schalter der Einstellungen: `{"enabled": …}` (Manifest), `{"autostart": …}` |
 
 Alle schreibenden Routen gelten nur für diesen Rechner, neu auch `/tray/status` und `/tray/notify`, ebenso die Anmeldung der App. Eine Webseite im Browser dieses Rechners wird abgewiesen.
 Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
@@ -182,7 +184,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
 | `localCLI/menu.py`, `__main__.py`, `init_onboarding.py`, `daemon_util.py` | `tray.ensure()`; der Tray-Thread im Daemon entfällt |
 | `__main__.py` | alter Runner `tray` entfällt, das Werkzeug ersetzt ihn |
 | `tb_manifest/schema.py` | Abschnitt `tray` |
-| `installer.sh`, `installer.ps1`, Fenster-Installer | Auswahl „Tray beim Anmelden starten“, vorausgewählt |
+| `installer.sh`, `installer.ps1`, Fenster-Installer, Einrichtung im Browser | Auswahl „Nach der Anmeldung starten“, vorausgewählt, nur auf Desktops und nie im Profil Server. Eine genaue Modulliste ohne Tray in der Konfigurationsdatei bleibt, wie sie ist |
 | localUI, Einstellungen | Schalter für `tray.enabled` und Autostart |
 | `localCLI/specs.md` §5 | verweist hierher |
 | Importregel | `utils.extras.fallback_tray` fällt aus `CORE_DEBT`, nichts kommt dazu |
@@ -203,7 +205,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
 | A8 | `tb tray status --json` ist eine gültige JSON-Zeile; `quit` ohne Terminal und ohne `--yes` ändert nichts | alle |
 | A9 | Seite in localCLI: `s`, `r`, `l`, `q` wirken im echten Terminal; `q` ohne Admin wird abgelehnt | Linux |
 | A10 | Autostart an und aus: Eintrag entsteht und verschwindet, fremde Einträge bleiben | alle |
-| A11 | App meldet sich an: „App“ zeigt die Modi, ein Klick kommt als Ereignis bei ihr an, „Beenden“ schließt sie. Nicht laufend: „App starten“ startet sie. Danach gibt es weiter genau ein Icon | Linux mit einer Schein-App; echte App von Hand, Phase 9 |
+| A11 | App meldet sich an: „App“ zeigt die Modi, ein Klick kommt als Ereignis bei ihr an, „Beenden“ schließt sie. Nicht laufend: „App starten“ startet sie. Danach gibt es weiter genau ein Icon | Linux: Schein-App, dazu die echte App (`test_real_app`); Windows, macOS: Phase 9 |
 | A12 | `/tray/status`, `/tray/notify`, `/tray/command` lehnen andere Rechner ab | Linux |
 | A13 | Ein Prozess, der sich nicht beenden lässt, wird genannt, und das Tray bleibt offen | Linux |
 | A14 | Jeder Text deutsch und englisch | Wächter |

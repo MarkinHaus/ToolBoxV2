@@ -215,7 +215,31 @@ def settings(svc, session):
             T("Das Feature isaa ist abgeschaltet. Einschalten: tb manifest enable isaa"),
             "vault": str(root) if root else None, "places": vault.places(root) if root else [],
             "features": [{"name": n, **f} for n, f in sorted(commands.features().items()) if on or n != "isaa"],
-            "person": person(session)}
+            "tray": tray_settings(), "person": person(session)}
+
+
+def tray_settings():
+    from toolboxv2.tb_manifest import get_manifest
+
+    from ..tray import autostart, why_not
+    return {"enabled": get_manifest(reload=True).tray.enabled, "autostart": autostart.is_on(), "reason": why_not()}
+
+
+def set_tray(enabled=None, on=None):
+    """enabled: the icon at all, on this machine. on: after the login of this person."""
+    from toolboxv2.tb_manifest import ManifestError, set_values
+
+    from .. import tray
+    from ..tray import autostart, processes
+    try:
+        if enabled is not None:
+            set_values({"tray.enabled": enabled})
+            tray.ensure()                           # switched off, the icon closes itself
+        if on is not None:
+            autostart.switch(bool(on))
+    except (ManifestError, OSError, processes.ProcessError) as e:
+        raise Problem(400, str(e)) from None
+    return tray_settings()
 
 
 def set_profile(name):

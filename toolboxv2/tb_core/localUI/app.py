@@ -2,7 +2,6 @@
 import argparse
 import asyncio
 import json
-import re
 import signal
 import socket
 import sys
@@ -47,12 +46,12 @@ def _mount(item):
     """FastTB-App in diesen Server haengen; zurueck kommt ihre Adresse."""
     from toolboxv2 import mods
     from toolboxv2.utils.system.code_paths import link_mods
-    from . import tray_api
+    from . import mounts
     if item.get("registry"):
-        r = tray_api._cmd_start_app(item["name"])
+        r = mounts._cmd_start_app(item["name"])
     else:
         link_mods(mods)
-        r = tray_api._cmd_mount_app(module="toolboxv2.mods." + item["module"], attr=item["attr"],
+        r = mounts._cmd_mount_app(module="toolboxv2.mods." + item["module"], attr=item["attr"],
                                     prefix=item["name"].replace(".", "-"), source="app:" + item["name"])
     if not r.get("merged"):
         raise Problem(400, T("Die App startet nicht: ") + str(
@@ -271,8 +270,8 @@ def create_app(prefix="main", tb_app=None):
 
     @route("POST", "unmount")
     async def unmount(d):
-        from . import tray_api
-        if not tray_api._cmd_unmount_app(str(d.get("source") or "")).get("unmounted"):
+        from . import mounts
+        if not mounts._cmd_unmount_app(str(d.get("source") or "")).get("unmounted"):
             raise Problem(404, T("Diese App läuft nicht"))
         return {"ok": True}
 
@@ -316,6 +315,10 @@ def create_app(prefix="main", tb_app=None):
     @route("POST", "language")
     async def set_language(d):
         return {"language": await later(hub.set_language, d.get("language"))}
+
+    @route("POST", "tray")
+    async def set_tray(d):
+        return {"tray": await later(hub.set_tray, d.get("enabled"), d.get("autostart"))}
 
     @route("POST", "profile")
     async def profile(d):
@@ -398,17 +401,33 @@ def free_port(wanted):
 
 def build(prefix="main", tb_app=None):
     """(FastTB-App, Service) samt Tray-Schnittstelle, fuer `tb local-ui`, `tb workers` und den Desktop."""
-    from . import own_apps, tray_api
+    from ..tray.api import mount_tray_api
+    from . import mounts, own_apps
     from .account_sync import AccountSync
     if tb_app is None:
         from toolboxv2 import get_app
         tb_app = get_app(from_="localui")
     app, svc = create_app(prefix, tb_app)
     svc.account_sync = AccountSync(tb_app)
-    tray_api.mount_tray_api(app)
-    tray_api.register_collective_commands(app)
+    mount_tray_api(app)
+    mounts.register_collective_commands(app)
     own_apps.attach(app)
     return app, svc
+
+
+def start_detached():
+    """`tb local-ui` in the background; it outlives this process. What it says stands in .info/local_ui_start.log."""
+    import subprocess
+
+    from toolboxv2.tb_manifest import info_dir
+
+    from ..tray import tb
+    own = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
+           else {"start_new_session": True})
+    info_dir().mkdir(parents=True, exist_ok=True)
+    with open(info_dir() / "local_ui_start.log", "ab") as log:
+        subprocess.Popen(tb("local-ui", "--no-browser"), cwd=Path(__file__).parents[3], stdin=subprocess.DEVNULL,
+                         stdout=log, stderr=log, **own)
 
 
 def until_end(app, svc, server):

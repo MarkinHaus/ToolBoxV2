@@ -116,7 +116,51 @@ class SetupPageTest(Browser):
         self.next(page, "Close")
         page.wait_for_function("window.calls.includes('close')")
         self.assertEqual([["run_install", {"profile": "local", "install_path": "/data/toolboxv2", "language": "en",
-                                           "optional": []}], "close"], page.evaluate("window.calls"))
+                                           "autostart": True, "optional": []}], "close"], page.evaluate("window.calls"))
+
+    def test_start_after_login_is_preselected_and_never_for_a_server(self):
+        page = self.visit("en-US", None)
+        page.add_init_script(f"({APP})({json.dumps([True, []])})")
+        page.goto(SETUP.as_uri())
+        self.next(page, "Next")
+        row = page.get_by_label("Start after login")
+        self.assertTrue(row.is_checked())
+        self.shot(page, "setup_autostart")
+        page.get_by_text("Server", exact=True).click()
+        self.assertFalse(row.is_visible())
+        page.get_by_text("Local", exact=True).click()
+        row.uncheck()
+        self.next(page, "Next")
+        self.next(page, "Start")
+        page.get_by_role("heading", name="Done").wait_for()
+        self.assertIs(False, page.evaluate("window.calls[0][1].autostart"))
+
+    def test_setup_in_the_browser_switches_it_on_a_desktop(self):
+        entry = Path("xdg") / "c" / "autostart" / "toolboxv2.desktop"
+        for desktop in (True, False):
+            with self.subTest(desktop=desktop):
+                home = Home(samples=False)
+                self.addCleanup(home.close)
+                (home.path / "tb-manifest.yaml").unlink()
+                home.extra.update(DISPLAY=":0" if desktop else "", WAYLAND_DISPLAY="", SSH_CONNECTION="", SSH_TTY="")
+                ui = UI(home)
+                self.addCleanup(ui.stop)
+                ui.ready()
+                page = self.visit("de-DE", f"http://127.0.0.1:{ui.port}/setup")
+                self.next(page, "Weiter")
+                self.assertEqual(desktop, page.get_by_label("Nach der Anmeldung starten").is_visible())
+                self.next(page, "Starten")
+                page.get_by_role("heading", name="Fertig").wait_for()
+                self.assertEqual(desktop, (home.root / entry).exists())
+
+    def test_the_settings_switch_it_later(self):
+        page = self.page("settings")
+        for box, key in (("Nach der Anmeldung am Rechner starten", "autostart"), ("Icon zeigen", "enabled")):
+            before = self.ui.get("settings")["tray"][key]
+            self.addCleanup(self.ui.post, "tray", **{key: before})
+            page.get_by_label(box).click()
+            page.wait_for_function("([id, on]) => document.getElementById(id).checked === on", arg=["tray-" + key, not before])
+            self.assertIs(not before, self.ui.get("settings")["tray"][key])
 
     def test_a_failed_installation_is_never_done(self):
         page = self.installer(False, [{"type": "error", "phase": "net", "msg": "no network"}])

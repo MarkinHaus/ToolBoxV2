@@ -10,6 +10,9 @@ export function view({ go, reload }) {
     h('button', { type: 'button', role: 'radio', 'aria-checked': String(id === value), 'data-pick': id, onclick: () => onpick(id) }, h('b', {}, title), desc && h('small', {}, desc))));
   const part = (title, ...body) => h('section', { className: 'panel' }, h('h2', {}, title), ...body);
 
+  const check = (id, title, on, change) => h('label', { className: 'check' }, h('input', { type: 'checkbox', id, checked: on,
+    onchange: guard(async e => { try { await api('tray', change(e.target.checked)) } finally { await reload() } }) }), title);
+
   function chooseFolder() {
     const where = h('input', { 'aria-label': T`Pfad`, autocomplete: 'off', spellcheck: false, onchange: () => open(where.value) }), list = h('div', { className: 'options' }), hint = h('small', {});
     let turn = 0;
@@ -39,6 +42,10 @@ export function view({ go, reload }) {
         pick(T`Helligkeit`, [['system', T`Wie das System`], ['dark', T`Dunkel`], ['light', T`Hell`]], p.theme, v => save({ theme: v })())),
       part(T`Sprache`, h('p', { className: 'soft' }, T`Gilt für diese Oberfläche und für die Befehle im Terminal.`),
         pick(T`Sprache`, s.languages, s.language, guard(async language => { await api('language', { language }); location.reload() }))),
+      part(T`Icon in der Leiste`, h('p', { className: 'soft' }, T`Zeigt, was läuft, und beendet alles auf einmal.`),
+        check('tray-enabled', T`Icon zeigen`, s.tray.enabled, enabled => ({ enabled })),
+        check('tray-autostart', T`Nach der Anmeldung am Rechner starten`, s.tray.autostart, autostart => ({ autostart })),
+        s.tray.enabled && s.tray.reason && h('p', { className: 'soft' }, s.tray.reason)),
       part(T`Konto und Passkeys`, h('div', { className: 'row' }, h('span', { className: 'grow' }, s.person.signed_in ? T`Angemeldet als ${s.person.name}` : T`Nicht angemeldet`, s.person.account.linked && T`, Gerät verknüpft mit ${s.person.account.username}`), button(T`Konto öffnen`, account)),
         s.person.admin && h('p', {}, h('a', { href: '/api/CloudM.AdminDashboard/main' }, T`CloudM-Admin`), h('small', {}, T` für Servereinstellungen und Benutzer`))),
       part(T`Assistent`, h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: p.isaa, disabled: !!s.isaa_off, onchange: e => save({ isaa: e.target.checked })() }), T`isaa verwenden`),

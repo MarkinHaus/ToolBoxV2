@@ -87,13 +87,6 @@ fn get_api_urls(state: State<'_, AppState>) -> Result<serde_json::Value, String>
     }))
 }
 
-/// Update system tray status
-#[tauri::command]
-fn update_tray_status(status: String) -> Result<(), String> {
-    log::info!("[Tray] Status update: {}", status);
-    Ok(())
-}
-
 /// Save settings to secure storage
 #[tauri::command]
 async fn save_settings(settings: serde_json::Value) -> Result<(), String> {
@@ -137,54 +130,40 @@ async fn load_settings() -> Result<serde_json::Value, String> {
 // Mode Management Commands (Desktop only)
 // ============================================================================
 
-/// Switch between App and HUD mode (Desktop only)
-#[tauri::command]
-async fn switch_mode(
-    mode: String,
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
-    let target = AppMode::from_str(&mode)
-        .ok_or_else(|| format!("Invalid mode: {}. Use 'app' or 'hud'", mode))?;
-
-    // Extract current mode and clone settings
-    let (current, mut hud_settings) = {
-        let mode_manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
-        let settings = state.hud_settings.lock().map_err(|e| e.to_string())?;
-        (mode_manager.get_current_mode(), settings.clone())
-    };
-
-    // Check if already animating
-    {
-        let mode_manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
-        if mode_manager.is_animating() {
+/// The one way to change the mode: page, hotkey and tray. `target` None: the other one.
+async fn change_mode(app: &tauri::AppHandle, target: Option<AppMode>) -> Result<AppMode, String> {
+    let state = app.state::<AppState>();
+    let (target, current) = {
+        let mut manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
+        if manager.is_animating() {
             return Err("Animation already running".to_string());
         }
+        manager.set_animating(true);
+        (target.unwrap_or(manager.get_toggle_target()), manager.get_current_mode())
+    };
+    let settings = state.hud_settings.lock().map(|s| s.clone()).map_err(|e| e.to_string());
+    let result = match settings {
+        Ok(mut settings) => switch_mode_animated(target, current, app, &mut settings).await.map(|_| settings),
+        Err(e) => Err(e),
+    };
+
+    let mut manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
+    manager.set_animating(false);
+    let settings = result?;
+    manager.set_current_mode(target);
+    // the position of the app window is saved in there
+    if let Ok(mut saved) = state.hud_settings.lock() {
+        *saved = settings;
     }
+    Ok(target)
+}
 
-    // Set animating flag
-    {
-        let mut mode_manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
-        mode_manager.set_animating(true);
-    }
-
-    // Perform the animation (modifies hud_settings if saving app state)
-    let result = switch_mode_animated(target, current, &app, &mut hud_settings).await;
-
-    // Update state after animation
-    {
-        let mut mode_manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
-        mode_manager.set_animating(false);
-        if result.is_ok() {
-            mode_manager.set_current_mode(target);
-            // Update hud_settings in state with any changes (like saved app state)
-            if let Ok(mut settings) = state.hud_settings.lock() {
-                *settings = hud_settings;
-            }
-        }
-    }
-
-    result?;
+/// Switch between App and HUD mode (Desktop only)
+#[tauri::command]
+async fn switch_mode(mode: String, app: tauri::AppHandle) -> Result<String, String> {
+    let target = AppMode::from_str(&mode)
+        .ok_or_else(|| format!("Invalid mode: {}. Use 'app' or 'hud'", mode))?;
+    change_mode(&app, Some(target)).await?;
     Ok(format!("Switched to {} mode", mode))
 }
 
@@ -197,52 +176,8 @@ fn get_current_mode(state: State<'_, AppState>) -> Result<String, String> {
 
 /// Toggle between App and HUD mode
 #[tauri::command]
-async fn toggle_mode(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
-    // Extract data and clone settings
-    let (target, current, mut hud_settings) = {
-        let mode_manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
-        let settings = state.hud_settings.lock().map_err(|e| e.to_string())?;
-        (
-            mode_manager.get_toggle_target(),
-            mode_manager.get_current_mode(),
-            settings.clone(),
-        )
-    };
-
-    // Check if already animating
-    {
-        let mode_manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
-        if mode_manager.is_animating() {
-            return Err("Animation already running".to_string());
-        }
-    }
-
-    // Set animating flag
-    {
-        let mut mode_manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
-        mode_manager.set_animating(true);
-    }
-
-    // Perform the animation
-    let result = switch_mode_animated(target, current, &app, &mut hud_settings).await;
-
-    // Update state after animation
-    {
-        let mut mode_manager = state.mode_manager.lock().map_err(|e| e.to_string())?;
-        mode_manager.set_animating(false);
-        if result.is_ok() {
-            mode_manager.set_current_mode(target);
-            // Update hud_settings in state
-            if let Ok(mut settings) = state.hud_settings.lock() {
-                *settings = hud_settings;
-            }
-        }
-    }
-
-    result?;
+async fn toggle_mode(app: tauri::AppHandle) -> Result<String, String> {
+    let target = change_mode(&app, None).await?;
     Ok(format!("Toggled to {} mode", target.as_str()))
 }
 
@@ -438,265 +373,79 @@ async fn call_hud_function(
 }
 
 // ============================================================================
-// System Tray Setup (Desktop only)
+// The tray (tb_core/tray) is a process of the ToolBox. The app has no icon of its own:
+// it announces itself at localUI and does what the menu of the tray asks for.
 // ============================================================================
 
+/// For localUI on this machine: no proxy, and no time limit, because the event stream stays open.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    use tauri::menu::{Menu, MenuItem};
-    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder};
-
-    // NOTE: `separator`/`quit` were used one line before they were declared and
-    // the menu was built twice (the second build silently dropped Terminal CLI).
-    // Single, ordered construction now.
-    let open_dashboard_item = MenuItem::with_id(app, "open_dashboard", "🖥 Open Dashboard", true, None::<&str>)?;
-    let open_app = MenuItem::with_id(app, "open_app", "🚀 Open App", true, None::<&str>)?;
-    let app_mode = MenuItem::with_id(app, "app_mode", "📺 App Mode", true, None::<&str>)?;
-    let hud_mode = MenuItem::with_id(app, "hud_mode", "🎯 HUD Mode", true, None::<&str>)?;
-    let open_cli = MenuItem::with_id(app, "open_cli", "💻 Terminal CLI", true, None::<&str>)?;
-    let separator = MenuItem::with_id(app, "sep", "─────────", false, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "❌ Quit", true, None::<&str>)?;
-
-    let menu = Menu::with_items(
-        app,
-        &[&open_dashboard_item, &open_app, &app_mode, &hud_mode, &open_cli, &separator, &quit],
-    )?;
-
-    // No unwrap here: in tray-only (--minimized) start there is no window yet,
-    // and a missing bundle icon must not panic the whole setup.
-    let icon = app
-        .default_window_icon()
-        .cloned()
-        .ok_or("no default window icon configured in tauri.conf.json")?;
-
-    // The id is required: apply_sse_frame() looks the tray up via tray_by_id("main")
-    // to refresh the tooltip.
-    let _tray = TrayIconBuilder::with_id("main")
-        .icon(icon)
-        .menu(&menu)
-        .tooltip("SimpleCore - ToolBoxV2")
-        .on_menu_event(move |app, event| {
-            match event.id.as_ref() {
-                "quit" => {
-                    log::info!("[Tray] Quit requested");
-                    app.exit(0);
-                }
-                "open_dashboard" => {
-                    // The one entry point: local UI on the manifest-resolved port,
-                    // rendered in the Tauri window, or in the browser if no
-                    // webview can be created (headless / build without webview).
-                    let url = worker_manager::local_ui_url();
-                    log::info!("[Tray] Open Dashboard -> {}", url);
-                    open_dashboard(app, &url);
-                }
-                "open_app" => {
-                    log::info!("[Tray] Open App requested");
-                    // Try to show existing window or create new one
-                    if let Some(main_window) = app.get_webview_window("main") {
-                        let _ = main_window.show();
-                        let _ = main_window.set_focus();
-                    } else {
-                        // Create main window if it doesn't exist (minimized start)
-                        // R15: loading.html statt index.html (kein Installer-Flash,
-                        // Bootstrap navigiert auf local-ui sobald Core laeuft)
-                        let mut window_builder = WebviewWindowBuilder::new(
-                            app,
-                            "main",
-                            WebviewUrl::App("loading.html".into()),
-                        )
-                        .title("SimpleCore - ToolBoxV2")
-                        .inner_size(1200.0, 800.0)
-                        .min_inner_size(800.0, 600.0)
-                        .center()
-                        .decorations(true)
-                        .resizable(true);
-
-                        #[cfg(target_os = "windows")]
-                        {
-                            window_builder = window_builder.use_https_scheme(true);
-                        }
-
-                        match window_builder.build() {
-                            Ok(window) => {
-                                log::info!("[Tray] Main window created");
-                                let _ = window.set_focus();
-                            }
-                            Err(e) => log::error!("[Tray] Failed to create main window: {}", e),
-                        }
-                    }
-                }
-                "app_mode" => {
-                    log::info!("[Tray] App mode requested");
-                    let app_handle = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let state = app_handle.state::<AppState>();
-
-                        let (current, mut hud_settings, is_animating) = {
-                            let mode_manager = match state.mode_manager.lock() {
-                                Ok(m) => m,
-                                Err(e) => {
-                                    log::error!("[Tray] Lock error: {}", e);
-                                    return;
-                                }
-                            };
-                            let settings = match state.hud_settings.lock() {
-                                Ok(s) => s.clone(),
-                                Err(e) => {
-                                    log::error!("[Tray] Lock error: {}", e);
-                                    return;
-                                }
-                            };
-                            (mode_manager.get_current_mode(), settings, mode_manager.is_animating())
-                        };
-
-                        if is_animating {
-                            log::warn!("[Tray] Animation already running");
-                            return;
-                        }
-
-                        if let Ok(mut mm) = state.mode_manager.lock() {
-                            mm.set_animating(true);
-                        }
-
-                        let result = switch_mode_animated(AppMode::App, current, &app_handle, &mut hud_settings).await;
-
-                        if let Ok(mut mm) = state.mode_manager.lock() {
-                            mm.set_animating(false);
-                            if result.is_ok() {
-                                mm.set_current_mode(AppMode::App);
-                                if let Ok(mut settings) = state.hud_settings.lock() {
-                                    *settings = hud_settings;
-                                }
-                            }
-                        }
-
-                        if let Err(e) = result {
-                            log::error!("[Tray] Switch failed: {}", e);
-                        }
-                    });
-                }
-                "open_cli" => {
-                    #[cfg(target_os = "windows")]
-                    let _ = std::process::Command::new("cmd").args(["/C","start","cmd","/K","tb local-cli"]).spawn();
-                    #[cfg(target_os = "macos")]
-                    let _ = std::process::Command::new("osascript")
-                        .args(["-e","tell app \"Terminal\" to do script \"tb local-cli\""]).spawn();
-                    #[cfg(target_os = "linux")]
-                    let _ = std::process::Command::new("x-terminal-emulator")
-                        .args(["-e","tb","local-cli"]).spawn();
-                }
-                "hud_mode" => {
-                    log::info!("[Tray] HUD mode requested");
-                    let app_handle = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let state = app_handle.state::<AppState>();
-
-                        let (current, mut hud_settings, is_animating) = {
-                            let mode_manager = match state.mode_manager.lock() {
-                                Ok(m) => m,
-                                Err(e) => {
-                                    log::error!("[Tray] Lock error: {}", e);
-                                    return;
-                                }
-                            };
-                            let settings = match state.hud_settings.lock() {
-                                Ok(s) => s.clone(),
-                                Err(e) => {
-                                    log::error!("[Tray] Lock error: {}", e);
-                                    return;
-                                }
-                            };
-                            (mode_manager.get_current_mode(), settings, mode_manager.is_animating())
-                        };
-
-                        if is_animating {
-                            log::warn!("[Tray] Animation already running");
-                            return;
-                        }
-
-                        if let Ok(mut mm) = state.mode_manager.lock() {
-                            mm.set_animating(true);
-                        }
-
-                        let result = switch_mode_animated(AppMode::Hud, current, &app_handle, &mut hud_settings).await;
-
-                        if let Ok(mut mm) = state.mode_manager.lock() {
-                            mm.set_animating(false);
-                            if result.is_ok() {
-                                mm.set_current_mode(AppMode::Hud);
-                                if let Ok(mut settings) = state.hud_settings.lock() {
-                                    *settings = hud_settings;
-                                }
-                            }
-                        }
-
-                        if let Err(e) = result {
-                            log::error!("[Tray] Switch failed: {}", e);
-                        }
-                    });
-                }
-                _ => {}
-            }
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let tauri::tray::TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                let app = tray.app_handle();
-                if let Some(main_window) = app.get_webview_window("main") {
-                    let _ = main_window.show();
-                    let _ = main_window.set_focus();
-                }
-            }
-        })
-        .build(app)?;
-
-    log::info!("[Tray] System tray initialized");
-    Ok(())
+fn local_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder().no_proxy().build()
 }
 
-/// Subscribe to /tray/events (SSE) from the Python sidecar.
-/// Updates tray tooltip on status events, navigates window on open_url events.
+/// The program the tray starts the app with. Inside an AppImage `current_exe` is a mount that is gone later.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn own_program() -> String {
+    std::env::var("APPIMAGE").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| {
+        std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+    })
+}
+
+/// Stays connected to GET /tray/events. As long as it is, the tray shows the app as running.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn subscribe_tray_events(app: tauri::AppHandle) {
     use futures_util::StreamExt;
     use std::time::Duration;
 
     tauri::async_runtime::spawn(async move {
-        let base = worker_manager::local_ui_url();
         loop {
-            let client = match reqwest::Client::builder()
-                .timeout(Duration::from_secs(0))
-                .build()
-            {
-                Ok(c) => c,
-                Err(_) => { tokio::time::sleep(Duration::from_secs(3)).await; continue; }
+            // every time anew: localUI may come back on another port
+            let answer = match local_client() {
+                Ok(client) => client
+                    .get(format!("{}/tray/events", worker_manager::local_ui_url()))
+                    .header("X-ToolBox-App", app.package_info().version.to_string())
+                    .header("X-ToolBox-Exe", own_program().as_bytes())
+                    .header("X-ToolBox-Pid", std::process::id().to_string())
+                    .send()
+                    .await,
+                Err(e) => Err(e),
             };
-
-            match client.get(format!("{}/tray/events", base)).send().await {
+            match answer {
                 Ok(resp) if resp.status().is_success() => {
+                    log::info!("[Tray] connected");
                     let mut stream = resp.bytes_stream();
-                    let mut buf = String::new();
-                    while let Some(chunk) = stream.next().await {
-                        let Ok(bytes) = chunk else { break; };
-                        let Ok(text) = std::str::from_utf8(&bytes) else { continue; };
-                        buf.push_str(text);
-
-                        // SSE frames are separated by "\n\n"
-                        while let Some(idx) = buf.find("\n\n") {
-                            let frame = buf[..idx].to_string();
-                            buf.drain(..idx + 2);
-                            apply_sse_frame(&app, &frame).await;
+                    let mut buf: Vec<u8> = Vec::new();
+                    while let Some(Ok(bytes)) = stream.next().await {
+                        // only whole frames become text: a chunk may end inside a character
+                        buf.extend_from_slice(&bytes);
+                        while let Some(end) = buf.windows(2).position(|w| w == b"\n\n") {
+                            let frame: Vec<u8> = buf.drain(..end + 2).collect();
+                            apply_tray_event(&app, &String::from_utf8_lossy(&frame));
                         }
                     }
+                    log::info!("[Tray] connection ended");
                 }
-                _ => {}
+                Ok(resp) => log::warn!("[Tray] {} for /tray/events", resp.status()),
+                Err(e) => log::debug!("[Tray] localUI is not there: {}", e),
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     });
+}
+
+/// Is there an icon in the bar, or will there be one? Without it nobody gets a closed window back.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn icon_there() -> bool {
+    let answer = async {
+        local_client()?
+            .get(format!("{}/tray/state", worker_manager::local_ui_url()))
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await?
+            .json::<serde_json::Value>()
+            .await
+    };
+    matches!(answer.await, Ok(state) if state["icon"] == true)
 }
 
 /// T12/F12: Update-Check 15s nach Start (nur Desktop, nie fatal).
@@ -728,51 +477,99 @@ fn spawn_update_check(app: tauri::AppHandle) {
     });
 }
 
-async fn apply_sse_frame(app: &tauri::AppHandle, frame: &str) {
-    let data_line = match frame.lines().find_map(|l| l.strip_prefix("data: ")) {
-        Some(s) => s,
-        None => return,
-    };
-    let payload: serde_json::Value = match serde_json::from_str(data_line) {
-        Ok(v) => v,
-        Err(_) => return,
-    };
+#[derive(Debug, PartialEq)]
+enum TrayEvent {
+    OpenUrl { url: String, target: String },
+    App(String),
+    Other,
+}
 
-    // 1) open_url event — navigate or create the target window
-    if payload.get("type").and_then(|t| t.as_str()) == Some("open_url") {
-        let url = match payload.get("url").and_then(|u| u.as_str()) {
-            Some(u) => u.to_string(),
-            None => return,
-        };
-        let target = payload.get("target").and_then(|t| t.as_str()).unwrap_or("main").to_string();
-        let app_handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            navigate_or_create_window(&app_handle, &target, &url);
-        });
-        return;
+fn read_tray_event(frame: &str) -> TrayEvent {
+    let Some(data) = frame.lines().find_map(|l| l.strip_prefix("data: ")) else {
+        return TrayEvent::Other;
+    };
+    let event: serde_json::Value = serde_json::from_str(data).unwrap_or_default();
+    match (event["type"].as_str(), event["url"].as_str(), event["do"].as_str()) {
+        (Some("open_url"), Some(url), _) => TrayEvent::OpenUrl {
+            url: url.to_string(),
+            target: event["target"].as_str().unwrap_or("main").to_string(),
+        },
+        (Some("app"), _, Some(what)) => TrayEvent::App(what.to_string()),
+        _ => TrayEvent::Other,
     }
+}
 
-    // 2) anything else — refresh the tray tooltip from the summary
-    let tooltip = if let Some(tip) = payload.get("summary")
-        .and_then(|s| s.get("tooltip")).and_then(|t| t.as_str())
-    {
-        tip.to_string()
-    } else {
-        match reqwest::get(format!("{}/tray/state", worker_manager::local_ui_url())).await {
-            Ok(r) => match r.json::<serde_json::Value>().await {
-                Ok(v) => v.get("summary").and_then(|s| s.get("tooltip"))
-                    .and_then(|t| t.as_str()).map(String::from).unwrap_or_default(),
-                Err(_) => return,
-            },
-            Err(_) => return,
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn apply_tray_event(app: &tauri::AppHandle, frame: &str) {
+    let event = read_tray_event(frame);
+    let app = app.clone();
+    // not in the reading loop: an animation or a new window must not hold up the next event
+    tauri::async_runtime::spawn(async move {
+        match event {
+            TrayEvent::OpenUrl { url, target } => navigate_or_create_window(&app, &target, &url),
+            TrayEvent::App(what) => {
+                log::info!("[Tray] app: {}", what);
+                let done = match what.as_str() {
+                    "show" => show_app(&app).await,
+                    "mode_app" => set_mode(&app, AppMode::App).await,
+                    "mode_hud" => set_mode(&app, AppMode::Hud).await,
+                    "quit" => {
+                        if let Ok(mut manager) = app.state::<AppState>().worker_manager.lock() {
+                            let _ = manager.stop();
+                        }
+                        app.exit(0);
+                        Ok(())
+                    }
+                    _ => Err("unknown".to_string()),
+                };
+                if let Err(e) = done {
+                    log::error!("[Tray] {} failed: {}", what, e);
+                }
+            }
+            TrayEvent::Other => {}
         }
-    };
+    });
+}
 
-    if !tooltip.is_empty() {
-        if let Some(tray) = app.tray_by_id("main") {
-            let _ = tray.set_tooltip(Some(&tooltip));
-        }
+/// "Open ToolBox": out of the HUD, and with a new window if the old one was closed.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn show_app(app: &tauri::AppHandle) -> Result<(), String> {
+    set_mode(app, AppMode::App).await?;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        window.show().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+/// The change of mode needs both windows; after closing or a minimized start they are missing.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn set_mode(app: &tauri::AppHandle, mode: AppMode) -> Result<(), String> {
+    if app.get_webview_window("main").is_none() {
+        open_dashboard(app, &worker_manager::local_ui_url());
+    }
+    if app.get_webview_window("hud").is_none() {
+        build_hud_window(app).map_err(|e| e.to_string())?;
+    }
+    change_mode(app, Some(mode)).await.map(|_| ())
+}
+
+/// The HUD, hidden until the mode changes.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn build_hud_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let settings = HudSettings::load();
+    let builder = WebviewWindowBuilder::new(app, "hud", WebviewUrl::App("hud.html".into()))
+        .title("SimpleCore HUD")
+        .inner_size(settings.width as f64, settings.height as f64)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false);
+    // transparent() is not available on macOS
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.transparent(true);
+    builder.build().map(|_| ())
 }
 
 /// Open `url` in the Tauri dashboard window; fall back to the system browser
@@ -847,53 +644,7 @@ fn setup_global_hotkey(app: &tauri::App) -> Result<(), Box<dyn std::error::Error
 
         let handle = app_handle.clone();
         tauri::async_runtime::spawn(async move {
-            let state = handle.state::<AppState>();
-
-            let (target, current, mut hud_settings, is_animating) = {
-                let mode_manager = match state.mode_manager.lock() {
-                    Ok(m) => m,
-                    Err(e) => {
-                        log::error!("[Hotkey] Lock error: {}", e);
-                        return;
-                    }
-                };
-                let settings = match state.hud_settings.lock() {
-                    Ok(s) => s.clone(),
-                    Err(e) => {
-                        log::error!("[Hotkey] Lock error: {}", e);
-                        return;
-                    }
-                };
-                (
-                    mode_manager.get_toggle_target(),
-                    mode_manager.get_current_mode(),
-                    settings,
-                    mode_manager.is_animating(),
-                )
-            };
-
-            if is_animating {
-                log::warn!("[Hotkey] Animation already running");
-                return;
-            }
-
-            if let Ok(mut mm) = state.mode_manager.lock() {
-                mm.set_animating(true);
-            }
-
-            let result = switch_mode_animated(target, current, &handle, &mut hud_settings).await;
-
-            if let Ok(mut mm) = state.mode_manager.lock() {
-                mm.set_animating(false);
-                if result.is_ok() {
-                    mm.set_current_mode(target);
-                    if let Ok(mut settings) = state.hud_settings.lock() {
-                        *settings = hud_settings;
-                    }
-                }
-            }
-
-            if let Err(e) = result {
+            if let Err(e) = change_mode(&handle, None).await {
                 log::error!("[Hotkey] Mode switch failed: {}", e);
             }
         });
@@ -1020,7 +771,7 @@ fn spawn_bootstrap(app: tauri::AppHandle) {
                 // Main-Fenster (loading) nur VERSTECKEN: close() wuerde
                 // CloseRequested->manager.stop() ausloesen (Sidecar tot) und
                 // bei Fensterlosigkeit den App-Exit triggern. Hidden-Fenster
-                // haelt die App am Leben; Tray/"Open App" + loading-Self-Poll
+                // haelt die App am Leben; das Tray ("ToolBox oeffnen") + loading-Self-Poll
                 // heben es spaeter wieder (loading.html pollt 8467 und
                 // navigiert selbst zur local-ui).
                 if let Some(win) = app.get_webview_window("main") {
@@ -1133,7 +884,6 @@ pub fn run() {
             get_data_paths,
             check_worker_health,
             get_api_urls,
-            update_tray_status,
             // Installer (Kaltstart-Install, P1)
             installer::run_install,
             installer::cancel_install,
@@ -1197,37 +947,12 @@ pub fn run() {
                         Err(e) => log::error!("[Setup] Failed to create main window: {}", e),
                     }
 
-                    // Create HUD window (hidden initially)
-                    let hud_settings = HudSettings::load();
-                    let mut hud_builder = WebviewWindowBuilder::new(
-                        app,
-                        "hud",
-                        WebviewUrl::App("hud.html".into()),
-                    )
-                    .title("SimpleCore HUD")
-                    .inner_size(hud_settings.width as f64, hud_settings.height as f64)
-                    .decorations(false)
-                    .always_on_top(true)
-                    .skip_taskbar(true)
-                    .visible(false);
-
-                    // transparent() is not available on macOS
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        hud_builder = hud_builder.transparent(true);
-                    }
-
-                    match hud_builder.build() {
+                    match build_hud_window(app.handle()) {
                         Ok(_) => log::info!("[Setup] HUD window created (hidden)"),
                         Err(e) => log::error!("[Setup] Failed to create HUD window: {}", e),
                     }
                 } else {
                     log::info!("[Setup] Minimized start - no windows created, tray-only mode");
-                }
-
-                // Always setup system tray (needed for minimized mode)
-                if let Err(e) = setup_system_tray(app) {
-                    log::error!("[Setup] Failed to setup system tray: {}", e);
                 }
 
                 // Always setup global hotkey
@@ -1244,7 +969,6 @@ pub fn run() {
                     log::warn!("[Setup] Failed to auto-start worker: {} (will use remote)", e);
                 }
                 drop(manager);
-                // subscribe to live tray events from the sidecar
                 subscribe_tray_events(app.handle().clone());
                 // W1a: Bootstrap-Routing (local-ui vs installer.html vs Fehlerseite)
                 spawn_bootstrap(app.handle().clone());
@@ -1261,7 +985,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // Secondary windows (HUD, tray-spawned views) must never take the
+                // Secondary windows (HUD, views opened by the tray) must never take the
                 // worker down with them; only closing the main window shuts down.
                 if window.label() == "installer" {
                     // R16 White-Screen-Fix: Installer zu -> main (loading) zeigen.
@@ -1284,6 +1008,18 @@ pub fn run() {
                 if let Ok(mut manager) = state.worker_manager.lock() {
                     let _ = manager.stop();
                 };
+                // The hidden HUD window keeps the app alive. That is right as long as the tray
+                // can bring it back; without an icon the app would stay on unseen.
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        if !icon_there().await {
+                            log::info!("[Tray] no icon, the app ends with its window");
+                            app.exit(0);
+                        }
+                    });
+                }
             }
         })
         .run(tauri::generate_context!())
@@ -1334,4 +1070,22 @@ async fn set_autostart(_app: tauri::AppHandle, _enabled: bool) -> Result<(), Str
 #[tauri::command]
 fn is_started_minimized() -> bool {
     is_minimized_start()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_events_are_understood() {
+        let read = |data: &str| read_tray_event(&format!("event: message\ndata: {data}"));
+        assert_eq!(read(r#"{"type":"app","do":"mode_hud"}"#), TrayEvent::App("mode_hud".into()));
+        assert_eq!(
+            read(r#"{"type":"open_url","url":"http://127.0.0.1:1/x"}"#),
+            TrayEvent::OpenUrl { url: "http://127.0.0.1:1/x".into(), target: "main".into() }
+        );
+        assert_eq!(read(r#"{"type":"status","workers":{}}"#), TrayEvent::Other);
+        assert_eq!(read("no json"), TrayEvent::Other);
+        assert_eq!(read_tray_event(": ping"), TrayEvent::Other);
+    }
 }

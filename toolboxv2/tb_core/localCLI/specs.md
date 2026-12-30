@@ -116,13 +116,7 @@ nimmt `en` als Antwort; danach geht es auf Englisch weiter. Regeln: [`lang/READM
 
 ## 5. Tray (nur Desktop)
 
-| Punkt | Regel |
-|---|---|
-| Start | die CLI startet das Tray, wenn ein Desktop da ist, `pystray` installiert ist, noch keines läuft und der Autostart des Trays nicht abgeschaltet wurde. Nie über SSH, nie im Profil Server |
-| Neu im Menü | „Terminal öffnen“, „Aufträge“ mit Zustand |
-| Meldung | wenn ein Auftrag nach mehr als 10 s endet |
-| „Workers Network“ | öffnet ein sichtbares Terminal (B10) |
-| Grenze | gilt für das Tray der ToolBox, nicht für das der Tauri-App |
+Steht in [`tb_core/tray/md/specs.md`](../tray/md/specs.md). Die CLI ruft beim Start nur `tray.ensure()` auf.
 
 ## 6. Rechte
 
@@ -192,7 +186,7 @@ statt eines Tracebacks (B6).
 | A9 | Gerätename oder Adresse mit `-` am Anfang werden abgelehnt |
 | A10 | `user` und Löschbefehle ohne Admin oder ohne Bestätigung werden abgelehnt, auch mit F6 |
 | A11 | Anmeldung gibt keinen Token aus |
-| A12 | Über SSH und im Profil Server startet kein Tray; Menü und Meldung des Trays sind ohne Desktop am Modell geprüft |
+| A12 | Über SSH und im Profil Server startet kein Tray (`tb_core/tray/tests/test_ensure.py`) |
 | A13 | Fehlstart eines Dienstes nennt den Grund |
 | A14 | `! Gedanke` landet in derselben Datei wie aus localUI; ohne Vault-Ordner geht nichts verloren |
 | A15 | Alle Funktionen sind auch ohne F-Tasten erreichbar; bei 80 × 24 ist jede Taste sichtbar |

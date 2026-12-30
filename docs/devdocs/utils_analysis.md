@@ -173,7 +173,7 @@ Docs die auf undokumentierte Module verweisen:
 | 16 | `system/cache.py` | [cache.md](cache.md) | ✅ Erstellt |
 | 17 | `extras/reqbuilder.py` | [reqbuilder.md](reqbuilder.md) | ✅ Erstellt (Stub dokumentiert) |
 | 18 | `extras/live_debugger.py` | [live_debugger.md](live_debugger.md) | ✅ Erstellt |
-| 19 | `extras/fallback_tray.py` | [fallback_tray.md](fallback_tray.md) | ✅ Erstellt |
+| 19 | `extras/fallback_tray.py` | entfernt, ersetzt durch [`tb_core/tray`](../../toolboxv2/tb_core/tray/md/specs.md) | ✅ |
 
 ---
 

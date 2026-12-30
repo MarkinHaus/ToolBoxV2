@@ -143,10 +143,10 @@ class ServiceRegistry:
         ))
         self.register(ServiceDefinition(
             name="tray",
-            description="ToolBox System Tray (pystray) - zeigt Service-Status",
+            description="ToolBox icon in the tray bar (tb_core/tray)",
             category="infrastructure",
-            module="toolboxv2.utils.extras.fallback_tray",
-            entry_point="run_tray_service",
+            module="toolboxv2.tb_core.tray",
+            entry_point="start",
             runner_key="tray",
         ))
 

@@ -22,6 +22,7 @@ param(
     [string]$Version    = "",          # nightly | latest | x.x.x
     [string]$TbProfile  = "",          # local | server | developer -> tb -init <profile>
     [string]$Ui         = "",          # after install: cli | browser | none
+    [string]$Autostart  = "",          # yes | no | "" (ask, preselected): tb tray autostart on
     [switch]$JsonOutput,
     [switch]$DryRun,
     [switch]$Uninstall,
@@ -285,6 +286,7 @@ function Phase-Config {
         if (-not $AssumeYes)  { $script:AssumeYes = Get-YamlField $Config "assume" "" }   # yes|no|""(ask)
         if (-not $TbProfile)  { $script:TbProfile = Get-YamlField $Config "profile" "" }
         if (-not $Ui)         { $script:Ui        = Get-YamlField $Config "ui" "" }
+        if (-not $Autostart)  { $script:Autostart = Get-YamlField $Config "autostart" "" }
         $script:TbLanguage = Get-YamlField $Config "language" ""   # de | en -> manifest app.language
         # T5/F1: Config-Schluessel tb_features (kommagetrennt) ueberschreibt FEATURES
         $script:tbFeaturesCfg = ""
@@ -469,6 +471,22 @@ function Invoke-InteractiveConfig {
         }
     }
     $script:FEATURES = $selFeatures.Trim()
+
+    # Tray icon (tb_core/tray): only where there is a desktop
+    if ([Environment]::UserInteractive -and -not $env:SSH_CONNECTION -and $TbProfile -ne "server" -and $INSTALL_MODE -ne "docker") {
+        if ($FEATURES -notmatch "\b(desktop|tray)\b") {
+            # an exact list in the config stays as it is, unless the config asks for the start after login
+            if ($script:tbFeaturesCfg -and $Autostart -ne "yes") { $script:Autostart = "no" }
+            else { $script:FEATURES = "$FEATURES tray" }
+        }
+        if (-not $Autostart) {
+            $script:Autostart = if ($AssumeYes) { $AssumeYes }
+                                elseif (Confirm-User "Start the ToolBox and its tray icon after login?" "y") { "yes" } else { "no" }
+        }
+        Log "Start after login: $Autostart"
+    } else {
+        $script:Autostart = "no"
+    }
 
     if ($AssumeYes -eq "yes") {
         if (-not $ENVIRONMENT -or $ENVIRONMENT -eq "development") { $script:ENVIRONMENT = "production" }
@@ -966,6 +984,10 @@ if ($ACTION -eq "install" -and -not $DryRun) {
                 & cmd /c "`"$tbRun`" manifest set app.language $($script:TbLanguage) 2>&1" | Out-String | Write-Host
                 if ($LASTEXITCODE -ne 0) { Warn "Could not set the language - run 'tb manifest set app.language $($script:TbLanguage)'" }
             }
+        }
+        if ($script:Autostart -eq "yes") {
+            & cmd /c "`"$tbRun`" tray autostart on 2>&1" | Out-String | Write-Host
+            if ($LASTEXITCODE -ne 0) { Warn "Could not switch on the start after login - run 'tb tray autostart on'" }
         }
         $uiMode = if ($Ui) { $Ui } elseif ($JsonOutput -or -not [Environment]::UserInteractive) { "none" } else { "cli" }
         switch ($uiMode) {

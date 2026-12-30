@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import ast
-import json
-import types
 from collections import Counter
 
 import pytest
@@ -89,30 +87,6 @@ init_onboarding._serve_local_ui(48467)
     env = {**os.environ, "TB_HOME": str(tmp_path), "PYTHONPATH": os.getcwd()}
     p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=90, env=env)
     assert "STATUS 200" in p.stdout, p.stderr[-2000:]
-
-
-def test_start_tray_setzt_tb_tray_url(init_onboarding, monkeypatch):
-    import sys
-    monkeypatch.delenv("TB_TRAY_URL", raising=False)
-    monkeypatch.setitem(sys.modules, "pystray", types.ModuleType("pystray"))
-    ft = types.ModuleType("toolboxv2.utils.extras.fallback_tray")
-    ft.run_fallback_tray = lambda app: None
-    monkeypatch.setitem(sys.modules, "toolboxv2.utils.extras.fallback_tray", ft)
-
-    started = []
-    monkeypatch.setattr(
-        init_onboarding.threading if hasattr(init_onboarding, "threading") else __import__("threading"),
-        "Thread",
-        lambda target, args=(), daemon=None, name=None: types.SimpleNamespace(
-            start=lambda: started.append(target)
-        ),
-        raising=False,
-    )
-
-    assert init_onboarding._start_tray(object(), "http://127.0.0.1:5000") is True
-    import os
-    assert os.environ["TB_TRAY_URL"] == "http://127.0.0.1:5000"
-    assert started
 
 
 # --- Daemon-Pfad: gemeinsame Tray-URL -----------------------------------------

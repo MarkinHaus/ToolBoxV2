@@ -28,6 +28,17 @@ def lock(path):
     return f
 
 
+def times(paths):
+    """When each file changed last; 0: it is not there."""
+    out = []
+    for path in paths:
+        try:
+            out.append(os.stat(path).st_mtime_ns)
+        except OSError:
+            out.append(0)
+    return out
+
+
 class Shell:
     """What is the same for every desktop: watching, calling `tb`, saying why something failed."""
 
@@ -40,17 +51,18 @@ class Shell:
     def tell(self, **state):
         tmp = self.info / f"tray.json.{os.getpid()}"
         tmp.write_text(json.dumps({"pid": os.getpid(), **state}), encoding="utf-8")
-        os.replace(tmp, self.info / "tray.json")
+        for i in range(100):            # Windows refuses it while somebody reads the old one
+            try:
+                return os.replace(tmp, self.info / "tray.json")
+            except PermissionError:
+                if i == 99:
+                    raise
+                time.sleep(0.02)
 
     def look(self):
         """Has something changed? Only file times and known numbers: 0.1 ms."""
         import psutil
-        now = [psutil.pid_exists(p) for p in self.menu["pids"]]
-        for path in self.menu["paths"]:
-            try:
-                now.append(os.stat(path).st_mtime_ns)
-            except OSError:
-                now.append(0)
+        now = [psutil.pid_exists(p) for p in self.menu["pids"]] + times(self.menu["paths"])
         changed, self.seen = now != self.seen, now
         return changed
 
@@ -61,7 +73,7 @@ class Shell:
             text = path.read_text(encoding="utf-8")
             path.unlink()
             return text
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError):    # Windows: still being written, the next look gets it
             return ""
 
     def stopped(self):
@@ -70,7 +82,7 @@ class Shell:
         try:
             os.unlink(self.info / "tray.stop")
             return True
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError):    # as in note()
             return False
 
     def argv(self, *args):
@@ -82,7 +94,8 @@ class Shell:
     def take(self, out):
         """The answer of `tb tray menu`. -> [notes]"""
         self.menu = json.loads(out.decode("utf-8").strip().splitlines()[-1])
-        self.look()
+        # as it was before the menu was built: what changed meanwhile is not in it and has to be noticed
+        self.seen = [True] * len(self.menu["pids"]) + self.menu["times"]
         self.running = self.menu["running"]
         return self.menu["notes"]
 

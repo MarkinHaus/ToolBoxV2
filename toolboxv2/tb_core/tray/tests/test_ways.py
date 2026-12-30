@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from toolboxv2.tb_core.localUI.tests._helpers import UI, alive, wait_for
 
@@ -93,6 +94,124 @@ class IconTest(BarCase):
             time.sleep(0.05)
         self.bar.icon()
         self.assertEqual(p.pid, json.loads((info / "tray.json").read_text())["pid"])
+
+
+class AppStateTest(TrayCase):
+    """What the desktop app learns from GET /tray/state, and what is known of it (specs.md §7)."""
+
+    def setUp(self):
+        super().setUp()
+        self.ui = UI(self.home)
+        self.addCleanup(self.ui.stop)
+        self.ui.ready()
+
+    def connect(self, version):
+        """The app: a program that lives, and its open event stream."""
+        import http.client
+        app = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(app.communicate)
+        c = http.client.HTTPConnection("127.0.0.1", self.ui.port)
+        c.request("GET", "/tray/events", headers={"X-ToolBox-App": version, "X-ToolBox-Pid": str(app.pid),
+                                                  "X-ToolBox-Exe": "/opt/Jörg Müller/ToolBox.AppImage".encode()})
+        c.getresponse().readline()
+        self.addCleanup(c.close)
+        return app, c
+
+    def state(self):
+        return self.ui.http("GET", "/tray/state")[1]
+
+    def test_a_restarted_app_stays_known(self):
+        """The end of the old connection is noticed only when something is sent."""
+        old, connection = self.connect("1.0.0")
+        self.assertEqual((True, "1.0.0"), (self.state()["app"]["running"], self.state()["app"]["version"]))
+        old.communicate()
+        self.assertFalse(self.state()["app"]["running"])
+        connection.close()
+        self.connect("2.0.0")
+        for _ in range(3):
+            self.assertEqual(200, self.ui.http("POST", "/tray/notify", {"source": "x", "message": "hi"})[0])
+            time.sleep(0.5)
+        self.assertEqual((True, "2.0.0"), (self.state()["app"]["running"], self.state()["app"]["version"]))
+
+    def test_a_change_while_the_menu_is_built_is_noticed(self):
+        """The menu does not show it, so the icon has to ask once more. Without a change it does not ask."""
+        from toolboxv2.tb_core.tray.icon import Shell
+        built = self.tray("menu", "--json").stdout.encode()
+        shell = Shell(self.home.path / ".info", [])
+        shell.take(built)
+        self.assertFalse(shell.look())
+        self.manifest(tray={"enabled": False})
+        shell.take(built)
+        self.assertTrue(shell.look())
+
+    def test_without_a_desktop_there_is_no_icon_to_hope_for(self):
+        self.assertIs(False, self.state()["icon"])
+
+
+class BusyFileTest(TrayCase):
+    """Windows refuses to rename or delete a file while another program has it open. Linux never does: a double."""
+
+    def refuse(self, name, times):
+        real, left = getattr(os, name), [times]
+
+        def refusing(*a, **k):
+            if left[0]:
+                left[0] -= 1
+                raise PermissionError(5, "Access denied")
+            return real(*a, **k)
+        p = mock.patch(f"os.{name}", refusing)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_icon_survives_somebody_reading(self):
+        from toolboxv2.tb_core.tray.icon import Shell
+        info = self.home.path / ".info"
+        info.mkdir(parents=True, exist_ok=True)
+        shell = Shell(info, [])
+        self.refuse("replace", 3)
+        shell.tell(ready=True)
+        self.assertTrue(json.loads((info / "tray.json").read_text())["ready"])
+        (info / "tray.stop").touch()
+        self.refuse("unlink", 1)
+        self.assertEqual([False, True, False], [shell.stopped() for _ in range(3)])
+        (info / "tray.note").write_text("Hallo")
+        self.refuse("unlink", 1)
+        self.assertEqual(["", "Hallo", ""], [shell.note() for _ in range(3)])
+
+
+class DesktopWorkerTest(TrayCase):
+
+    def test_programs_asked_by_the_app(self):
+        """start_worker and stop_worker of localUI/desktop.py, with a real service."""
+        first = self.service()
+        ask = "from toolboxv2.tb_core.localUI import desktop\nout(desktop.{})"
+        self.home.python(ask.format("_cmd_stop_worker('service:ruhe')"))
+        self.gone(first, 12)
+        self.home.python(ask.format("_cmd_start_worker('service:ruhe')"))
+        wait_for(lambda: self.proc("service:ruhe")["state"] == "running", 15, "it runs again")
+
+
+@BAR
+class SwitchTest(BarCase):
+    """Settings in localUI."""
+
+    def test_icon_and_start_after_login(self):
+        ui = UI(self.home)
+        self.addCleanup(ui.stop)
+        ui.ready()
+        self.bar.icon()
+        self.assertIs(True, ui.http("GET", "/tray/state")[1]["icon"])
+        self.assertEqual({"enabled": True, "autostart": False, "reason": ""}, ui.get("settings")["tray"])
+        entry = self.home.root / "xdg" / "c" / "autostart" / "toolboxv2.desktop"
+        for on in (True, False):
+            self.assertIs(on, ui.http("POST", "/api/local/tray", {"autostart": on})[1]["tray"]["autostart"])
+            self.assertEqual(on, entry.exists())
+        ui.http("POST", "/api/local/tray", {"enabled": False})
+        wait_for(lambda: not self.bar.icons(), 15, "the icon closes")
+        self.assertIs(False, ui.http("GET", "/tray/state")[1]["icon"])
+        ui.http("POST", "/api/local/tray", {"enabled": True})
+        wait_for(self.bar.icons, 20, "the icon is back")
+        self.assertEqual(400, ui.http("POST", "/api/local/tray", {"enabled": "vielleicht"})[0])
 
 
 if __name__ == "__main__":

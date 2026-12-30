@@ -112,6 +112,7 @@ TB_VERSION_TARGET=""
 TB_LANGUAGE=""   # de | en -> manifest app.language (Tauri wizard)
 TB_PROFILE=""    # local | server | developer -> `tb -init <profile>` after install
 UI_AFTER=""      # cli | browser | none (default: cli on a TTY, else none)
+AUTOSTART=""     # yes | no | "" (ask, preselected): `tb tray autostart on` after install
 while [ $# -gt 0 ]; do
   arg="$1"; shift
   case $arg in
@@ -127,6 +128,7 @@ while [ $# -gt 0 ]; do
     --path)                INSTALL_PATH="${1:-}"; shift || true ;;
     --profile=*)           TB_PROFILE="${arg#*=}" ;;
     --ui=*)                UI_AFTER="${arg#*=}" ;;
+    --autostart=*)         AUTOSTART="${arg#*=}" ;;
     --json-output)         JSON_OUTPUT=1 ;;
     --dry-run)             DRY_RUN=1 ;;
     --source=*)            SOURCE_FROM="${arg#*=}" ;;
@@ -140,6 +142,7 @@ while [ $# -gt 0 ]; do
       echo "  --version <ver>     nightly | latest | x.x.x (default: latest)"
       echo "  --profile=<p>       local | server | developer (skips the onboarding questions)"
       echo "  --ui=<ui>           after install: cli | browser | none"
+      echo "  --autostart=<a>     yes | no: start the ToolBox and its tray icon after login (desktops only)"
       echo "  --json-output       Machine-readable JSON-Lines output for GUI integration"
       echo "  --dry-run           Validate config and phases without installing"
       echo "  --update            Update existing installation"
@@ -191,6 +194,12 @@ confirm() {
   if ! read -r reply; then reply=""; fi
   reply="${reply:-$default}"
   [[ "$reply" =~ ^[Yy] ]]
+}
+
+# Same rule as `why_not` in tb_core/tray: over SSH and without a display there is no icon.
+has_desktop() {
+  [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}" ] || return 1
+  [ "$(uname -s)" = "Darwin" ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]
 }
 
 prompt_with_default() {
@@ -343,6 +352,7 @@ phase_config() {
     [ -n "$TB_PROFILE" ]      || TB_PROFILE=$(yaml_get "$CONFIG_FILE" "profile" "")
     TB_LANGUAGE=$(yaml_get "$CONFIG_FILE" "language" "")
     [ -n "$UI_AFTER" ]        || UI_AFTER=$(yaml_get "$CONFIG_FILE" "ui" "")
+    [ -n "$AUTOSTART" ]       || AUTOSTART=$(yaml_get "$CONFIG_FILE" "autostart" "")
     [ -z "$ENVIRONMENT" ]     || true   # env weiter unten via yaml_get gefuellt (L304), hier nur assume/action
 
     # Features from config (space-separated line under features:)
@@ -391,7 +401,7 @@ phase_config() {
   echo "  Included (always): ${G}mini core${NC}"
   echo "  Optional modules:"
   local sel_features="$FEATURES"
-  if [ -n "$ASSUME_YES" ] && [ -z "$tb_features_cfg" ]; then
+  if [ -n "$ASSUME_YES" ] && [ -z "${tb_features_cfg:-}" ]; then
     # R3: non-interactive ohne tb_features in Config -> bekannte Module aktivieren
     for feat in $MODULES_OPTIONAL; do
       echo "$sel_features" | grep -qw "$feat" || sel_features="$sel_features $feat"
@@ -410,6 +420,22 @@ phase_config() {
     fi
   done
   FEATURES=$(echo "$sel_features" | xargs)  # trim whitespace
+
+  # Tray icon (tb_core/tray): only where there is a desktop
+  if has_desktop && [ "$TB_PROFILE" != "server" ] && [ "$INSTALL_MODE" != "docker" ]; then
+    if ! echo "$FEATURES" | grep -qwE "desktop|tray"; then
+      # an exact list in the config stays as it is, unless the config asks for the start after login
+      if [ -n "${tb_features_cfg:-}" ] && [ "$AUTOSTART" != "yes" ]; then AUTOSTART="no"; else FEATURES="$FEATURES tray"; fi
+    fi
+    if [ -z "$AUTOSTART" ]; then
+      if [ -n "$ASSUME_YES" ]; then AUTOSTART="$ASSUME_YES"
+      elif confirm "Start the ToolBox and its tray icon after login?" "y"; then AUTOSTART="yes"
+      else AUTOSTART="no"; fi
+    fi
+    log "Start after login: ${AUTOSTART}"
+  else
+    AUTOSTART="no"
+  fi
 
   # Environment
   if [ -n "$ASSUME_YES" ]; then
@@ -1080,6 +1106,11 @@ phase_onboarding() {
       "$tb_bin" manifest set app.language "$TB_LANGUAGE" >&2 </dev/null \
         || warn "Could not set the language — run 'tb manifest set app.language ${TB_LANGUAGE}'"
     fi
+  fi
+
+  if [ "$AUTOSTART" = "yes" ]; then
+    "$tb_bin" tray autostart on >&2 </dev/null \
+      || warn "Could not switch on the start after login — run 'tb tray autostart on'"
   fi
 
   local ui="${UI_AFTER:-}"

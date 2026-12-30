@@ -78,7 +78,7 @@ AREAS = {
                   "toolboxv2/mods/videoFlow/tests/engine/generators/test_story_generator.py",
                   "toolboxv2/mods/videoFlow/tests/engine/generators/test_video_generator.py"),
     # mit tb_core/tray (specs §9): das eine Tray, samt Wine und echter Leiste als Stufe online
-    "desktop": ("tests/gui_tray", "tests/test_tray_start_local_ui.py", "toolboxv2/tb_core/tray/tests"),
+    "desktop": ("tests/gui_tray", "toolboxv2/tb_core/tray/tests"),
     "repo": ("tests/test_compose_consistency.py",),
     "kurse": ("toolboxv2/mods/Kurse/tests",),
     "registry": ("tb-registry/tests",),
@@ -120,6 +120,7 @@ EXCLUDED = {
 # Erstbefuellung aus der Messung in OODA 1 (Aufruf-Phase >= 2 s).
 ONLINE = frozenset({
     # tb_core/tray: Windows-Python in Wine, echte Tray-Leiste
+    'toolboxv2/tb_core/tray/tests/test_real_app.py',            # Tauri app
     'toolboxv2/tb_core/tray/tests/test_windows.py',
     'toolboxv2/tb_core/tray/tests/test_panel.py',
     'toolboxv2/tests/test_localui/test_all_functions.py',
@@ -188,7 +189,6 @@ SLOW = frozenset({
     'toolboxv2/tb_core/localCLI/tests/test_pages.py',
     'toolboxv2/tb_core/localCLI/tests/test_run.py',
     'toolboxv2/tb_core/localCLI/tests/test_screen.py',
-    'toolboxv2/tb_core/localCLI/tests/test_tray.py::NoTrayTest',
     'toolboxv2/tb_core/tray/tests/test_ensure.py',
     'toolboxv2/tb_core/tray/tests/test_menu.py',
     'toolboxv2/tb_core/tray/tests/test_quit.py',

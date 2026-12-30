@@ -42,8 +42,12 @@ def _windows(on):
                 pass
 
 
+def _mac_file():
+    return Path.home() / "Library" / "LaunchAgents" / "com.toolboxv2.tray.plist"
+
+
 def _mac(on):
-    path = Path.home() / "Library" / "LaunchAgents" / "com.toolboxv2.tray.plist"
+    path = _mac_file()
     if not on:
         return path.unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,14 +56,29 @@ def _mac(on):
         "ProgramArguments": _login()}))
 
 
+def _linux_file():
+    return Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / "toolboxv2.desktop"
+
+
 def _linux(on):
-    base = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
-    path = base / "autostart" / "toolboxv2.desktop"
+    path = _linux_file()
     if not on:
         return path.unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     run = shlex.join(["env", f"TB_HOME={_home()}", *_login()])
     path.write_text(f"[Desktop Entry]\nType=Application\nName=ToolBox\nExec={run}\nTerminal=false\n", encoding="utf-8")
+
+
+def is_on():
+    if sys.platform != "win32":
+        return (_mac_file() if sys.platform == "darwin" else _linux_file()).exists()
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+            winreg.QueryValueEx(key, NAME)
+            return True
+    except FileNotFoundError:
+        return False
 
 
 def switch(on):

@@ -35,13 +35,6 @@ show_messagebox("Critical Error", "Database unreachable", icon="error")
 | `update_progress` | `(window, percent, status)` | Update progress bar |
 | `close_window` | `(window)` | Close notification window |
 
-### Fallback Tray
-
-| Function | Description |
-|--------|-------------|
-| `create_gear_icon()` | System tray icon (from `fallback_tray.py`) |
-| `run_fallback_tray(on_click)` | Start tray with callback |
-
 ## Architecture
 
 ```mermaid

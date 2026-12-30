@@ -73,14 +73,15 @@ def data(was_running=()):
     from toolboxv2.tb_web.endpoint import endpoint_file
 
     from ..localCLI import jobs
-    from . import why_not
-    procs = P.find()
+    from . import icon, why_not
     info = info_dir()
+    paths = [str(x) for x in (info / "pids", info / "jobs", info / "services.json", info / "app.json", manifest_file(),
+                              endpoint_file())]
+    times, procs = icon.times(paths), P.find()
     ended = [j for j in jobs.all() if j["id"] in was_running and j["status"] != "running" and j["seconds"] > NOTICE_S]
     return {"entries": [asdict(e) for e in build(procs, P.app())],
             "pids": [p.pid for p in procs if p.pid],
-            "paths": [str(x) for x in (info / "pids", info / "jobs", info / "services.json", info / "app.json",
-                                       manifest_file(), endpoint_file())],
+            "paths": paths, "times": times,
             "enabled": not why_not(),
             "running": [p.id[4:] for p in procs if p.kind == "job" and p.state == "running"],
             "notes": [f"{j['line']}: {jobs.state(j)}" for j in ended]}

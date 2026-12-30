@@ -29,7 +29,6 @@ import { MinuRenderer, createMinuRenderer, mountMinuView } from './components/Mi
 import {
     DesktopStatusBar,
     MobileBottomNav,
-    SystemTray,
     initPlatformUI
 } from './components/Desktop/index.js';
 
@@ -123,6 +122,5 @@ export {
     // Desktop/Mobile platform components
     DesktopStatusBar,
     MobileBottomNav,
-    SystemTray,
     initPlatformUI
 };

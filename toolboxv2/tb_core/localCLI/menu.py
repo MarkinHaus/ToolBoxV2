@@ -455,15 +455,14 @@ def open_browser(item=None):
     import urllib.request
     import webbrowser
 
-    from toolboxv2.utils.extras.fallback_tray import _start_local_ui
     from toolboxv2.tb_web.endpoint import local_ui_port
 
-    from ..localUI.app import HOST, is_localui
+    from ..localUI.app import HOST, is_localui, start_detached
     if not desktop():
         raise ToolError(T("Hier ist kein Desktop: Der Browser lässt sich nicht öffnen"))
     port = local_ui_port()
     if not is_localui(port):
-        _start_local_ui()
+        start_detached()
         for _ in range(60):
             time.sleep(0.5)
             if is_localui(port):
