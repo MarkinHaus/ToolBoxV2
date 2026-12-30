@@ -12,6 +12,7 @@ from toolboxv2.mods.isaa.base.bench import sandbox, start
 from toolboxv2.mods.isaa.base.bench.awareness import notice
 from toolboxv2.mods.isaa.base.bench.core import Report, Task, TaskResult
 from toolboxv2.mods.isaa.base.bench.grader import GraderError, grade
+from toolboxv2.mods.isaa.base.IntelligentRateLimiter.intelligent_rate_limiter import out_of_credit
 from toolboxv2.tb_core.lang import T
 
 MAX_ERRORS = 5          # technische Fehler in Folge, dann bricht der Lauf ab
@@ -132,7 +133,7 @@ def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 
     repeat: so oft jede Aufgabe. Die Nummern laufen durch: erst alle Aufgaben des ersten Durchgangs, dann die des zweiten.
     Der Bericht hat die Reihenfolge der Aufgaben, nicht die, in der sie fertig wurden."""
     results: list[TaskResult | None] = [None] * (len(tasks) * repeat)
-    lock, t0, state = threading.Lock(), time.perf_counter(), {"errors": 0, "done": 0}
+    lock, t0, state = threading.Lock(), time.perf_counter(), {"errors": 0, "done": 0, "why": ""}
 
     def work(i: int) -> None:
         if state["errors"] >= MAX_ERRORS:
@@ -145,6 +146,8 @@ def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 
         with lock:
             results[i] = r
             state["done"] += 1
+            if out_of_credit(r.error):          # die naechste Aufgabe bekaeme dieselbe Absage
+                state.update(errors=MAX_ERRORS, why=T("Guthaben oder Kontingent beim Anbieter verbraucht"))
             if state["errors"] < MAX_ERRORS:
                 state["errors"] = state["errors"] + 1 if r.error else 0
             if on_task:
@@ -155,7 +158,7 @@ def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 
             f.result()
     report = Report(model_id, results=[r for r in results if r])
     if None in results:
-        report.metadata.update(aborted=True, abort_reason=T("{0} technische Fehler in Folge", state["errors"]))
+        report.metadata.update(aborted=True, abort_reason=state["why"] or T("{0} technische Fehler in Folge", MAX_ERRORS))
     report.total_time_s = sum(r.latency_ms for r in report.results) / 1000
     report.metadata.update(repeat=repeat, parallel=max(1, slots), wall_s=round(time.perf_counter() - t0, 1))
     return report

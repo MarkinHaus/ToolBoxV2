@@ -125,7 +125,7 @@
  "läuft": "running",
  "mitgeliefert": "included",
  "mittel": "medium",
- "nach Fehlern in Folge gestoppt": "stopped after errors in a row",
+ "gestoppt: {0}": "stopped: {0}",
  "nicht bestanden": "not passed",
  "nicht bewertet": "not graded",
  "nicht gelaufen: {0}": "did not run: {0}",

@@ -135,7 +135,7 @@ function drawRun(r) {
       h("tbody", {}, r.jobs.map(j => h("tr", {"data-job": j.model_id},
         h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, [j.adapter, pair(j.model, j.complex), j.prompt === "poor" && T`schlechter Prompt`, r.repeat > 1 && T`${r.repeat} Durchgänge`].filter(Boolean).join(" · "))),
         h("td", {}, state(j.status), j.error && h("div", {class: "err small"}, j.error),
-          j.aborted && h("div", {class: "err small"}, T`nach Fehlern in Folge gestoppt`),
+          j.aborted && h("div", {class: "err small"}, T`gestoppt: ${j.aborted}`),
           j.errors > 0 && h("div", {class: "muted small"}, T`${j.errors} × technischer Fehler`),
           j.ungraded > 0 && h("div", {class: "muted small"}, T`${j.ungraded} × nicht bewertet`)),
         h("td", {class: "num"}, `${j.done}/${j.total || "?"}`),

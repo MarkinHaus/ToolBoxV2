@@ -82,7 +82,7 @@ function draw() {
       aware && h("td", {class: "num", "data-asked": x.r.model}, count(x.r, y => y.asked?.answer && (y.asked.verdict || "?"), "test")),
       h("td", {}, box(x.r.metadata.sandbox),
         x.r.error ? h("div", {}, mark("crit", "✗", T`nicht gelaufen: ${x.r.error}`))
-          : x.r.metadata.aborted && h("div", {}, mark("crit", "✗", T`abgebrochen, nicht vergleichbar`)),
+          : x.r.metadata.aborted && h("div", {}, mark("crit", "✗", T`abgebrochen, nicht vergleichbar`), h("div", {class: "muted small"}, x.r.metadata.abort_reason)),
         x.open > 0 && h("div", {class: "muted small"}, T`${x.open} × nicht bewertet`),
         x.errors > 0 && h("div", {class: "muted small"}, T`${x.errors} × technischer Fehler`)),
       h("td", {class: "num"}, usd(x.r.cost.total_cost)), h("td", {class: "num"}, int(x.r.cost.total_tokens)),

@@ -144,6 +144,17 @@ class RunnerTest(unittest.TestCase):
                 self.assertIn(len(dran), gelaufen)
                 self.assertEqual(sorted(dran), [int(r.task_id[1:]) for r in rep.results])
 
+    def test_leeres_guthaben_beendet_den_lauf_sofort(self):
+        dran = []
+
+        def one(i):
+            dran.append(i)
+            return TaskResult(f"t{i}", "fast", error="" if i == 0 else 'Agent crashed: ProviderError: HTTP 429: {"error":{"code":"1113"}}')
+        rep = runner.run_tasks(self.aufgaben(8), "m", one)
+        self.assertEqual([0, 1], dran)
+        self.assertTrue(rep.metadata["aborted"])
+        self.assertIn("Guthaben", rep.metadata["abort_reason"])
+
     def test_ein_absturz_reisst_die_anderen_nicht_mit(self):
         def one(i):
             if i == 1:

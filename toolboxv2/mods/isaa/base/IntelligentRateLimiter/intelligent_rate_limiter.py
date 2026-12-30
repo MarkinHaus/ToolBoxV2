@@ -678,7 +678,10 @@ _OUTAGE = re.compile(
     r"model is (?:currently |temporarily )?(?:unavailable|overloaded|at capacity)|temporarily unavailable|"
     r"service unavailable|bad gateway|gateway time-?out", re.I)
 _INNER_STATUS = re.compile(r"\[([45]\d\d)\]:")           # "[429]: ..." in der Meldung eines Zwischenhaendlers
-_NO_CREDIT = ("insufficient_quota", "insufficient credits", "credit balance is too low")
+# Guthaben leer oder Tarif ausgeschoepft: kommt oft als 429, Warten hilft aber nicht. Die Nummern sind von z.ai
+# (docs.z.ai/api-reference/api-code): 1113 Guthaben, 1308/1310 Kontingent, 1309 abgelaufen, 1311 Modell nicht im Tarif
+_NO_CREDIT = re.compile(r"insufficient[_ ](?:quota|credits|balance)|credit balance is too low|"
+                        r"""["']code["']\s*:\s*["']?(?:1113|1308|1309|1310|1311)\b""", re.I)
 # diese Fehler sagen selbst, woran es liegt: Schluessel, Guthaben, Name, Groesse
 _CLEAR_STATUS = {401, 402, 403, 404, 413}
 
@@ -701,6 +704,11 @@ def _transient_types() -> tuple:
 _TRANSIENT_TYPES = _transient_types()
 
 
+def out_of_credit(text: str) -> bool:
+    """Meldet der Anbieter, dass Guthaben oder Kontingent verbraucht sind?"""
+    return bool(_NO_CREDIT.search(text))
+
+
 def classify_error(error: BaseException) -> Optional[str]:
     """'rate_limit' | 'transient' | None (Wiederholen hilft nicht, z. B. 400/401/Schemafehler).
 
@@ -713,7 +721,7 @@ def classify_error(error: BaseException) -> Optional[str]:
         if isinstance(status, int) and status:
             said = f"{current} {getattr(current, 'body', '') or ''}"
             if status == 429:
-                return None if any(part in said.lower() for part in _NO_CREDIT) else "rate_limit"
+                return None if out_of_credit(said) else "rate_limit"
             if status in TRANSIENT_STATUS:
                 return "transient"
             if status in _CLEAR_STATUS:
@@ -725,6 +733,8 @@ def classify_error(error: BaseException) -> Optional[str]:
         if isinstance(current, _TRANSIENT_TYPES):
             return "transient"
         text = f"{type(current).__name__}: {current}".lower()
+        if out_of_credit(text):
+            return None
         if any(part in text for part in _RATE_LIMIT_TEXT):
             return "rate_limit"
         if any(part in text for part in _TRANSIENT_TEXT):
@@ -1212,7 +1222,7 @@ class IntelligentRateLimiter:
         log_msg = "Rate limit hit" if is_rate_limit else "Transient/Mid-stream error"
         logger.warning(
             f"[RateLimiter] {log_msg} for {key}. "
-            f"Retry delay: {retry_delay}s, Backoff: {backoff_time:.1f}s, "
+            f"Retry delay: {f'{retry_delay:.1f}s' if retry_delay else 'not given'}, Backoff: {backoff_time:.1f}s, "
             f"Fallback: {fallback_model}"
         )
 
@@ -1311,13 +1321,10 @@ class IntelligentRateLimiter:
         self, retry_delay: Optional[float], consecutive_failures: int
     ) -> float:
         """Berechne Backoff-Zeit mit Exponential Backoff und Jitter"""
-        if retry_delay:
-            base = retry_delay
-        else:
-            base = min(2 ** (consecutive_failures - 1), 60)
-
-        jitter = base * 0.2 * (random.random() * 2 - 1)
-        return max(base + jitter, 0.5)
+        if retry_delay:         # nie frueher, als der Anbieter sagt: das gaebe nur die naechste Absage
+            return max(retry_delay * (1 + 0.2 * random.random()), 0.5)
+        base = min(2 ** min(consecutive_failures - 1, 6), 60)
+        return max(base * (0.8 + 0.4 * random.random()), 0.5)
 
     def report_success(
         self,
@@ -1439,8 +1446,10 @@ class IntelligentRateLimiter:
             return
 
         try:
-            with open(self.config_path, "r") as f:
-                data = json.load(f)
+            text = self.config_path.read_text(encoding="utf-8")
+            if not text.strip("\0 \r\n"):      # Rest eines Absturzes, wird beim naechsten Speichern ersetzt
+                return
+            data = json.loads(text)
 
             for key, limit_data in data.get("limits", data).items():
                 try:

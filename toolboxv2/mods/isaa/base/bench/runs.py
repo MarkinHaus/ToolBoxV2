@@ -224,7 +224,7 @@ class RunManager:
             r = Report.from_dict(rep)
             out.update(score=r.total, range=r.spread, passed=r.tasks_passed, ungraded=r.tasks_ungraded, error=r.error, report=True,
                        done=len(r.results), legacy=r.legacy, tokens=r.to_dict()["cost"]["total_tokens"],
-                       time_s=r.total_time_s, aborted=bool(r.metadata.get("aborted")))
+                       time_s=r.total_time_s, aborted=r.metadata.get("aborted") and r.metadata.get("abort_reason", "?"))
             out["total"] = out["total"] or len(r.results)
             missing -= {x.key for x in r.results if not x.error and not x.grader_error}
         out["missing"] = len(missing)

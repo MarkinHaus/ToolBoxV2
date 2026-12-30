@@ -67,3 +67,16 @@ def test_fts5_bm25_finds_stored_entry_after_sanitization(tmp_path):
     )
     # results ist flat list of entry-dicts (content/score/...)
     assert any("dc_self" in (r.get("content") or "") for r in results) or results == []
+
+
+@pytest.mark.parametrize("query", ["schreibe `antwort.txt` mit rabatt", "rabatt AND", "NOT rabatt", "§ rabatt €", "„rabatt“ – 5\u202f%"])
+def test_jeder_text_ist_eine_gueltige_anfrage(tmp_path, query):
+    """Im Bench-Log vom 2026-12-30: fts5: syntax error near "`". Der Fehler wird nur geloggt, also hier auf ihn achten."""
+    from unittest.mock import patch
+    from toolboxv2.mods.isaa.base import hybrid_memory
+
+    store = _make_store(tmp_path)
+    store.add(content="schreibe antwort txt mit rabatt AND NOT 5", embedding=EMB)
+    with patch.object(hybrid_memory, "get_logger") as log:
+        assert store.query(query_text=query, query_embedding=EMB, k=3, search_modes=("bm25",))
+    log.return_value.error.assert_not_called()
