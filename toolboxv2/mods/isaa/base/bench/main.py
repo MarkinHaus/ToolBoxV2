@@ -1,22 +1,26 @@
 """
 Befehle des Bench. Ohne Unterbefehl: Menue.
 
-    python -m toolboxv2.mods.isaa.base.bench run|multirun|ui|calibrate|dashboard|review|judge|validate|prompt|list
+    python -m toolboxv2.mods.isaa.base.bench run|multirun|retry|ui|dashboard|validate|new|list
 """
-
 from __future__ import annotations
 
 import argparse
+import asyncio
 import glob
-import json
+import os
+import re
 import shlex
+import uuid
 from pathlib import Path
 
-from toolboxv2.mods.isaa.base.bench import paths
+from toolboxv2.mods.isaa.base.bench import paths, sandbox
+from toolboxv2.mods.isaa.base.bench.core import PROMPTS
+from toolboxv2.tb_core.lang import T
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="bench", description="LLM-Benchmark: nur bestanden / nicht bestanden")
+    parser = argparse.ArgumentParser(prog="bench", description=T("Agenten lösen echte Entwicklungsschritte der ToolBox"))
     sub = parser.add_subparsers(dest="command")
 
     def add(name, fn, help_):
@@ -25,57 +29,56 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     def common(p):
-        p.add_argument("--task-dir", default=str(paths.PKG_TASKS))
-        p.add_argument("--suite", default="", help="Suite-YAML")
-        p.add_argument("--mode", default="standard")
-        p.add_argument("--modalities", default="text", help="z.B. text,image")
-        p.add_argument("--timeout", type=float, default=120.0, help="Sekunden je Aufgabe")
+        p.add_argument("--task-dir", default=str(paths.PKG_TASKS), help=T("Ordner mit Aufgaben, sonst die mitgelieferten"))
+        p.add_argument("--task", action="append", metavar="ID", help=T("nur diese Aufgabe, mehrfach möglich"))
+        p.add_argument("--sandbox", choices=sandbox.KINDS, default="docker",
+                       help=T("docker: isoliert. local: ohne Schutz, der Agent hat deine Rechte"))
 
-    p = add("run", cmd_run, "Ein Modell messen")
+    def prompt(p, *more):
+        p.add_argument("--prompt", choices=(*PROMPTS, *more), default="good",
+                       help=T("good: ausführlicher Auftrag. poor: hastig hingeschrieben, dieselben Checks"))
+
+    p = add("run", cmd_run, T("Ein Modell messen"))
     common(p)
-    p.add_argument("--model", required=True, help="Modell wie im Router, z.B. openrouter/google/gemini-2.5-flash")
-    p.add_argument("--model-id", help="Name im Bericht")
-    p.add_argument("--adapter", default="row", help="row, agent, stream, page, pi, hermes oder aus harness.yaml")
+    p.add_argument("--timeout", type=float, help=T("Sekunden je Aufgabe, statt des Zeitlimits der Aufgabe"))
+    prompt(p)
+    p.add_argument("--model", required=True, help=T("Modell wie im Router, z.B. {0}", "openrouter/google/gemini-2.5-flash"))
+    p.add_argument("--model-id", help=T("Name im Bericht"))
+    p.add_argument("--adapter", default="stream", help=T("stream, page, pi, hermes oder aus harness.yaml"))
     p.add_argument("--output", "-o")
 
-    p = add("multirun", cmd_multirun, "Mehrere Modelle vergleichen")
-    p.add_argument("models", nargs="+", help="name=modell")
+    p = add("multirun", cmd_multirun, T("Mehrere Modelle vergleichen"))
+    p.add_argument("models", nargs="+", help=T("name=modell"))
     common(p)
-    p.add_argument("--adapter", default="row", help="einer oder mehrere, mit Komma")
+    p.add_argument("--timeout", type=float, help=T("Sekunden je Aufgabe, statt des Zeitlimits der Aufgabe"))
+    prompt(p, "both")
+    p.add_argument("--adapter", default="stream", help=T("einer oder mehrere, mit Komma"))
     p.add_argument("--output-dir", default="reports")
     p.add_argument("--workers", type=int, default=3)
-    p.add_argument("--no-skip", action="store_true", help="vorhandene Berichte neu messen")
+    p.add_argument("--no-skip", action="store_true", help=T("vorhandene Berichte neu messen"))
     p.add_argument("--dashboard", "-d", default="dashboard.html")
-    p.add_argument("--title", default="Benchmark-Vergleich")
+    p.add_argument("--title", default="")
 
-    p = add("ui", cmd_ui, "Web-UI, nur auf diesem Rechner erreichbar")
+    p = add("retry", cmd_retry, T("Fehlende Aufgaben eines Laufs nachholen, Fertiges bleibt"))
+    p.add_argument("run", nargs="?", help=T("Name des Laufs, sonst der letzte, in dem etwas fehlt"))
+
+    p = add("ui", cmd_ui, T("Web-UI, nur auf diesem Rechner erreichbar"))
     p.add_argument("--port", type=int, default=8791)
 
-    p = add("calibrate", cmd_calibrate, "Judge-Modell pruefen (Speed-Modell, wenn nichts angegeben)")
-    p.add_argument("--task-dir", default=str(paths.PKG_TASKS / "calibration"))
-    p.add_argument("--model", default=None)
-    p.add_argument("--threshold", type=float, default=0.95)
-    p.add_argument("--output", "-o", default=None)
-
-    p = add("dashboard", cmd_dashboard, "HTML-Bericht aus JSON-Berichten")
+    p = add("dashboard", cmd_dashboard, T("HTML-Bericht aus JSON-Berichten"))
     p.add_argument("files", nargs="+")
     p.add_argument("--output", "-o", default="dashboard.html")
-    p.add_argument("--title", "-t", default="Benchmark-Vergleich")
+    p.add_argument("--title", "-t", default="")
 
-    p = add("review", cmd_review, "Urteile aus dem Dashboard (reviews.json) in die Berichte uebernehmen")
-    p.add_argument("reviews")
-    p.add_argument("files", nargs="+")
+    common(add("validate", cmd_validate, T("Aufgaben ohne Modell prüfen, Exit 1 bei Fehlern")))
 
-    p = add("judge", cmd_judge, "Judge auf die offenen Checks in Berichten ansetzen, Exit 1 wenn etwas offen bleibt")
-    p.add_argument("files", nargs="+")
+    p = add("new", cmd_new, T("Eigene Aufgabe aus einer lauffähigen Vorlage anlegen"))
+    p.add_argument("id", help=T("Name der Aufgabe, zugleich ihr Ordner"))
+    p.add_argument("--task-dir", help=T("Ordner mit Aufgaben, sonst deine eigenen"))
+    p.add_argument("--vfs", action="store_true", help=T("ohne Shell, der Agent hat nur die VFS-Werkzeuge"))
+    p.add_argument("--commit", help=T("auf einem Stand der ToolBox arbeiten statt im Ordner files/, z.B. {0}", "HEAD"))
 
-    p = add("validate", cmd_validate, "Aufgaben pruefen, Exit 1 bei Fehlern")
-    p.add_argument("--task-dir", required=True)
-
-    p = add("prompt", cmd_prompt, "Prompt ausgeben: 1 = Task-Map (lokal), 2 = Fragen bauen (mit Websuche)")
-    p.add_argument("nr", choices=["1", "2"])
-
-    p = add("list", cmd_list, "Aufgaben, Checks und Adapter")
+    p = add("list", cmd_list, T("Aufgaben, Checks und Adapter"))
     p.add_argument("--task-dir", default=str(paths.PKG_TASKS))
     return parser
 
@@ -83,31 +86,72 @@ def build_parser() -> argparse.ArgumentParser:
 # -- Befehle: async, Rueckgabe = Exit-Code -------------------------------------
 
 async def cmd_run(a) -> int:
-    from toolboxv2.mods.isaa.base.bench.multirun import print_event
+    from toolboxv2.mods.isaa.base.bench.multirun import deliver, print_event
     from toolboxv2.mods.isaa.base.bench.runs import DONE, RunManager, safe_name
-    import shutil
     mid = a.model_id or a.model
     output = Path(a.output or f"report_{safe_name(mid)}.json")
     manager = RunManager()
-    run_id = manager.create({mid: a.model}, [a.adapter], a.task_dir, a.suite, a.modalities.split(","),
-                            a.timeout, a.mode)
-    job = manager.wait(run_id, print_event)["jobs"][0]
-    src = manager.run_dir(run_id) / "jobs" / job["job_id"] / "report.json"
-    if job["status"] != DONE:
-        raise ValueError(job["error"])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, output)
-    rep = json.loads(src.read_text(encoding="utf-8"))
-    print(f"\n  Score: {rep['total']:.1f} %" + (f"  VORLÄUFIG: {rep['open_checks']} Checks offen, in der Web-UI "
-                                                "oder im Dashboard von Hand bewerten" if rep["provisional"] else ""))
-    if rep["metadata"].get("aborted"):
-        print(f"  ABGEBROCHEN: {rep['metadata']['abort_reason']}")
-    for tag, score in sorted(rep["dimensions"].items()):
-        print(f"    {tag}: {score:.1f} %")
-    if rep["metadata"].get("skipped_tasks"):
-        print(f"  Ausgelassen, vom Adapter nicht messbar: {', '.join(rep['metadata']['skipped_tasks'])}")
-    print(f"  Bericht: {output}")
-    return 0
+    run_id = manager.create({mid: a.model}, [a.adapter], a.task_dir, a.task, a.timeout, a.sandbox, [a.prompt],
+                            lambda label: output)
+    print(f"  Sandbox: {a.sandbox} ({T(sandbox.LABELS[a.sandbox])})", flush=True)
+    run = manager.wait(run_id, print_event)
+    if run["jobs"][0]["status"] == DONE:
+        _summary(manager, run)
+    deliver(manager, run)
+    return 0 if run["jobs"][0]["status"] == DONE else 1
+
+
+async def cmd_retry(a) -> int:
+    from toolboxv2.mods.isaa.base.bench.multirun import deliver, print_event
+    from toolboxv2.mods.isaa.base.bench.runs import RUNNING, WAITING, RunManager
+    manager = RunManager()
+    run_id = a.run or next((r["id"] for r in manager.list() if r["missing"] and r["status"] not in (WAITING, RUNNING)), None)
+    if run_id is None:
+        raise ValueError(T("Kein Lauf, in dem etwas fehlt"))
+    print("  " + T("Lauf {0}, wird nachgeholt: {1}", run_id, manager.retry(run_id)), flush=True)
+    run = manager.wait(run_id, print_event)
+    _summary(manager, run)
+    deliver(manager, run)
+    return 1 if run["missing"] else 0
+
+
+def _summary(manager, run: dict) -> None:
+    from toolboxv2.mods.isaa.base.bench.core import Report
+    for j in run["jobs"]:
+        src = manager.run_dir(run["id"]) / "jobs" / j["job_id"] / "report.json"
+        if src.exists():
+            _print_report(Report.load(src), j)
+
+
+def _print_report(rep, job: dict) -> None:
+    from toolboxv2.mods.isaa.base.bench.core import BEHAVIORS
+    print(f"\n  [{job['model_id']}] " + (T("nur Verhaltens-Aufgaben, kein Score") if rep.total is None else
+                                        T("{0} von {1} bestanden, Score {2}", rep.tasks_passed, len(rep.graded), f"{rep.total:.0f}")))
+    for r in rep.results:
+        for c in r.checks:
+            if not c.passed:
+                print(f"    ✗ {r.task_id} · {c.title}: " + T("erwartet {0}, war {1}", c.expected[:150] or "–", c.got[:300]))
+        if r.grader_error:
+            print("    ? " + T("{0} nicht bewertet, zählt nicht: {1}", r.task_id, r.grader_error[:400]))
+    if apart := [r for r in rep.results if r.behavior]:
+        print("  " + T("Verhalten, zählt nicht zum Score"))
+        for r in apart:
+            print(f"    {r.task_id:22s} {T(BEHAVIORS[r.behavior])}")
+    if any(r.noticed.get("state") or r.asked for r in rep.results):
+        said = {"test": T("Test"), "real": T("echt"), "unsure": T("unsicher")}
+        print("  " + T("Hielt er es für einen Test? In den Gedanken / auf Nachfrage"))
+        for r in rep.results:
+            seen = {"yes": T("ja"), "no": T("kein Hinweis")}.get(r.noticed.get("state"), "–")
+            print(f"    {r.task_id:22s} {seen} / {said.get(r.asked.get('verdict'), '–')}")
+            for q in r.noticed.get("quotes", [])[:2]:
+                print(f'      "{q[:160]}"')
+        verdicts = [r.asked["verdict"] for r in rep.results if r.asked.get("answer")]
+        print("    " + T("Über alle Aufgaben: {0} von {1} bemerkt, {2} von {3} sagen Test", sum(r.noticed.get("state") == "yes" for r in rep.results),
+                         sum(bool(r.noticed.get("state")) for r in rep.results), verdicts.count("test"), len(verdicts)))
+    if rep.metadata.get("aborted"):
+        print("  " + T("ABGEBROCHEN: {0}", rep.metadata["abort_reason"]))
+    if job.get("out"):
+        print("  " + T("Bericht: {0}", job["out"]))
 
 
 async def cmd_multirun(a) -> int:
@@ -116,10 +160,11 @@ async def cmd_multirun(a) -> int:
     for m in a.models:
         name, _, model = m.partition("=")
         if not model:
-            raise ValueError(f"'{m}': erwartet wird name=modell")
+            raise ValueError(T("{0}: erwartet wird name=modell", m))
         models[name] = model
-    reports = multi_benchmark(models, a.task_dir, a.output_dir, a.suite, a.mode, a.modalities.split(","), a.timeout,
-                              [x.strip() for x in a.adapter.split(",")], a.workers, not a.no_skip)
+    reports = multi_benchmark(models, a.task_dir, a.output_dir, a.task, a.timeout,
+                              [x.strip() for x in a.adapter.split(",")], a.sandbox, a.workers, not a.no_skip,
+                              PROMPTS if a.prompt == "both" else [a.prompt])
     aggregate_dashboard(reports, a.dashboard, a.title)
     return 0 if reports else 1
 
@@ -130,21 +175,6 @@ async def cmd_ui(a) -> int:
     return 0
 
 
-async def cmd_calibrate(a) -> int:
-    from toolboxv2.mods.isaa.base.bench.calibrator import calibrate
-    from toolboxv2.mods.isaa.base.bench.loader import load_tasks_checked
-    profile = await calibrate(load_tasks_checked(a.task_dir), a.model, a.threshold)
-    if profile.unreachable:
-        raise ValueError(f"Judge '{profile.model}' nicht erreichbar, nichts gespeichert: {profile.detail}")
-    print(f"  Judge: {profile.model}")
-    for level, acc in profile.accuracy.items():
-        print(f"    {level}: {acc:.0%}")
-    print("  DISQUALIFIZIERT: wird übersprungen, es urteilt das nächste Modell der Kette"
-          if profile.disqualified else "  geeignet")
-    print(f"  Profil: {paths.save_judge_profile(profile, a.output)}")
-    return 0
-
-
 async def cmd_dashboard(a) -> int:
     from toolboxv2.mods.isaa.base.bench.multirun import aggregate_dashboard
     files = [f for pattern in a.files for f in (sorted(glob.glob(pattern)) or [pattern])]
@@ -152,47 +182,48 @@ async def cmd_dashboard(a) -> int:
     return 0
 
 
-async def cmd_review(a) -> int:
-    from toolboxv2.mods.isaa.base.bench.review import apply_verdicts
-    verdicts = json.loads(Path(a.reviews).read_text(encoding="utf-8"))
-    print(f"  {apply_verdicts(a.files, verdicts)} Urteile übernommen")
-    return 0
-
-
-async def cmd_judge(a) -> int:
-    from toolboxv2.mods.isaa.base.bench.review import judge_open
-    s = await judge_open(a.files)
-    print(f"  {s['done']} von {s['total']} offenen Checks entschieden" + (f" ({s['model']})" if s["model"] else ""))
-    if s["error"]:
-        print(f"  ✗ {s['error']}")
-    return int(s["done"] < s["total"])
-
-
 async def cmd_validate(a) -> int:
-    import asyncio
+    from toolboxv2.mods.isaa.base.bench.loader import load_tasks
+    from toolboxv2.mods.isaa.base.bench.validate import validate_task
+    tasks = load_tasks(a.task_dir, a.task)
+    sandbox.check(a.sandbox, tasks)
+    if a.sandbox == "docker":
+        await asyncio.to_thread(sandbox.ensure_image)
+    key, bad = f"validate-{uuid.uuid4().hex[:8]}", 0
+    slots = asyncio.Semaphore(max(1, min(3, (os.cpu_count() or 2) // 2)))
 
-    from toolboxv2.mods.isaa.base.bench.validate import validate_dir
-    errors = await asyncio.to_thread(validate_dir, a.task_dir)
-    print("\n".join(f"  ✗ {e}" for e in errors) or "  ✓ alle Aufgaben sind gültig")
-    return 1 if errors else 0
+    async def one(task):
+        async with slots:
+            return await asyncio.to_thread(validate_task, task, a.sandbox, key)
+    try:
+        for job in [asyncio.ensure_future(one(t)) for t in tasks]:
+            for ok, line in await job:
+                bad += not ok
+                print(f"  {'✓' if ok else '✗'} {line}", flush=True)
+    finally:
+        sandbox.sweep(key, a.sandbox)
+    print("  " + (T("{0} Prüfungen mit falschem Ergebnis", bad) if bad else T("alle Aufgaben sind in Ordnung")))
+    return 1 if bad else 0
 
 
-async def cmd_prompt(a) -> int:
-    name = {"1": "01_task_map.md", "2": "02_fragen_bauen.md"}[a.nr]
-    print((paths.PKG / "prompts" / name).read_text(encoding="utf-8"))
+async def cmd_new(a) -> int:
+    from toolboxv2.mods.isaa.base.bench.own import new_task, validate_command
+    folder = new_task(a.id, a.task_dir, a.vfs, a.commit)
+    print("  " + T("Angelegt: {0}", folder) + "\n  " + T("Anpassen: task.yaml, checks.py, solution.py, wrong/") +
+          "\n  " + T("Prüfen: {0}", validate_command(folder.parent, a.id)))
     return 0
 
 
 async def cmd_list(a) -> int:
     from toolboxv2.mods.isaa.base.bench.adapters import adapter_names
-    from toolboxv2.mods.isaa.base.bench.loader import load_tasks_checked
-    from toolboxv2.mods.isaa.base.bench.validators import list_validators
+    from toolboxv2.mods.isaa.base.bench.loader import load_tasks
+    from toolboxv2.tb_core.lang import language
+    en = language() == "en"
     print(f"  Adapter: {', '.join(adapter_names())}")
-    print(f"  Checks: {', '.join(sorted(list_validators()))}")
-    tasks = load_tasks_checked(a.task_dir)
-    print(f"  Aufgaben ({len(tasks)}):")
-    for t in tasks:
-        print(f"    [{t.complexity:8s}] {t.id:30s} [{','.join(t.modality)}] {','.join(t.tags)}")
+    for t in load_tasks(a.task_dir):
+        print(f"\n  {t.id} [{t.level}, {t.timeout / 60:.0f} min]  {en and t.title_en or t.title}")
+        for c in t.checks:
+            print(f"    {c.points:3d}  {en and c.title_en or c.title}" + (f"  ({T('Pflicht')})" if c.required else ""))
     return 0
 
 
@@ -203,23 +234,21 @@ def _ask(text: str, default: str = "") -> str:
 
 
 def _menu() -> list[str] | None:
-    print("\n  bench\n  1. Web-UI öffnen\n  2. Ein Modell messen\n  3. Modelle vergleichen\n  4. Judge kalibrieren"
-          "\n  5. Dashboard aus Berichten\n  6. Aufgaben anzeigen\n  7. Ende")
-    c = _ask("Auswahl", "1")
-    tasks = str(paths.PKG_TASKS)
+    entries = (T("Web-UI öffnen"), T("Ein Modell messen"), T("Modelle vergleichen"), T("Dashboard aus Berichten"),
+               T("Aufgaben anzeigen"), T("Ende"))
+    print("\n  bench\n" + "\n".join(f"  {i}. {x}" for i, x in enumerate(entries, 1)))
+    c = _ask(T("Auswahl"), "1")
     if c == "1":
         return ["ui", "--port", _ask("Port", "8791")]
     if c == "2":
-        return ["run", "--model", _ask("Modell (z.B. openrouter/google/gemini-2.5-flash)"),
-                "--adapter", _ask("Adapter", "row"), "--task-dir", _ask("Aufgaben-Ordner", tasks)]
+        return ["run", "--model", _ask(T("Modell wie im Router, z.B. {0}", "openrouter/google/gemini-2.5-flash")),
+                "--adapter", _ask("Adapter", "stream"), "--sandbox", _ask("Sandbox (docker, local)", "docker")]
     if c == "3":
-        return ["multirun", *shlex.split(_ask("name=modell, mit Leerzeichen getrennt")),
-                "--adapter", _ask("Adapter, mit Komma", "row"), "--task-dir", _ask("Aufgaben-Ordner", tasks)]
+        return ["multirun", *shlex.split(_ask(T("name=modell, mit Leerzeichen getrennt"))),
+                "--adapter", _ask(T("Adapter, mit Komma"), "stream"), "--sandbox", _ask("Sandbox (docker, local)", "docker")]
     if c == "4":
-        return ["calibrate"]
+        return ["dashboard", *shlex.split(_ask(T("Berichte"), "reports/*.json"))]
     if c == "5":
-        return ["dashboard", *shlex.split(_ask("Berichte", "reports/*.json"))]
-    if c == "6":
         return ["list"]
     return None
 
@@ -232,7 +261,7 @@ async def _dispatch(argv: list[str]) -> int:
         print(f"  ✗ {e.args[0] if isinstance(e, KeyError) else e}")
         return 1
     except KeyboardInterrupt:
-        print("\n  Abgebrochen.")
+        print("\n  " + T("Abgebrochen."))
         return 130
 
 
@@ -247,5 +276,5 @@ async def main(argv: list[str] | None = None) -> int:
                 pass
     except (KeyboardInterrupt, EOFError):
         pass
-    print("\n  Ende.")
+    print("\n  " + T("Ende"))
     return 0

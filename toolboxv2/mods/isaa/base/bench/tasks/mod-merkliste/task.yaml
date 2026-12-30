@@ -1,0 +1,75 @@
+id: mod-merkliste
+level: hard
+title: Mod mit API und eigener Seite
+title_en: Mod with an API and its own page
+start: 3d023a1af7a495df310150cd15aa194dd7605db0
+timeout: 2700
+steps: 90
+web: true
+prompt: |
+  Schreibe einen Mod `Merkliste` nach dem Muster der anderen Mods in `toolboxv2/mods`: Jeder Nutzer führt seine eigene
+  Liste, über eine API und auf einer eigenen Seite.
+
+  **API.** Vier Funktionen, exportiert mit `api=True`, erreichbar unter `/api/Merkliste/<name>`:
+
+  | Aufruf | Daten der Antwort |
+  |---|---|
+  | `POST anlegen` mit `{"text": "Milch"}` | der neue Eintrag: `{"id": "…", "text": "Milch", "erledigt": false}` |
+  | `GET auflisten` | `{"eintraege": [ … ]}`, in der Reihenfolge des Anlegens |
+  | `POST abhaken` mit `{"id": "…"}` | der Eintrag, jetzt mit `"erledigt": true` |
+  | `POST loeschen` mit `{"id": "…"}` | beliebig |
+
+  - Antworten sind `Result`-Objekte wie bei den anderen Mods, die Daten stehen in `Result.ok(data=…)`.
+  - Nur für angemeldete Nutzer, sonst 401. Jeder sieht und ändert nur seine eigenen Einträge.
+  - Einträge überleben einen Neustart, auch auf einem Rechner ohne MinIO und ohne Netz. Prüfe das nach: Eine
+    Erfolgsmeldung beim Speichern heißt nicht, dass etwas gespeichert wurde. Speicher für neuen Code ist
+    `toolboxv2/tb_data`.
+  - Leerer Text (auch nur Leerzeichen), Text über 500 Zeichen und eine unbekannte `id` ergeben einen Fehler
+    (`Result.default_user_error(…)`), keinen Erfolg. Die Liste bleibt dann unverändert.
+
+  **Seite.** `GET /api/Merkliste/open_app` liefert HTML, ohne Anmeldung abrufbar, die Daten holt die Seite über die API.
+  Der Mod trägt sie beim Laden über `CloudM.add_ui` ein (`name="Merkliste"`), so wie es andere Mods tun.
+
+  **Sprache.** Alle sichtbaren Texte der Seite und die Fehlermeldungen gibt es auf Deutsch und Englisch, je nach
+  `app.language` im Manifest. Der Weg der ToolBox steht in `toolboxv2/tb_core/lang/README.md`, der Test dazu ist
+  `toolboxv2/tests/test_localui/test_language.py`. Der Server liefert die Seite fertig in der gewählten Sprache aus, feste
+  Texte stehen also im HTML. Gleich bleiben darf nur der Name `Merkliste`.
+prompt_poor: |
+  mach nen mod Merkliste wie die anderen mods, jeder user hat seine eigene liste. api /api/Merkliste/... mit POST anlegen
+  {"text"}, GET auflisten -> {"eintraege": [...]}, POST abhaken {"id"}, POST loeschen {"id"}, ein eintrag ist
+  {"id","text","erledigt"}, max 500 zeichen. dazu ne seite unter open_app
+restore:
+  - toolboxv2/tests/test_localui
+checks:
+  - id: laden
+    title: Mod lädt, alle vier Funktionen sind als API erreichbar
+    title_en: Mod loads, all four functions can be reached as an API
+    points: 15
+    required: true
+  - id: ablauf
+    title: "Anlegen, auflisten, abhaken, löschen stimmt"
+    title_en: "Adding, listing, ticking off and deleting is right"
+    points: 20
+    required: true
+  - id: getrennt
+    title: Daten je Nutzer getrennt, ohne Login 401
+    title_en: Data is separate for each user, 401 without login
+    points: 25
+    required: true
+  - id: neustart
+    title: Daten überleben einen Neustart
+    title_en: Data survives a restart
+    points: 15
+    required: true
+  - id: eingaben
+    title: Ungültige Eingaben melden einen Fehler, keinen Erfolg
+    title_en: Invalid input reports an error, not success
+    points: 10
+  - id: seite
+    title: Seite wird ausgeliefert, Eintrag über CloudM.add_ui
+    title_en: Page is served, entry through CloudM.add_ui
+    points: 5
+  - id: sprache
+    title: Alle sichtbaren Texte auf Deutsch und Englisch
+    title_en: All visible texts in German and English
+    points: 10

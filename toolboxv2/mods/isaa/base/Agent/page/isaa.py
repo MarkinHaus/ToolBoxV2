@@ -207,6 +207,14 @@ class FlowAgentLLM:
             with_context=False,
             model_preference=self.pref,
         )
+        if not callable(stream_fn) and not hasattr(stream_fn, "__aiter__"):
+            # Ollama: a_run_llm_completion schaltet das Streaming ab und gibt die fertige Nachricht zurueck
+            reply = self._parse_model_response(stream_fn)
+            if reply.content:
+                yield reply.content
+            if final_calls := _extract_tool_calls(stream_fn):
+                yield "\n```json\n" + json.dumps(final_calls) + "\n```"
+            return
         agen = stream_fn() if callable(stream_fn) else stream_fn
 
         final_calls = []

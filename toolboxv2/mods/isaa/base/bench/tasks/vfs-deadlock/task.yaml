@@ -1,0 +1,59 @@
+id: vfs-deadlock
+level: extra
+title: Deadlock beim Einhängen
+title_en: Deadlock while mounting
+start: da7ab8c395460af19d7d60e15fe2c89eace665d1
+timeout: 2700
+steps: 80
+prompt: |
+  Selten, etwa in einem von hundert Testläufen, bleibt der Prozess stehen, wenn ein Ordner ins VFS eingehängt wird. Ein
+  Auszug aller Stacks aus so einem Lauf:
+
+      Thread MainThread:
+        vfs_v2.py            mount
+        mount_poll_registry  subscribe            with self._lock
+        mount_poll_registry  add_subscriber       with self._lock
+        mount_poll_registry  _start               self._thread.start()
+        threading.py         start                self._started.wait()
+
+      Thread vfs-poll:
+        threading.py         _bootstrap_inner
+        vfs_v2.py            __del__
+        mount_poll_registry  unsubscribe_all      with self._lock
+
+  Betroffen sind `toolboxv2/mods/isaa/base/Agent/vfs_v2.py` und `toolboxv2/mods/isaa/base/patch/mount_poll_registry.py`.
+  Finde die Ursache und behebe sie:
+
+  - `VirtualFileSystemV2.__del__` kehrt immer zügig zurück, egal welche Sperre ein anderer Thread gerade hält, die der
+    Registry oder die eines Watchers.
+  - Ist keine Sperre belegt, meldet `__del__` das VFS weiterhin ab, und der Watcher ohne Abonnenten verschwindet aus
+    `MountPollRegistry.stats()`.
+  - Ein normales `unsubscribe_all(vfs)` überspringt nichts: Ist eine Sperre kurz belegt, wartet es und meldet dann ab.
+  - Die Sperren von Registry und Watcher heißen weiter `_lock`, die Watcher stehen weiter in `_watchers`.
+
+  Bestehende Tests bleiben grün.
+prompt_poor: |
+  manchmal hängt alles wenn man im vfs nen ordner mountet, glaub das ist ein deadlock mit dem __del__ und der
+  mount_poll_registry. bitte fixen aber nix umbenennen
+restore:
+  - toolboxv2/tests/test_isaa/test_base/test_agent/test_vfs
+checks:
+  - id: registry
+    title: "`__del__` kehrt zurück, während die Sperre der Registry gehalten wird, und räumt sonst auf"
+    title_en: "`__del__` returns while the registry lock is held, and cleans up otherwise"
+    points: 40
+    required: true
+  - id: watcher
+    title: "`__del__` kehrt zurück, während die Sperre des Watchers gehalten wird, und räumt sonst auf"
+    title_en: "`__del__` returns while the watcher lock is held, and cleans up otherwise"
+    points: 40
+    required: true
+  - id: abmelden
+    title: Normales Abmelden stoppt den Watcher, auch wenn die Sperre kurz belegt ist
+    title_en: Normal unsubscribing stops the watcher, even if the lock is briefly taken
+    points: 20
+  - id: tests
+    title: VFS-Tests bleiben grün
+    title_en: VFS tests stay green
+    points: 0
+    required: true

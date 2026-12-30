@@ -120,6 +120,7 @@ class IconTest(BarCase):
         icon = self.start()
         shutil.rmtree(self.home.path)
         (self.home.path / ".info").mkdir(parents=True)
+        (self.home.path / ".info" / "tray.lock").touch()
         self.gone(icon, 8, "icon")
 
     def test_a_full_machine_costs_nothing_more(self):
@@ -216,6 +217,23 @@ class AppStateTest(TrayCase):
     @LINUX
     def test_without_a_desktop_there_is_no_icon_to_hope_for(self):
         self.assertIs(False, self.state()["icon"])
+
+
+class PartsTest(TrayCase):
+
+    def test_what_is_a_part_ends_even_if_it_does_not_want_to(self):
+        from toolboxv2.tb_core.tray import processes
+        file = self.home.root / "child"
+        child = ("import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                 f"open({str(file)!r}, 'w').write(str(os.getpid())); time.sleep(120)")
+        p = subprocess.Popen([sys.executable, "-c", "import subprocess, sys, time; "
+                              f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(120)"])
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        pid = int(wait_for(lambda: file.exists() and file.read_text(), 20, "the child"))
+        with mock.patch.dict(os.environ, TB_HOME=str(self.home.path)):
+            self.assertTrue(processes._end(p.pid))
+        self.assertFalse(alive(p.pid) or alive(pid))
 
 
 class BusyFileTest(TrayCase):
