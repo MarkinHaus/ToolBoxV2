@@ -895,7 +895,7 @@
   "Von Git ignoriert, zählt nicht: {0}.": "Ignored by git, does not count: {0}.",
   "An {0} arbeitet schon ein anderes Gespräch, Prozess {1}": "Another talk is already working on {0}, process {1}",
   "Git kann {0} nicht lesen: {1}": "Git cannot read {0}: {1}",
-  "{0}: gib den ganzen Pfad an": "{0}: give the full path"
+  "{0}: gib den ganzen Pfad an": "{0}: give the full path",
   "Complex-Modell, leer = dasselbe": "Complex model, empty = the same",
   "{0}: Oberfläche wird im Browser geöffnet …": "{0}: opening its interface in the browser …",
   "F6 zurück ins Menü, es läuft weiter": "F6 back to the menu, it keeps running",
