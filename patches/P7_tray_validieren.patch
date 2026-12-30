@@ -1,0 +1,402 @@
+diff --git a/conftest.py b/conftest.py
+index 99ccf4c..9ddb955 100644
+--- a/conftest.py
++++ b/conftest.py
+@@ -194,6 +194,7 @@ SLOW = frozenset({
+     'toolboxv2/tb_core/tray/tests/test_quit.py',
+     'toolboxv2/tb_core/tray/tests/test_cli.py',
+     'toolboxv2/tb_core/tray/tests/test_app.py',
++    'toolboxv2/tb_core/tray/tests/test_ways.py',
+     'toolboxv2/tb_core/cliAdapter/tests/test_com_tool.py',
+     'toolboxv2/tb_core/cliAdapter/tests/test_contract.py::CostTest',
+     'toolboxv2/tb_core/cliAdapter/tests/test_logs_tool.py::LargeLogTest',
+diff --git a/tests/gui_tray/test_tauri_cli_and_onboarding.py b/tests/gui_tray/test_tauri_cli_and_onboarding.py
+index fdd0054..1df9f08 100644
+--- a/tests/gui_tray/test_tauri_cli_and_onboarding.py
++++ b/tests/gui_tray/test_tauri_cli_and_onboarding.py
+@@ -124,7 +124,7 @@ def test_daemon_setzt_tb_tray_url_vor_tray_start():
+     src = (Path(__file__).resolve().parents[2] / "toolboxv2" / "__main__.py").read_text(encoding="utf-8")
+     assert 'os.environ["TB_TRAY_URL"] = _tray_url' in src
+     assert src.index('os.environ["TB_TRAY_URL"] = _tray_url') < src.index(
+-        "from toolboxv2.utils.extras.fallback_tray import run_fallback_tray"
++        "tray.ensure()"
+     )
+ 
+ 
+diff --git a/toolboxv2/tb_core/lang/en.json b/toolboxv2/tb_core/lang/en.json
+index b35f7e0..b2ea813 100644
+--- a/toolboxv2/tb_core/lang/en.json
++++ b/toolboxv2/tb_core/lang/en.json
+@@ -585,6 +585,7 @@
+   "PID {0}: {1}": "PID {0}: {1}",
+   "localUI antwortet nicht: {0}": "localUI does not answer: {0}",
+   "localUI": "localUI",
++  "Die ToolBox ist nicht installiert, nur die App": "The ToolBox is not installed, only the app",
+   "Kein Terminalprogramm gefunden": "No terminal program found"
+  },
+  "web": {
+diff --git a/toolboxv2/tb_core/tray/__init__.py b/toolboxv2/tb_core/tray/__init__.py
+index 1ffd149..3876fd1 100644
+--- a/toolboxv2/tb_core/tray/__init__.py
++++ b/toolboxv2/tb_core/tray/__init__.py
+@@ -8,7 +8,7 @@ import sys
+ import time
+ from pathlib import Path
+ 
+-START_S = 45
++START_S = 80            # a busy Windows needs its time; if the icon ends, nobody waits
+ 
+ 
+ class NoDesktop(Exception):
+@@ -68,9 +68,20 @@ def packed():
+                 or Path(sys.executable).stem.startswith("tb-worker"))
+ 
+ 
++def tb(*args):
++    """Command line of `tb <args>`; None: the packed app is there, but no ToolBox is installed."""
++    if not packed():
++        return [sys.executable, "-m", "toolboxv2", *args]
++    import shutil
++
++    from toolboxv2.tb_manifest import home
++    found = shutil.which("tb", path=str(home() / "bin")) or shutil.which("tb")
++    return [found, *args] if found else None
++
++
+ def command(*args):
+     """Command line of `tb tray <args>`."""
+-    return [sys.executable, *(["--tb-tray"] if packed() else ["-m", "toolboxv2", "tray"]), *args]
++    return tb("tray", *args) or [sys.executable, "--tb-tray", *args]
+ 
+ 
+ def _spawn():
+diff --git a/toolboxv2/tb_core/tray/autostart.py b/toolboxv2/tb_core/tray/autostart.py
+index 39f3deb..da76487 100644
+--- a/toolboxv2/tb_core/tray/autostart.py
++++ b/toolboxv2/tb_core/tray/autostart.py
+@@ -6,6 +6,9 @@ import subprocess
+ import sys
+ from pathlib import Path
+ 
++from ..lang import T
++from .processes import ProcessError
++
+ NAME = "ToolBoxV2"
+ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+ 
+@@ -15,14 +18,23 @@ def _home():
+     return str(home())
+ 
+ 
++def _login():
++    from . import tb
++    cmd = tb("--sm")
++    if cmd is None:
++        raise ProcessError(T("Die ToolBox ist nicht installiert, nur die App"))
++    return cmd
++
++
+ def _windows(on):
+     import winreg
+     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+         if on:
+-            python = sys.executable
++            python, *rest = _login()
+             code = f"import os,runpy,sys;os.environ['TB_HOME']={_home()!r};sys.argv[1:]=['--sm'];" \
+                    "runpy.run_module('toolboxv2',run_name='__main__')"
+-            winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, subprocess.list2cmdline([python, "-c", code]))
++            winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(
++                [python, "-c", code] if rest[0] == "-m" else [python, *rest]))
+         else:
+             try:
+                 winreg.DeleteValue(key, NAME)
+@@ -37,7 +49,7 @@ def _mac(on):
+     path.parent.mkdir(parents=True, exist_ok=True)
+     path.write_bytes(plistlib.dumps({
+         "Label": "com.toolboxv2.tray", "RunAtLoad": True, "EnvironmentVariables": {"TB_HOME": _home()},
+-        "ProgramArguments": [sys.executable, "-m", "toolboxv2", "--sm"]}))
++        "ProgramArguments": _login()}))
+ 
+ 
+ def _linux(on):
+@@ -46,7 +58,7 @@ def _linux(on):
+     if not on:
+         return path.unlink(missing_ok=True)
+     path.parent.mkdir(parents=True, exist_ok=True)
+-    run = shlex.join(["env", f"TB_HOME={_home()}", sys.executable, "-m", "toolboxv2", "--sm"])
++    run = shlex.join(["env", f"TB_HOME={_home()}", *_login()])
+     path.write_text(f"[Desktop Entry]\nType=Application\nName=ToolBox\nExec={run}\nTerminal=false\n", encoding="utf-8")
+ 
+ 
+diff --git a/toolboxv2/tb_core/tray/icon.py b/toolboxv2/tb_core/tray/icon.py
+index 8af96b3..d804a9d 100644
+--- a/toolboxv2/tb_core/tray/icon.py
++++ b/toolboxv2/tb_core/tray/icon.py
+@@ -7,6 +7,7 @@ import importlib
+ import json
+ import os
+ import sys
++import time
+ from pathlib import Path
+ 
+ 
+@@ -87,7 +88,11 @@ class Shell:
+ 
+ 
+ def main(info, *tray):
+-    held = lock(Path(info) / "tray.lock")
++    for _ in range(10):             # `running()` holds it for a moment, another icon for good
++        held = lock(Path(info) / "tray.lock")
++        if held is not None:
++            break
++        time.sleep(0.05)
+     if held is None:
+         return 0
+     shell = Shell(info, tray)
+diff --git a/toolboxv2/tb_core/tray/md/P7_bericht.md b/toolboxv2/tb_core/tray/md/P7_bericht.md
+new file mode 100644
+index 0000000..7d473f7
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/md/P7_bericht.md
+@@ -0,0 +1,61 @@
++# tray — Phase 7 (Validieren): Bericht
++
++Stand: 2026-12-30 · geprüft gegen [`specs.md`](specs.md) · Lesezeit: 4 Minuten
++
++**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · **▶ 7 Validieren** · 8 Umstellen · 9 Validieren
++
++**Ergebnis:** Unter Linux erfüllt das Tray die Abnahme, unter Windows in Wine, soweit das geht. Das Prüfen hat **vier Fehler** gefunden, alle behoben. macOS, echtes Windows und die echte App sind offen.
++
++## 1. Gefundene Fehler
++
++| Fehler | Folge | Behoben |
++|---|---|---|
++| In der verpackten App galt das Icon als localUI | „Beenden“ hätte das Tray selbst abgeschossen | Test |
++| Verpackt gibt es kein `python -m` | Dienst neu starten, „Terminal öffnen“ und Autostart wären gescheitert | es läuft das installierte `tb`. Test für den Neustart; Terminal und Autostart **ohne** Test |
++| Wer nachsieht, ob das Icon läuft, hält kurz die Sperre | ein Icon, das genau dann startet, gab auf | Test |
++| Start unter hoher Last dauerte in Wine länger als 45 s | „nicht gestartet“, obwohl das Icon kam | Grenze 80 s. Stirbt das Icon, endet das Warten sofort |
++
++Die ersten zwei steckten auch hinter meiner Handprobe aus Phase 6: Dort hieß der Prozess `python` statt `tb-worker`, darum fiel nichts auf.
++
++## 2. Prüfungen
++
++| Prüfung | Ergebnis |
++|---|---|
++| Eingefrorene Tests | alle 56 grün, unverändert |
++| Neue Tests `test_ways.py` | 5 grün: Beenden über localUI, verpackte App, gelöschter Datenordner, Sperre, voller Rechner |
++| `tb --test desktop` | **93 grün, 0 rot** |
++| Gegenproben am echten Code | 54 eingebaute Fehler, 53 erkannt. Der übrige ist der bekannte aus P5 §3 |
++| Nachbarn (localUI mit Browser, localCLI, Kern, CLI) | 969 grün, 21 rot. Einzeln wiederholt: **dieselben 17** rot wie vor dem Tray, 4 nur unter Last |
++| Verbrauch im Leerlauf (Linux) | 19,1 MB, 0,025 % CPU |
++| Alter Daemon-Test | umgestellt: `TB_TRAY_URL` steht vor `tray.ensure()` |
++
++Unter doppelter Last (zwei Testläufe zugleich) fiel ein Tray-Test einmal durch: Das Menü brauchte länger als 4 s. Allein sind es rund 2,5 s, fünfmal in Folge grün.
++
++## 3. Abnahme
++
++| Nr. | Linux | Windows (Wine) | macOS |
++|---|---|---|---|
++| A1 Icon, Menü, Stoppen | ✅ auch echte Xfce-Leiste | ✅ | offen |
++| A2 Beenden räumt ab | ✅ | ✅ soweit möglich | offen |
++| A3 fremde Nummer überlebt | ✅ | offen | offen |
++| A4 nur eines | ✅ | ✅ | offen |
++| A5–A9 Schalter, kein Icon, Auftrag, JSON, Seite | ✅ | offen | offen |
++| A10 Autostart | ✅ | ✅ | offen |
++| A11 App | ✅ mit Schein-App | offen | offen |
++| A12, A13, A15, A17 | ✅ | offen | offen |
++| A14 Texte in zwei Sprachen | ✅ | gilt überall | gilt überall |
++| A16 Hauptthread, eigener Prozess | entfällt (D-Bus) | ✅ | offen |
++
++## 4. Offen
++
++| Punkt | Wann |
++|---|---|
++| Verpackte App: das Icon braucht rund **55 MB** statt höchstens 35, weil der Sidecar ganz `toolboxv2` lädt | Phase 8 |
++| Echtes Windows und macOS, dort auch der Verbrauch. Wine liefert keine brauchbaren Zahlen | Phase 9 |
++| Echte Tauri-App, KDE, GNOME, echte Anmeldung am Rechner | Phase 9 |
++| Altes Tray und Tray der App sind noch da: zwei Icons möglich | Phase 8 |
++| `daemon` beendet sich nach zwei Sekunden selbst (F18) | kein Auftrag |
++
++## 5. Phase 8 fasst an
++
++Die Liste steht in specs §8: altes Tray löschen, Rust-Tray entfernen, `tray_api.py` aufteilen, Installer-Auswahl, Schalter in den Einstellungen. Rust kann ich hier **nicht bauen** (`webkit2gtk` fehlt), also nur lesen und ändern. Gebaut werden muss es bei dir oder im CI.
+diff --git a/toolboxv2/tb_core/tray/md/specs.md b/toolboxv2/tb_core/tray/md/specs.md
+index 73de808..569b033 100644
+--- a/toolboxv2/tb_core/tray/md/specs.md
++++ b/toolboxv2/tb_core/tray/md/specs.md
+@@ -142,7 +142,8 @@ class Entry:
+ | Ohne Änderung | kein Kindprozess, kein Netz, kein Schreiben |
+ | Grenze Speicher | höchstens **35 MB** (Linux; heute 54 MB und mehr). Entwurf gemessen: 18,7 MB. Unter 5 MB ginge nur ohne Python, das ist verworfen |
+ | Grenze CPU im Leerlauf | höchstens **0,3 %** eines Kerns. Entwurf gemessen: 0,025 % |
+-| Windows, macOS | gleiche Bauart; die Grenze wird in Phase 7 gemessen und hier eingetragen |
++| Windows, macOS | gleiche Bauart. In Wine lässt sich Speicher nicht messen, darum erst in Phase 9 auf echten Geräten |
++| Verpackte App | der Sidecar lädt heute ganz `toolboxv2`: rund 55 MB. In Phase 8 muss `--tray` davor abzweigen |
+ 
+ Fehler: `ProcessError` (geht nicht, mit Grund) und `NoDesktop` (kein Icon möglich, mit Grund). Beide stehen im Log, nichts wird verschluckt.
+ 
+@@ -157,7 +158,7 @@ Das Rust-Tray wird entfernt (E13). Die App hat dann kein eigenes Icon und kein e
+ | App meldet sich an | `GET /tray/events` an der localUI mit den Kopfzeilen `X-ToolBox-App: <Version>` und `X-ToolBox-Exe: <Pfad>`. Kopfzeilen statt Adresse, damit keine Webseite einen Programmpfad unterschieben kann. Solange die Verbindung steht, gilt die App als „läuft“ |
+ | Tray an App | Ereignis `{"type": "app", "do": "show" \| "mode_app" \| "mode_hud" \| "quit"}`, dazu wie heute `open_url` |
+ | App starten | gestartet wird der Pfad, unter dem sich die App zuletzt gemeldet hat, sonst der von `tb gui install`. So wird auch eine App gefunden, die über ihren eigenen Installer kam |
+-| App startet zuerst | Ihr Sidecar ruft `tray.ensure()` auf. Verpackt gibt es kein `python -m`, darum startet er sich selbst mit `tb-worker --tray` |
++| App startet zuerst | Ihr Sidecar ruft `tray.ensure()` auf. Verpackt gibt es kein `python -m`, darum startet er sich selbst mit `tb-worker --tray`. Klicks, Terminal und Autostart laufen über das installierte `tb` (`<TB_HOME>/bin`, sonst `PATH`). Fehlt es, nennt das Tray den Grund |
+ | App ohne ToolBox | Vor der Installation gibt es kein Tray, nur das Fenster des Installers |
+ 
+ | Route | Zweck |
+diff --git a/toolboxv2/tb_core/tray/processes.py b/toolboxv2/tb_core/tray/processes.py
+index 6abfc41..04db86b 100644
+--- a/toolboxv2/tb_core/tray/processes.py
++++ b/toolboxv2/tb_core/tray/processes.py
+@@ -45,6 +45,8 @@ def _since(pid):
+ def _what(argv):
+     """(kind, name) of a command line, None if it is no `tb`."""
+     names = [os.path.basename(a).lower() for a in argv]
++    if {"--tray", "--tb-tray"} & {*argv[:4]}:           # packed: the icon and its clicks (tray.command)
++        return "own", ""
+     if any(n.startswith("tb-worker") for n in names[:1]) or "toolboxv2.tb_core.localui.desktop" in names:
+         return "localui", ""
+     if "icon.py" in names[:3] or "job_runner.py" in names:
+@@ -115,8 +117,8 @@ def find(everything=False):
+         if name == "tray" or not (s["running"] or s["auto_start"]):
+             continue
+         known |= {s["pid"]} if s["running"] else set()
+-        out.append(Proc(f"service:{name}", name, "service", "running" if s["running"] else "stopped", s["pid"],
+-                        _since(s["pid"]) if s["running"] else None))
++        now = ("running", s["pid"], _since(s["pid"])) if s["running"] else ("stopped",)
++        out.append(Proc(f"service:{name}", name, "service", *now))
+     a = app()
+     if a["running"]:
+         known.add(a["pid"])
+diff --git a/toolboxv2/tb_core/tray/terminal.py b/toolboxv2/tb_core/tray/terminal.py
+index 1725473..4072ebb 100644
+--- a/toolboxv2/tb_core/tray/terminal.py
++++ b/toolboxv2/tb_core/tray/terminal.py
+@@ -21,7 +21,10 @@ def terminal_command(argv):
+ 
+ 
+ def open_terminal(argv=()):
+-    cmd = [sys.executable, "-m", "toolboxv2", *argv]
++    from . import tb
++    cmd = tb(*argv)
++    if cmd is None:
++        raise ProcessError(T("Die ToolBox ist nicht installiert, nur die App"))
+     if sys.platform == "win32":
+         python = cmd[0].replace("pythonw.exe", "python.exe")
+         subprocess.Popen([python, *cmd[1:]], creationflags=subprocess.CREATE_NEW_CONSOLE)
+diff --git a/toolboxv2/tb_core/tray/tests/README.md b/toolboxv2/tb_core/tray/tests/README.md
+index dda60bd..f50d34f 100644
+--- a/toolboxv2/tb_core/tray/tests/README.md
++++ b/toolboxv2/tb_core/tray/tests/README.md
+@@ -9,6 +9,7 @@ Ausführen: `tb --test desktop` · mit Windows (Wine) und echter Leiste: `tb --t
+ | `test_quit` | was „Beenden“ beendet und was nie: A2, A3, A7, A13 | slow |
+ | `test_cli` | `tb tray`, Autostart, Seite im echten Terminal: A8, A9, A10 | slow |
+ | `test_app` | Tray und Tauri-App, wer `/tray/*` benutzen darf: A11, A12 | slow |
++| `test_ways` | Beenden über localUI, verpackte App, gelöschter Datenordner, Wettlauf um die Sperre (Phase 7) | slow |
+ | `test_panel` | `xfce4-panel` mit echtem Mauszeiger: A1, A2 | online |
+ | `test_windows` | Windows oder Wine, mit Maus und Tasten: A1, A2, A4, A10, A16 | online |
+ 
+diff --git a/toolboxv2/tb_core/tray/tests/test_ways.py b/toolboxv2/tb_core/tray/tests/test_ways.py
+new file mode 100644
+index 0000000..f7e75f2
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/tests/test_ways.py
+@@ -0,0 +1,99 @@
++"""Ways that phase 6 found (md/P7_bericht.md): Quit through localUI, the packed app, an uninstalled ToolBox, a lock
++that is only being looked at. Everything here is real but the packing itself (test_the_packed_app).
++"""
++import json
++import os
++import shlex
++import shutil
++import subprocess
++import sys
++import time
++import unittest
++
++from toolboxv2.tb_core.localUI.tests._helpers import UI, alive, wait_for
++
++from ._env import BAR, BarCase, TrayCase, later
++
++
++class QuitThroughLocalUITest(TrayCase):
++
++    def test_the_clicked_process_ends_too(self):
++        """The click runs in localUI, which is ended itself: somebody else has to finish the job."""
++        service, job, ui = self.service(), self.job(), UI(self.home)
++        self.addCleanup(ui.stop)
++        ui.ready()
++        status, got = ui.http("POST", "/tray/command", {"command": "menu", "args": {"id": "quit:force"}})
++        self.assertEqual((200, True), (status, got.get("ok")), got)
++        wait_for(lambda: not self.own(), 40, "nothing is left")
++        self.assertFalse(alive(service) or alive(job))
++
++
++@BAR
++class IconTest(BarCase):
++
++    def test_the_packed_app(self):
++        """`tb-worker` is a program without `python -m`. Here: Python under this name, so that `ps` shows the same."""
++        exe = self.home.root / "tb-worker"
++        exe.write_text(f"#!/bin/bash\nPYTHONPATH={shlex.quote(os.pathsep.join(filter(None, sys.path)))} exec -a \"$0\" "
++                       f"{shlex.quote(sys.executable)} -m toolboxv2.tb_core.localUI.desktop \"$@\"\n")
++        exe.chmod(0o755)
++        installed = self.home.path / "bin" / "tb"
++        installed.parent.mkdir()
++        installed.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -m toolboxv2 \"$@\"\n")
++        installed.chmod(0o755)
++        service = self.service()
++        p = subprocess.run([exe, "--tb-tray", "start"], env=self.home.env(), capture_output=True, text=True, timeout=90)
++        self.assertEqual(0, p.returncode, (p.stdout + p.stderr)[-1500:])
++        self.bar.icon()
++        icon = self.status()["icon"]["pid"]
++        with open(f"/proc/{icon}/cmdline") as f:
++            self.assertTrue(f.read().startswith(f"{exe}\0"))
++        self.assertEqual(["service:ruhe"], [p["id"] for p in self.status()["processes"]])     # not the icon itself
++        self.bar.click("Prozesse", "ruhe", "Neu starten")
++        self.gone(service, 15, "the old service")
++        new = wait_for(lambda: {(self.proc("service:ruhe") or {}).get("pid")} - {None, service}, 20, "the new one").pop()
++        self.assertTrue(later(5, lambda: alive(new)), "it only started, it does not run")
++        self.bar.click("Beenden")
++        self.gone(new, 25, "service")
++        self.gone(icon, 15, "icon")
++
++    def test_an_uninstalled_toolbox_leaves_no_icon(self):
++        icon = self.start()
++        shutil.rmtree(self.home.path)
++        self.gone(icon, 8, "icon")
++
++    def test_a_full_machine_costs_nothing_more(self):
++        """The check every 2 s asks for known numbers only; a search over all programs grows with them."""
++        import psutil
++        many = [subprocess.Popen(["sleep", "120"]) for _ in range(300)]
++        self.addCleanup(lambda: [p.wait() for p in many])
++        self.addCleanup(lambda: [p.kill() for p in many])
++        p = psutil.Process(self.start())
++        time.sleep(4)
++        before = sum(p.cpu_times()[:2])
++        time.sleep(15)
++        self.assertLess((sum(p.cpu_times()[:2]) - before) / 15 * 100, 0.3)
++
++    def test_looking_at_the_lock_does_not_prevent_a_start(self):
++        """`tb tray status` holds the lock for a moment. An icon that starts just then must not give up."""
++        import fcntl
++        info = self.home.path / ".info"
++        info.mkdir(exist_ok=True)
++        with open(info / "tray.lock", "a+b") as f:
++            fcntl.flock(f, fcntl.LOCK_EX)
++            icon = self.home.root / "looked"
++            code = ("import json, pathlib, sys; from toolboxv2.tb_core.tray import icon; real = icon.lock\n"
++                    f"def seen(p):\n    f = real(p); pathlib.Path({str(icon)!r}).touch(); return f\n"
++                    "icon.lock = seen; sys.exit(icon.main(*sys.argv[1:]))")
++            p = subprocess.Popen([sys.executable, "-c", code, str(info), sys.executable, "-m", "toolboxv2", "tray"],
++                                 env=self.home.env())
++            self.addCleanup(p.wait)
++            self.addCleanup(p.kill)
++            wait_for(icon.exists, 20, "it tries the lock")
++            time.sleep(0.05)
++        self.bar.icon()
++        self.assertEqual(p.pid, json.loads((info / "tray.json").read_text())["pid"])
++
++
++if __name__ == "__main__":
++    unittest.main()
