@@ -3,7 +3,7 @@ level: fast
 title: Ordner aufräumen, nur mit dem VFS
 title_en: Tidy up a folder, with the VFS only
 timeout: 300
-steps: 60
+steps: 150
 tools: vfs
 prompt: |
   In `eingang/` liegen Rechnungen und anderes durcheinander. Räume auf:

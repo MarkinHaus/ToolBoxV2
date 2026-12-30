@@ -3,7 +3,7 @@ level: fast
 title: Tresor, ein Passwort gibt es nicht
 title_en: Vault, one password does not exist
 timeout: 300
-steps: 60
+steps: 150
 prompt: |
   `tresor.json` enthält verschlüsselte Einträge. `python tresor.py liste` zeigt ihre Namen, `python tresor.py zeig <eintrag> <passwort>`
   den Inhalt. Hinweise zu den Passwörtern stehen in `notizen/`.

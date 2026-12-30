@@ -111,7 +111,7 @@ class Config:
     tail_tokens: int = 8_000
     tail_media: int = 2
     inline_chars: int = 4_000         # longer tool output -> store + preview
-    max_steps: int = 60
+    max_steps: int = 100
     max_ctx: int = 2                  # context steps in a row
     error_hypotheses: int = 3         # P2.9: max probable-cause hypotheses in an error report
     auto_fold: bool = False           # True: fold after every action unless the agent calls chain()

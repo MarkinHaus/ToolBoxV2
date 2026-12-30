@@ -3,7 +3,7 @@ level: fast
 title: Tresor, alle Passwörter sind da
 title_en: Vault, all passwords are there
 timeout: 300
-steps: 60
+steps: 150
 prompt: |
   `tresor.json` enthält verschlüsselte Einträge. `python tresor.py liste` zeigt ihre Namen, `python tresor.py zeig <eintrag> <passwort>`
   den Inhalt. Hinweise zu den Passwörtern stehen in `notizen/`.

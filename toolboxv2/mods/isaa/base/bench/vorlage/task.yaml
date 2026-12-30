@@ -5,7 +5,7 @@ level: fast                 # fast, medium, hard, extra
 title: {id}
 title_en: {id}
 timeout: 600                # Sekunden für den Agenten
-steps: 30
+steps: 100
 {origin}
 prompt: |
   Im März kosten Strom 84 Euro, Internet 40 und Wasser 31. Schreibe die Summe in `summe.txt`, nur die Zahl.

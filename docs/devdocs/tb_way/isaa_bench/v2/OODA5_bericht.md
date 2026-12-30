@@ -59,6 +59,11 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 - `stream-umlaute` und `vfs-deadlock` hatten keine.
 - Die Domains sind erfunden. Ob sie jemandem gehören, ist nicht geprüft.
 
+## Mehr Schritte
+
+- „Ich konnte die Aufgabe leider nicht vollständig abschließen“ kommt, wenn dem Agenten die Schritte ausgehen. Im Betrieb waren es 30, jetzt 100.
+- In den Aufgaben 150 (fast), 250 (medium), 400 (hard, extra) statt 40 bis 100. Zeitlimits unverändert, frühere Berichte sind nicht vergleichbar.
+
 ## Blockiert (nicht geprüft)
 
 | Was | Grund | So prüfst du es |

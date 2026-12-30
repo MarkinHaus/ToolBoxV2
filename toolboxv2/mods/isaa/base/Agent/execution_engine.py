@@ -1237,7 +1237,7 @@ class ExecutionContext:
         ctx.current_iteration = data.get("current_iteration", 0)
         ctx.loop_warning_given = data.get("loop_warning_given", False)
         ctx.loop_detector.history = data.get("loop_detector_history", [])
-        ctx.max_iterations = int(data.get("max_iterations", os.getenv("DEFAULT_MAX_ITERATIONS", 30)))
+        ctx.max_iterations = int(data.get("max_iterations", os.getenv("DEFAULT_MAX_ITERATIONS", 100)))
         ctx.last_response = data.get("last_response", "")
         ctx.resume_count = data.get("resume_count", 0)
         ctx.steering = list(data.get("steering", []))
@@ -2244,7 +2244,7 @@ BEISPIELE:
         self,
         query: str,
         session_id: str,
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 60)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
         ctx: "ExecutionContext | None" = None,
         get_ctx: bool = False,
         persist_blocking: bool = False,
@@ -2264,7 +2264,7 @@ BEISPIELE:
         Args:
             query: User query
             session_id: Session identifier
-            max_iterations: Max iterations (default 30)
+            max_iterations: Max iterations (default 100)
             ctx: Existing ExecutionContext (for resume)
             get_ctx: If True, return (result, ctx) tuple
 
@@ -2531,7 +2531,7 @@ BEISPIELE:
         self,
         query: str,
         session_id: str,
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 60)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
         ctx: "ExecutionContext | None" = None,
         model=None,
         persist_blocking: bool = False,
@@ -6877,7 +6877,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
     async def resume_from_disk(
         self,
         run_id: str,
-        max_iterations: int = 30,
+        max_iterations: int = 100,
         content: str = "",
         stream: bool = False,
     ):
@@ -6919,7 +6919,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
             )
         return await self.resume_from_checkpoint(ctx_snapshot, max_iterations, content, stream)
 
-    async def resume_from_checkpoint(self, ctx_snapshot: dict, max_iterations: int = 30, content: str = "",
+    async def resume_from_checkpoint(self, ctx_snapshot: dict, max_iterations: int = 100, content: str = "",
                                      stream: bool = False):
         """Go on from ExecutionContext.to_checkpoint(), also in another process. Same result as resume_from_disk."""
         # 2. Reconstruct ExecutionContext
@@ -7017,7 +7017,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
     async def resume(
         self,
         execution_id: str,
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 30)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
         content="",
         stream=False,
     ) -> str | tuple[Callable[[...], Any], ExecutionContext] | tuple[str, ExecutionContext]:

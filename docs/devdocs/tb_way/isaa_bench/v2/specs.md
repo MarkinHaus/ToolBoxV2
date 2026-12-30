@@ -158,7 +158,7 @@ tasks/<id>/
 |---|---|
 | G21 | Bleiben: `run`, `multirun`, `ui`, `dashboard`, `validate`, `list`. Neu: `--sandbox docker\|local`, `--task <id>` |
 | G22 | Entfallen: `calibrate`, `judge`, `review`, `prompt` samt den zwei Prompts für neue Fragen |
-| G23 | Zeitlimit und Schritte kommen aus der Aufgabe. `--timeout` überschreibt das Zeitlimit für alle |
+| G23 | Zeitlimit und Schritte kommen aus der Aufgabe. Die Schritte sind so hoch, dass in der Regel das Zeitlimit begrenzt. `--timeout` überschreibt das Zeitlimit für alle |
 | G24 | Bericht je Aufgabe: bestanden, Score, Checks, Diff, Dauer. Gesamt: „3 von 5 bestanden, Score 72“ |
 | G25 | Alte Berichte lassen sich öffnen. Sie werden nicht mit neuen verglichen |
 | G26 | Neue und geänderte Texte auf Deutsch und Englisch |

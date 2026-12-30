@@ -4,7 +4,7 @@ title: Flow mit Anmeldung über CloudM
 title_en: Flow with login through CloudM
 start: 3d023a1af7a495df310150cd15aa194dd7605db0
 timeout: 1200
-steps: 60
+steps: 250
 web: true
 prompt: |
   Schreibe einen Flow `notizen`: eine kleine Webseite für persönliche Notizen. Anmeldung über CloudM, so wie es

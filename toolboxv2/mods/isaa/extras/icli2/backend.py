@@ -66,7 +66,7 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
         self.agent = agent
         self.session = session
         self.isaa: Any = None
-        self.max_iterations = int(os.getenv("DEFAULT_MAX_ITERATIONS", 30))
+        self.max_iterations = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100))
         self._spawn: Any = None                          # Engine.spawn, gesetzt ueber attach()
         self._jobs: Any = None
         self._job_callback: Any = None
