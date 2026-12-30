@@ -203,3 +203,14 @@ Wieder ein neuer Prüfer: **13 Fehler, keiner schwer (5 mittel, 8 klein), alle b
 | Abgebrochenes `apply`, dann bessere Runde: jedes weitere gesperrt | alle eigenen Stände gelten |
 | Zwei Gespräche am selben Entwurf überschrieben sich | nur eins gleichzeitig |
 | Zeilenenden (`eol=crlf`) bei `--with-changes` falsch | wie Git sie speichert |
+
+## Fünfte Gegenprüfung
+
+**4 Fehler (1 mittel, 3 klein), alle behoben**. Der Prüfer fuhr neun ganze Abläufe in der CLI und die englische UI durch, alle liefen richtig.
+
+| Fund | Lösung |
+|---|---|
+| `--with-changes` machte aus CRLF-Dateien ganz LF; eingeführt mit der vierten Runde | Git entscheidet selbst, in einer Kopie seines Index |
+| Nach `kill -9` konnten drei gleichzeitige Gespräche an derselben Sperre vorbei | das Betriebssystem hält die Sperre |
+| Ohne Git: Wurde aus einem Link ein Ordner, sperrte das `apply` | geht |
+| Kleine Ordner blieben nach Gesprächen liegen | werden nach einem Tag entfernt |

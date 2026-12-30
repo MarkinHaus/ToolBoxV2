@@ -1,4 +1,5 @@
 """The repository of a run: taken from the project, changed by the agents, given back by `apply` (specs §2)."""
+import json
 import os
 import re
 import shutil
@@ -159,19 +160,35 @@ class Workspace:
             return False
 
     def _as_stored(self, root: Path, names: list[str]) -> None:
-        """Files of the user -> as git would commit them: line endings, LFS and other filters"""
+        """Files of the user -> as git would commit them: line endings, LFS and other filters. Git decides itself, in
+        copies of its index and its store: what it does with line endings depends on what is already there."""
+        if not names:
+            return
+        def place(what):
+            return root / git(root, "rev-parse", "--git-path", what)
+        index = self.folder / "index"
+        if place("index").exists():
+            shutil.copy2(place("index"), index)
+        env = {"GIT_INDEX_FILE": str(index), "GIT_OBJECT_DIRECTORY": str(self.repo / ".git/objects"),
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": json.dumps(place("objects").as_posix(), ensure_ascii=False)}
         ends = git(root, "config", "--get-all", "core.autocrlf").split()[:-1]      # the last one is that of git() above
-        ask = ("-c", f"core.autocrlf={ends[-1] if ends else 'false'}", "-c", "core.safecrlf=false", "hash-object")
-        many = [n for n in names if "\n" not in n and not n.startswith('"')]
-        lines = "".join(n + "\n" for n in many).encode(errors="surrogateescape")
-        store = {"GIT_OBJECT_DIRECTORY": str(self.repo / ".git/objects")}
-        blobs = dict(zip(many, git(root, *ask, "-w", "--stdin-paths", input=lines, env=store).split()))
-        plain = dict(zip(many, git(root, *ask, "--no-filters", "--stdin-paths", input=lines).split()))
-        for n in set(names) - set(many):
-            blobs[n], plain[n] = git(root, *ask, "-w", "--path", n, "--", n, env=store), ""
-        for n in names:
-            if blobs[n] != plain[n]:
-                (self.repo / n).write_bytes(git(self.repo, "cat-file", "blob", blobs[n], text=False))
+        git(root, "-c", f"core.autocrlf={ends[-1] if ends else 'false'}", "-c", "core.safecrlf=false",
+            "-c", "core.sparseCheckout=false", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
+            input=b"\0".join(map(os.fsencode, names)), env=env)
+        lines = git(root, "ls-files", "-s", "-z", env=env).split("\0")
+        blobs = {x.partition("\t")[2]: x.split(" ", 2)[1] for x in lines if x}
+        easy = [n for n in names if "\n" not in n and not n.startswith('"')]
+        plain = dict(zip(easy, git(root, "hash-object", "--no-filters", "--stdin-paths",
+                                   input="".join(n + "\n" for n in easy).encode(errors="surrogateescape")).split()))
+        other = [n for n in names if blobs[n] != plain.get(n)]
+        out = git(root, "cat-file", "--batch", input="".join(blobs[n] + "\n" for n in other).encode(), text=False, env=env)
+        at = 0
+        for n in other:                                 # "<id> blob <size>", the content, an empty line
+            begin = out.index(b"\n", at) + 1
+            at = begin + int(out[at:begin].split()[2])
+            (self.repo / n).write_bytes(out[begin:at])
+            at += 1
+        index.unlink()
 
     @staticmethod
     def _filtered(root: Path, names: list[str]) -> list[str]:
@@ -368,6 +385,8 @@ class Workspace:
 
         def untouched(name: str, state: str) -> bool:
             now, old = root / name, self._blob(state, name)
+            if any(p.as_posix() in gone and (root / p).is_symlink() for p in PurePosixPath(name).parents):
+                return old is None                      # a folder takes the place of a link: nothing is there yet
             if not now.parent.resolve().is_relative_to(root):
                 return False
             if old is None:                             # a folder may stand there, if nothing of it stays

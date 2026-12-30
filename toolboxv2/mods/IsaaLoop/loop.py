@@ -52,40 +52,33 @@ def _alive(who: dict) -> bool:
         return False
 
 
-def owner(**more) -> str:
-    import psutil
-    return json.dumps({"pid": os.getpid(), "created": psutil.Process().create_time(), **more})
-
-
 def mine(folder: Path, container: str = "", agent: str = "") -> None:
     """This process works in the folder. When it dies without cleaning up, sweep() does it."""
-    write_atomic(folder / "owner.json", owner(container=container, agent=agent))
+    import psutil
+    write_atomic(folder / "owner.json", json.dumps({"pid": os.getpid(), "created": psutil.Process().create_time(),
+                                                    "container": container, "agent": agent}))
 
 
 @contextmanager
 def alone(place: Path, name):
-    """Only one process at a time talks about a package. `place`: the lock file, `name`: for the message"""
-    part = place.with_suffix(f".{uuid.uuid4().hex}")
-    part.write_text(owner(), encoding="utf-8")
-    try:
-        while True:
-            try:
-                os.link(part, place)                    # only one can create it, and it is never half written
-                break
-            except FileExistsError:
-                try:
-                    who = json.loads(place.read_text(encoding="utf-8"))
-                except FileNotFoundError:
-                    continue
-                if _alive(who):
-                    raise LoopError(T("An {0} arbeitet schon ein anderes Gespräch, Prozess {1}", name, who["pid"])) from None
-                place.unlink(missing_ok=True)
+    """Only one process at a time talks about a package. `place`: the lock file, `name`: for the message.
+    The system holds the lock, so it is free as soon as the process is gone, however it ended."""
+    with place.open("a+b") as f:
         try:
-            yield
-        finally:
-            place.unlink(missing_ok=True)
-    finally:
-        part.unlink(missing_ok=True)
+            if os.name == "nt":
+                import msvcrt
+                f.seek(1 << 20)                         # behind the content, others have to read that
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            who = place.read_text(encoding="utf-8")
+            raise LoopError(T("An {0} arbeitet schon ein anderes Gespräch, Prozess {1}", name, who or "?")) from None
+        f.truncate(0)
+        f.write(str(os.getpid()).encode())
+        f.flush()
+        yield                                           # closing the file gives the lock back
 
 
 def sweep() -> None:
@@ -96,6 +89,9 @@ def sweep() -> None:
         try:
             who = json.loads((folder / "owner.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            # isaa writes something down after the end of a talk and creates the folder again
+            if folder.name.startswith("new-") and time.time() - folder.stat().st_mtime > 24 * 3600:
+                shutil.rmtree(folder, ignore_errors=True)
             continue
         if not _alive(who):
             if who["container"]:

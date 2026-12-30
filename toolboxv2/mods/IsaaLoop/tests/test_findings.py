@@ -309,6 +309,35 @@ class Files(LoopTest):
                          [(self.box / "src" / n).read_bytes() for n in ("x.bat", "neu\nzeile.bat", "bild.png")])
         self.assertEqual("", git(project, "diff", "--cached"))
 
+    def crlf_stays(self, prepare):
+        project = self.e.project()
+        (project / "src/x").write_bytes(b"eins\r\n")
+        self.commit(project)
+        prepare(project)
+        (project / "src/x").write_bytes(b"eins\r\nzwei\r\n")
+        self.begin(project, with_changes=True)
+        self.assertEqual(b"eins\r\nzwei\r\n", (self.box / "src/x").read_bytes())
+        git(project, "-c", "core.autocrlf=true", "add", "src/x")
+        self.assertIn("i/crlf", git(project, "ls-files", "--eol", "src/x"))     # git itself does the same
+
+    def test_line_endings_that_are_already_stored(self):
+        self.crlf_stays(lambda project: git(project, "config", "core.autocrlf", "true"))
+
+    def test_line_endings_that_are_stored_before_the_attributes(self):
+        self.crlf_stays(lambda project: self.commit(project, **{".gitattributes": "* text=auto\n"}))
+
+    def test_a_folder_takes_the_place_of_a_link(self):
+        project = self.e.project(with_git=False)
+        (project / "src/dir").mkdir()
+        (project / "src/dir/f").write_text("alt")
+        (project / "src/ld").symlink_to("dir")
+        self.begin(project)
+        (self.box / "src/ld").unlink()
+        (self.box / "src/ld").mkdir()
+        (self.box / "src/ld/f").write_text("neu")
+        self.space.to_folder(self.base, self.back())
+        self.assertEqual(("neu", "alt"), ((project / "src/ld/f").read_text(), (project / "src/dir/f").read_text()))
+
     def test_line_endings_that_only_the_user_sets(self):
         project = self.e.project()
         self.commit(project, src__x="eins\n")
@@ -482,10 +511,13 @@ result(first, 1, notes="VERSTELLT")
         until(self.e.containers)
         p.kill()
         p.wait()
+        late = self.e.root / "home/.data/isaa_loop/drafts/new-spaet"
+        (late / "global").mkdir(parents=True)
+        os.utime(late, (1, 1))
         (left,) = self.e.root.rglob("isaa_loop/runs/*")
         self.e.model([value(3), submit()])
         self.e.start(self.e.package(self.e.root / "projekt"))
-        self.assertEqual((False, []), (left.exists(), self.e.containers()))
+        self.assertEqual((False, False, []), (left.exists(), late.exists(), self.e.containers()))
         self.assertEqual("fertig", self.e.status()["state"])
 
     def test_a_provider_that_never_answers_pauses(self):
