@@ -792,15 +792,11 @@ def _failed(e):
     tb_logger.get_logger().error("localCLI: %s", e, exc_info=e)
 
 
-def _tray(profile):
+def _tray():
     """On a desktop the CLI brings its tray along (specs.md §5)."""
-    from toolboxv2.utils.clis.service_manager import ServiceManager
-    from toolboxv2.utils.extras.fallback_tray import wanted
+    from .. import tray
     try:
-        mgr = ServiceManager()
-        set_to = (mgr.load_config().get("services", {}).get("tray") or {}).get("auto_start")
-        if wanted(profile, mgr.is_service_running("tray")[0], set_to):
-            mgr.start_service("tray")
+        tray.ensure()
     except Exception as e:                  # never a reason not to open the CLI
         _failed(e)
 
@@ -845,7 +841,7 @@ def _main(tool, out):
                     output=create_output(out.terminal), away=_away, leave=_leave)
     if tool:
         screen.stack.append(Place(load(tool)))
-    threading.Thread(target=_tray, args=(start.state["profile"],), daemon=True).start()
+    threading.Thread(target=_tray, daemon=True).start()
     try:
         code = asyncio.run(screen.run())
     finally:

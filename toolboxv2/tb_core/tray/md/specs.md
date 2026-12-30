@@ -49,6 +49,7 @@ Beenden
 | Nur eines je Nutzer und `TB_HOME` | Dateisperre `.info/tray.lock`. Sie fällt beim Absturz von selbst weg. Ein zweiter Start endet mit Exit-Code 0 |
 | Manifest | neuer Abschnitt `tray: {enabled: true}`. Bei `false` startet nirgends ein Icon, ein laufendes schließt sich in höchstens 10 s. `tb tray status` und das Stoppen gehen weiter |
 | Kein Icon | über SSH, im Profil Server, ohne Desktop, ohne Tray-Leiste. `tb tray start` nennt den Grund |
+| Datenordner gelöscht | das Icon schließt sich von selbst |
 | Eigener Prozess, Icon im **Hauptthread** | auf jedem System, nie mehr als Thread im Daemon. macOS verlangt es, Windows braucht Fenster und Nachrichtenschleife im selben Thread |
 
 **Autostart-Eintrag, je Nutzer und ohne Admin-Rechte:** Windows `HKCU\…\Run`, macOS `~/Library/LaunchAgents`, Linux `~/.config/autostart/*.desktop`.
@@ -69,6 +70,7 @@ Der Installer schlägt ihn auf Desktops vor, **vorausgewählt an**. Danach schal
 | Autostart | bleibt eingeschaltet. Bei der nächsten Anmeldung ist alles wieder da |
 | Andere `TB_HOME`, Docker | werden nie angefasst |
 | **Nie ein fremder Prozess** | Vor jedem Stopp: Ist der Prozess **jünger** als seine PID-Datei (Toleranz 2 s), wurde die Nummer neu vergeben. Dann wird die Datei gelöscht und nichts beendet. Das Format der PID-Dateien bleibt gleich |
+| Klick kommt über localUI | localUI wird selbst beendet. Darum räumt ein eigener, losgelöster Prozess auf |
 | Wo | im `ServiceManager`, damit `tb services stop` und F2 es auch bekommen |
 
 ## 5. `tb tray` für Server und Terminal
@@ -106,6 +108,7 @@ Exit-Codes: 0 erledigt, 1 ging nicht (Grund auf stderr), 2 falscher Aufruf. F2 �
 | `icon_dbus.py` | Linux: StatusNotifierItem und dbusmenu mit `dbus-fast` |
 | `autostart.py` | Eintrag je System |
 | `terminal.py` | `tb …` in einem eigenen Terminalfenster |
+| `desktop_app.py` | wo `tb gui install` die App ablegt; `utils/clis/tauri_cli.py` fragt hier nach |
 | `api.py` | `/tray/*` |
 | `tests/` | |
 

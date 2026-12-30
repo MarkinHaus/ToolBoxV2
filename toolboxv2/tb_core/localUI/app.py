@@ -448,6 +448,8 @@ def serve(tb_app=None, port=None, browser=True):
     if use != wanted:
         print(T("Port {0} ist belegt.", wanted), flush=True)
     threading.Thread(target=show, args=(f"http://{HOST}:{use}",), daemon=True).start()
+    from .. import tray
+    tray.ensure()
     until_end(app, svc, server)
     return 0
 

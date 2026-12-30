@@ -182,6 +182,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
 
     @app.post("/tray/status")
     async def post_status(request):
+        if (err := _ensure_local(request)) is not None:
+            return err
         data = _read_body_as_dict(request)
         worker_id = (data.get("worker_id") or "").strip()
         if not worker_id:
@@ -201,6 +203,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
 
     @app.post("/tray/notify")
     async def post_notify(request):
+        if (err := _ensure_local(request)) is not None:
+            return err
         data = _read_body_as_dict(request)
         source = (data.get("source") or "unknown").strip()
         message = (data.get("message") or "").strip()
@@ -210,6 +214,13 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
         ev = store.add_notification(source, message, level)
         return {"ok": True, "event": ev}
 
+    @app.get("/tray/menu")
+    async def get_menu(request):
+        if (err := _ensure_local(request)) is not None:
+            return err
+        from toolboxv2.tb_core.tray import menu
+        return await asyncio.to_thread(menu.data)
+
     @app.get("/tray/state")
     async def get_state(request):
         return store.state()
@@ -217,6 +228,7 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
     @app.sse("/tray/events")
     async def sse_events(request):
         """Tauri (or anything else) subscribes here for live updates."""
+        said = _app_is_here(request)
         # Emit current state immediately so a fresh subscriber gets oriented
         yield {"event": "state", "data": store.state()}
 
@@ -237,6 +249,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
                 yield {"event": ev.get("type", "message"), "data": ev}
         finally:
             unsubscribe()
+            if said:
+                _app_is_gone(said)
 
     @app.get("/tray/apps")
     async def get_apps(request):
@@ -268,7 +282,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
         if not handler:
             return {"error": f"unknown command: {cmd}", "available": sorted(_command_handlers.keys())}
         try:
-            result = handler(**args) if not asyncio.iscoroutinefunction(handler) else await handler(**args)
+            result = (await handler(**args) if asyncio.iscoroutinefunction(handler)
+                      else await asyncio.to_thread(handler, **args) if cmd == "menu" else handler(**args))
             return {"ok": True, "result": result}
         except TypeError as e:
             return {"error": f"bad args for {cmd}: {e}"}
@@ -280,6 +295,39 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
 
 # Pluggable command handlers — registered by the tauri-worker for Tauri to call.
 _command_handlers: Dict[str, Callable[..., Any]] = {}
+_command_handlers.update(app=lambda do: _cmd_app(do), menu=lambda id: _cmd_menu(id))
+
+
+def _app_is_here(request):
+    """The desktop app names itself in headers, so that no website can slip in the path of a program."""
+    headers = {str(k).lower(): v for k, v in (request.headers or {}).items()}
+    exe, version = headers.get("x-toolbox-exe"), headers.get("x-toolbox-app")
+    if not exe or _ensure_local(request) is not None:
+        return None
+    import psutil
+
+    from toolboxv2.tb_manifest import info_dir
+    said = {"exe": exe, "version": version, "pid": None, "born": None}
+    for p in psutil.process_iter(["cmdline", "exe", "create_time"]):
+        if exe == p.info["exe"] or exe in (p.info["cmdline"] or [])[:2]:
+            said.update(pid=p.pid, born=p.info["create_time"])
+            break
+    (info_dir() / "app.json").write_text(json.dumps(said), encoding="utf-8")
+    return said
+
+
+def _app_is_gone(said):
+    from toolboxv2.tb_manifest import info_dir
+    (info_dir() / "app.json").write_text(json.dumps({**said, "pid": None}), encoding="utf-8")
+
+
+def _cmd_app(do):
+    get_store().emit({"type": "app", "do": do, "ts": time.time()})
+
+
+def _cmd_menu(id):
+    from toolboxv2.tb_core.tray import menu
+    menu.run(id)
 
 
 def register_command_handler(name: str, fn: Callable[..., Any]) -> None:

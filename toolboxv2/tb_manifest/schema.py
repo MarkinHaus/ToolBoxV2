@@ -117,6 +117,11 @@ class AppConfig(BaseModel):
     )
 
 
+class TrayConfig(BaseModel):
+    """The icon in the tray bar of the desktop."""
+    enabled: bool = Field(default=True, description="Show the ToolBox tray icon on this machine")
+
+
 class AutostartConfig(BaseModel):
     """
     Autostart configuration for system boot.
@@ -930,6 +935,7 @@ class TBManifest(BaseModel):
     # Core configuration sections
     app: AppConfig = Field(default_factory=AppConfig)
     autostart: AutostartConfig = Field(default_factory=AutostartConfig)
+    tray: TrayConfig = Field(default_factory=TrayConfig)
     mods: ModsConfig = Field(default_factory=ModsConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     com: ComConfig = Field(default_factory=ComConfig)

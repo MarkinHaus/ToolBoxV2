@@ -242,8 +242,21 @@ class ServiceManager:
             if cfg.get("auto_start", False)
         ]
 
+    @staticmethod
+    def _somebody_else(pid: int, pid_file) -> bool:
+        """A process younger than its PID file got the number of one that has ended."""
+        import psutil
+        try:
+            return psutil.Process(pid).create_time() > pid_file.stat().st_mtime + 2
+        except psutil.Error:
+            return False
+
     def is_service_running(self, name: str) -> Tuple[bool, Optional[int]]:
         """Prüfe ob Service läuft (via PID-File)"""
+        if name == "tray":
+            from toolboxv2.tb_core import tray
+            pid = tray.running()
+            return pid is not None, pid
         pid_file = self.pids_dir / f"{name}.pid"
 
         if not pid_file.exists():
@@ -251,6 +264,9 @@ class ServiceManager:
 
         try:
             pid = int(pid_file.read_text().strip())
+            if self._somebody_else(pid, pid_file):
+                pid_file.unlink(missing_ok=True)
+                return False, None
 
             # Check if process exists
             if IS_WINDOWS:
@@ -294,6 +310,15 @@ class ServiceManager:
         except (ValueError, FileNotFoundError):
             return False, None
 
+    def _start_tray(self) -> ServiceStartResult:
+        """The icon is a process of its own with its own lock (tb_core/tray)."""
+        from toolboxv2.tb_core import tray
+        try:
+            pid = tray.start()
+        except tray.NoDesktop as e:
+            return ServiceStartResult(name="tray", success=False, error=str(e))
+        return ServiceStartResult(name="tray", success=True, pid=pid)
+
     def start_service(self, name: str, args: Optional[List[str]] = None,
                       save_args: bool = True) -> ServiceStartResult:
         """
@@ -307,6 +332,9 @@ class ServiceManager:
             args: Argumente für den Service (None = gespeicherte Args verwenden)
             save_args: Wenn True und args übergeben, speichere Args für Restart
         """
+        if name == "tray":
+            return self._start_tray()
+
         # Check if already running
         running, existing_pid = self.is_service_running(name)
         if running:
@@ -409,6 +437,10 @@ class ServiceManager:
 
     def stop_service(self, name: str, graceful: bool = True) -> bool:
         """Stoppe einen Service via PID"""
+        if name == "tray":
+            from toolboxv2.tb_core import tray
+            tray.stop()
+            return True
         running, pid = self.is_service_running(name)
 
         if not running or pid is None:

@@ -113,10 +113,19 @@ def serve(host: str, port: int, standby: bool = False, with_parent: bool = False
     publish_endpoint(host, port)
     tray = TrayClient(worker_id="tauri_worker", label="Tauri / Local UI", category="core", base_url=base_url)
     tray.report(running=True, url=base_url)
+    from toolboxv2.tb_core import tray as icon
+    icon.ensure()
     until_end(app, svc, server)
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--tray"]:                          # packed there is no `python -m`: tb_core/tray starts this program
+        from toolboxv2.tb_core.tray import icon
+        return icon.main(*argv[1:])
+    if argv[:1] == ["--tb-tray"]:
+        from toolboxv2.tb_core.cliAdapter import load
+        return load("tray").main(argv[1:])
     # Before the defaults: BlobFile chooses its backend from these at import time.
     os.environ["TAURI_ENV"] = "true"
     os.environ["TB_ENV"] = "tauri"

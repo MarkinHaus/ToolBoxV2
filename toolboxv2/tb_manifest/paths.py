@@ -49,8 +49,11 @@ def _installed_root():
 def home() -> Path:
     """THE root of all ToolBox state. Read on every call (no caching)."""
     env = os.environ.get("TB_HOME", "").strip()
-    if env:
-        return Path(env)
+    return Path(env) if env else default_home()
+
+
+def default_home() -> Path:
+    """The root of a process without TB_HOME."""
     if not is_packaged_install():
         return _PACKAGE_DIR
     return _installed_root() or _default_user_dir()
