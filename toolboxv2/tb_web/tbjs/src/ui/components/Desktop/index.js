@@ -368,34 +368,6 @@ export class MobileBottomNav {
 }
 
 /**
- * System Tray Integration (Desktop only)
- */
-export class SystemTray {
-    constructor(options = {}) {
-        this.tooltip = options.tooltip || 'ToolBox';
-        this.onAction = options.onAction || (() => {});
-    }
-
-    async create() {
-        if (!isDesktop()) return;
-        // Tray is handled by Tauri backend
-        // This class provides JS interface for updates
-    }
-
-    async updateStatus(status) {
-        try {
-            await tauriAPI.invoke('update_tray_status', { status });
-        } catch (error) {
-            console.warn('Tray update failed:', error);
-        }
-    }
-
-    async showNotification(title, body) {
-        await tauriAPI.notify(title, body);
-    }
-}
-
-/**
  * Initialize platform-specific UI
  */
 export function initPlatformUI(options = {}) {
@@ -412,7 +384,7 @@ export function initPlatformUI(options = {}) {
                 e.preventDefault();
                 console.log('[Desktop] Toggling HUD mode via shortcut');
                 try {
-                    // Ruft die Backend-Funktion auf, die auch das Tray Icon nutzt
+                    // Ruft die Backend-Funktion auf, die auch der Hotkey nutzt
                     // Basierend auf capabilities.json: "allow-toggle-mode"
                     await tauriAPI.invoke('toggle_mode');
                 } catch (error) {
@@ -420,8 +392,6 @@ export function initPlatformUI(options = {}) {
                 }
             }
         });
-        components.tray = new SystemTray();
-        components.tray.create();
     }
 
     if (isMobile()) {
@@ -445,7 +415,6 @@ export function initPlatformUI(options = {}) {
 export default {
     DesktopStatusBar,
     MobileBottomNav,
-    SystemTray,
     initPlatformUI
 };
 

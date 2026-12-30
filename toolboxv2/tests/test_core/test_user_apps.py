@@ -69,14 +69,14 @@ class _Owner:
 
 class TestStartApp(unittest.TestCase):
     def setUp(self):
-        from toolboxv2.tb_core.localUI import tray_api
-        self.tray = tray_api
+        from toolboxv2.tb_core.localUI import mounts
+        self.tray = mounts
         root = Path(tempfile.mkdtemp(prefix="tb_apps_"))
         _feature(root, "isaa", [ISAA, {"name": "cli_only"}])
         from toolboxv2.utils.system import user_apps
         self.p_dir = mock.patch.object(user_apps, "_features_dir", return_value=root)
         self.p_dir.start()
-        self.p_load = mock.patch.object(tray_api, "reload_from_src", return_value=object())
+        self.p_load = mock.patch.object(mounts, "reload_from_src", return_value=object())
         self.loader = self.p_load.start()
 
     def tearDown(self):
@@ -111,7 +111,8 @@ class TestStartApp(unittest.TestCase):
 
     def test_registered_as_command(self):
         self.tray.register_collective_commands(_Owner())
-        self.assertIs(self.tray._command_handlers["start_app"], self.tray._cmd_start_app)
+        from toolboxv2.tb_core.tray import api
+        self.assertIs(api._command_handlers["start_app"], self.tray._cmd_start_app)
 
 
 class TestIsaaLazyAttr(unittest.TestCase):

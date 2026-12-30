@@ -1,30 +1,14 @@
-#!/usr/bin/env python3
+"""The routes /tray/* (md/specs.md §7): what the desktop app, localUI and other workers talk to.
+
+Server, mounted on every localUI by `mount_tray_api(app)`:
+    GET  /tray/state     what the workers reported, the desktop app, and whether there can be an icon
+    GET  /tray/events    the same as a stream; the desktop app announces itself with it
+    GET  /tray/menu      the menu of the icon
+    POST /tray/command   a click on it, or another registered action
+    POST /tray/status · /tray/notify   from the workers
+
+Client: `TrayClient("http_worker").report(running=True)`. Without TB_TRAY_URL or a localUI every call does nothing.
 """
-toolboxv2/tb_core/localUI/tray_api.py - Tray API + Client
-
-The bridge between Python workers and the Tauri tray.
-
-Server side (mounted on the tauri-worker's FastTB app):
-    POST /tray/status         — worker pushes status snapshot
-    POST /tray/notify         — worker pushes a one-off notification
-    GET  /tray/state          — anyone pulls the aggregated state
-    GET  /tray/events         — SSE stream for realtime updates (Tauri subscribes)
-    POST /tray/command        — Tauri requests an action on a worker
-
-Client side (embedded in any other Python worker):
-    from toolboxv2.tb_core.localUI.tray_api import TrayClient
-    tray = TrayClient("http_worker", label="HTTP Worker")
-    tray.report(running=True, pid=os.getpid())
-    # ... later, periodically or on event:
-    tray.report(running=True, metric=f"{rps} req/s")
-    # on shutdown:
-    tray.report(running=False)
-
-The client is best-effort: if TB_TRAY_URL is not set OR the tauri-worker isn't
-reachable, every call silently no-ops. Safe to embed everywhere — zero
-overhead when no Tauri is running.
-"""
-
 import asyncio
 import json
 import os
@@ -33,7 +17,7 @@ import time
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional
 
-from .local_only import _ensure_local
+from ..localUI.local_only import _ensure_local
 
 
 # =============================================================================
@@ -182,6 +166,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
 
     @app.post("/tray/status")
     async def post_status(request):
+        if (err := _ensure_local(request)) is not None:
+            return err
         data = _read_body_as_dict(request)
         worker_id = (data.get("worker_id") or "").strip()
         if not worker_id:
@@ -201,6 +187,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
 
     @app.post("/tray/notify")
     async def post_notify(request):
+        if (err := _ensure_local(request)) is not None:
+            return err
         data = _read_body_as_dict(request)
         source = (data.get("source") or "unknown").strip()
         message = (data.get("message") or "").strip()
@@ -210,15 +198,23 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
         ev = store.add_notification(source, message, level)
         return {"ok": True, "event": ev}
 
+    @app.get("/tray/menu")
+    async def get_menu(request):
+        if (err := _ensure_local(request)) is not None:
+            return err
+        from . import menu
+        return await asyncio.to_thread(menu.data)
+
     @app.get("/tray/state")
     async def get_state(request):
-        return store.state()
+        return await asyncio.to_thread(whole_state, store)
 
     @app.sse("/tray/events")
     async def sse_events(request):
         """Tauri (or anything else) subscribes here for live updates."""
+        said = _app_is_here(request)
         # Emit current state immediately so a fresh subscriber gets oriented
-        yield {"event": "state", "data": store.state()}
+        yield {"event": "state", "data": await asyncio.to_thread(whole_state, store)}
 
         # Subscribe and bridge via asyncio.Queue
         queue: asyncio.Queue = asyncio.Queue(maxsize=256)
@@ -237,16 +233,21 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
                 yield {"event": ev.get("type", "message"), "data": ev}
         finally:
             unsubscribe()
+            if said:
+                _app_is_gone(said)
 
     @app.get("/tray/apps")
     async def get_apps(request):
         """User-facing apps (feature.yaml) for mainContent.html. Local owner only."""
         from toolboxv2.utils.system.user_apps import all_user_apps
-        mounted = set(getattr(_owner_app, "_mounted_sources", {}) or {}) if _owner_app else set()
+
+        from ..localUI import mounts
+        owner = mounts._owner_app
+        mounted = set(getattr(owner, "_mounted_sources", {}) or {})
         return {"apps": [
             {"name": a["name"], "title": a["label"], "description": a["description"],
              "icon": a["icon"], "feature": a["feature"],
-             "launchable": bool(a["mount"]) and _owner_app is not None,
+             "launchable": bool(a["mount"]) and owner is not None,
              "running": f"app:{a['name']}" in mounted,
              "path": "/" + (a["mount"] or {}).get("prefix", a["name"]).strip("/")}
             for a in all_user_apps()
@@ -268,7 +269,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
         if not handler:
             return {"error": f"unknown command: {cmd}", "available": sorted(_command_handlers.keys())}
         try:
-            result = handler(**args) if not asyncio.iscoroutinefunction(handler) else await handler(**args)
+            result = (await handler(**args) if asyncio.iscoroutinefunction(handler)
+                      else await asyncio.to_thread(handler, **args) if cmd == "menu" else handler(**args))
             return {"ok": True, "result": result}
         except TypeError as e:
             return {"error": f"bad args for {cmd}: {e}"}
@@ -280,178 +282,55 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
 
 # Pluggable command handlers — registered by the tauri-worker for Tauri to call.
 _command_handlers: Dict[str, Callable[..., Any]] = {}
+_command_handlers.update(app=lambda do: _cmd_app(do), menu=lambda id: _cmd_menu(id))
+
+
+def whole_state(store) -> dict:
+    """icon: is there one, or will there be? Without one the desktop app must not stay open unseen."""
+    from . import processes, status
+    app, icon = processes.app(), status()
+    return {**store.state(), "app": {k: app[k] for k in ("installed", "running", "version")},
+            "icon": icon["running"] or not icon["reason"]}
+
+
+def _app_is_here(request):
+    """The desktop app names itself in headers, so that no website can slip in the path of a program."""
+    headers = {str(k).lower(): v for k, v in (request.headers or {}).items()}
+    exe, version = headers.get("x-toolbox-exe"), headers.get("x-toolbox-app")
+    if not exe or _ensure_local(request) is not None:
+        return None
+    import psutil
+
+    from toolboxv2.tb_manifest import info_dir
+    said, pid = {"exe": exe, "version": version, "pid": None, "born": None}, headers.get("x-toolbox-pid", "")
+    for p in psutil.process_iter(["pid", "cmdline", "exe", "create_time"]):
+        if str(p.pid) == pid or not pid and (exe == p.info["exe"] or exe in (p.info["cmdline"] or [])[:2]):
+            said.update(pid=p.pid, born=p.info["create_time"])
+            break
+    (info_dir() / "app.json").write_text(json.dumps(said), encoding="utf-8")
+    return said
+
+
+def _app_is_gone(said):
+    from toolboxv2.tb_manifest import info_dir
+    file = info_dir() / "app.json"
+    # The end of a connection is noticed late; by then the app may have been started again.
+    if json.loads(file.read_text(encoding="utf-8")) == said:
+        file.write_text(json.dumps({**said, "pid": None}), encoding="utf-8")
+
+
+def _cmd_app(do):
+    get_store().emit({"type": "app", "do": do, "ts": time.time()})
+
+
+def _cmd_menu(id):
+    from . import menu
+    menu.run(id)
 
 
 def register_command_handler(name: str, fn: Callable[..., Any]) -> None:
     """Expose a function to Tauri under /tray/command with `command=<name>`."""
     _command_handlers[name] = fn
-
-# =============================================================================
-# One-Port-Collective — owner-side mount/unmount commands
-# =============================================================================
-
-_owner_app = None  # FastTB owner instance that accepts joiners
-
-
-def set_owner_app(app) -> None:
-    """Register the FastTB app that owns '/' on this port."""
-    global _owner_app
-    _owner_app = app
-
-
-def _slug(s: str) -> str:
-    return "".join(c for c in (s or "").lower() if c.isalnum()) or "app"
-
-
-def _cmd_mount_app(module: str, attr: str = "app", prefix: str = "",
-                   source: str = "", include: list = None,
-                   exclude: list = None, **_) -> dict:
-    """Re-import a FastTB module from src and merge it into the owner app."""
-    if _owner_app is None:
-        return {"merged": False, "error": "no owner app on this port"}
-    try:
-        joiner = reload_from_src(module, attr, include=include, exclude=exclude)
-    except Exception as e:
-        return {"merged": False, "error": f"import failed: {e}"}
-    pfx = prefix or _slug(getattr(joiner, "title", module))
-    src = source or module
-    conflicts = _owner_app.mount_app(joiner, pfx, src)
-    if conflicts:
-        return {"merged": False, "conflicts": conflicts}
-    return {"merged": True, "prefix": "/" + pfx.strip("/"), "source": src}
-
-
-def reload_from_src(module_path: str, attr: str = "app",
-                    include: list = None, exclude: list = None):
-    """Import `module_path` fresh from disk and return getattr(module, attr).
-
-    Guarantees the newest on-disk version regardless of when the owner started:
-      - invalidate_caches() drops stale finder caches
-      - the entry module is reloaded (or imported if never loaded)
-      - already-imported submodules under `module_path` are deep-reloaded so
-        multi-file apps pick up edits, not just the top module
-    `include`/`exclude` are glob patterns matched against each module's file path
-    (include opts extra files in beyond the module_path subtree; exclude removes).
-    Uses importlib.reload — same mechanism as the FastTB hot-reload system.
-    """
-    import importlib, sys, os, fnmatch
-    importlib.invalidate_caches()
-    include = include or []
-    exclude = exclude or []
-
-    def _match(path, patterns):
-        p = os.path.abspath(path).replace("\\", "/")
-        return any(fnmatch.fnmatch(p, pat) for pat in patterns)
-
-    targets = []
-    for name, mod in list(sys.modules.items()):
-        if mod is None or name == module_path:
-            continue
-        f = getattr(mod, "__file__", None)
-        under = name.startswith(module_path + ".")
-        inc = bool(f) and bool(include) and _match(f, include)
-        if not (under or inc):
-            continue
-        if f and exclude and _match(f, exclude):
-            continue
-        targets.append((name, mod))
-
-    # Deepest module path first so parents see refreshed children
-    targets.sort(key=lambda nm: nm[0].count("."), reverse=True)
-    for name, mod in targets:
-        try:
-            importlib.reload(mod)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"[mount] reload skipped {name}: {e}")
-
-    if module_path in sys.modules:
-        mod = importlib.reload(sys.modules[module_path])
-    else:
-        mod = importlib.import_module(module_path)
-    return getattr(mod, attr)
-
-
-def _cmd_unmount_app(source: str, **_) -> dict:
-    if _owner_app is None:
-        return {"unmounted": False, "error": "no owner app"}
-    if source.startswith("own:"):
-        from . import own_apps
-        return {"unmounted": own_apps.unpublish(source[4:]), "source": source}
-    ok = _owner_app.unmount_app(source)
-    if ok and source.startswith("app:"):
-        _save_mounted_apps([n for n in load_mounted_apps() if n != source[4:]])
-    return {"unmounted": ok, "source": source}
-
-
-# --- Mount persistence (tb_data, ns tray_api) — survives owner failover / restart ----
-_MOUNTS_KEY = "LIVE_UI::mounted_apps"
-
-
-def _mounts_ns():
-    from toolboxv2 import get_app, tb_data
-    return tb_data.open_store(get_app("tray_api.mounts").id).namespace("tray_api")
-
-
-def _mounts_error(what: str, e) -> None:
-    """A storage error never breaks starting an app (one extra click); it is logged."""
-    from toolboxv2.tb_logger import get_logger
-    get_logger().warning(f"tray_api: {what} mounted apps failed: {e}")
-
-
-def load_mounted_apps() -> list:
-    """Registry names of apps that were started on this live-UI port."""
-    from toolboxv2.tb_data import DataError
-    from toolboxv2.utils.system.legacy_value import parse
-    try:
-        names = parse(_mounts_ns().get_json(_MOUNTS_KEY))
-    except DataError as e:
-        _mounts_error("loading", e)
-        return []
-    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
-
-
-def _save_mounted_apps(names) -> None:
-    from toolboxv2.tb_data import DataError
-    try:
-        _mounts_ns().set_json(_MOUNTS_KEY, sorted(set(names)))
-    except DataError as e:
-        _mounts_error("saving", e)
-
-
-def restore_mounted_apps() -> dict:
-    """Re-mount persisted apps. Call once this process became the owner."""
-    return {name: _cmd_start_app(name, _persist=False) for name in load_mounted_apps()}
-
-
-def _cmd_start_app(name: str, _persist: bool = True, **_) -> dict:
-    """Lazy-start a registered user-facing app (feature.yaml) inside the owner.
-
-    Only apps from the registry can be started — never an arbitrary module path.
-    Idempotent: an already mounted app just returns its prefix.
-    """
-    from toolboxv2.utils.system.user_apps import get_user_app
-    entry = get_user_app(name)
-    if not entry or not entry["mount"]:
-        return {"merged": False, "error": f"no launchable app '{name}'"}
-    m = entry["mount"]
-    source = f"app:{name}"
-    prefix = "/" + (m.get("prefix") or name).strip("/")
-    if _owner_app is not None and source in (getattr(_owner_app, "_mounted_sources", {}) or {}):
-        return {"merged": True, "prefix": prefix, "source": source, "already": True}
-    res = _cmd_mount_app(module=m["module"], attr=m.get("attr", "app"),
-                         prefix=prefix.strip("/"), source=source)
-    if res.get("merged") and _persist:
-        _save_mounted_apps(load_mounted_apps() + [name])
-    return res
-
-
-def register_collective_commands(owner_app) -> None:
-    """Call this on the owner process after building its FastTB app."""
-    set_owner_app(owner_app)
-    register_command_handler("mount_app", _cmd_mount_app)
-    register_command_handler("unmount_app", _cmd_unmount_app)
-    register_command_handler("start_app", _cmd_start_app)
 
 # =============================================================================
 # Client side — what every other worker embeds

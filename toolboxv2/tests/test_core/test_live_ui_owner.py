@@ -30,9 +30,9 @@ _APP_ID = "owner-test"   # mounts live in tb_data (ns tray_api) of this app id, 
 
 class TestOwnerMounts(unittest.TestCase):
     def setUp(self):
-        from toolboxv2.tb_core.localUI import tray_api
+        from toolboxv2.tb_core.localUI import mounts
         from toolboxv2.utils.system import user_apps
-        self.tray = tray_api
+        self.tray = mounts
         root = Path(tempfile.mkdtemp(prefix="tb_owner_"))
         d = root / "isaa"
         d.mkdir()
@@ -49,7 +49,7 @@ class TestOwnerMounts(unittest.TestCase):
         for p in self.patches:
             p.start()
         self.owner = _Owner()
-        tray_api.set_owner_app(self.owner)
+        mounts.set_owner_app(self.owner)
 
     def tearDown(self):
         from toolboxv2 import tb_data

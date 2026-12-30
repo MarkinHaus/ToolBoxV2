@@ -17,11 +17,12 @@ from ..lang import T
 from ..cliAdapter import ToolError
 
 TIMES, WITHIN, KEEP = 3, 2.0, 1 << 18
+TIMES_THERE = 6                                     # the CLI of a device ends its own applications with 3
 WINDOWS = sys.platform == "win32"
 # Keys as bytes, also the way terminals send them once a program has switched on the kitty or xterm key protocol.
 _CTRL_C = re.compile(rb"\x03|\x1b\[99;5(?::1)?u|\x1b\[27;5;99~")
 _LEAVE = re.compile(rb"\x1b\[17(?:;1(?::1)?)?~|\x1b6|\x1b\[54;3(?::1)?u|\x1b\[27;3;54~")          # F6, Alt+6
-_FOR_IT = b"\x1b[17;2~"                             # Shift+F6: an F6 for the application (icli has one of its own)
+_BROWSER = re.compile(rb"\x1b\[18(?:;1(?::1)?)?~|\x1b7|\x1b\[55;3(?::1)?u|\x1b\[27;3;55~")        # F7, Alt+7
 # Switches of a terminal: taken back when the menu comes, set again on the way back.
 _MODE = re.compile(rb"\x1b\[(?:\?([\d;]+)([hl])|>(\d+)u|(<)\d*u|>4;?(\d*)m)")
 _SCREEN = ("47", "1047", "1049")
@@ -29,6 +30,7 @@ _USUAL = {"25": b"h", "7": b"h"}                    # cursor and line wrap are o
 # Questions to the terminal: asked again on the way back, the answer would look like typed.
 _QUESTION = re.compile(rb"\x1b\[\??[56]n|\x1b\[[>=]?0?c|\x1b\[\?u|\x1b\[\?\d+\$p|\x1b\]\d+;\?(?:\x07|\x1b\\)")
 _CODES = re.compile(rb"\x1b\[[^@-~]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+ALONE = "import sys; sys.path = [p for p in sys.path if p]; "      # python -c would import from the folder one is in
 CTTY = "" if WINDOWS else "import fcntl, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
 
 
@@ -38,8 +40,8 @@ class Code(int):
 
 
 class _Presses:
-    def __init__(self):
-        self.at = []
+    def __init__(self, times=TIMES):
+        self.at, self.times = [], times
 
     def add(self, count=1):
         now = time.monotonic()
@@ -47,7 +49,7 @@ class _Presses:
 
     @property
     def enough(self):
-        return len(self.at) >= TIMES
+        return len(self.at) >= self.times
 
 
 # ---------------------------------------------------------------- the one application
@@ -64,15 +66,20 @@ def running():
     return _current if _current and _current.code is None else None
 
 
-def run(argv, env, name):
-    """argv starts with a Python that runs CTTY first. -> exit code; ToolError when the person ended it."""
+def run(argv, env, name, browser=None, leave=True, done=None):
+    """argv starts with a Python that runs CTTY first. -> exit code; ToolError when the person ended it.
+
+    browser() -> text: what F7 does, for a device. leave=False: there is no menu to go back to, F6 belongs to the
+    application. done(code, output): told the end; the menu then comes back without waiting for Enter.
+    """
     global _current
     if running():
         raise ToolError(T("{0} läuft noch und muss zuerst geschlossen werden", _current.name))
     if WINDOWS and not _has_winpty():
         return _shared(argv, env, name)
-    print(T("── {0} · F6 zurück ins Menü, es läuft weiter · {1}× Strg+C beendet ──", name, TIMES), flush=True)
-    _current = Session(argv, env, name)
+    keys = [T("F6 zurück ins Menü, es läuft weiter")] * leave + [T("F7 Browser")] * bool(browser)
+    print("── " + " · ".join([name, *keys, T("{0}× Strg+C beendet", TIMES_THERE if done else TIMES)]) + " ──", flush=True)
+    _current = Session(argv, env, name, browser, leave, done)
     return attach()
 
 
@@ -92,6 +99,9 @@ def attach():
         raise ToolError(T("{0} abgebrochen", s.name))
     code = Code(s.code)
     code.early = s.early
+    if s.done:
+        s.done(code, s.kept.decode("utf-8", "replace"))
+        code.early = code.early or not code
     return code
 
 
@@ -104,7 +114,8 @@ def close():
 
 
 class Session:
-    def __init__(self, argv, env, name):
+    def __init__(self, argv, env, name, browser=None, leave=True, done=None):
+        self.browser, self.leave, self.done, self.opening = browser, leave, done, False
         self.name, self.code, self.aborted, self.early = name, None, False, False
         self.lock, self.shown, self.modes, self.kept, self.cut, self.half = threading.Lock(), False, {}, b"", False, b""
         self.keys_mode, self.seen = b"", False
@@ -172,17 +183,51 @@ class Session:
             self.side.put(b"".join(b"\x1b[?%s%s" % (m.encode(), _USUAL.get(m, b"l")) for m, v in self.modes.items()
                                    if v != _USUAL.get(m, b"l")) + (b"\x1b[<u\x1b[>4m" if self.keys_mode else b"") + b"\x1b[0m")
 
+    def _redraw(self):
+        """A new size makes every program with a screen of its own draw again."""
+        rows, columns = self.side.size()
+        try:
+            self.side.resize((max(1, rows - 1), columns))
+            time.sleep(0.05)
+            self.side.resize((rows, columns))
+        except OSError:                             # it has just ended
+            pass
+
+    def _say(self, text, seconds=0):
+        """In the last lines, over the picture of the application; after some seconds it draws itself again."""
+        rows, columns = self.side.size()
+        text, lines = "".join(c for c in text if c.isprintable()), []
+        while text and len(lines) < rows:
+            lines.append(_fit(text, columns - 1))
+            text = text[len(lines[-1]):]
+        with self.lock:
+            if self.shown:
+                self.side.put(b"\x1b7" + b"".join(b"\x1b[%d;1H\x1b[0;7m%s\x1b[0m\x1b[K" % (n, line.encode())
+                                                 for n, line in enumerate(lines, rows - len(lines) + 1)) + b"\x1b8")
+            elif seconds:
+                print(" ".join(lines), flush=True)  # left meanwhile: the menu shows it with its other messages
+        if seconds:
+            time.sleep(seconds)
+            if self.shown and self.code is None:
+                self._redraw()
+
+    def _open(self):
+        self._say(T("{0}: Oberfläche wird im Browser geöffnet …", self.name))
+        try:
+            text = self.browser()
+        except Exception as e:                      # the connection itself goes on
+            text = str(e) or type(e).__name__
+        self.opening = False
+        self._say(text, 6 if len(text) < 100 else 15)
+
     def show(self):
         """-> True when it was left and goes on."""
-        again, presses, left = self.seen, _Presses(), False
+        again, presses, left = self.seen, _Presses(TIMES_THERE if self.done else TIMES), False
         self.seen = True
         with self.side.raw():
             self._front(again)
             if again and self.code is None:
-                rows, columns = self.side.size()
-                self.side.resize((max(1, rows - 1), columns))
-                time.sleep(0.05)
-                self.side.resize((rows, columns))
+                self._redraw()
             try:
                 while self.reader.is_alive() and not left:
                     if (size := self.side.size()) != self.size:
@@ -192,13 +237,22 @@ class Session:
                     if keys is None:                # our own terminal is gone
                         self.aborted = True
                         break
-                    if m := _LEAVE.search(keys):
+                    if self.browser and _BROWSER.search(keys):
+                        keys = _BROWSER.sub(b"", keys)
+                        if not self.opening:
+                            self.opening = True
+                            threading.Thread(target=self._open, daemon=True).start()
+                    if self.leave and (m := _LEAVE.search(keys)):
                         keys, left = keys[:m.start()], True
                     presses.add(len(_CTRL_C.findall(keys)))
                     if presses.enough:
                         self.aborted, left = True, False
                         break
-                    self.side.write(keys.replace(_FOR_IT, b"\x1b[17~"))
+                    if self.leave:
+                        keys = keys.replace(b"\x1b[17;2~", b"\x1b[17~")
+                    if self.browser:
+                        keys = keys.replace(b"\x1b[18;2~", b"\x1b[18~")
+                    self.side.write(keys)
                 if self.aborted:
                     self.end()
                     while self.side.keys(0.5):
@@ -332,6 +386,13 @@ class _PosixSide:
         os.close(self.sub)
 
 
+def _fit(text, width):
+    from prompt_toolkit.utils import get_cwidth
+    while get_cwidth(text) > width:
+        text = text[:-1]
+    return text
+
+
 def _has_winpty():
     try:
         import winpty       # noqa: F401
@@ -441,8 +502,8 @@ class _WindowsSide:
             if k.type == 1 and k.down:
                 if k.char:
                     units += ([27] if k.code and k.state & 2 and k.char < 128 else []) + [k.char] * k.repeat    # Alt
-                elif k.code == 0x75:                # a console that does not translate F6
-                    units += _FOR_IT if k.state & 0x10 else b"\x1b[17~"
+                elif k.code in (0x75, 0x76):        # a console that does not translate F6 and F7
+                    units += b"\x1b[%d%s~" % (k.code - 0x64, b";2" if k.state & 0x10 else b"")
         text = b"".join(u.to_bytes(2, "little") for u in units).decode("utf-16-le", "replace")
         return text.encode("utf-8")
 

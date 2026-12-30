@@ -403,7 +403,7 @@ RUNNER_KEYS = sorted({
     "help", "!", "version", "venv", "db", "gui", "p2p", "status", "browser", "mcp", "login", "logout", "run", "mods",
     "flow", "user", "workers", "build", "http_worker", "access", "services",
     "registry", "llm-gateway", "mkdocs", "analyze", "docksh", "depsy", "docker-image", "fl", "jsx", "ytss",
-    "LiveSync", "tray", "local-cli", "local-ui",
+    "LiveSync", "local-cli", "local-ui",
 } | set(tool_names()))
 
 DEFAULT_MODI = "local-cli"
@@ -1731,54 +1731,18 @@ async def setup_app(ov_name=None, App=TbApp):
         # A2: Report daemon presence to tray API
         _tray_port = args.port if args.port != 5000 else 6587
         _tray_url = f"http://{args.host}:{_tray_port}"
-        # Single source of truth for the pystray fallback and the Tauri SSE
-        # subscriber; without it they poll different ports.
+        # Single source of truth for the workers that report to the tray API.
         os.environ["TB_TRAY_URL"] = _tray_url
         _tray_client = None
         try:
-            from toolboxv2.tb_core.localUI.tray_api import TrayClient
+            from toolboxv2.tb_core.tray.api import TrayClient
             _tray_client = TrayClient("daemon", label="Daemon App")
             _tray_client.report(running=True, pid=os.getpid(), url=_tray_url)
         except Exception:
             pass
 
-        async def check_and_start_fallback():
-            await asyncio.sleep(2.0)  # Dem Tauri-Client Zeit zum Verbinden geben
-            from toolboxv2.tb_core.localUI.tray_api import has_active_subscribers
-            _subs = has_active_subscribers()
-            import logging as _lg
-            _lg.basicConfig(level=_lg.DEBUG)
-            _lg.info(f"check_and_start_fallback: has_active_subscribers={_subs}")
-            if not _subs:
-                # Guard: skip if tray service is already running via tb services
-                try:
-                    from pathlib import Path as _P
-                    from toolboxv2 import tb_root_dir as _root
-                    _tray_pid_file = _P(_root) / ".info" / "pids" / "tray.pid"
-                    if _tray_pid_file.exists():
-                        _tpid = int(_tray_pid_file.read_text(encoding="utf-8").strip())
-                        from toolboxv2.utils.extras.fallback_tray import _pid_alive
-                        if _pid_alive(_tpid):
-                            tb_app.sprint("Tray service already running, skipping fallback")
-                            return
-                except Exception:
-                    pass
-                from toolboxv2.utils.extras.fallback_tray import run_fallback_tray
-                tb_app.sprint("No Tauri listener detected. Launching Fallback Tray...")
-                # icon.run() is BLOCKING (Win32 GetMessage loop).
-                # Must run in a dedicated thread, NOT on the asyncio event loop.
-                import threading
-                tray_thread = threading.Thread(
-                    target=run_fallback_tray,
-                    args=(tb_app,),
-                    name="FallbackTray",
-                    daemon=False
-                )
-                tray_thread.start()
-                _lg.info(f"Tray thread started: {tray_thread.is_alive()}")
-
-        # B: Tray Auto-Start — einkommentiert
-        tb_app.run_bg_task_advanced(check_and_start_fallback)
+        from toolboxv2.tb_core import tray
+        tray.ensure()
 
     elif args.background_application:
 
@@ -2140,7 +2104,7 @@ def runner_setup():
 
         parser = argparse.ArgumentParser(
             prog="tb login",
-            description="Anmelden (--status: wer ist angemeldet)",
+            description="Sign in (--status: who is signed in)",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""
     ╔════════════════════════════════════════════════════════════════════════════╗
@@ -2156,7 +2120,7 @@ def runner_setup():
 
         parser.add_argument(
             "--status",
-            help="Zeigt nur, wer angemeldet ist",
+            help="Only show who is signed in",
             action="store_true",
             default=False,
         )
@@ -2381,9 +2345,6 @@ def runner_setup():
         "LiveSync": lambda: __import__(
             "toolboxv2.mods.CloudM.LiveSync.cli", fromlist=["main"]
         ).main(),
-        "tray": lambda: __import__(
-            "toolboxv2.utils.extras.fallback_tray", fromlist=["run_tray_service"]
-        ).run_tray_service(),
     }
 
     runner.update({name: lambda name=name: _run_tool(name, sys.argv[1:]) for name in tool_names()})

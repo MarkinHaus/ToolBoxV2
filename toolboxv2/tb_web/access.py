@@ -38,7 +38,9 @@ def _direct(environ: Dict) -> bool:
 
 def _is_local_name(host: str) -> bool:
     host = host.split("]")[0].strip("[") if host.startswith("[") else host.split(":")[0]
-    return host.lower() in (*_LOOPBACK, "localhost")
+    host = host.lower()
+    # Below .localhost everything is this machine (RFC 6761). A name of its own keeps a tunnelled device apart in the browser.
+    return host in (*_LOOPBACK, "localhost") or host.endswith(".localhost")
 
 
 def is_localhost(environ: Dict) -> bool:

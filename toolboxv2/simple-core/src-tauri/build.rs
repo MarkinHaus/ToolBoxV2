@@ -12,7 +12,6 @@ fn main() {
                 "get_data_paths",
                 "check_worker_health",
                 "get_api_urls",
-                "update_tray_status",
                 // Settings
                 "save_settings",
                 "load_settings",

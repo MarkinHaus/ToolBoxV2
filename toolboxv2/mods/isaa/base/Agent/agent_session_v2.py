@@ -12,6 +12,7 @@ Author: FlowAgent V2
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable
@@ -151,6 +152,8 @@ class AgentSessionV2:
         web_searxng_url: str = "",
         vfs: Any = None,
         parent: "AgentSessionV2 | None" = None,
+        private_global: str | None = None,
+        sandbox: Any = None,
     ):
         """
         Initialize AgentSessionV2.
@@ -170,6 +173,8 @@ class AgentSessionV2:
             skills_manager: SkillsManager instance
             vfs, parent: Session of a sub-agent: works on this view of the parent session's VFS and
                 uses its mounts, container and language servers instead of starting its own
+            private_global: Host folder mounted at /global instead of the one all agents share
+            sandbox: SandboxOptions of this agent, see base/patch/sandbox_backend.py
         """
         self.parent_session = parent
         if parent is not None:
@@ -177,6 +182,8 @@ class AgentSessionV2:
         self.session_id = session_id
         self.agent_name = agent_name
         self._memory = memory_instance
+        self.private_global = private_global
+        self.sandbox_options = sandbox
 
         self.tools_initialized = False
 
@@ -206,6 +213,7 @@ class AgentSessionV2:
             max_window_lines=vfs_max_window_lines,
             summarizer=summarizer,
             lsp_manager=self._lsp_manager,
+            private_global=private_global is not None,
         )
 
         # Docker VFS (optional)
@@ -293,7 +301,36 @@ class AgentSessionV2:
             self._initialized = True
             return
 
-        # Initialize VFS Features - Mount /global/ automatically
+        if self.private_global is not None:
+            # No fallback to the shared folder: an agent that asked for isolation must not run without it
+            os.makedirs(self.private_global, exist_ok=True)
+            mounted = self.vfs.mount(local_path=self.private_global, vfs_path="/global", auto_sync=True)
+            if not mounted.get("success"):
+                raise RuntimeError(f"private /global not mounted: {mounted.get('error')}")
+        else:
+            self._mount_shared_global()
+
+        self.sync_vault()
+        self.tools_initialized = False
+        self._initialized = True
+
+        # VFS → Memory bridge: index native session files into semantic memory.
+        # attach() is O(1) on the write path; backfill runs in the background
+        # so init latency is unchanged. Mounts, /global/, shares are skipped.
+        try:
+            from toolboxv2.mods.isaa.base.Agent.vfs_memory_bridge import (
+                VFSMemoryIndexer,
+            )
+
+            self.vfs_indexer = VFSMemoryIndexer(self)
+            self.vfs_indexer.attach()
+            asyncio.get_running_loop().create_task(self.vfs_indexer.backfill())
+        except Exception as e:
+            logger.warning(f"[{self.session_id}] VFS memory bridge init failed: {e}")
+            self.vfs_indexer = None
+
+    def _mount_shared_global(self) -> None:
+        """Mount the /global folder all agents share."""
         try:
             global_vfs = get_global_vfs()
 
@@ -321,29 +358,11 @@ class AgentSessionV2:
                 f"[{self.session_id}] Error during VFS global mount initialization: {e}"
             )
 
-        self.sync_vault()
-        self.tools_initialized = False
-        self._initialized = True
-
-        # VFS → Memory bridge: index native session files into semantic memory.
-        # attach() is O(1) on the write path; backfill runs in the background
-        # so init latency is unchanged. Mounts, /global/, shares are skipped.
-        try:
-            from toolboxv2.mods.isaa.base.Agent.vfs_memory_bridge import (
-                VFSMemoryIndexer,
-            )
-
-            self.vfs_indexer = VFSMemoryIndexer(self)
-            self.vfs_indexer.attach()
-            asyncio.get_running_loop().create_task(self.vfs_indexer.backfill())
-        except Exception as e:
-            logger.warning(f"[{self.session_id}] VFS memory bridge init failed: {e}")
-            self.vfs_indexer = None
-
     def sync_vault(self) -> None:
         """Mount the notes folder chosen in the local UI (manifest `paths.vault_dir`) at /vault.
-        Called before every run, so a changed choice also reaches sessions that already exist."""
-        if self.parent_session is not None:
+        Called before every run, so a changed choice also reaches sessions that already exist.
+        An agent with a private /global never sees it."""
+        if self.parent_session is not None or self.private_global is not None:
             return
         from toolboxv2.tb_core.localUI.vault import current
         try:
@@ -426,9 +445,10 @@ class AgentSessionV2:
             kwargs["extra_spaces"] = [
                 agent_index_space(self.agent_name),
                 vfs_index_space(self.agent_name, self.session_id),
-                GLOBAL_INDEX_SPACE,
                 f"AgentKnowledge/{self.agent_name}",
             ]
+            if self.private_global is None:
+                kwargs["extra_spaces"].append(GLOBAL_INDEX_SPACE)
         res = await self._chat_session.get_reference(text, **kwargs)
         return (
             res
@@ -1036,6 +1056,8 @@ class AgentSessionV2:
         memory_instance: Any,
         summarizer: Callable | None = None,
         docker_config: DockerConfig | None = None,
+        private_global: str | None = None,
+        sandbox: Any = None,
     ) -> "AgentSessionV2":
         """Restore session from checkpoint"""
         session = cls(
@@ -1047,6 +1069,8 @@ class AgentSessionV2:
             enable_lsp=data.get("lsp_enabled", True),
             enable_docker=data.get("docker_enabled", False),
             docker_config=docker_config,
+            private_global=private_global,
+            sandbox=sandbox,
         )
 
         # Restore timestamps

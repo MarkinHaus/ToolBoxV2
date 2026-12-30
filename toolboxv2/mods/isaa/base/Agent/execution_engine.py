@@ -1908,6 +1908,7 @@ class ExecutionEngine(SubAgentResumeExtension):
         _engine_cfg = get_engine_config()
         self.taskmap_preinject = _engine_cfg.taskmap_preinject
         self.notes_gate = _engine_cfg.notes_gate
+        self.loop_detection = True  # False: the same call again is fine, e.g. polling a long job in a sandbox
 
         # Sub-agent state
         self.is_sub_agent = is_sub_agent
@@ -3562,6 +3563,8 @@ BEISPIELE:
         if not self.is_sub_agent:
             from toolboxv2.mods.isaa.extras import system_knowledge
             system_knowledge.sync(self.agent)  # before this run counts as running
+            from toolboxv2.mods.isaa.extras import npx_skills
+            npx_skills.sync(self.agent)
         self._active_executions[ctx.run_id] = ctx
         self._session_last_run[session_id] = ctx.run_id
         ctx.session_id = session_id
@@ -4020,10 +4023,15 @@ BEISPIELE:
         """Sub-agents of the chat that ran last."""
         return self._sub_managers.get(getattr(self._current_session, "session_id", None))
 
+    def _may_spawn(self) -> bool:
+        return not self.is_sub_agent and getattr(getattr(self.agent, "amd", None), "sub_agents", True) is not False
+
     async def _sub_agent_tool(self, ctx: ExecutionContext, name: str, args: dict) -> str:
         """spawn_sub_agent, wait_for, resume_sub_agent, sub_agents_status -> text for the main agent"""
         if self.is_sub_agent:
             return "ERROR: Sub-agents cannot spawn or steer other sub-agents! Max depth is 1."
+        if not self._may_spawn():
+            return "ERROR: This agent has no sub-agents (with_sub_agents(False))."
         manager = self._sub_managers.get(ctx.session_id)
         if manager is None:
             return "ERROR: SubAgentManager not initialized."
@@ -4227,7 +4235,7 @@ BEISPIELE:
         # ── Pre-call bookkeeping (same as _execute_tool_call) ──
         async with ctx.lock:
             ctx.tools_used.append(f_name)
-            loop_detected = ctx.loop_detector.record(f_name, f_args)
+            loop_detected = self.loop_detection and ctx.loop_detector.record(f_name, f_args)
 
         if loop_detected:
             _obs = getattr(self.agent, 'obs', None)
@@ -4433,7 +4441,7 @@ BEISPIELE:
             # Track tool usage
             ctx.tools_used.append(f_name)
             # Loop detection (record before execution)
-            loop_detected = ctx.loop_detector.record(f_name, f_args)
+            loop_detected = self.loop_detection and ctx.loop_detector.record(f_name, f_args)
 
         if loop_detected:
             _obs = getattr(self.agent, 'obs', None)
@@ -5886,6 +5894,12 @@ BEISPIELE:
                 f"   Source: {skill.source}"
             )
 
+        if not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras import npx_skills
+            for skill in npx_skills.skills_of(self.agent):
+                if not query or query.lower() in f"{skill.name} {skill.description}".lower():
+                    lines.append(f"✅ [{skill.id}] {skill.name}\n   {skill.description}\n   Source: npx")
+
         if not lines:
             if query:
                 return f"Keine Skills gefunden für '{query}'. Nutze list_skills ohne query um alle zu sehen."
@@ -5907,6 +5921,12 @@ BEISPIELE:
                     skill = s
                     skill_id = sid
                     break
+
+        if skill is None and not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras import npx_skills
+            skill = npx_skills.load(self.agent, skill_id, self._current_session)
+            if skill is not None:
+                skill_id = skill.id
 
         if skill is None:
             return f"Skill '{skill_id}' nicht gefunden. Nutze list_skills um verfügbare Skills zu sehen."
@@ -5989,7 +6009,7 @@ BEISPIELE:
         definitions.extend(SKILL_DISCOVERY_TOOLS)
 
         # 3. Sub-agent tools (ONLY for main agent)
-        if not self.is_sub_agent:
+        if self._may_spawn():
             definitions.extend(SUB_AGENT_TOOLS)
             definitions.append(RESUME_SUB_AGENT_TOOL)
 
@@ -6150,8 +6170,9 @@ BEISPIELE:
                 "- Done item -> flip `- [ ]` to `- [x]`.",
                 "- Before final_answer read checklist.md and findings.md; every `- [ ]` is done or listed in open.md with a reason.",
                 "",
-                "- Sub-Agent Management: spawn_sub_agent, wait_for, resume_sub_agent",
-                "  → If a sub-agent stops with max_iterations, paused or failed, resume_sub_agent continues exactly there",
+                *(["- Sub-Agent Management: spawn_sub_agent, wait_for, resume_sub_agent",
+                   "  → If a sub-agent stops with max_iterations, paused or failed, resume_sub_agent continues exactly there",
+                   ] if self._may_spawn() else []),
                 "",
                 "TASK GUIDES (task_guid tool):",
                 "- At the START of complex tasks: call task_guid(action='get', query='<short task description>').",
@@ -6207,6 +6228,10 @@ BEISPIELE:
             line = prompt_line(self.agent)
             if line:
                 static_parts.append("\n" + line)
+            from toolboxv2.mods.isaa.extras.npx_skills import prompt_block
+            block = prompt_block(self.agent)
+            if block:
+                static_parts.append("\n" + block)
 
         # Agent-Weltmodell: letzter statischer Teil. Aendert sich selten; steht es hier statt
         # oben (in system_message), entwertet eine Aenderung nur diesen Rest des Cache-Praefixes.
@@ -6837,10 +6862,12 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
         """
         # 1. Resolve matched_skills from IDs
         if hasattr(ctx, '_cold_skill_ids') and ctx._cold_skill_ids:
+            from toolboxv2.mods.isaa.extras import npx_skills
             from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
             resolved = []
             for sid in ctx._cold_skill_ids:
-                skill = self.skills_manager.skills.get(sid) or guide_by_id(self.agent, sid)
+                skill = (self.skills_manager.skills.get(sid) or guide_by_id(self.agent, sid)
+                         or npx_skills.load(self.agent, sid, session))
                 if skill:
                     resolved.append(skill)
             ctx.matched_skills = resolved

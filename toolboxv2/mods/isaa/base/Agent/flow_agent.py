@@ -448,6 +448,27 @@ def _is_code_truncated(text: str) -> bool:
             return True
     return False
 
+# reach the files or the memory of other agents
+_SHARED_TOOLS = frozenset({"index_global_memory", "vfs_share_create", "vfs_share_list", "vfs_share_mount"})
+
+def _choose_session_tools(amd: AgentModelData, tools: list[dict]) -> list[dict]:
+    """Only the session tools this agent may have (amd.keep_tools, amd.private_global)."""
+    if amd.private_global is not None:
+        tools = [t for t in tools if t["name"] not in _SHARED_TOOLS]
+    if amd.keep_tools is None:
+        return tools
+    wanted = set(amd.keep_tools)
+    unknown = wanted - {t["name"] for t in tools}
+    if unknown:
+        raise ValueError(f"agent '{amd.name}': unknown built-in tools {sorted(unknown)}")
+    # chosen on purpose, so in the schema of every request and not behind load_tools
+    return [{**t, "category": [*_as_list(t.get("category")), "core"]} for t in tools if t["name"] in wanted]
+
+
+def _as_list(value) -> list:
+    return [value] if isinstance(value, str) else [*(value or [])]
+
+
 class FlowAgent:
     """Production-ready autonomous agent with session isolation."""
 
@@ -563,6 +584,8 @@ class FlowAgent:
             web_headless=self.amd.web_config.web_headless,
             web_single_site=self.amd.web_config.web_single_site,
             web_trusted_sites=self.amd.web_config.web_trusted_sites,
+            private_global=self.amd.private_global,
+            sandbox=self.amd.sandbox,
         )
 
         self.tool_manager = ToolManager()
@@ -3252,6 +3275,22 @@ class FlowAgent:
         system_knowledge.sync(self)
         return self.system_knowledge
 
+    @property
+    def npx_skills(self) -> bool:
+        """Does this agent read the skills installed with ``npx skills add``? (extras/npx_skills)"""
+        from toolboxv2.mods.isaa.extras.npx_skills import effective
+        return effective(self.amd.name, self.amd.npx_skills)
+
+    def set_npx_skills(self, enabled: bool | None) -> bool:
+        """Switch it on or off, or back to the default with None. Counts from the next run on and is saved with the
+        agent. Returns what is in effect."""
+        from toolboxv2.mods.isaa.extras import npx_skills
+        self.amd.npx_skills = npx_skills.valid(enabled)
+        save = getattr(self, "_save_npx_skills", None)  # set by the isaa module
+        if save is not None:
+            save(enabled)
+        return self.npx_skills
+
     def add_tools(self, tools: list[dict]):
         """Register multiple tools."""
         for tool in tools:
@@ -4296,6 +4335,8 @@ class FlowAgent:
             tools.extend(docker_tool_defs)
             _TOOL_HEALTH_EXTENSIONS.update(docker_health_flags)
             docker_tool_count = len(docker_tool_defs)
+
+        tools = _choose_session_tools(self.amd, tools)
 
         # Apply health extensions to all tools (including docker)
         for i, elm in enumerate(tools):

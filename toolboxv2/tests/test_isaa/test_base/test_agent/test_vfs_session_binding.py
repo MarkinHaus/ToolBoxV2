@@ -51,6 +51,7 @@ def _agent(*sessions):
     agent = MagicMock()
     agent.tool_manager = ToolManager()
     agent.amd.name = "self"
+    agent.amd.keep_tools = agent.amd.private_global = None       # Vorgabe: alle Tools
     agent.name = "self"
     agent.active_session = None
     agent.session_manager = _Sessions(*sessions)

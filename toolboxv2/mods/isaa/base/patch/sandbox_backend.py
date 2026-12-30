@@ -22,14 +22,19 @@ ObservabilityLayer (shell exec -> _audit, file transfer -> record_vfs_delta).
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import importlib.util
 import json
 import os
+import random
 import re
 import shutil
 import socket
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
@@ -39,13 +44,31 @@ PORT_RANGE = (7000, 7099)
 from toolboxv2 import get_app
 STATE_DIR = Path(get_app().appdata) / ".tb_sandbox"
 CONTAINER_PREFIX = "tb-sbx-"
+# In the default network of docker every container reaches the API of every other sandbox, and that has no password
+ALONE_NETWORK = "tb-sandbox-alone"
 KEY_RE = re.compile(r"^([A-Za-z0-9_-]{4,64})\.([A-Za-z0-9_-]{4,64})$")
 GLOBAL_DIR = Path(os.getenv("TB_SANDBOX_GLOBAL_DIR", str(Path(get_app().data_dir) / "Agents"/ "VFS"/ "global")))
 GLOBAL_MOUNT = "/work/global"
 
 
-def configured_mounts() -> list[tuple[str, str]]:
-    """[(host, container)] — global share first, then TB_SANDBOX_MOUNTS."""
+def safe_name(name: str) -> str:
+    """Agent name as a folder name. Two names never give the same one."""
+    clean = re.sub(r"[^A-Za-z0-9_-]", "-", name)[:60]
+    return clean if clean == name else f"{clean}-{hashlib.sha1(name.encode()).hexdigest()[:8]}"
+
+
+def inside(path: str, folders: list[str]) -> bool:
+    """path (symlinks followed) is one of the folders or lies in one."""
+    real = Path(os.path.realpath(path))
+    return any(real.is_relative_to(os.path.realpath(f)) for f in folders)
+
+
+def configured_mounts(private_global: str | None = None) -> list[tuple[str, str]]:
+    """[(host, container)] — global share first, then TB_SANDBOX_MOUNTS.
+    An agent with a private /global gets only that folder, read-only: a symlink made in the container
+    would let the VFS on the host read and write any file."""
+    if private_global is not None:
+        return [(private_global, GLOBAL_MOUNT + ":ro")]
     GLOBAL_DIR.mkdir(parents=True, exist_ok=True)
     mounts = [(str(GLOBAL_DIR), GLOBAL_MOUNT)]
     for spec in filter(None, os.getenv("TB_SANDBOX_MOUNTS", "").split(",")):
@@ -125,11 +148,55 @@ def _docker(*args: str, timeout: float = 120) -> subprocess.CompletedProcess:
 
 
 def _free_port(lo: int = PORT_RANGE[0], hi: int = PORT_RANGE[1]) -> int:
-    for port in range(lo, hi + 1):
+    first = random.randint(lo, hi)              # not the lowest: another TB_HOME, with its own lock, looks too
+    for port in (*range(first, hi + 1), *range(lo, first)):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             if s.connect_ex(("127.0.0.1", port)) != 0:
                 return port
     raise RuntimeError(f"No free port in {lo}-{hi}")
+
+
+@contextmanager
+def _state_lock():
+    """One container start at a time, over threads and processes: port choice and containers.json are not atomic."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with _THREAD_LOCK, open(STATE_DIR / "containers.lock", "a+") as f:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)       # released when the file closes
+            yield
+
+
+_THREAD_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class SandboxOptions:
+    """What one agent may do with its sandbox, set by FlowAgentBuilder.with_sandbox."""
+    import_dirs: list[str] | None = None    # None = SandboxPolicy.from_env, [] = nothing
+    export_dirs: list[str] | None = None
+    memory: str | None = None               # docker --memory
+    cpus: float | None = None               # docker --cpus
+    alone: bool = False                     # no connection to other containers
+
+    def limits(self) -> dict:
+        """Options of `docker run`; other ones than before make a new container."""
+        return {k: v for k, v in (("memory", self.memory), ("cpus", self.cpus),
+                                  ("network", ALONE_NETWORK if self.alone else None)) if v is not None}
 
 
 def _slug(name: str) -> str:
@@ -139,9 +206,12 @@ def _slug(name: str) -> str:
 class DockerLifecycle:
     """Pull/start/reuse the AIO container for one agent. Idempotent."""
 
-    def __init__(self, agent_name: str):
+    def __init__(self, agent_name: str, options: SandboxOptions | None = None, private_global: str | None = None):
         self.agent_name = agent_name
-        self.container = CONTAINER_PREFIX + _slug(agent_name)
+        self.limits = (options or SandboxOptions()).limits()
+        self.private_global = private_global
+        # _slug cuts long names: two agents could meet in one container
+        self.container = CONTAINER_PREFIX + (_slug(agent_name) if private_global is None else safe_name(agent_name))
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         self._reg = STATE_DIR / "containers.json"
 
@@ -176,15 +246,22 @@ class DockerLifecycle:
         """Container running -> base_url. Pulls image + starts if missing."""
         if not self.docker_available():
             return _err("docker not available — install Docker or use a remote sandbox key")
+        if self._state() != "running" and not self._image_present():      # before the lock: may take minutes
+            pull = _docker("pull", AIO_IMAGE, timeout=900)
+            if pull.returncode != 0:
+                return _err(f"docker pull failed: {pull.stderr[-500:]}")
+        with _state_lock():
+            return self._ensure()
 
+    def _ensure(self) -> dict:
         reg = self._load()
         state = self._state()
-        mounts = configured_mounts()
+        mounts = configured_mounts(self.private_global)
 
         if state == "running":
-            if reg.get(self.container, {}).get("mounts") != mounts and \
-               reg.get(self.container, {}).get("mounts") != [list(m) for m in mounts]:
-                _docker("rm", "-f", self.container, timeout=30)   # mounts changed -> recreate
+            known = reg.get(self.container, {})
+            if [tuple(m) for m in known.get("mounts") or []] != mounts or known.get("limits", {}) != self.limits:
+                _docker("rm", "-f", self.container, timeout=30)   # mounts or limits changed -> recreate
                 state = "absent"
             else:
                 port = reg.get(self.container, {}).get("port")
@@ -198,26 +275,31 @@ class DockerLifecycle:
         if state in ("exited", "created", "paused"):
             _docker("rm", "-f", self.container, timeout=30)
 
-        if not self._image_present():
-            pull = _docker("pull", AIO_IMAGE, timeout=900)
-            if pull.returncode != 0:
-                return _err(f"docker pull failed: {pull.stderr[-500:]}")
-
-        port = _free_port()
         vol_args: list[str] = []
         for host, cont in mounts:
             Path(host).mkdir(parents=True, exist_ok=True)
             vol_args += ["-v", f"{host}:{cont}"]
-        run = _docker(
-            "run", "-d", "--name", self.container,
-            "--security-opt", "seccomp=unconfined",
-            "--restart", "unless-stopped",
-            "--label", "tb.sandbox=1", "--label", f"tb.agent={self.agent_name}",
-            "-p", f"{port}:8080",
-            *vol_args,
-            AIO_IMAGE,
-            timeout=120,
-        )
+        for _ in range(5):
+            port = _free_port()
+            run = _docker(
+                "run", "-d", "--name", self.container,
+                "--security-opt", "seccomp=unconfined",
+                "--restart", "unless-stopped",
+                "--label", "tb.sandbox=1", "--label", f"tb.agent={self.agent_name}",
+                "-p", f"127.0.0.1:{port}:8080",      # the API has no password: only this machine
+                *(f"--{k}={v}" for k, v in self.limits.items()),
+                *vol_args,
+                AIO_IMAGE,
+                timeout=120,
+            )
+            if run.returncode and f"network {ALONE_NETWORK} not found" in run.stderr:
+                made = _docker("network", "create", "-o", "com.docker.network.bridge.enable_icc=false", ALONE_NETWORK, timeout=30)
+                if made.returncode and "already exists" not in made.stderr:
+                    run = made
+                    break
+            elif run.returncode == 0 or not re.search("already (in use|allocated)", run.stderr):
+                break
+            _docker("rm", "-f", self.container, timeout=30)      # somebody else was faster; docker left it behind
         if run.returncode != 0:
             return _err(f"docker run failed: {run.stderr[-500:]}")
 
@@ -225,15 +307,16 @@ class DockerLifecycle:
                 "mkdir -p /work && chmod 0777 /work", timeout=30)
 
         reg[self.container] = {"agent": self.agent_name, "port": port, "image": AIO_IMAGE,
-                               "mounts": mounts, "started": time.time()}
+                               "mounts": mounts, "limits": self.limits, "started": time.time()}
         self._save(reg)
         return _ok(base_url=f"http://127.0.0.1:{port}", port=port, reused=False)
 
     def stop(self) -> dict:
-        r = _docker("rm", "-f", self.container, timeout=60)
-        reg = self._load()
-        reg.pop(self.container, None)
-        self._save(reg)
+        with _state_lock():
+            r = _docker("rm", "-f", self.container, timeout=60)
+            reg = self._load()
+            reg.pop(self.container, None)
+            self._save(reg)
         return _ok(stdout=r.stdout) if r.returncode == 0 else _err(r.stderr)
 
 
@@ -269,12 +352,12 @@ class SandboxPolicy:
 
     @classmethod
     def from_env(cls) -> "SandboxPolicy":
-        def _dirs(var: str) -> list[str] | None:
-            v = os.getenv(var, "").strip()
-            return [d.strip() for d in v.split(",") if d.strip()] or None
+        def _dirs(var: str) -> list[str]:
+            return [str(Path(get_app().data_dir) / "Agents" / "VFS"),
+                    *(d.strip() for d in os.getenv(var, "").split(",") if d.strip())]
         return cls(
-            allowed_import_dirs=[str(Path(get_app().data_dir) / "Agents"/ "VFS")].extend(_dirs("TB_SANDBOX_IMPORT_DIRS") if _dirs("TB_SANDBOX_IMPORT_DIRS") is not None else []),
-            allowed_export_dirs=[str(Path(get_app().data_dir) / "Agents"/ "VFS")].extend(_dirs("TB_SANDBOX_EXPORT_DIRS") if _dirs("TB_SANDBOX_EXPORT_DIRS") is not None else []),
+            allowed_import_dirs=_dirs("TB_SANDBOX_IMPORT_DIRS"),
+            allowed_export_dirs=_dirs("TB_SANDBOX_EXPORT_DIRS"),
             export_prefix=os.getenv("TB_SANDBOX_EXPORT_PREFIX", "out/"),
             allow_shell=os.getenv("TB_SANDBOX_ALLOW_SHELL", "1") != "0",
             allow_code=os.getenv("TB_SANDBOX_ALLOW_CODE", "1") != "0",
@@ -289,7 +372,7 @@ class SandboxPolicy:
 
 
 def get_policy(session) -> SandboxPolicy:
-    """session.sandbox_policy (set from outside) > env > inclusive defaults.
+    """session.sandbox_policy (set from outside) > builder.with_sandbox > env.
     Back-compat: legacy session.sandbox_allowed_dirs maps to both dir lists."""
     pol = getattr(session, "sandbox_policy", None)
     if isinstance(pol, SandboxPolicy):
@@ -297,8 +380,17 @@ def get_policy(session) -> SandboxPolicy:
     pol = SandboxPolicy.from_env()
     legacy = getattr(session, "sandbox_allowed_dirs", None)
     if legacy:
-        pol.allowed_import_dirs = pol.allowed_import_dirs or list(legacy)
-        pol.allowed_export_dirs = pol.allowed_export_dirs or list(legacy)
+        pol.allowed_import_dirs = list(legacy)
+        pol.allowed_export_dirs = list(legacy)
+    private = getattr(session, "private_global", None)
+    if isinstance(private, str):                # not the folder with the files of all agents
+        pol.allowed_import_dirs, pol.allowed_export_dirs = [private], [private]
+    options = getattr(session, "sandbox_options", None)
+    if isinstance(options, SandboxOptions):
+        if options.import_dirs is not None:
+            pol.allowed_import_dirs = list(options.import_dirs)
+        if options.export_dirs is not None:
+            pol.allowed_export_dirs = list(options.export_dirs)
     try:
         session.sandbox_policy = pol  # cache so the shown policy == enforced policy
     except Exception:
@@ -373,6 +465,14 @@ class AIOSandboxBackend:
         self._emit_fn = obs_emit
         self._shell_session = "tb-" + re.sub(r"[^A-Za-z0-9_-]", "-", workdir.strip("/").replace("/", "-"))[:48]
         self._shell_ready = False
+        self.jobs = f"{workdir.rstrip('/')}/.shell"      # logs and scripts of the shell sessions
+
+    def beside(self, name: str) -> "AIOSandboxBackend":
+        """The same folder for a second worker, with shells of its own: neither sees nor stops the jobs of the other."""
+        other = copy.copy(self)
+        other._shell_session = f"{self._shell_session}-{safe_name(name)}"
+        other._shell_ready, other._shell_cursors, other.jobs = False, {}, f"{self.jobs}/{safe_name(name)}"
+        return other
 
     # -- obs (Phase 5 choke point) --------------------------------------------
     def _emit(self, kind: str, payload: dict) -> None:
@@ -484,7 +584,7 @@ class AIOSandboxBackend:
     SESSION_LABELS = ("A", "B", "C")
 
     def _job_paths(self, label: str) -> dict:
-        base = f"{self.workdir.rstrip('/')}/.shell"
+        base = self.jobs
         return {"dir": base, "log": f"{base}/{label}.log", "pid": f"{base}/{label}.pid",
                 "exit": f"{base}/{label}.exit", "script": f"{base}/{label}.cmd.sh"}
 
@@ -493,7 +593,8 @@ class AIOSandboxBackend:
         p = self._job_paths(label)
         out = self._exec_raw(
             f"mkdir -p '{p['dir']}'; "
-            f"if [ -f '{p['pid']}' ] && kill -0 $(cat '{p['pid']}') 2>/dev/null; "
+            # The exit file counts first: without an init in the container a finished job stays as a zombie
+            f"if [ ! -f '{p['exit']}' ] && [ -f '{p['pid']}' ] && kill -0 $(cat '{p['pid']}') 2>/dev/null; "
             f"then echo RUN; else echo IDLE; fi; "
             f"([ -f '{p['log']}' ] && wc -c < '{p['log']}') || echo 0; "
             f"([ -f '{p['exit']}' ] && cat '{p['exit']}') || echo NA",
@@ -824,7 +925,7 @@ class AIOSandboxBackend:
             data = b"".join(self.client.browser.screenshot())
             import base64 as _b64
             # P7: save to host for debugging AND return base64 for agent vision
-            out = STATE_DIR / "screens" / f"{int(time.time())}.png"
+            out = STATE_DIR / "screens" / f"{_slug(self.label)}-{time.time_ns()}.png"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(data)
             b64 = _b64.b64encode(data).decode()
@@ -892,15 +993,19 @@ class SandboxRegistry:
 
     _instances: dict[str, "SandboxRegistry"] = {}
 
-    def __init__(self, agent_name: str):
+    def __init__(self, agent_name: str, options: SandboxOptions | None = None, private_global: str | None = None):
         self.agent_name = agent_name
-        self.lifecycle = DockerLifecycle(agent_name)
+        self.settings = (options, private_global)
+        self.lifecycle = DockerLifecycle(agent_name, options, private_global)
         self._base_url: str | None = None
+        self._stops = 0                                 # shutdown() calls: a start that is under way gives up
 
     @classmethod
-    def for_agent(cls, agent_name: str) -> "SandboxRegistry":
-        if agent_name not in cls._instances:
-            cls._instances[agent_name] = cls(agent_name)
+    def for_agent(cls, agent_name: str, options: SandboxOptions | None = None,
+                  private_global: str | None = None) -> "SandboxRegistry":
+        known = cls._instances.get(agent_name)
+        if known is None or known.settings != (options, private_global):
+            cls._instances[agent_name] = cls(agent_name, options, private_global)
         return cls._instances[agent_name]
 
     def backend_for_session(self, session_id: str, obs_emit: ObsEmitter | None = None) -> AIOSandboxBackend | dict:
@@ -908,11 +1013,15 @@ class SandboxRegistry:
         if unavailable:  # vor dem Docker-Start: kein Image-Pull fuer eine unbenutzbare Sandbox
             return _err(unavailable)
         if self._base_url is None:
+            stops = self._stops
             r = self.lifecycle.ensure()
             if not r["success"]:
                 return r  # error dict — caller surfaces it to the agent
             self._base_url = r["base_url"]
-            self._wait_ready(self._base_url)
+            self._wait_ready(self._base_url, stopped=lambda: self._stops != stops)
+            if self._stops != stops:
+                self.shutdown()
+                return _err("the sandbox was shut down while it started")
         be = AIOSandboxBackend(
             base_url=self._base_url,
             workdir=f"/work/{session_id}",
@@ -936,10 +1045,10 @@ class SandboxRegistry:
         return be
 
     @staticmethod
-    def _wait_ready(base_url: str, timeout: float = 60.0) -> None:
+    def _wait_ready(base_url: str, timeout: float = 60.0, stopped: Callable[[], bool] = lambda: False) -> None:
         import urllib.request
         t0 = time.time()
-        while time.time() - t0 < timeout:
+        while time.time() - t0 < timeout and not stopped():
             try:
                 urllib.request.urlopen(base_url + "/v1/sandbox", timeout=2)
                 return
@@ -948,4 +1057,5 @@ class SandboxRegistry:
 
     def shutdown(self) -> dict:
         self._base_url = None
+        self._stops += 1
         return self.lifecycle.stop()

@@ -8,48 +8,27 @@ worker_manager.rs starts it as the sidecar `tb-worker` and reads the port from l
 import argparse
 import logging
 import os
-import signal
-import subprocess
 import sys
 import time
 
 
-# =============================================================================
-# Command handlers — what Tauri's tray menu can ask Python to do
-# =============================================================================
+# What the desktop app and pages can ask for (POST /tray/command). The errors of a handler reach the caller.
 
 def _cmd_start_worker(name: str = "workers", **_) -> dict:
-    """Spawn `tb <name>` as a detached background process."""
-    try:
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "toolboxv2", name],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            close_fds=(sys.platform != "win32"),
-        )
-        return {"spawned_pid": proc.pid, "command": f"tb {name}"}
-    except Exception as e:
-        return {"error": str(e)}
+    from toolboxv2.tb_core.tray import processes
+    processes.start(name)
+    return {"started": name}
 
 
 def _cmd_stop_worker(worker_id: str, **_) -> dict:
-    """Ask the named worker to stop via its pid in the tray state."""
-    from toolboxv2.tb_core.localUI.tray_api import get_store
-    info = get_store().workers.get(worker_id)
-    if not info:
-        return {"error": f"unknown worker_id: {worker_id}"}
-    pid = info.get("pid")
-    if not pid:
-        return {"error": "no pid on record"}
-    try:
-        os.kill(int(pid), signal.SIGTERM)
-        return {"sent_signal": "SIGTERM", "pid": pid}
-    except Exception as e:
-        return {"error": str(e)}
+    from toolboxv2.tb_core.tray import processes
+    processes.stop(worker_id)
+    return {"stopped": worker_id}
 
 
 def _cmd_open_url(url: str, target: str = "main", **_) -> dict:
     """Have Tauri navigate to the given URL via the open_url tray event."""
-    from toolboxv2.tb_core.localUI.tray_api import emit_open_url
+    from toolboxv2.tb_core.tray.api import emit_open_url
     emit_open_url(url, target=target)
     return {"emitted": url, "target": target}
 
@@ -95,7 +74,7 @@ def serve(host: str, port: int, standby: bool = False, with_parent: bool = False
     from toolboxv2 import get_app
     from toolboxv2.tb_web.endpoint import publish_endpoint
 
-    from toolboxv2.tb_core.localUI.tray_api import TrayClient, register_command_handler
+    from toolboxv2.tb_core.tray.api import TrayClient, register_command_handler
     for name, fn in (("start_worker", _cmd_start_worker), ("stop_worker", _cmd_stop_worker),
                      ("open_url", _cmd_open_url), ("health", _cmd_health)):
         register_command_handler(name, fn)
@@ -113,10 +92,19 @@ def serve(host: str, port: int, standby: bool = False, with_parent: bool = False
     publish_endpoint(host, port)
     tray = TrayClient(worker_id="tauri_worker", label="Tauri / Local UI", category="core", base_url=base_url)
     tray.report(running=True, url=base_url)
+    from toolboxv2.tb_core.tray import ensure
+    ensure()
     until_end(app, svc, server)
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--tray"]:                          # packed there is no `python -m`: tb_core/tray starts this program
+        from toolboxv2.tb_core.tray import icon
+        return icon.main(*argv[1:])
+    if argv[:1] == ["--tb-tray"]:
+        from toolboxv2.tb_core.cliAdapter import load
+        return load("tray").main(argv[1:])
     # Before the defaults: BlobFile chooses its backend from these at import time.
     os.environ["TAURI_ENV"] = "true"
     os.environ["TB_ENV"] = "tauri"
@@ -137,7 +125,8 @@ def main(argv=None) -> int:
                         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     if a.verbose:
         os.environ["TB_DEBUG"] = "1"
-    serve(a.host, a.port, a.standby, a.with_parent)
+    from toolboxv2.tb_core.localUI.app import only_here
+    serve(only_here(a.host), a.port, a.standby, a.with_parent)
     return 0
 
 

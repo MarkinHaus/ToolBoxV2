@@ -63,7 +63,6 @@
 | `reqbuilder.py` | **36** | `run_pipeline`, `generate_requirements` | ❌ **KEINE** | — |
 | `live_debugger.py` | **138** | `dump_project_threads` | ❌ **KEINE** | — |
 | `pt_spinner_patch.py` | **110** | `apply_prompt_toolkit_patch_safe` | ❌ **KEINE** | — |
-| `fallback_tray.py` | **129** | `run_fallback_tray`, `create_gear_icon` | ❌ **KEINE** | — |
 | `base_widget.py` | **78** | `get_current_user_from_request` | ❌ **KEINE** | — |
 | `db/mobile_db.py` | **748** | `MobileDB` | ✅ Neu erstellt | `docs/storage/ref_blobdb.md` |
 
@@ -173,7 +172,7 @@ Docs die auf undokumentierte Module verweisen:
 | 16 | `system/cache.py` | [cache.md](cache.md) | ✅ Erstellt |
 | 17 | `extras/reqbuilder.py` | [reqbuilder.md](reqbuilder.md) | ✅ Erstellt (Stub dokumentiert) |
 | 18 | `extras/live_debugger.py` | [live_debugger.md](live_debugger.md) | ✅ Erstellt |
-| 19 | `extras/fallback_tray.py` | [fallback_tray.md](fallback_tray.md) | ✅ Erstellt |
+| 19 | `extras/fallback_tray.py` | entfernt, ersetzt durch [`tb_core/tray`](../../toolboxv2/tb_core/tray/md/specs.md) | ✅ |
 
 ---
 

@@ -1232,7 +1232,7 @@ class SubAgentVFS(VirtualFileSystemV2):
         self._private_prefixes = ("/.overflow/", "/.page/")
         super().__init__(session_id=session_id, agent_name=parent.agent_name,
                          max_window_lines=parent.max_window_lines, summarizer=parent._summarizer,
-                         lsp_manager=parent._lsp_manager)
+                         lsp_manager=parent._lsp_manager, private_global=self._parent.private_global)
 
     def _private(self, path: str) -> bool:
         return (path.startswith(self._private_prefixes) or path in self._private_dirs

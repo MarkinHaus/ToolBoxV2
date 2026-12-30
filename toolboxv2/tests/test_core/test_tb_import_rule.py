@@ -24,7 +24,7 @@ CORE_DEBT = {
     "mods.CloudM.auth.config", "mods.CloudM.auth.db_helpers", "mods.CloudM.auth.jwt_tokens",
     "mods.CloudM.auth.local_admin", "utils.clis.cli_input", "utils.clis.cli_oauth",
     "utils.clis.cli_printing", "utils.clis.config_wizard", "utils.clis.manifest_cli",
-    "utils.clis.service_manager", "utils.extras.fallback_tray", "utils.system.code_paths",
+    "utils.clis.service_manager", "utils.system.code_paths",
     "utils.system.feature_manager", "utils.system.getting_and_closing_app", "utils.system.profile",
     "utils.system.terminal", "utils.system.types", "utils.system.user_apps",
     # 2026-12-29 mit account_sync, tray_api und wizard_api aus utils/workers gekommen:

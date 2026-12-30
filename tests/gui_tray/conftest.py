@@ -50,24 +50,6 @@ def rust_lib_source() -> str:
     return (TAURI_SRC / "lib.rs").read_text(encoding="utf-8")
 
 
-@pytest.fixture()
-def fallback_tray():
-    return load_isolated(
-        PKG_ROOT / "utils" / "extras" / "fallback_tray.py",
-        "_fallback_tray_under_test",
-        {"toolboxv2": _toolboxv2_stub()},
-    )
-
-
-@pytest.fixture()
-def init_onboarding():
-    return load_isolated(
-        PKG_ROOT / "init_onboarding.py",
-        "_init_onboarding_under_test",
-        {"toolboxv2": _toolboxv2_stub()},
-    )
-
-
 @pytest.fixture(scope="session")
 def tauri_cli_source() -> str:
     return (PKG_ROOT / "utils" / "clis" / "tauri_cli.py").read_text(encoding="utf-8")

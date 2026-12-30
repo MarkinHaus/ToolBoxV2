@@ -51,7 +51,6 @@ toolboxv2 = [
     "utils/extras/db/**/*",
     "utils/extras/notification.py",
     "utils/extras/registry_client.py",
-    "utils/extras/tray_icon.png",      # Fallback-Tray-Icon (pystray)
     "utils/extras/event_manager.py",
 
     # ── CLI einzelne Files ──
@@ -184,7 +183,14 @@ web = [
     "webauthn>=2.5.1",
 ]
 
+tray = [
+    "dbus-fast>=2.24; sys_platform == 'linux'",
+    "pystray>=0.19.5; sys_platform != 'linux'",
+    "Pillow>=10; sys_platform != 'linux'",
+]
+
 desktop = [
+    "toolboxv2[tray]",
     "pygetwindow>=0.0.9",
     "pyautogui>=0.9.54",
     "google-auth-oauthlib>=1.2.2",
@@ -214,6 +220,7 @@ isaa = [
     "pillow>=12.1.1",
     # "fitz>=0.0.1.dev2",
     "croniter",
+    "agent-sandbox",  # sandbox_* tools, IsaaLoop
     "textual>=8.0.0",  # icli2 (flows/isaa/icli2.py)
 ]
 

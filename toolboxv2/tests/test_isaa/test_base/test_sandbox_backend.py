@@ -78,6 +78,24 @@ class TestDockerLifecycle(unittest.TestCase):
         self.assertTrue(r["reused"])
         self.assertEqual(r["base_url"], "http://127.0.0.1:7053")
 
+    @unittest.skipIf(os.name == "nt", "flock")
+    def test_waits_for_the_start_of_another_process(self):
+        import fcntl
+        import threading
+        entered = threading.Event()
+
+        def start():
+            with sb._state_lock():
+                entered.set()
+
+        with open(sb.STATE_DIR / "containers.lock", "a+") as other:     # own handle = like another process
+            fcntl.flock(other, fcntl.LOCK_EX)
+            t = threading.Thread(target=start)
+            t.start()
+            self.assertFalse(entered.wait(0.3))
+        self.assertTrue(entered.wait(5))
+        t.join()
+
     def test_free_port_in_range(self):
         port = sb._free_port()
         self.assertGreaterEqual(port, 7000)
@@ -124,8 +142,16 @@ class TestSchleusePolicy(unittest.TestCase):
         from toolboxv2.mods.isaa.base.patch.sandbox_tools import make_sandbox_export
         be = _FakeBackend()
         tool = make_sandbox_export(self._session(be))
-        r = tool("out/result.txt", "/tmp/result.txt")
-        self.assertTrue(r["success"])
+        r = tool("out/result.txt", os.path.join(sb.get_app().data_dir, "Agents", "VFS", "result.txt"))
+        self.assertTrue(r["success"], r)
+
+    def test_without_a_setting_only_the_vfs_folder_is_open(self):
+        from toolboxv2.mods.isaa.base.patch.sandbox_tools import make_sandbox_export, make_sandbox_import
+        s = self._session(_FakeBackend())
+        with mock.patch.dict(os.environ, {"TB_SANDBOX_IMPORT_DIRS": "", "TB_SANDBOX_EXPORT_DIRS": ""}):
+            r = make_sandbox_import(s)(__file__)
+            self.assertIn("import blocked", r["stderr"])
+            self.assertIn("export blocked", make_sandbox_export(s)("out/x", "/tmp/x")["stderr"])
 
     def test_import_blocked_outside_allowed_dirs(self):
         from toolboxv2.mods.isaa.base.patch.sandbox_tools import make_sandbox_import
