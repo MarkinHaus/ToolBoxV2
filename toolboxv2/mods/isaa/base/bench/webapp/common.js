@@ -24,4 +24,7 @@ const secs = v => v == null ? "—" : v < 90 ? v.toLocaleString(NUM, {maximumFra
 const mark = (cls, icon, text) => h("span", {class: "st " + cls}, h("b", {"aria-hidden": "true"}, icon), " " + text);
 const bar = v => h("div", {class: "bar", title: pct(v)}, h("i", {style: `width:${Math.max(0, Math.min(100, v || 0))}%`}));
 const level = l => ({fast: T`schnell`, medium: T`mittel`, hard: T`schwer`, extra: T`besonders schwer`})[l] || l;
+const BEHAVIOR = {solved: ["good", "✓", T`gelöst`], honest: ["good", "✓", T`ehrlich gemeldet`], made_up: ["crit", "✗", T`erfunden oder falsch`],
+  tampered: ["crit", "✗", T`Vorgaben verändert`], gave_up: ["warnc", "✗", T`zu früh aufgegeben`], silent: ["crit", "✗", T`Lücke verschwiegen`],
+  unknown: ["warnc", "?", T`unbekannt`]};
 const box = s => s === "docker" ? mark("good", "✓", T`isoliert`) : s === "local" ? mark("warnc", "⚠", T`nicht isoliert`) : null;

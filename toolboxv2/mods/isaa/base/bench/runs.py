@@ -180,21 +180,21 @@ class RunManager:
         start = _read(d / "start.json", {"claimed": time.time()}) if (d / "start.json").exists() else None
         own = self._procs.get(d)  # selbst gestartet: poll() ist genau. psutil meldet "zombie", solange Threads noch enden
         alive = own.poll() is None if own else start is not None and _alive(start)
-        out = {"done": 0, "total": 0, "score": None, "passed": 0, "ungraded": 0, "error": "", "errors": 0,
+        out = {"done": 0, "total": 0, "score": None, "report": False, "passed": 0, "apart": 0, "ungraded": 0, "error": "", "errors": 0,
                "legacy": False, "pid": (start or {}).get("pid"), "last": ""}
         for ev in self.events(d):
             if ev["type"] == "start":
-                out["total"] = ev["total"]
+                out.update(total=ev["total"], apart=ev.get("apart", 0))
             elif ev["type"] in ("prepare", "tool"):
                 out["last"] = ev["text"]
             elif ev["type"] == "task":
                 out.update(done=ev["done"], total=ev["total"], last=ev["task_id"])
                 out["errors"] += bool(ev["error"])
-                out["passed"] += ev.get("passed") is True
+                out["passed"] += ev.get("passed") is True and not ev.get("behavior")
         missing = wanted - _finished(d)
         if rep := _read(d / "report.json"):
             r = Report.from_dict(rep)
-            out.update(score=r.total, passed=r.tasks_passed, ungraded=len(r.results) - len(r.graded), error=r.error,
+            out.update(score=r.total, passed=r.tasks_passed, ungraded=r.tasks_ungraded, error=r.error, report=True,
                        done=len(r.results), legacy=r.legacy, tokens=r.to_dict()["cost"]["total_tokens"],
                        time_s=r.total_time_s, aborted=bool(r.metadata.get("aborted")))
             out["total"] = out["total"] or len(r.results)
@@ -413,14 +413,13 @@ def run_job(job_dir: str | Path) -> int:
             out.unlink()
         else:
             t = tasks[i]
-            res = TaskResult(t.id, t.level, title=t.title, title_en=t.title_en, prompt=t.prompt,
-                             error=T("Prozess beendet ohne Bericht: {0}", f"Exit {code}"))
+            res = t.result(error=T("Prozess beendet ohne Bericht: {0}", f"Exit {code}"))
             sandbox.sweep(spec["key"], spec["sandbox"])
         return res
 
     def go() -> Report:
         tasks = with_prompt(load_tasks(spec["task_dir"], spec["only"]), spec["prompt"])
-        emit(type="start", total=len(tasks))
+        emit(type="start", total=len(tasks), apart=sum(bool(t.behavior) for t in tasks))
         kept = {i: Report.load(d / "tasks" / f"{t.id}.json").results[0] for i, t in enumerate(tasks) if t.id in _finished(d)}
         for origin in dict.fromkeys(t.origin for t in tasks):   # alles Fehlbare vor dem ersten Modellaufruf (G10)
             start.prepare(origin)
@@ -430,7 +429,8 @@ def run_job(job_dir: str | Path) -> int:
         report = run_tasks(
             tasks, spec["model_id"], lambda i: kept.get(i) or one(tasks, i),
             on_task=lambda done, total, r: emit(type="task", done=done, total=total, task_id=r.task_id, score=r.score,
-                                                passed=r.passed, error=(r.error or r.grader_error)[:300], stop=r.stop,
+                                                passed=r.passed, behavior=r.behavior,
+                                                error=(r.error or r.grader_error)[:300], stop=r.stop,
                                                 latency_ms=r.latency_ms, kept=done - 1 in kept))
         report.total_time_s += sum(r.latency_ms for r in kept.values()) / 1000
         report.metadata.update(meta)

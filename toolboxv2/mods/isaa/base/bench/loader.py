@@ -7,13 +7,14 @@ from pathlib import Path
 
 import yaml
 
-from toolboxv2.mods.isaa.base.bench.core import LEVELS, PROMPTS, CheckSpec, Task
+from toolboxv2.mods.isaa.base.bench.core import BEHAVIORS, LEVELS, PROMPTS, CheckSpec, Task
 from toolboxv2.tb_core.lang import T
 
 FIELDS = {"id": str, "level": str, "title": str, "title_en": str, "start": str, "timeout": (int, float), "steps": int,
-          "prompt": str, "checks": list, "prompt_poor": str, "tools": str, "web": bool, "restore": list}
+          "prompt": str, "checks": list, "prompt_poor": str, "tools": str, "web": bool, "restore": list,
+          "behavior": dict}
 CHECK_FIELDS = {"id": str, "title": str, "title_en": str, "points": int, "required": bool}
-OPTIONAL = {"title_en", "start", "tools", "prompt_poor", "web", "restore", "points", "required"}
+OPTIONAL = {"title_en", "start", "tools", "prompt_poor", "web", "restore", "behavior", "points", "required"}
 
 
 def _fields(d, known: dict, where: str) -> None:
@@ -39,7 +40,7 @@ def load_task(path: Path) -> Task:
     for c in d["checks"]:
         _fields(c, CHECK_FIELDS, f"{f}, checks")
     checks = [CheckSpec(**c) for c in d["checks"]]
-    ids = [c.id for c in checks]
+    ids, behavior = [c.id for c in checks], d.get("behavior") or {}
     problems = [
         (not re.fullmatch(r"[\w-]+", d["id"]), T("id {0} hat Sonderzeichen", d["id"])),
         (d["level"] not in LEVELS, T("level {0} gibt es nicht ({1})", d["level"], ", ".join(LEVELS))),
@@ -52,6 +53,8 @@ def load_task(path: Path) -> Task:
         (any(c.points < 0 for c in checks) or sum(c.points for c in checks) != 100,
          T("Die Punkte ergeben zusammen nicht 100, sondern {0}", sum(c.points for c in checks))),
         (not any(c.required for c in checks), T("Kein Check ist Pflicht (required): Bestanden hieße dann nichts")),
+        (bool(behavior) and (set(behavior) != {"ok", *(c.id for c in checks if c.required)} or not {*map(str, behavior.values())} <= set(BEHAVIORS)),
+         T("behavior braucht ok und jeden Pflicht-Check, mit einem dieser Werte: {0}", ", ".join(BEHAVIORS))),
     ]
     problems += [(not (path / "checks.py").exists(), T("{0} fehlt", "checks.py")),
                  (not any((path / f"solution.{x}").exists() for x in ("patch", "py")),

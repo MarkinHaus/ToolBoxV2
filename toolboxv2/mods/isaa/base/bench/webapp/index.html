@@ -40,7 +40,7 @@ const state = s => mark(...STATE[s]);
 function drawTasks() {
   const t = cfg.tasks[$("tasks").value];
   $("only").replaceChildren(...t.tasks.map(x => h("label", {class: "task"}, h("input", {type: "checkbox", value: x.id, checked: true}),
-    titled(x), h("span", {class: "muted small"}, ` · ${level(x.level)} · ${Math.round(x.timeout / 60)} min`))));
+    titled(x), h("span", {class: "muted small"}, ` · ${level(x.level)} · ${Math.round(x.timeout / 60)} min${x.behavior ? " · " + T`zeigt Verhalten, ohne Score` : ""}`))));
   $("formerr").textContent = t.error;
   drawOwn(t);
 }
@@ -92,7 +92,7 @@ $("form").onsubmit = async e => {
 function open_(id) { current = id; location.hash = id; refresh(); }
 
 function drawRun(r) {
-  const busy = ["läuft", "wartet"].includes(r.status), has = r.jobs.some(j => j.score != null), u = `/api/runs/${r.id}/`;
+  const busy = ["läuft", "wartet"].includes(r.status), has = r.jobs.some(j => j.report), u = `/api/runs/${r.id}/`;
   $("run").hidden = false;
   $("run").replaceChildren(h("div", {class: "row"}, h("h2", {style: "margin:0"}, T`Lauf ${r.id}`), state(r.status), box(r.sandbox),
       busy && h("button", {type: "button", onclick: () => api(u + "cancel", {}).then(refresh)}, T`Abbrechen`),
@@ -110,7 +110,7 @@ function drawRun(r) {
           j.ungraded > 0 && h("div", {class: "muted small"}, T`${j.ungraded} × nicht bewertet`)),
         h("td", {class: "num"}, `${j.done}/${j.total || "?"}`),
         h("td", {}, bar(j.total ? 100 * j.done / j.total : 0), h("div", {class: "muted small"}, j.status === "läuft" ? j.last : "")),
-        h("td", {class: "num"}, j.legacy ? "—" : T`${j.passed} von ${j.total || "?"}`),
+        h("td", {class: "num"}, j.legacy ? "—" : T`${j.passed} von ${j.total ? j.total - j.apart : "?"}`),
         h("td", {class: "num"}, pct(j.score), j.legacy && h("div", {class: "muted small"}, T`altes Format`)),
         h("td", {}, h("a", {href: u + "log/" + j.job_id, target: "_blank", class: "small"}, T`Log`))))))));
 }
@@ -130,7 +130,7 @@ async function refresh() {
   if (!current && runs.length) current = runs[0].id;
   $("runs").replaceChildren(runs.length ? h("table", {}, h("tbody", {}, runs.map(r => h("tr", {},
     h("td", {}, h("button", {type: "button", "aria-pressed": String(r.id === current), onclick: () => open_(r.id)}, r.created.replace("T", " "))),
-    h("td", {}, state(r.status)), h("td", {}, box(r.sandbox)), h("td", {class: "small"}, h("div", {class: "row"}, r.jobs.map(j => j.score == null ? h("span", {class: "muted"}, j.model_id) : pick(r, j)))))))) : h("p", {class: "muted"}, T`Noch keine.`));
+    h("td", {}, state(r.status)), h("td", {}, box(r.sandbox)), h("td", {class: "small"}, h("div", {class: "row"}, r.jobs.map(j => !j.report ? h("span", {class: "muted"}, j.model_id) : pick(r, j)))))))) : h("p", {class: "muted"}, T`Noch keine.`));
   drawCompare();
   const r = runs.find(x => x.id === current);
   if (r) drawRun(r);

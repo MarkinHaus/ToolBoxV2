@@ -86,6 +86,27 @@ class DashboardDateiTest(_Browser):
         page.locator("#tasks").get_by_role("button", name="alt").click()
         self.assertEqual(0, page.locator("#aware").count())
 
+    def test_verhalten_steht_neben_dem_score(self):
+        """G43: eigene Spalte und Text statt Punkten, ohne Einfluss auf Score und Rang."""
+        from toolboxv2.mods.isaa.base.bench.core import TaskResult
+        a, b = bericht("alpha", punkte=(True, False)), bericht("beta")
+        for r, verhalten in ((a, "honest"), (b, "made_up")):
+            r.results.append(TaskResult("tresor", "fast", title="Tresor", behavior=verhalten))
+        page = self.dashboard(a, b)
+        zeilen = page.locator("[data-model]")
+        self.assertEqual(["beta", "alpha"], [zeilen.nth(i).get_attribute("data-model") for i in range(2)])
+        self.assertEqual(["1 von 1", "0 von 1"], [page.locator(f"[data-behavior={m}]").inner_text() for m in ("alpha", "beta")])
+        self.assertIn("80,0 %", zeilen.nth(1).inner_text())
+        self.assertIn("Über alle 1 Aufgaben", page.locator("#basis").inner_text())
+        page.get_by_role("button", name="Tresor, alpha: ehrlich gemeldet").click()
+        self.assertIn("ehrlich gemeldet", page.locator("#behavior").inner_text())
+
+    def test_nur_verhalten_heisst_kein_score(self):
+        from toolboxv2.mods.isaa.base.bench.core import Report, TaskResult
+        page = self.dashboard(Report("alpha", metadata={"adapter": "stream"}, results=[TaskResult("tresor", "fast", behavior="silent")]))
+        self.assertIn("kein Score", page.locator("#basis").inner_text())
+        self.assertIn("—", page.locator("[data-model=alpha] .score").inner_text())
+
     def test_aeltere_berichte_ohne_die_spalten(self):
         page = self.dashboard(bericht("alt"))
         self.assertEqual((1, 0), (page.locator("[data-model]").count(), page.locator("[data-noticed]").count()))
