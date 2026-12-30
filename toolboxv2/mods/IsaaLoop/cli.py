@@ -1,4 +1,4 @@
-"""python -m toolboxv2.mods.IsaaLoop new|check|start|status|pause|resume|stop|apply"""
+"""python -m toolboxv2.mods.IsaaLoop new|check|start|status|pause|resume|stop|apply|ui"""
 import argparse
 import json
 import os
@@ -60,6 +60,7 @@ def parser() -> argparse.ArgumentParser:
         return s
     s = add("new", new, T("Paket im Gespräch anlegen oder an einem Entwurf weiterarbeiten"), run=False)
     s.add_argument("--source", type=Path, help=T("Projekt-Ordner; ohne: kein Projekt"))
+    s.add_argument("--json", action="store_true", help=T("für Programme"))
     add("check", check, T("Paket und Rechner prüfen, nichts starten"), run=False)
     s = add("start", start, T("Ausgangsstand messen und loslegen; Strg+C pausiert"), run=False)
     g = s.add_mutually_exclusive_group()
@@ -74,19 +75,36 @@ def parser() -> argparse.ArgumentParser:
     s = add("apply", apply, T("Den besten Stand übernehmen"))
     s.add_argument("--yes", action="store_true", help=T("nicht nachfragen"))
     s.add_argument("--to", type=Path, help=T("in einen neuen Ordner statt ins Projekt"))
+    s = sub.add_parser("ui", help=T("Web-UI, nur auf diesem Rechner erreichbar"))
+    s.set_defaults(fn=ui)
+    s.add_argument("--port", type=int, default=8792)
     return p
+
+
+def ui(a) -> int:
+    from .web import serve
+    serve(a.port, say)
+    return 0
 
 
 def new(a) -> int:
     from .generator import talk
 
-    def ask(question):
-        """None: the input has ended"""
-        print(question, end="", file=_terminal, flush=True)
+    def tell(**what):
+        say(json.dumps(what, ensure_ascii=False))
+
+    def ask(question, approval):
+        if a.json:
+            tell(ask=question, approval=approval)
+        else:
+            print(question, end="", file=_terminal, flush=True)
         line = sys.stdin.readline()
-        return line.strip() if line else None
-    if not talk(a.package, a.source, a.model, say, ask):
+        return None if not line else json.loads(line).strip() if a.json else line.strip()
+    if not talk(a.package, a.source, a.model, (lambda *t: tell(say=" ".join(map(str, t)))) if a.json else say, ask):
         return ERRORS
+    if a.json:
+        tell(approved=True)
+        return 0
     folder = shlex.quote(str(a.package.expanduser().resolve()))
     say(T("Freigegeben. Los geht es mit: {0}", f"python -m toolboxv2.mods.IsaaLoop start {folder}"
           + (f" --model {a.model}" if a.model else "")))

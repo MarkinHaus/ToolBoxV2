@@ -1,6 +1,6 @@
-# OODA 4: Bauen (isaa loop, Schritt 1 bis 3)
+# OODA 4: Bauen (isaa loop, Schritt 1 bis 4)
 
-Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mods/IsaaLoop/README.md). Fertig sind **ein Agent, ein Lauf, Kommandozeile** (Schritt 1) der **Generator** (Schritt 2) und **mehrere Agents mit Austausch** (Schritt 3), beide unten. Es fehlen: Web-UI, Team.
+Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mods/IsaaLoop/README.md). Fertig sind **ein Agent, ein Lauf, Kommandozeile** (Schritt 1), der **Generator** (Schritt 2), **mehrere Agents mit Austausch** (Schritt 3) und die **Web-UI** (Schritt 4). Es fehlt: Team.
 
 ## Was wo liegt (`toolboxv2/mods/IsaaLoop/`)
 
@@ -107,3 +107,30 @@ Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mo
 | Anbieter-Limits | jeder Agent wartet für sich, sie stimmen sich nicht ab |
 | Docker-Netz `tb-sandbox-alone` | bleibt nach dem Lauf bestehen, leer und wiederverwendet |
 | Fund außerhalb des Auftrags, nicht geändert | `test_job_session_isolation.py::…test_b7_job_create_default…` ist rot, wenn `test_icli2_omni_track.py` oder `test_agent_world_model.py` vorher im selben Prozess lief. Auf reinem `master` genauso |
+
+# Schritt 4: Web-UI
+
+| Datei | Aufgabe |
+|---|---|
+| `web.py` | Server (FastTB). Liest die Läufe und startet für jede Arbeit den normalen Befehl als eigenen Prozess |
+| `webapp/index.html`, `en.json` | die Seite und ihr Englisch. Aussehen und Helfer kommen vom isaa bench |
+| `agent.py` | neu: Protokoll je Runde (`agent-<n>/log/`) und Bilder |
+| `cli.py`, `generator.py` | `ui`, dazu `new --json` für die UI |
+
+| Prüfung | Ergebnis |
+|---|---|
+| `test_web.py` | 13, von außen über HTTP |
+| `test_web_browser.py` (`--online`) | 5, im echten Browser: vom Gespräch bis zum Branch |
+| `test_web_language.py` | 4, jeder Text in beiden Sprachen |
+| Bilder | hell, dunkel, schmal angesehen |
+
+**Beim Bauen gefunden und behoben**
+
+| Fund | Lösung |
+|---|---|
+| Aus Schritt 1: Am Rundenende sollte der Loop auf noch laufende Werkzeug-Aufrufe warten, tat es aber nicht. isaa gibt Werkzeuge als Coroutine heraus, der Schutz sah nur deren Anlegen | Der Aufruf läuft jetzt ganz in seinem Thread zu Ende (`test_calls.py`) |
+
+| Offen | Stand |
+|---|---|
+| Windows | hier nicht prüfbar. Das Unterbrechen eines Gesprächs nutzt dort `CTRL_BREAK` |
+| Frischer Klon ohne gebautes `tb_web/tbjs/dist/tbjs.css` | FastTB startet dann gar nicht, auch der bench nicht. Nicht geändert. Bauen: `npm ci && npm run build` in `toolboxv2/tb_web/tbjs` |

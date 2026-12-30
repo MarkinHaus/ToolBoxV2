@@ -130,6 +130,7 @@ ONLINE = frozenset({
     # isaa bench: echter Browser, Docker (baut beim ersten Lauf das Image)
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_docker.py',
+    'toolboxv2/mods/IsaaLoop/tests/test_web_browser.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py',
     'toolboxv2/mods/isaa/model_tool_test.py',
@@ -197,7 +198,7 @@ SLOW = frozenset({
     # isaa loop: Befehl, Agent, git und Schein-Docker als echte Prozesse
     *(f"toolboxv2/mods/IsaaLoop/tests/{f}.py" for f in ("test_control", "test_doubles", "test_empty_start", "test_generator",
                                                         "test_generator_breaks", "test_parallel", "test_real_docker", "test_real_parallel",
-                                                        "test_rounds", "test_source")),
+                                                        "test_rounds", "test_source", "test_web")),
     'toolboxv2/mods/IsaaLoop/tests/test_exchange.py::Files',
     # tb_data P5 (V4): seriell gemessen >= 1,5 s (Unterprozesse `tb data …`, Busy-Timeout, 3 Prozesse)
     'toolboxv2/tb_data/tests/test_cli.py',

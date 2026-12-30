@@ -374,7 +374,7 @@ def _up(x: float) -> float:
 
 
 def talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
-    """The whole dialog. True: approved."""
+    """The whole dialog. True: approved. ask(question, approval) -> line, None = the input has ended"""
     from toolboxv2.mods.isaa.base.bench.llm import check_model
     g = Generator(folder, source, model, say)
     try:
@@ -405,7 +405,12 @@ def talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
             return answer
         finally:
             working.clear()
-    g.guard = lambda: signal.signal(signal.SIGINT, ctrl_c)
+
+    def guard():
+        for name in ("SIGINT", "SIGBREAK"):             # SIGBREAK: Windows, from the web UI
+            if hasattr(signal, name):
+                signal.signal(getattr(signal, name), ctrl_c)
+    g.guard = guard
     # Asking happens between the turns, not inside of the event loop: Ctrl+C has to end it
     with asyncio.Runner() as runner:
         try:
@@ -413,9 +418,9 @@ def talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
                 g.guard()
                 if g.ready:
                     say("\n" + g.summary())
-                    line = ask(T("Freigeben? j = ja, sonst schreib, was anders sein soll: "))
+                    line = ask(T("Freigeben? j = ja, sonst schreib, was anders sein soll: "), True)
                 else:
-                    line = ask("> ")
+                    line = ask("> ", False)
                 if line is None:
                     if g.state["talk"]:
                         say("\n" + T("Entwurf gespeichert. Weiter mit: {0}", f"new {shlex.quote(str(g.folder))}"))

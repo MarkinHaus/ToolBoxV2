@@ -147,7 +147,7 @@ class Run:
         return {"id": self.id, "folder": str(self.folder), "state": self.status, "reason": reason, "round": s["round"],
                 "rounds": p.get("rounds"), "best": s["best"], "base": s["base"], "tokens": s["tokens"],
                 "agents": [{k: a[k] for k in ("agent", "round", "score", "commit")} for a in s["agents"]],
-                "model": self.info["model"], "source": self.info["source"]}
+                "model": self.info["model"], "source": self.info["source"], "created": self.info["created"]}
 
 
 def every() -> list[Run]:

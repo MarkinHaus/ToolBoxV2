@@ -1,5 +1,6 @@
 """One round of one agent: its state into the sandbox, let it work, fetch the result (specs §6)."""
 import asyncio
+import json
 import shutil
 import time
 import uuid
@@ -16,6 +17,8 @@ from .source import MAX_BYTES, PEERS, TooLarge
 
 BUILT_IN = ["sandbox_shell", "sandbox_edit", "sandbox_view", "sandbox_code", "sandbox_browser"]
 HINT_AT = 0.8
+SHOWN = 2000                                            # characters of a call that the log keeps
+PICTURES = 30                                           # per round
 GIVE_UP_S = 3600                                        # that long the provider may fail before the run pauses
 DEAD = {401, 402, 403, 404}                             # waiting does not help
 IMAGES = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF")
@@ -166,6 +169,56 @@ def instructions(package: Package, state: dict, rows: list[dict], number: int, p
     return "\n".join(out)
 
 
+class Journal:
+    """What the agent does in one round, for the person who watches: <folder>/log/round-<n>.jsonl and pictures."""
+
+    def __init__(self, folder: Path, number: int):
+        self.folder, self.number, self.pictures = folder / "log", number, 0
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.file = self.folder / f"round-{number}.jsonl"
+        for old in (self.file, *self.folder.glob(f"round-{number}-*")):     # the round was cut off before
+            old.unlink(missing_ok=True)
+
+    def note(self, tool: str, **what) -> None:
+        with self.file.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": round(time.time(), 1), "tool": tool, **what}, ensure_ascii=False) + "\n")
+
+    @staticmethod
+    def short(value) -> str:
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        return text if len(text) <= SHOWN else f"{text[:SHOWN // 2]}\n…\n{text[-SHOWN // 2:]}"
+
+    def watch(self, name: str, fn):
+        """The same function (sync or async), with its calls in the log."""
+        import functools
+        import inspect
+
+        def begin(args, kw):
+            self.note(name, input=self.short({**dict(enumerate(args)), **kw}))
+
+        def end(out):
+            self.note(name, output=self.short(out))
+            return out
+        if inspect.iscoroutinefunction(fn):
+            @functools.wraps(fn)
+            async def watched(*args, **kw):
+                begin(args, kw)
+                return end(await fn(*args, **kw))
+        else:
+            @functools.wraps(fn)
+            def watched(*args, **kw):
+                begin(args, kw)
+                return end(fn(*args, **kw))
+        return watched
+
+    def picture(self, file: Path) -> None:
+        if self.pictures < PICTURES:
+            self.pictures += 1
+            name = f"round-{self.number}-{self.pictures}.img"
+            shutil.copy(file, self.folder / name)
+            self.note("look", picture=name)
+
+
 class Agent:
     """The container stays for the whole run, the conversation is new in every round."""
 
@@ -212,7 +265,7 @@ class Agent:
                               alone=True))
 
     async def work(self, archive: Path, state: dict, rows: list[dict], number: int, peer: dict | None = None) -> Work:
-        done, said = asyncio.Event(), []
+        done, said, journal = asyncio.Event(), [], Journal(self.folder, number)
 
         def submit(idea: str) -> str:
             """Finish this round. idea: one or two sentences on what you changed and why it should help."""
@@ -227,6 +280,7 @@ class Agent:
                 await asyncio.to_thread(self._fetch, box, path, file, 20 * 1024 ** 2)
                 if not file.read_bytes()[:4].startswith(IMAGES):
                     return f"Error: {path} is not a picture"
+                journal.picture(file)
                 return await agent.look_at(str(file), question)
             except TooLarge as e:
                 return f"Error: {e}"
@@ -235,7 +289,7 @@ class Agent:
 
         builder = self._builder()
         for tool in (submit, web_search, look):
-            builder.add_tool(tool, category=["core"])
+            builder.add_tool(journal.watch(tool.__name__, tool), category=["core"])
         agent = await builder.build()
         clock, broken = Clock(), []
         sid = f"r{number}_{uuid.uuid4().hex[:6]}"       # its own folder /work/<sid>
@@ -244,7 +298,7 @@ class Agent:
             session = await open_session(agent, sid, self.model, clock, broken)
             for name in BUILT_IN:                       # they wait for the container: not in the event loop
                 entry = agent.tool_manager._session_registry[sid][name]
-                entry.function = self._threaded(entry.function)
+                entry.function = journal.watch(name, self._threaded(entry.function))
             box = await self._sandbox(self._open, session, archive)
             clock.restart()
             limit, told = self.package.time.round_min * 60, False
@@ -276,7 +330,10 @@ class Agent:
     def _threaded(self, fn):
         def guarded(done, kw):
             try:
-                return "Error: the round is over" if self.closed else fn(**kw)
+                if self.closed:
+                    return "Error: the round is over"
+                out = fn(**kw)                          # isaa makes a coroutine of every tool: run it here, to its end
+                return asyncio.run(out) if asyncio.iscoroutine(out) else out
             finally:
                 done.set_result(None)
                 self.busy.discard(done)

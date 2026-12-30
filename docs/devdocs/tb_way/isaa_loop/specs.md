@@ -206,3 +206,19 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T29 | Absturz, Strg+C oder totes Modell bei **einem** Agent: Die ganze Runde zählt nicht und beginnt für alle neu, jeder mit seinem Stand |
 | T30 | `exchange.jsonl` im Lauf-Ordner: Runde, von wem, an wen, Commit, Score. Nur für dich, die Agents sehen es nicht |
 | T31 | `status` zeigt den Besten und dazu jeden Agent mit seinem Score |
+
+## 14. Festlegungen aus den Tests (OODA 3, Schritt 4: Web-UI)
+
+`tests/test_web.py` (über HTTP), `tests/test_web_browser.py` (Klicks im echten Browser), `tests/test_web_language.py`.
+
+| # | Festlegung |
+|---|---|
+| T32 | `ui [--port 8792]`. Die UI zeigt und startet nur. Jede Arbeit macht der normale Befehl als eigener Prozess: **Läufe laufen weiter, wenn die UI endet**, Terminal und UI sehen dieselben Läufe |
+| T33 | Nur `127.0.0.1`; fremder `Origin` → 403, fremder `Host` → 401 (gilt nicht als dieser Rechner, so prüft es `tb_web`). Unbekanntes → 404, falsche Eingabe → 400 mit demselben Text wie im Terminal |
+| T34 | Offene Änderungen im Projekt: Die UI fragt „mit diesen Änderungen“ oder „nur letzter Commit“, vorher startet nichts |
+| T35 | Startet ein Lauf nicht, steht der Grund bei „Lauf starten“, bis man ihn wegklickt |
+| T36 | Generator-Dialog: eine Antwort darf mehrere Zeilen haben. Freigeben ist ein Knopf. Unterbrechen räumt auf, der Entwurf bleibt und geht mit demselben Namen weiter. Endet die UI, endet das Gespräch genauso |
+| T37 | Neue Pakete liegen unter `<Daten>/isaa_loop/packages/<name>`, oder am angegebenen ganzen Pfad |
+| T38 | Live-Log: je Agent und Runde jeder Werkzeug-Aufruf mit Eingabe und Antwort (gekürzt auf 2000 Zeichen), dazu die Bilder, die der Agent angesehen hat (höchstens 30 je Runde). Liegt im Lauf-Ordner unter `agent-<n>/log/`, der Agent sieht es nicht |
+| T39 | Diff je Ergebnis: gegen den Stand davor oder gegen den Anfang |
+| T40 | `apply` im Browser: Git → Branch, kein Projekt → Zielordner nötig, Ordner ohne Git → erst nach Rückfrage |

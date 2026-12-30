@@ -765,7 +765,15 @@
   "Stopp": "Stop",
   "mode: Teams gibt es noch nicht, nur team: off": "mode: teams do not exist yet, only team: off",
   "Agent {0}: Score {1} aus Runde {2}": "Agent {0}: score {1} from round {2}",
-  "Modus": "Mode"
+  "Modus": "Mode",
+  "isaa loop: {0}  (Strg+C beendet die UI; Läufe laufen weiter)": "isaa loop: {0}  (Ctrl+C ends the UI; runs go on)",
+  "Der Generator arbeitet noch": "The generator is still working",
+  "Kein Paket gewählt": "No package chosen",
+  "Das Paket braucht einen Namen": "The package needs a name",
+  "An {0} wird schon gearbeitet": "{0} is already being worked on",
+  "Kein Text": "No text",
+  "{0!r}: nur Buchstaben, Ziffern, - und _, oder ein ganzer Pfad": "{0!r}: only letters, digits, - and _, or a full path",
+  "{0} Änderungen in {1} sind nicht committet.": "{0} changes in {1} are not committed."
  },
  "web": {
   "Quelltext": "Source code",

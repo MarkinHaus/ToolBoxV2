@@ -18,6 +18,7 @@ python -m toolboxv2.mods.IsaaLoop start <paket> --model <anbieter/modell>
 | `status [lauf] [--json]` | alle Läufe oder einer |
 | `pause` · `resume` · `stop [lauf]` | nach der Runde anhalten · weiter · endgültig beenden |
 | `apply [lauf]` | besten Stand übernehmen: Branch `loop/<name>`, Dateien nach Rückfrage, oder `--to <ordner>` |
+| `ui [--port 8792]` | alles davon im Browser, siehe unten |
 
 Quelle (`source` in `env.yaml`):
 
@@ -39,6 +40,23 @@ mode: {agents: 4, share: half}      # half, all oder none
 Jeder Agent hat eigenen Container und eigenen Stand. Am Anfang einer Runde bekommt bei `half` die Hälfte der anderen den besten Stand als `.peers/best/`, vorher wird er nachgemessen. Bei zwei Agents geschieht das nur jede zweite Runde. Wer wann was bekommen hat, steht im Lauf-Ordner in `exchange.jsonl`. `limits` gilt je Agent, Tokens fallen für jeden an.
 
 Offene Änderungen im Git-Projekt: `start` verlangt `--with-changes` (sie gehören zum Ausgangsstand) oder `--only-committed` (sie bleiben außen vor).
+
+## Im Browser
+
+```bash
+python -m toolboxv2.mods.IsaaLoop ui
+```
+
+Dann `http://127.0.0.1:8792` öffnen. Nur dieser Rechner kommt darauf.
+
+| Bereich | Was du dort machst |
+|---|---|
+| Neues Paket | Gespräch mit dem Generator, am Ende `Freigeben`. `Unterbrechen` lässt den Entwurf liegen, derselbe Name setzt ihn fort |
+| Lauf starten | Paket wählen. Bei offenen Änderungen im Projekt fragt die Seite nach |
+| Lauf | Score je Agent, wer wessen Stand bekam, alle Runden. Pause, Weiter, Beenden, besten Stand übernehmen |
+| Runde anklicken | Unterschied zum Stand davor oder zum Anfang, dazu jeder Schritt des Agents und die Bilder, die er sich angesehen hat. Die laufende Runde siehst du live |
+
+Läufe laufen weiter, wenn du die UI beendest. Ein offenes Gespräch endet mit ihr, der Entwurf bleibt. Neue Pakete liegen im Datenordner unter `isaa_loop/packages/`.
 
 ## Paket
 

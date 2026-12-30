@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>isaa loop</title><style>{{CSS}}
+:root{--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}}
+:root[data-theme=dark]{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}
+svg text{fill:var(--ink2);font:12px system-ui,sans-serif}svg .strong{fill:var(--ink);font-weight:600}
+.key{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.tip{position:fixed;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;box-shadow:0 2px 8px #0003;z-index:9;max-width:340px}
+.say{border-radius:10px;padding:8px 12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;max-width:85%}
+.say.program{background:var(--bg)}.say.user{background:var(--track);margin-left:auto;width:fit-content}
+.say.note{font:13px ui-monospace,monospace;color:var(--ink2);max-width:none;margin:2px 0;padding:2px 0}.big{font-size:26px;font-weight:600}.add{color:var(--good)}.del{color:var(--crit)}
+#talkbox,#log{max-height:460px;overflow:auto}#log{margin-top:10px}#log img{max-width:100%;border-radius:8px}
+tr.pick{cursor:pointer}tr.pick:hover{background:var(--bg)}
+</style></head>
+<body><main>
+<h1>isaa loop</h1><p class="muted">{{Agents verbessern ein Projekt Runde für Runde. Ein festes Eval entscheidet, was bleibt.}}</p>
+<p class="err" id="alert" role="alert"></p>
+<section class="card"><h2>{{Neues Paket}}</h2>
+<p class="muted small">{{Im Gespräch entstehen Aufgabe und Eval. Ein Entwurf mit demselben Namen geht weiter.}}</p>
+<form id="new"><div class="grid">
+ <div><label class="f" for="nname">{{Name oder ganzer Pfad}}</label><input id="nname" required autocomplete="off" placeholder="mein-paket"></div>
+ <div><label class="f" for="nsource">{{Projekt-Ordner, leer = kein Projekt}}</label><input id="nsource" autocomplete="off"></div>
+ <div><label class="f" for="nmodel">{{Modell}}</label><input id="nmodel" placeholder="openrouter/…"></div></div>
+<p><button class="main" type="submit">{{Gespräch beginnen}}</button></p></form>
+<div id="talk" hidden><h3 id="talkname"></h3><div id="talkbox" aria-live="polite"></div>
+ <form id="say"><label class="f" for="text" id="saylabel"></label><textarea id="text" rows="3"></textarea>
+ <div class="row" style="margin-top:8px" id="saybuttons"></div></form></div></section>
+<section class="card"><h2>{{Lauf starten}}</h2>
+<form id="start"><div class="grid">
+ <div><label class="f" for="package">{{Paket}}</label><input id="package" list="packages" required autocomplete="off"><datalist id="packages"></datalist></div>
+ <div><label class="f" for="model">{{Modell}}</label><input id="model" placeholder="openrouter/…"></div></div>
+<p class="small" id="dockerhint" role="status"></p><p class="err" id="starterr" role="alert"></p>
+<div class="row" id="startbuttons"></div></form><div id="starts"></div></section>
+<section class="card"><h2>{{Läufe}}</h2><div class="scroll" id="runs"></div></section>
+<section class="card" id="run" hidden>
+ <div class="row" id="head"></div><p class="err" id="runerr" role="alert"></p><p id="runsay" role="status" style="white-space:pre-wrap;max-height:220px;overflow:auto"></p>
+ <div class="row" id="tiles" style="gap:36px;align-items:flex-start"></div>
+ <h3 style="margin-top:18px">{{Score je Agent}}</h3><div id="legend" class="row small"></div><div class="scroll" id="chart"></div>
+ <div id="treebox"><h3 style="margin-top:18px">{{Wer hat was bekommen}}</h3><div class="scroll" id="tree"></div></div>
+ <h3 style="margin-top:18px">{{Runden}}</h3><div class="scroll" id="rows" style="max-height:420px;overflow:auto"></div>
+</section>
+<section class="card" id="detail" hidden><div class="row" id="dhead"></div><div class="scroll" id="diff"></div>
+ <h3 style="margin-top:18px">{{Was der Agent getan hat}}</h3><div class="row" id="logpick"></div><div id="log" aria-live="off"></div></section>
+</main>
+<script>{{COMMON}}</script>
+<script>
+const $ = id => document.getElementById(id);
+let run = null, current = location.hash.slice(1) || null, talk = null, seen = 0, shown = "", live = {agent: 1, number: 0, count: 0, works: false}, follow = true, detail = null;
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) throw Object.assign(new Error(d.message || d.error || r.statusText), d);
+  return d;
+}
+const STATE = {"wartet": ["", "○", T`wartet`], "läuft": ["", "●", T`läuft`], "fertig": ["good", "✓", T`fertig`], "fehler": ["crit", "✗", T`Fehler`],
+  "abgebrochen": ["warnc", "■", T`beendet`], "pausiert": ["warnc", "‖", T`pausiert`], "unterbrochen": ["warnc", "!", T`unterbrochen`]};
+const DECISION = {base: ["", "•", T`Anfang`], keep: ["good", "✓", T`behalten`], discard: ["", "–", T`verworfen`], crash: ["crit", "✗", T`Absturz`],
+  adopted: ["", "→", T`übernommen`]};
+const REASON = {rounds: T`alle Runden gelaufen`, plateau: T`länger nichts verbessert`, score: T`Ziel-Score erreicht`, tokens: T`Token-Grenze erreicht`, hours: T`Zeit abgelaufen`};
+const num = v => v == null ? "—" : v.toLocaleString(NUM, {maximumSignificantDigits: 5});
+const color = a => a > 8 ? "var(--ink2)" : `var(--s${a})`;
+function s(tag, attrs, ...kids) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  e.append(...kids.filter(k => k != null)); return e;
+}
+const button = (text, onclick, more) => h("button", {type: "button", onclick, ...more}, text);
+const fail = where => e => { $(where).textContent = e.message; };
+
+// -- tooltip --------------------------------------------------------------------
+let tip = null;
+function hint(node, make) {
+  const show = e => { tip?.remove(); tip = h("div", {class: "tip"}, ...make()); document.body.append(tip);
+    const b = node.getBoundingClientRect(), x = e.clientX || b.right, y = e.clientY || b.bottom;
+    tip.style.left = Math.min(x + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.min(y + 14, innerHeight - tip.offsetHeight - 8) + "px"; };
+  node.addEventListener("pointermove", show); node.addEventListener("focus", show);
+  for (const x of ["pointerleave", "blur"]) node.addEventListener(x, () => { tip?.remove(); tip = null; });
+  return node;
+}
+
+// -- generator --------------------------------------------------------------------
+$("new").onsubmit = async e => {
+  e.preventDefault(); $("alert").textContent = "";
+  try { talk = (await api("/api/talks", {package: $("nname").value, source: $("nsource").value, model: $("nmodel").value})).id; seen = 0; $("talkbox").replaceChildren(); hear(); }
+  catch (err) { fail("alert")(err); }
+};
+$("say").onsubmit = e => { e.preventDefault(); send($("text").value); };
+$("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("text").value); } };
+async function send(text) {
+  if (!text.trim()) return;
+  try { await api("/api/talks/" + talk, {text}); $("text").value = ""; hear(); } catch (e) { fail("alert")(e); }
+}
+let hearing = 0;
+async function hear() {
+  const mine = ++hearing, id = talk;
+  if (!id) return;
+  let t;
+  try { t = await api(`/api/talks/${id}?after=${seen}`); } catch (e) { return void ($("talk").hidden = true, talk = null); }
+  if (mine !== hearing) return;
+  $("talk").hidden = false; $("talkname").textContent = t.folder; seen = t.count;
+  const box = $("talkbox"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.append(...t.events.filter(x => x.text).map(x => h("div", {class: "say " + (x.who === "program" && /^\s/.test(x.text) ? "note" : x.who)}, x.text.replace(/^\n+/, ""))));
+  if (end || t.events.length) box.scrollTop = box.scrollHeight;
+  const state = t.state + t.approved, open = ["asks", "approve"].includes(t.state);
+  if ($("say").dataset.state !== id + state) {
+    $("say").dataset.state = id + state;
+    $("text").hidden = $("saylabel").hidden = !open;
+    $("saylabel").textContent = t.state === "approve" ? T`Freigeben, oder schreib, was anders sein soll:` : T`Deine Antwort (Enter sendet, Umschalt+Enter neue Zeile):`;
+    const stop = button(T`Unterbrechen, Entwurf bleibt`, () => api(`/api/talks/${id}/stop`, {}).then(hear).catch(fail("alert")));
+    $("saybuttons").replaceChildren(...t.state === "over" ? [t.approved ? mark("good", "✓", T`Freigegeben`) : mark("warnc", "■", T`Gespräch beendet, der Entwurf bleibt`)]
+      : t.state === "working" ? [mark("", "●", T`arbeitet …`), stop]
+      : [t.state === "approve" && button(T`Freigeben`, () => send("j"), {class: "main"}), h("button", {type: "submit"}, T`Senden`), stop].filter(Boolean));
+    if (open) $("text").focus({preventScroll: true});
+    if (t.state === "over") { configure(); if (t.approved) $("package").value = t.folder; }
+  }
+  if (t.state !== "over") setTimeout(() => mine === hearing && hear(), 700);
+}
+
+// -- start ------------------------------------------------------------------------
+async function configure() {
+  const c = await api("/api/config");
+  for (const id of ["model", "nmodel"]) if (!$(id).value) $(id).value = c.model;
+  $("packages").replaceChildren(...c.packages.filter(p => !p.draft && !p.problem).map(p => h("option", {value: p.path}, p.name)));
+  $("dockerhint").replaceChildren(c.docker ? mark("crit", "✗", c.docker) : mark("good", "✓", T`Docker läuft`));
+}
+function startbuttons(undecided) {
+  const go = changes => async () => { $("starterr").textContent = "";
+    try { await api("/api/runs", {package: $("package").value, model: $("model").value, changes}); startbuttons(); refresh(); }
+    catch (e) { $("starterr").textContent = e.message; startbuttons(e.undecided); } };
+  $("start").onsubmit = e => { e.preventDefault(); if (!undecided) go(null)(); };
+  $("startbuttons").replaceChildren(...undecided ? [button(T`Mit diesen Änderungen starten`, go(true)), button(T`Nur mit dem letzten Commit starten`, go(false)), button(T`Abbrechen`, () => { $("starterr").textContent = ""; startbuttons(); })]
+    : [h("button", {class: "main", type: "submit"}, T`Starten`)]);
+}
+$("package").oninput = () => { $("starterr").textContent = ""; startbuttons(); };
+
+// -- runs ---------------------------------------------------------------------------
+function choose(id) { current = id; location.hash = id; shown = ""; run = null; detail = null; follow = true; $("detail").hidden = true; for (const x of ["runerr", "runsay"]) $(x).textContent = ""; refresh(); }
+function drawRuns(d) {
+  $("starts").replaceChildren(...d.starts.map(x => h("div", {}, h("div", {class: "row"}, x.failed ? mark("crit", "✗", T`${x.label} startet nicht`) : mark("", "●", T`${x.label}: Ausgangsstand wird gemessen`),
+    x.failed && button(T`Weg damit`, () => api(`/api/starts/${x.id}/forget`, {}).then(refresh))), x.failed && h("pre", {}, x.text))));
+  $("runs").replaceChildren(d.runs.length ? h("table", {}, h("thead", {}, h("tr", {}, [T`Lauf`, T`Status`, T`Runde`, T`Score`, T`Anfang`].map((t, i) => h("th", {scope: "col", class: i > 1 && "num"}, t)))),
+    h("tbody", {}, d.runs.map(r => h("tr", {}, h("td", {}, button(r.id, () => choose(r.id), {"aria-pressed": String(r.id === current)})), h("td", {}, mark(...STATE[r.state])),
+      h("td", {class: "num"}, r.rounds ? `${r.round}/${r.rounds}` : r.round), h("td", {class: "num"}, num(r.best.score)), h("td", {class: "num"}, num(r.base.score)))))) : h("p", {class: "muted"}, T`Noch kein Lauf`));
+}
+let busy = false;
+async function act(name, body) {
+  busy = true; $("runerr").textContent = $("runsay").textContent = ""; shown = ""; drawHead();
+  try { $("runsay").textContent = (await api(`/api/runs/${current}/${name}`, body || {})).text; }
+  catch (e) { fail("runerr")(e); }
+  busy = false; shown = ""; refresh();
+}
+function drawHead() {
+  const r = run, works = ["läuft", "wartet"].includes(r.state), over = ["fertig", "abgebrochen"].includes(r.state), better = r.best.commit !== r.base.commit;
+  const to = h("input", {id: "to", "aria-label": T`Zielordner`, placeholder: T`Zielordner`, style: "width:260px"});
+  $("head").replaceChildren(...[h("h2", {style: "margin:0"}, r.id), mark(...STATE[r.state]), h("span", {class: "muted"}, REASON[r.reason] || r.reason),
+    works && button(T`Pause nach der Runde`, () => act("pause"), {disabled: busy}), !works && !over && button(T`Weiter`, () => act("resume"), {disabled: busy, class: "main"}),
+    !over && button(T`Beenden`, () => confirm(T`Endgültig beenden? Der beste Stand bleibt.`) && act("stop"), {disabled: busy}),
+    better && r.kind === "none" && to,
+    better && button(T`Besten Stand übernehmen`, () => { const x = r.kind === "none" ? to.value.trim() : "";
+      if (r.kind === "none" && !x) return void ($("runerr").textContent = T`Gib den Zielordner an`);
+      if (r.kind !== "folder" || confirm(T`Dateien in ${r.source} überschreiben? Den Unterschied siehst du unten bei der besten Runde.`)) act("apply", {to: x}); }, {disabled: busy})].filter(Boolean));
+}
+function tile(label, value, note) { return h("div", {}, h("div", {class: "muted small"}, label), h("div", {class: "big"}, value), h("div", {class: "muted small"}, note)); }
+function drawRun() {
+  const r = run; $("run").hidden = false; drawHead();
+  const who = r.count > 1 && r.best.agent ? T`Agent ${r.best.agent}, Runde ${r.best.round}` : r.best.round ? T`aus Runde ${r.best.round}` : T`noch der Anfang`;
+  $("tiles").replaceChildren(tile(T`Bester Score`, num(r.best.score), who), tile(T`Anfang`, num(r.base.score), r.direction === "max" ? T`mehr ist besser` : T`weniger ist besser`),
+    tile(T`Runde`, r.rounds ? `${r.round}/${r.rounds}` : r.round), tile(T`Tokens`, int(r.tokens), r.model));
+  drawChart(); drawTree(); drawRows();
+}
+function ticks(lo, hi) {
+  const raw = (hi - lo || Math.abs(hi) || 1) / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x >= raw);
+  const out = []; for (let v = Math.floor(lo / step + 1e-9) * step; ; v += step) { out.push(+v.toPrecision(12)); if (v >= hi - step * 1e-9) return out; }
+}
+function drawChart() {
+  const all = run.course, n = Math.max(run.round, 1), W = Math.max(320, $("chart").clientWidth, n * 24 + 160), H = 240, L = 62, R = 90, top = 12, B = 30;
+  const flat = all.flat(), y = ticks(Math.min(...flat), Math.max(...flat)), lo = y[0], hi = y.at(-1);
+  const px = i => L + i * (W - L - R) / n, py = v => H - B - (v - lo) / (hi - lo || 1) * (H - B - top), every = Math.ceil(n / 12);
+  $("legend").replaceChildren(...all.length > 1 ? all.map((_, i) => h("span", {}, h("span", {class: "key", style: `background:${color(i + 1)}`}), T`Agent ${i + 1}`)) : []);
+  const svg = s("svg", {width: W, height: H, role: "img", "aria-label": T`Score je Agent über die Runden, dieselben Zahlen stehen in der Tabelle`});
+  for (const v of y) { const t = s("text", {x: L - 8, y: py(v) + 4, "text-anchor": "end"}); t.textContent = num(v); svg.append(s("line", {x1: L, x2: W - R, y1: py(v), y2: py(v), stroke: "var(--line)"}), t); }
+  for (let i = 0; i <= n; i += every) { const t = s("text", {x: px(i), y: H - 8, "text-anchor": "middle"}); t.textContent = i; svg.append(t); }
+  all.forEach((v, a) => svg.append(s("path", {d: "M" + v.map((z, i) => `${px(i)},${py(z)}`).join("L"), fill: "none", stroke: color(a + 1), "stroke-width": 2, "stroke-linejoin": "round"})));
+  all.forEach((v, a) => { svg.append(s("circle", {cx: px(v.length - 1), cy: py(v.at(-1)), r: 5, fill: color(a + 1), stroke: "var(--card)", "stroke-width": 2})); });
+  const best = s("text", {x: px(run.round) + 12, y: py(run.best.score) + 4, class: "strong"}); best.textContent = num(run.best.score); svg.append(best);
+  const line = s("line", {y1: top, y2: H - B, stroke: "var(--ink2)", visibility: "hidden"}); svg.append(line);
+  for (let i = 0; i <= run.round; i++) { const w = (W - L - R) / n, area = s("rect", {x: px(i) - w / 2, y: top, width: w, height: H - B - top, fill: "transparent", tabindex: 0, "aria-label": T`Runde ${i}`});
+    hint(area, () => { line.setAttribute("x1", px(i)); line.setAttribute("x2", px(i)); line.setAttribute("visibility", "visible");
+      return [h("div", {class: "muted"}, T`Runde ${i}`), ...all.map((v, a) => h("div", {}, h("span", {class: "key", style: `background:${color(a + 1)}`}), h("strong", {}, num(v[i])), " ", all.length > 1 && T`Agent ${a + 1}`))]; });
+    area.addEventListener("pointerleave", () => line.setAttribute("visibility", "hidden")); svg.append(area); }
+  $("chart").replaceChildren(svg);
+}
+function drawTree() {
+  $("treebox").hidden = run.count < 2; if (run.count < 2) return;
+  const n = run.round, G = 56, L = 80, top = 34, row = 40, W = L + (n + 1) * G, H = top + run.count * row;
+  const x = i => L + i * G, y = a => top + (a - 1) * row + 14, svg = s("svg", {width: W, height: H, role: "img", "aria-label": T`Runden je Agent und Weitergaben, dieselben Angaben stehen in der Tabelle`});
+  for (let i = 1; i <= n; i++) { const t = s("text", {x: x(i), y: 14, "text-anchor": "middle"}); t.textContent = i; svg.append(t); }
+  for (let a = 1; a <= run.count; a++) { const t = s("text", {x: 0, y: y(a) + 4}); t.textContent = T`Agent ${a}`; svg.append(t, s("line", {x1: x(0), x2: W - 10, y1: y(a), y2: y(a), stroke: "var(--line)"})); }
+  for (const e of run.exchange) for (const to of e.to) { const x1 = x(e.round - 1), x2 = x(e.round) - 11, p = s("path", {d: `M${x1},${y(e.from)}C${x1 + G / 2},${y(e.from)} ${x2 - G / 2},${y(to)} ${x2},${y(to)}`, fill: "none", stroke: "var(--s1)", "stroke-width": 2, "data-give": `${e.round}-${e.from}-${to}`});
+    svg.append(p, s("path", {d: `M${x2 - 6},${y(to) - 4}L${x2},${y(to)}L${x2 - 6},${y(to) + 4}`, fill: "none", stroke: "var(--s1)", "stroke-width": 2})); }
+  for (const r of run.rows.filter(r => r.round)) { const good = r.decision === "keep", g = s("g", {tabindex: 0, role: "button", style: "cursor:pointer", "aria-label": T`Runde ${r.round}, Agent ${r.agent}: ${DECISION[r.decision][2]}`});
+    const t = s("text", {x: x(r.round), y: y(r.agent) + 4, "text-anchor": "middle", style: good ? "fill:#fff" : "fill:var(--ink)"}); t.textContent = DECISION[r.decision][1];
+    g.append(s("circle", {cx: x(r.round), cy: y(r.agent), r: 14, fill: "transparent"}), s("circle", {cx: x(r.round), cy: y(r.agent), r: 9, fill: good ? "var(--s1)" : "var(--card)", stroke: r.decision === "crash" ? "var(--crit)" : good ? "var(--card)" : "var(--ink2)", "stroke-width": good ? 2 : 1.5}), t);
+    const got = run.exchange.find(e => e.round === r.round && e.to.includes(r.agent));
+    hint(g, () => [h("div", {class: "muted"}, T`Runde ${r.round}, Agent ${r.agent}`), h("div", {}, h("strong", {}, num(r.score)), " " + DECISION[r.decision][2]), got && h("div", {}, T`bekam den Stand von Agent ${got.from} (${num(got.score)})`), h("div", {class: "small"}, (r.idea || "").slice(0, 200))]);
+    g.onclick = () => open_(r); g.onkeydown = e => e.key === "Enter" && open_(r); svg.append(g); }
+  $("tree").replaceChildren(svg, h("div", {class: "row small muted"}, ["keep", "discard", "adopted", "crash"].map(k => h("span", {}, DECISION[k][1] + " " + DECISION[k][2])), h("span", {}, h("span", {class: "key", style: "background:var(--s1)"}), T`Stand weitergegeben`)));
+}
+function drawRows() {
+  const many = run.count > 1;
+  $("rows").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, [T`Runde`, many && T`Agent`, T`Ergebnis`, T`Score`, T`Idee`, T`Dauer`, T`Tokens`].filter(Boolean).map(t => h("th", {scope: "col"}, t)))),
+    h("tbody", {}, [...run.rows].reverse().map(r => { const got = run.exchange.find(e => e.round === r.round && e.to.includes(r.agent));
+      return h("tr", {class: "pick", "data-row": `${r.round}-${r.agent}`, onclick: () => open_(r)}, h("td", {}, button(r.round, e => { e.stopPropagation(); open_(r); }, {class: "cell"})), many && h("td", {}, r.agent || ""), h("td", {}, mark(...DECISION[r.decision])),
+        h("td", {class: "num"}, num(r.score)), h("td", {class: "small"}, r.idea, r.notes && h("div", {class: "muted"}, r.notes.slice(-300)), got && h("div", {class: "muted"}, T`bekam den Stand von Agent ${got.from} (${num(got.score)})`)),
+        h("td", {class: "num"}, secs(r.seconds)), h("td", {class: "num"}, int(r.tokens))); }))));
+}
+
+// -- one round ------------------------------------------------------------------------
+async function open_(r) { detail = r; follow = false; live = {agent: r.agent || 1, number: r.round, count: 0}; drawDetail(r, r.agent && r.decision !== "adopted" ? "before" : "start"); $("log").replaceChildren(); drawPick(); hearLog(); $("detail").scrollIntoView({behavior: "smooth"}); }
+async function drawDetail(r, to) {
+  $("detail").hidden = false;
+  $("dhead").replaceChildren(h("h2", {style: "margin:0"}, r.agent && run.count > 1 ? T`Runde ${r.round}, Agent ${r.agent}` : T`Runde ${r.round}`), mark(...DECISION[r.decision]),
+    button(T`Unterschied zum Stand davor`, () => drawDetail(r, "before"), {"aria-pressed": String(to === "before")}), button(T`Unterschied zum Anfang`, () => drawDetail(r, "start"), {"aria-pressed": String(to === "start")}));
+  try { const d = await api(`/api/runs/${current}/diff?commit=${r.commit}&to=${to}`);
+    $("diff").replaceChildren(h("pre", {}, d.diff ? d.diff.split("\n").map(x => h("div", {class: /^\+(?!\+\+ )/.test(x) ? "add" : /^-(?!-- )/.test(x) ? "del" : null}, x || " ")) : T`kein Unterschied`), ...d.cut ? [h("p", {class: "muted"}, T`Der Rest ist zu lang für den Browser.`)] : []);
+  } catch (e) { $("diff").replaceChildren(h("p", {class: "err"}, e.message)); }
+}
+function drawPick() {
+  $("logpick").replaceChildren(h("span", {class: "muted small"}, T`Runde ${live.number}`), ...run.count > 1 ? Array.from({length: run.count}, (_, i) => button(T`Agent ${i + 1}`, () => { live.agent = i + 1; live.count = 0; $("log").replaceChildren(); drawPick(); hearLog(); }, {"aria-pressed": String(live.agent === i + 1)})) : [],
+    ...!follow && ["läuft", "wartet"].includes(run.state) ? [button(T`Zur laufenden Runde`, () => { follow = true; live.number = 0; watch(); })] : []);
+}
+function watch() {                                        // the round that is running, as long as nothing else was opened
+  if (!follow || !run) return;
+  const works = run.state === "läuft", n = works ? run.round + 1 : run.round;
+  if (live.number === n && live.works === works || (!works && !n)) return;
+  live = {agent: live.agent, number: n, count: 0, works}; $("log").replaceChildren(); $("detail").hidden = false; $("diff").replaceChildren();
+  $("dhead").replaceChildren(h("h2", {style: "margin:0"}, works ? T`Laufende Runde ${n}` : T`Letzte Runde ${n}`)); drawPick();
+}
+async function hearLog() {
+  if (!run || !live.number) return;
+  const id = current, {agent, number, count} = live;
+  const d = await api(`/api/runs/${id}/log?agent=${agent}&number=${number}&after=${count}`);
+  if (id !== current || agent !== live.agent || number !== live.number || count !== live.count) return;
+  live.count = d.count;
+  const box = $("log"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.append(...d.events.map(e => h("div", {}, h("div", {class: "small"}, h("span", {class: "muted"}, new Date(e.t * 1000).toLocaleTimeString(NUM) + " "), e.who && h("span", {}, T`Helfer ${e.who}` + " "), h("strong", {}, e.tool), e.output != null && " →"),
+    e.picture ? h("img", {src: `/api/runs/${id}/picture/${agent}/${e.picture}`, alt: T`Bild, das der Agent angesehen hat`, loading: "lazy"}) : h("pre", {}, e.input ?? e.output))));
+  if (!d.count && !box.children.length && !["läuft", "wartet"].includes(run.state)) box.append(h("p", {class: "muted"}, T`Kein Protokoll`));
+  if (end && follow) box.scrollTop = box.scrollHeight;
+}
+
+async function refresh() {
+  const d = await api("/api/runs");
+  if (!current && d.runs.length) current = d.runs[0].id;
+  if (!talk) { const t = d.talks.find(x => x.state !== "over"); if (t) { talk = t.id; seen = 0; hear(); } }
+  drawRuns(d);
+  const r = d.runs.find(x => x.id === current), mine = current;
+  if (!r) return void ($("run").hidden = $("detail").hidden = true);
+  const key = JSON.stringify([r.id, r.state, r.round, r.reason, r.best]);
+  if (key !== shown && !busy) { const got = await api("/api/runs/" + r.id); if (mine !== current) return; run = got; shown = key; drawRun(); if (!follow) drawPick(); }
+  watch(); await hearLog();
+}
+async function poll() {
+  try { await refresh(); if ($("alert").dataset.off) { $("alert").textContent = ""; delete $("alert").dataset.off; } }
+  catch (e) { $("alert").textContent = T`Keine Verbindung zur UI: ${e.message}`; $("alert").dataset.off = 1; }
+  setTimeout(poll, 1000);
+}
+startbuttons(); configure().catch(fail("alert")); poll();
+</script></body></html>
