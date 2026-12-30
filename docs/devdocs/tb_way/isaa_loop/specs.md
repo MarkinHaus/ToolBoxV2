@@ -161,7 +161,7 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 
 | # | Festlegung |
 |---|---|
-| T1 | Aufruf: `python -m toolboxv2.mods.IsaaLoop <befehl>`. Ohne Lauf-Angabe gilt der letzte Lauf |
+| T1 | Aufruf: `tb isaa-loop <befehl>` (`python -m toolboxv2.mods.IsaaLoop` geht auch). Ohne Lauf-Angabe gilt der letzte Lauf |
 | T2 | `eval.py` nutzt `from loop_eval import NEW, BASE, HOLDOUT, run, result`. `run` startet Kandidaten-Code als anderer Nutzer, `result` beendet das Eval |
 | T3 | Offene Änderungen im Repo: `--with-changes` oder `--only-committed`, sonst kein Start |
 | T4 | Kein Projekt: das Paket bringt den Ordner `start/` mit (darf fehlen, S4a), `apply` braucht `--to <ordner>` |
@@ -333,3 +333,13 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T91 | Volle Platte beim Übernehmen einer Runde: Pause, kein `discard`. Bei `apply` und `--to` bleibt alles Alte, und es lässt sich wiederholen |
 | T92 | Ein nie geladenes Submodul gilt als unverändert |
 | T93 | In der UI braucht „Übernehmen“ ohne Projekt einen ganzen Pfad; `--to` zeigt den ganzen Pfad |
+
+## 25. Teil der ToolBox
+
+| Nr. | Regel |
+|---|---|
+| T94 | `tb isaa-loop` ist ein Runner in `__main__.py`, gebunden an das Feature `isaa`, und startet ohne App. Menü und CLI-Studio lesen ihn wie jeden Befehl. Kein Werkzeug im `cliAdapter`: Dort bringen Mods nichts mit |
+| T95 | `module.py` meldet `check`, `start`, `resume`, `status`, `pause`, `stop`, `apply` und `ui` an. Der Mod-Lader holt sie über `Tools` in `__init__.py`. Ein normaler Import des Pakets legt **keine** App an |
+| T96 | Die Funktionen starten die Befehle als eigene Prozesse. Ein Lauf überlebt den, der ihn gestartet hat. Erwartbares kommt als Fehler-`Result` mit Satz |
+| T97 | Die App steht in `features/isaa/feature.yaml`. Ihre Adressen beginnen alle mit `/isaaloop`, weil sich gemountete Apps einen Server teilen. Neu gemountet kennt sie Gespräche und Starts noch |
+| T98 | Jede Adresse prüft selbst, dass die Anfrage von diesem Rechner kommt. Sonst käme man über einen erreichbaren Server an eine App, die Programme startet |

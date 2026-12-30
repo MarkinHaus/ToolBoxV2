@@ -268,3 +268,13 @@ Auftrag: die letzten Korrekturen, isaa für alle anderen, der erste Tag eines ne
 | `check` ohne Git: „Unerwarteter Fehler“ | „git ist nicht installiert“ |
 
 **Für die Versionshinweise:** `sandbox_import` und `sandbox_export` erlauben für alle Agents nur noch den VFS-Ordner und `TB_SANDBOX_*_DIRS`. Vorher ging jeder Ordner des Rechners. Die Ablehnung nennt die Einstellung.
+
+## Nachtrag: Teil der ToolBox
+
+Fund des Owners: IsaaLoop hatte keine Exports, `tb -c IsaaLoop …`, Local UI und Local CLI kannten es nicht. Es lief nur über `python -m`. Jetzt nach T94 bis T98 angebunden, Tests in `tests/test_toolbox.py`.
+
+| Dabei gefunden | Stand |
+|---|---|
+| `tb_core/lang/en.json` auf `master` ohne Komma in Zeile 898: Auf Englisch stürzte jeder Text ab | behoben |
+| Lange Docker-Meldung lief aus der Karte | behoben |
+| Drei Tests in `test_localui/test_shell.py` sind auf `master` rot (`test_guards`, `cbor2` fehlt, Befehl `broker` gibt es nicht) | offen, nicht Teil des Auftrags |

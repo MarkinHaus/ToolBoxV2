@@ -3,11 +3,11 @@
 Ein isaa-Agent verbessert ein Projekt Runde für Runde in einer Sandbox. Ein festes `eval.py` entscheidet, was bleibt. Regeln: [`specs.md`](../../../docs/devdocs/tb_way/isaa_loop/specs.md).
 
 ```bash
-python -m toolboxv2.mods.IsaaLoop new <paket> --source <projekt> --model <anbieter/modell>
+tb isaa-loop new <paket> --source <projekt> --model <anbieter/modell>
 ```
 
 ```bash
-python -m toolboxv2.mods.IsaaLoop start <paket> --model <anbieter/modell>
+tb isaa-loop start <paket> --model <anbieter/modell>
 ```
 
 | Befehl | Wirkung |
@@ -61,10 +61,28 @@ mode: {team: shared}      # off, shared oder isolated
 
 Der Agent verteilt dann Teilaufgaben an bis zu 4 Helfer gleichzeitig. `shared`: alle arbeiten im selben Ordner. `isolated`: jeder bekommt eine Kopie, der Agent übernimmt, was gut ist. Container, Rundenzeit und Tokens teilen sich alle.
 
-## Im Browser
+## In der ToolBox
+
+IsaaLoop gehört zum Feature `isaa`. Ist es an, gibt es:
+
+| Wo | Was |
+|---|---|
+| Terminal, `tb` ohne Befehl, CLI-Studio | `tb isaa-loop …` mit allen Befehlen von oben, im Menü mit Formular |
+| `tb local-ui` | die App **isaa loop** unter `/isaaloop` |
+| `tb -c IsaaLoop <funktion>`, Werkstatt, Abläufe | `check` `start` `resume` `status` `pause` `stop` `apply` `ui` |
 
 ```bash
-python -m toolboxv2.mods.IsaaLoop ui
+tb -c IsaaLoop start --kwargs package=<paket> model=<anbieter/modell> rounds=5
+```
+
+`start` und `resume` geben den Namen des Laufs zurück, er arbeitet im Hintergrund weiter. Ohne `run` gilt der letzte Lauf. Offene Änderungen im Projekt: `changes=with-changes` oder `changes=only-committed`. `new` ist ein Gespräch und geht deshalb nur im Terminal oder im Browser.
+
+## Im Browser
+
+In `tb local-ui` die App **isaa loop** öffnen. Oder allein, ohne Local UI:
+
+```bash
+tb isaa-loop ui
 ```
 
 Dann `http://127.0.0.1:8792` öffnen. Nur dieser Rechner kommt darauf.
