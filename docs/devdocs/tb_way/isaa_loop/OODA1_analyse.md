@@ -1,6 +1,6 @@
 # OODA 1 – Analyse und Designvorschlag: isaa loop
 
-Stand: `ee87732`. Vorbild: [karpathy/autoresearch](https://github.com/karpathy/autoresearch). Noch kein Code; Gate = Antworten auf §7.
+Stand: `ee87732`. Vorbild: [karpathy/autoresearch](https://github.com/karpathy/autoresearch). Beantwortet; es gilt [`specs.md`](specs.md). B1, B3, B4 (Port, CPU/RAM), B6 sind behoben.
 
 **Kern:** Ein Agent ändert Code, ein festes `eval.py` misst, nur Verbesserungen werden committet. Wir ergänzen: ein Agent, der
 Aufgabe und Eval mit dir baut, eine echte Sandbox, mehrere Agents mit dosiertem Austausch, CLI und Web-UI.

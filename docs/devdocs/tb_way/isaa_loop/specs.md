@@ -1,0 +1,154 @@
+# Specs: isaa loop (OODA 2)
+
+> **Source of Truth**, sobald freigegeben. Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md) und deine Antworten. Stand: **wartet auf Freigabe**.
+
+## 1. Entscheidungen
+
+| # | Entscheidung | Von |
+|---|---|---|
+| E1 | Kein ML-Training. Gedacht für Projekt-Code auf der CPU, erster Fall ist `tb_data` | Owner |
+| E2 | Quelle ist ein Git-Repo, ein **Teil** eines Projekts, ein Ordner ohne Git oder **gar kein Projekt** | Owner |
+| E3 | Der Loop baut eigene Agents über den Builder: keine Standard-Tools, nicht in isaa registriert, privates `/global` | Owner |
+| E4 | Runden im Gleichschritt. Die Zeiten legt der Generator im Gespräch fest, großzügig; lange Runden sind erlaubt | Owner |
+| E5 | Sandbox-Fehler werden in isaa selbst behoben, nicht umgangen (**erledigt**, §9) | Owner |
+| E6 | Fremder Stand liegt als `peers/best/` daneben, der Agent entscheidet | Empfehlung, kein Einspruch |
+| E7 | `eval.py` ist lesbar, dazu optional ein verborgenes `holdout/` | Empfehlung |
+| E8 | Netz im Agent-Container an (abschaltbar), im Eval aus | Empfehlung |
+| E9 | Eigener Mod `toolboxv2/mods/IsaaLoop`, startet isaa selbst | Empfehlung |
+
+## 2. Quelle und Git
+
+| # | Regel |
+|---|---|
+| S1 | Jeder Lauf hat ein **eigenes** Git-Repo im Lauf-Ordner. Deins wird nur gelesen, bis du übernimmst |
+| S2 | Git-Repo: Stand ist `HEAD`. Nicht committete Änderungen: Rückfrage, ob sie mit sollen |
+| S3 | Teil eines Projekts: `edit` nennt die änderbaren Pfade. Das übrige Repo ist sichtbar (Importe!), Änderungen daran werden verworfen |
+| S4 | Ordner ohne Git: Kopie, erster Commit ist der Ausgangsstand. Kein Projekt: der Generator legt ein kleines Startgerüst an |
+| S5 | Je Agent ein Worktree auf dem Host. `.git` kommt nie in den Container, nur der Manager committet |
+| S6 | Dateien aus dem Container sind fremde Daten: keine Symlinks, keine Pfade nach außen, Größenlimit |
+| S7 | `apply`: Git → Branch `loop/<name>` in deinem Repo, ohne Merge. Sonst → Diff zeigen, nach Bestätigung kopieren |
+
+## 3. Loop-Paket
+
+| Datei | Inhalt |
+|---|---|
+| `agenttask.md` | Ziel, Hintergrund, änderbare Pfade, Verbote, Ideen, Zeit je Runde |
+| `eval.py` | Messung, §5 |
+| `env.yaml` | alles, was die Maschine liest |
+| `holdout/` | optional, sieht nur das Eval |
+
+```yaml
+name: tb-data-speed
+source: {path: ~/ToolBoxV2, edit: [toolboxv2/tb_data], forbid: [toolboxv2/tb_data/tests, toolboxv2/tb_data/specs.md]}
+image: python:3.13-slim            # Eval; der Agent nutzt die AIO-Sandbox
+setup: [pip install cryptography pyyaml pydantic]
+limits: {cpus: 2, memory: 4g}
+network: true                      # nur Agent
+time: {round_min: 60, eval_min: 15}
+mode: {agents: 4, share: half, team: off}   # team: off | shared | isolated
+score: {direction: max, min_delta: 0.03, repeat: 5}
+stop: {rounds: 20, plateau: 5}
+seed: 1
+```
+
+S8 Unbekannte Felder und fehlende Angaben brechen vor dem Start mit klarer Meldung ab.
+S9 Zeiten in `agenttask.md` stammen aus `env.yaml`, damit beide nie auseinanderlaufen.
+
+## 4. Generator
+
+| # | Regel |
+|---|---|
+| S10 | Liest erst die Quelle (nur lesen), fragt dann nur, was er dort nicht findet: Ziel, Messgröße, Tabus, Zeit je Runde, Stopp, Modus |
+| S11 | Schätzt die Eval-Dauer durch einen echten Lauf und schlägt daraus die Zeiten vor. Du bestätigst sie |
+| S12 | Mindestens ein Stopp (Runden, Zeit, Tokens, Ziel-Score, Plateau) wird ausdrücklich besprochen |
+| S13 | Selbsttest: Ausgangsstand besteht, ein kaputter fällt durch, ein absichtlich langsamerer bekommt weniger Punkte. Sonst kein Start |
+| S14 | `min_delta` kommt aus der gemessenen Streuung, nicht aus dem Bauch |
+| S15 | Start erst nach deiner Freigabe des Pakets |
+
+## 5. Eval
+
+Ergebnis: `{"pass": true, "score": 1.18, "metrics": {…}, "notes": "…"}`
+
+| # | Regel |
+|---|---|
+| S16 | Frischer Container je Eval, ohne Netz, Limits aus `env.yaml` |
+| S17 | Verbotene Pfade und `eval.py` kommen immer aus dem Original, nie vom Agent |
+| S18 | Kandidaten-Code läuft als Unterprozess mit anderem Nutzer. Das Ergebnis geht in eine Datei, die er nicht schreiben kann |
+| S19 | Evals laufen **nacheinander**, auch bei n Agents, und nie neben arbeitenden Agents. Sonst messen wir die Auslastung |
+| S20 | Behalten: `pass` und Score ≥ eigener Stand + `min_delta`. Neuer Gesamt-Bester wird vor dem Verteilen einmal nachgemessen |
+| S21 | Absturz oder Zeitlimit = `fail` mit Log-Ende. Kaputtes Eval (auch der Ausgangsstand fällt durch) = Lauf pausiert, statt weiter zu verwerfen |
+
+**Beispiel `tb_data`** (hier gemessen, 7 Durchgänge, Cloud-Container)
+
+| Punkt | Wert |
+|---|---|
+| `pass` | die 202 Tests des Bereichs `data` grün (rund 26 s) **und** eine Datenbank des Ausgangsstands bleibt lesbar |
+| `score` | geometrisches Mittel des Tempos gegen den Ausgangsstand: `set`, `get`, `update_json`, `list`, 1-MB-Werte |
+| Streuung | je Wert 2–12 %, Gesamtscore 5 % → Alt und Neu **abwechselnd im selben Lauf** messen |
+| Auffällig langsam | `set` mit 1 MB: 26 ms, `get` mit 1 MB: 0,8 ms |
+| Tabu | Verschlüsselung, Dateiformat, `tests/`, `specs.md` |
+
+## 6. Agent
+
+| # | Regel |
+|---|---|
+| S22 | `FlowAgentBuilder` mit `with_default_tools(…)`, `with_private_global(<Lauf-Ordner>)`, `with_sandbox(import_dirs=[], export_dirs=[], …)`. Nur `build()`, nie `register_agent` |
+| S23 | Tools: `sandbox_shell`, `_edit`, `_view`, `_code`, `_browser`; dazu eigene: `web_search`, `look` (nur Bilder aus der Sandbox), `submit` |
+| S24 | **Nicht** dabei: `vfs_shell` (`exec` startet Dateien auf dem Host), `look_at` (liest Host-Pfade), `sandbox_connect`, `_import`, `_export` |
+| S25 | Das Modell läuft auf dem Host, kein API-Schlüssel im Container |
+| S26 | Der Loop kopiert den Stand hinein und holt ihn ab. Der Agent hat darauf keinen Einfluss |
+| S27 | Jede Runde beginnt mit frischem Kontext: Aufgabe, eigener Stand, letzte Versuche (auch gescheiterte), `peers/best/` falls erhalten |
+
+**Zeit, damit nichts verloren geht**
+
+| Wann | Was passiert |
+|---|---|
+| `submit(idee)` | Agent ist fertig, Runde endet für ihn früher |
+| 80 % der Rundenzeit | Hinweis: zum Abschluss kommen |
+| 100 % | Der aktuelle Stand wird **bewertet**, nicht weggeworfen |
+| Modell-Fehler, Rate-Limit | zählt nicht als Rundenzeit; warten, dann weiter |
+
+## 7. Modi
+
+| # | Regel |
+|---|---|
+| S28 | Runde: Austausch → alle arbeiten → Evals → behalten oder verwerfen → Protokoll |
+| S29 | Neuer Gesamt-Bester: `floor(n/2)` der anderen erhalten ihn. Zuerst, wer am längsten nichts verbessert hat; Gleichstand per Seed. `n = 2`: nur jede zweite Runde |
+| S30 | Wer nichts erhält, erfährt nichts: kein Score, kein Commit, kein Hinweis |
+| S31 | `share: half`, `all` oder `none` |
+| S32 | Reine Übernahme heißt `adopted` und zählt nicht als Verbesserung |
+| S33 | `team: shared`: Sub-Agents im selben Ordner. `isolated`: je Sub eine Kopie, der Orchestrator wählt. Bewertet wird nur sein Ergebnis |
+
+## 8. Manager, CLI, Web
+
+| # | Regel |
+|---|---|
+| S34 | Läuft über `tb_web.runs`: Pause, Abbruch, Fortsetzen nach Absturz bei der letzten **fertigen** Runde |
+| S35 | `results.jsonl`: Runde, Agent, Commit, Score, Metriken, `keep`/`discard`/`crash`/`adopted`, Idee, Tokens, Dauer |
+| S36 | Vorprüfung nennt alles Fehlende auf einmal: Docker, `agent-sandbox`, Image, Modell, RAM für n Container |
+| S37 | Am Ende und bei Abbruch werden alle eigenen Container entfernt |
+| S38 | CLI: `new`, `check`, `start`, `status`, `pause`, `resume`, `stop`, `apply`. Web kann dasselbe, nur `127.0.0.1`, fremder `Host`/`Origin` → 403 |
+| S39 | Web: Generator-Dialog, Score-Verlauf je Agent, Austausch-Baum, Live-Log, Diff, Screenshots |
+| S40 | Alle Texte deutsch und englisch (`T(…)`) |
+
+## 9. Voraussetzungen in isaa
+
+| Stand | Punkt |
+|---|---|
+| ✅ | Import-/Export-Sperre greift, folgt Symlinks, ganze Ordner erlaubbar: `with_sandbox(import_dirs=[…])` |
+| ✅ | `with_default_tools(…)`, `with_private_global(…)`, auch für Sub-Agents |
+| ✅ | Privates `/global` ist im Container nur lesbar. Sonst könnte er per Symlink Host-Dateien über das VFS öffnen |
+| ✅ | CPU-/RAM-Limit, Port nur an `127.0.0.1`, sicherer Parallelstart |
+| offen, S1 | `with_docker()` und `with_lsp()` werfen immer `ValueError`; der Loop braucht beide **aus** |
+| offen, S1 | Netz aus für den Agent-Container: `--network none` trennt auch die Sandbox-API, braucht eine eigene Lösung |
+| offen, S5 | Sub-Agents im selben Sandbox-Ordner |
+
+## 10. Reihenfolge
+
+| Schritt | Inhalt | Fertig, wenn |
+|---|---|---|
+| 1 | Paket, Eval-Runner, Agent, `single`, CLI | ein Lauf auf `tb_data` mit handgeschriebenem Paket findet oder verwirft Versuche korrekt |
+| 2 | Generator | er erzeugt das `tb_data`-Paket selbst, und je eines für „kein Projekt“ und „Ordner ohne Git“ |
+| 3 | `parallel` mit Austausch | 4 Agents, Verteilung nach S29 im Protokoll nachweisbar |
+| 4 | Web-UI | Lauf komplett über den Browser |
+| 5 | Team | beide Arten in beiden Modi |
