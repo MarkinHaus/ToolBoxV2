@@ -1980,20 +1980,7 @@ class Tools(MainTool):
                 builder.add_tool(
                     self.shell_tool_function,
                     "shell",
-                    (f"Run shell commands in {detect_shell()} — up to 3 persistent "
-                     f"labelled sessions session_id='A'|'B'|'C'. Multiline commands/"
-                     f"heredocs fully supported (script-file execution). Returns as "
-                     f"soon as the command finishes (status='finished' + exit_code) "
-                     f"or EARLY once output is idle for idle_timeout s "
-                     f"(status='running'); the command keeps running and further "
-                     f"output is captured — fetch it by calling with session_id "
-                     f"only (no command). While a program is running in a session, "
-                     f"command/user_input are sent to its stdin (multi-turn CLI "
-                     f"tools); use another session label for parallel commands. "
-                     f"new_session=True resets a session. Raising timeout is "
-                     f"unnecessary. Long runners (test suites, builds): pass "
-                     f"background=True - returns at once, you are notified with "
-                     f"exit_code + last lines when it ends; do not poll in a loop."),
+                    shell_description(),
                     category=["local", "shell", "commands"],
                     flags={"shell": True, "detect_shell": True, "dangerous":True}
                 )
@@ -2522,6 +2509,12 @@ import contextvars
 # keine Kollision mit dem Chat), "agent"/"session" sagen den Listenern, wohin die Meldung eines
 # Hintergrund-Befehls gehoert. Gesetzt vom Aufrufer (z. B. icli2) rund um einen Agenten-Lauf;
 # asyncio-Tasks und asyncio.to_thread uebernehmen den Wert automatisch.
+# "launch" (optional) startet die Shell woanders, z. B. in einem Container (isaa bench v2). Alles ist optional,
+# "{id}" in args und stop wird zur Kennung der Session:
+#   args         Startbefehl einer sh-artigen Shell statt detect_shell()
+#   cwd, env     Ordner und vollstaendige Umgebung des Startbefehls
+#   script_dir   hier legt die Session ihre Skripte ab; script_path: derselbe Ordner, aus der Shell gesehen
+#   stop         Befehl beim Beenden: raeumt auf, was der Prozessbaum hier nicht erreicht
 SHELL_CONTEXT: "contextvars.ContextVar[dict]" = contextvars.ContextVar("tb_shell_context", default={})
 _BG_LISTENERS: list = []      # fn(event: dict) - aus dem Beobachter-Thread aufgerufen
 BG_KEEP = 20000               # Zeichen Ausgabe, die ein Hintergrund-Befehl hoechstens puffert
@@ -2544,6 +2537,10 @@ def remove_background_listener(fn) -> None:
 def _store_key(label: str) -> str:
     scope = (SHELL_CONTEXT.get() or {}).get("scope") or ""
     return f"{scope}/{label}" if scope else label
+
+
+def _shell_launch() -> Optional[dict]:
+    return (SHELL_CONTEXT.get() or {}).get("launch")
 
 
 def is_admin() -> bool:
@@ -2614,8 +2611,11 @@ except:
 
 
 class ShellSession:
-    def __init__(self, label: str = "A"):
+    launch: dict = {}
+
+    def __init__(self, label: str = "A", launch: Optional[dict] = None):
         self.id = str(uuid.uuid4())
+        self.launch = launch or {}
         self.system = platform.system()
         self.is_windows = self.system == "Windows"
         self.created_at = time.time()
@@ -2625,7 +2625,7 @@ class ShellSession:
         shell_exe, _ = detect_shell()
 
         # Environment mit UTF-8 Support
-        env = os.environ.copy()
+        env = dict(self.launch.get("env") or os.environ)
         env["PYTHONIOENCODING"] = "utf-8"
         # Crash-Recovery Marker
         env["__TB_SESSION_ID__"] = self.id
@@ -2634,7 +2634,9 @@ class ShellSession:
         # PowerShell/CMD ohne zusätzliche Parameter starten
         start_args = [shell_exe]
 
-        if "powershell" in shell_exe.lower() or "pwsh" in shell_exe.lower():
+        if self.launch.get("args"):
+            start_args = self._launch_command("args")
+        elif "powershell" in shell_exe.lower() or "pwsh" in shell_exe.lower():
             # PowerShell: NoLogo, NoExit für persistente Session
             start_args.extend(
                 [
@@ -2654,6 +2656,7 @@ class ShellSession:
             text=False,
             bufsize=0,
             env=env,
+            cwd=self.launch.get("cwd"),
             shell=False,
             # Windows-spezifisch: Verhindert Popup-Fenster
             start_new_session=(not self.is_windows),
@@ -2711,6 +2714,14 @@ class ShellSession:
             except Exception:
                 pass
 
+    def _launch_command(self, key: str) -> list:
+        return [a.replace("{id}", self.id) for a in self.launch.get(key) or []]
+
+    @property
+    def _crlf(self) -> bool:
+        """Windows line endings: only for the shell of this machine, not for one started elsewhere."""
+        return self.is_windows and not self.launch.get("args")
+
     def _start_reader(self, pipe, q):
         """Startet async Reader für non-blocking I/O"""
 
@@ -2743,7 +2754,7 @@ class ShellSession:
             # raw: byte-exact + ONE line ending (a trailing newline of the
             # caller survives → blank line that closes a REPL block)
             cmd_str = command if raw else command.strip()
-            line_ending = "\r\n" if self.is_windows else "\n"
+            line_ending = "\r\n" if self._crlf else "\n"
 
             self.process.stdin.write((cmd_str + line_ending).encode("utf-8"))
             self.process.stdin.flush()
@@ -2755,6 +2766,8 @@ class ShellSession:
     # ------------------------------------------------------------------
 
     def _shell_kind(self) -> str:
+        if self.launch.get("args"):
+            return "sh"
         low = detect_shell()[0].lower()
         if "powershell" in low or "pwsh" in low:
             return "powershell"
@@ -2774,6 +2787,8 @@ class ShellSession:
         as its input.
         """
         kind = self._shell_kind()
+        if self.launch.get("script_path"):
+            path = f"{self.launch['script_path'].rstrip('/')}/{os.path.basename(path)}"
         if kind == "powershell":
             run = f". '{path}'"
             if not token:
@@ -2800,12 +2815,13 @@ class ShellSession:
         suffix = {"powershell": ".ps1", "cmd": ".bat"}.get(self._shell_kind(), ".sh")
         path = self._script_path
         if not path or not path.endswith(suffix):
-            fd, path = tempfile.mkstemp(prefix=f"tb_shell_{self.id[:8]}_", suffix=suffix)
+            fd, path = tempfile.mkstemp(prefix=f"tb_shell_{self.id[:8]}_", suffix=suffix,
+                                        dir=self.launch.get("script_dir"))
             os.close(fd)
             self._script_path = path
         if body and not body.endswith("\n"):
             body += "\n"
-        with open(path, "w", encoding="utf-8", newline="\r\n" if self.is_windows else "\n") as f:
+        with open(path, "w", encoding="utf-8", newline="\r\n" if self._crlf else "\n") as f:
             f.write(body)
         return path
 
@@ -2972,6 +2988,12 @@ class ShellSession:
     def terminate(self):
         """Beendet den gesamten Prozessbaum atomar (Sub-Kinder inklusive)."""
         self.active = False
+        if stop := self._launch_command("stop"):
+            try:
+                subprocess.run(stop, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=20)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                get_logger().warning(f"shell {self.label}: stop command failed: {e}")
         if self.is_windows and self.job_handle:
             # Terminiert alle Kind- und Enkelprozesse sofort via Kernel
             ctypes.windll.kernel32.TerminateJobObject(self.job_handle, 1)
@@ -3180,6 +3202,24 @@ def _bg_poll(session: "ShellSession", info: str = "") -> str:
     return _shell_json(result)
 
 
+def shell_description(shell: str = "") -> str:
+    """What the model reads about the `shell` tool. shell: its name if it is not the one of this machine."""
+    return (f"Run shell commands in {shell or detect_shell()} — up to 3 persistent "
+     f"labelled sessions session_id='A'|'B'|'C'. Multiline commands/"
+     f"heredocs fully supported (script-file execution). Returns as "
+     f"soon as the command finishes (status='finished' + exit_code) "
+     f"or EARLY once output is idle for idle_timeout s "
+     f"(status='running'); the command keeps running and further "
+     f"output is captured — fetch it by calling with session_id "
+     f"only (no command). While a program is running in a session, "
+     f"command/user_input are sent to its stdin (multi-turn CLI "
+     f"tools); use another session label for parallel commands. "
+     f"new_session=True resets a session. Raising timeout is "
+     f"unnecessary. Long runners (test suites, builds): pass "
+     f"background=True - returns at once, you are notified with "
+     f"exit_code + last lines when it ends; do not poll in a loop.")
+
+
 def _shell_json(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
@@ -3311,7 +3351,7 @@ def shell_tool_function(
             old_session.terminate()
 
         # Instant-Respawn auf demselben Label
-        new_sess = ShellSession(label=target_label)
+        new_sess = ShellSession(label=target_label, launch=_shell_launch())
         _session_store[_store_key(target_label)] = new_sess
         return _shell_json({
             "success": True,
@@ -3404,7 +3444,7 @@ def shell_tool_function(
     if session is None:
         if msg_info != "Session reset":
             msg_info = "New session started"
-        session = ShellSession(label=label)
+        session = ShellSession(label=label, launch=_shell_launch())
         _session_store[key] = session
 
     if session.bg is not None:

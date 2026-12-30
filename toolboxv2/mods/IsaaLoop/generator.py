@@ -150,7 +150,7 @@ class Generator:
                              for k, v in model.model_dump(exclude_none=True).items())
         rows = [(T("Paket"), self.folder), (T("Projekt"), p.root if p.source.path else T("keins")),
                 (T("änderbar"), ", ".join(p.source.edit)), (T("tabu"), ", ".join(p.source.forbid) or "-"),
-                (T("Zeit in Minuten"), items(p.time)), (T("Ende"), items(p.stop)), (T("Score"), items(p.score)),
+                (T("Zeit in Minuten"), items(p.time)), (T("Stopp"), items(p.stop)), (T("Score"), items(p.score)),
                 (T("Eval-Image"), " + ".join([p.image, *p.setup])),
                 (T("Selbsttest"), T("bestanden. Score {0}, Streuung {1}, längste Messung {2} s", f"{r['score']:g}",
                                     f"{r['spread']:.3g}", r["seconds"]))]

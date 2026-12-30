@@ -1,0 +1,148 @@
+diff --git a/toolboxv2/flows/__init__.py b/toolboxv2/flows/__init__.py
+index d531637..553454b 100644
+--- a/toolboxv2/flows/__init__.py
++++ b/toolboxv2/flows/__init__.py
+@@ -5,7 +5,9 @@ import re
+
+ from toolboxv2 import Spinner
+
++from ..tb_logger import get_logger
+ from ..utils.extras.gist_control import GistLoader
++from ..utils.system.code_paths import roots
+
+ def normalize_flow_name(name: str) -> str:
+     """myFlow, my-flow, my_flow, MyFlow → 'my_flow'"""
+@@ -23,11 +25,18 @@ def flows_dict(s='.py', remote=False, dir_path=None, flows_dict_=None, ui=False)
+     with Spinner("Loading flows"):
+         # Erhalte den Pfad zum aktuellen Verzeichnis
+         if dir_path is None:
+-            for ex_path in os.getenv("EXTERNAL_PATH_RUNNABLE", '').split(','):
+-                if not ex_path or len(ex_path) == 0:
++            # Paket -> TB_HOME -> EXTERNAL_PATH_RUNNABLE; bei gleichem Namen gewinnt der erste Ort.
++            found = {}
++            for r in roots():
++                if not os.path.isdir(r["flows"]):
+                     continue
+-                flows_dict(s,remote,ex_path,flows_dict_, ui)
+-            dir_path = os.path.dirname(os.path.realpath(__file__))
++                for name, flow in flows_dict(s, remote, str(r["flows"]), {}, ui).items():
++                    if name in found:
++                        get_logger().warning(f"Flow {name!r} aus {r['flows']} wird nicht benutzt, den Namen gibt es schon")
++                    else:
++                        found[name] = flow
++            flows_dict_.update(found)
++            return flows_dict_
+
+         # subordner-priorität: erst mini/, dann rekursiv die restlichen
+         entries = os.listdir(dir_path)
+diff --git a/toolboxv2/tb_manifest/example-manifest.yaml b/toolboxv2/tb_manifest/example-manifest.yaml
+index 9cbaec7..ae7a64f 100644
+--- a/toolboxv2/tb_manifest/example-manifest.yaml
++++ b/toolboxv2/tb_manifest/example-manifest.yaml
+@@ -163,6 +163,7 @@ paths:
+   config_dir: "./.config"
+   logs_dir: "./logs"
+   mods_dir: "./mods"
++  flows_dir: "./flows"
+   mods_dev_dir: "./mods_dev"
+   mods_storage_dir: "./mods_sto"
+   dist_dir: "./dist"    # relative = below TB_HOME
+diff --git a/toolboxv2/tb_manifest/schema.py b/toolboxv2/tb_manifest/schema.py
+index 744c756..854a6eb 100644
+--- a/toolboxv2/tb_manifest/schema.py
++++ b/toolboxv2/tb_manifest/schema.py
+@@ -307,6 +307,7 @@ class PathsConfig(BaseModel):
+     logs_dir: str = Field(default="./logs")
+     # Module directories
+     mods_dir: str = Field(default="./mods")
++    flows_dir: str = Field(default="./flows")
+     mods_dev_dir: str = Field(default="./mods_dev")
+     mods_storage_dir: str = Field(default="./mods_sto")
+     # Build/Distribution - IMPORTANT for nginx static_root!
+diff --git a/toolboxv2/utils/system/code_paths.py b/toolboxv2/utils/system/code_paths.py
+new file mode 100644
+index 0000000..da7f942
+--- /dev/null
++++ b/toolboxv2/utils/system/code_paths.py
+@@ -0,0 +1,43 @@
++"""Wo Mods und Flows liegen: Paket, dann TB_HOME, dann EXTERNAL_PATH_RUNNABLE (localUI specs E6).
++
++Eine Liste fuer App, `tb -m`, localUI und Terminal-Menue. Bei gleichem Namen gewinnt der erste Ort.
++"""
++import os
++from pathlib import Path
++
++PACKAGE = Path(__file__).resolve().parents[2]
++
++
++def home_dirs() -> tuple:
++    """(mods, flows) des Nutzers: manifest.paths.mods_dir / flows_dir, relativ zu TB_HOME."""
++    from toolboxv2 import tb_manifest as tm
++    try:
++        paths = tm.get_manifest().paths
++    except tm.ManifestError:  # die App startet dann mit den Vorgaben, dieser Pfad auch
++        paths = tm.TBManifest().paths
++    return tm.resolve(paths.mods_dir), tm.resolve(paths.flows_dir)
++
++
++def roots() -> list:
++    """[{"source": "package" | "home" | "extern", "mods": Path, "flows": Path, "own": bool}], ohne Doppelte.
++
++    own: hier liegt Eigenes des Nutzers. Im Quell-Checkout ist TB_HOME das Paket selbst.
++    """
++    mods, flows = home_dirs()
++    found = [("package", PACKAGE / "mods", PACKAGE / "flows")]
++    found += [("extern", Path(p), Path(p)) for p in os.getenv("EXTERNAL_PATH_RUNNABLE", "").split(",") if p.strip()]
++    found += [("home", mods, flows)]
++    out = {}
++    for source, m, f in found:
++        r = out.setdefault((os.path.realpath(m), os.path.realpath(f)),
++                           {"source": source, "mods": m, "flows": f, "own": False})
++        r["own"] |= source == "home"
++    return list(out.values())
++
++
++def link_mods(package) -> None:
++    """`toolboxv2.mods.<Name>` auch in den anderen Orten finden; das Paket bleibt vorn."""
++    known = {os.path.realpath(p) for p in package.__path__}
++    for r in roots()[1:]:
++        if os.path.realpath(r["mods"]) not in known:
++            package.__path__.append(str(r["mods"]))
+diff --git a/toolboxv2/utils/toolbox.py b/toolboxv2/utils/toolbox.py
+index 6c742a8..e86de0b 100644
+--- a/toolboxv2/utils/toolbox.py
++++ b/toolboxv2/utils/toolbox.py
+@@ -398,10 +398,14 @@ class App(AppType, metaclass=Singleton):
+         # e.g., "CloudM.AuthHelper" -> "CloudM/AuthHelper"
+         mod_path = mod_name.replace('.', '/')
+
+-        if (os.path.exists(self.start_dir + '/mods/' + mod_path) or os.path.exists(
+-            self.start_dir + '/mods/' + mod_path + '.py')) and (
+-            os.path.isdir(self.start_dir + '/mods/' + mod_path) or os.path.isfile(
+-            self.start_dir + '/mods/' + mod_path + '.py')):
++        from .. import mods as mods_package
++        from .system.code_paths import link_mods, roots
++        found = [r["mods"] for r in roots() if os.path.isdir(os.path.join(r["mods"], mod_path)) or os.path.isfile(
++            os.path.join(r["mods"], mod_path + '.py'))]
++        for unused in found[1:]:
++            self.logger.warning(f"Mod {mod_name!r} aus {unused} wird nicht benutzt, den Namen gibt es schon in {found[0]}")
++        if found:
++            link_mods(mods_package)
+             try:
+                 if mfo is None:
+                     modular_file_object = import_module(loc + mod_name)
+@@ -960,9 +964,11 @@ class App(AppType, metaclass=Singleton):
+         return Result.default_internal_error(info="info's in logs.")
+
+     async def load_external_mods(self):
+-        for mod_path in os.getenv("EXTERNAL_PATH_RUNNABLE", '').split(','):
+-            if mod_path:
+-                await self.load_all_mods_in_file(mod_path)
++        """Mods ausserhalb des Pakets: TB_HOME und EXTERNAL_PATH_RUNNABLE."""
++        from .system.code_paths import roots
++        for r in roots()[1:]:
++            if os.path.isdir(r["mods"]):
++                await self.load_all_mods_in_file(str(r["mods"]))
+
+     async def load_all_mods_in_file(self, working_dir="mods"):
+         """

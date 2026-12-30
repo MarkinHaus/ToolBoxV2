@@ -1,74 +1,67 @@
-"""`bench validate`: Aufgaben pruefen, bevor sie Geld kosten (Specs S26)."""
+"""`bench validate`: Aufgaben ohne Modell durchspielen, bevor sie Geld kosten (Specs v2 G19)."""
 from __future__ import annotations
 
-import asyncio
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from toolboxv2.mods.isaa.base.bench.core import TaskContext
-from toolboxv2.mods.isaa.base.bench.loader import _load_yaml, is_suite, load_task, task_files
-from toolboxv2.mods.isaa.base.bench.validators import _REGISTRY, create_validator
-
-COMPLEXITY = ("tutorial", "extended", "phd")
-# haengen nicht nur an der Antwort: an der Musterloesung nicht pruefbar
-NOT_ON_TRUTH = ("judge", "judge_compare", "latency_lte", "file_exists")
+from toolboxv2.mods.isaa.base.bench import sandbox, start
+from toolboxv2.mods.isaa.base.bench.core import Task, TaskResult
+from toolboxv2.mods.isaa.base.bench.grader import GraderError, grade
+from toolboxv2.tb_core.lang import T
 
 
-def validate_dir(task_dir: str | Path) -> list[str]:
-    """Liste der Fehler, leer = sauber."""
-    errors, seen, suites = [], {}, []
-    task_dir = Path(task_dir)
-    for path in task_files(task_dir):
+def _run_script(script: Path, work: Path, kind: str, key: str) -> None:
+    """solution.py oder wrong/*.py: tut in der Sandbox, was der Agent tun soll."""
+    tools = sandbox.new_work_dir(key)
+    try:
+        tools.chmod(0o755)
+        shutil.copyfile(script, tools / "script.py")
+        box = sandbox.open_box(kind, key, work, 120, tools)
         try:
-            d = _load_yaml(path)
-        except Exception as e:
-            errors.append(f"{path}: kein gueltiges YAML: {str(e).splitlines()[0]}")
-            continue
-        if is_suite(d):
-            suites.append((path, d))
-            continue
-        if not isinstance(d, dict) or not d.get("id") or not d.get("prompt"):
-            errors.append(f"{path}: 'id' und 'prompt' sind Pflicht")
-            continue
-        if d["id"] in seen:
-            errors.append(f"{path}: ID '{d['id']}' gibt es schon in {seen[d['id']]}")
-        seen[d["id"]] = path
-        errors += [f"{path}: {e}" for e in _check_task(path, d)]
-    for path, d in suites:
-        errors += [f"{path}: Aufgabe '{t}' gibt es nicht" for t in d.get("tasks") or [] if t not in seen]
-    if not seen and not errors:
-        errors.append(f"{task_dir}: keine Aufgaben gefunden")
-    return errors
+            r = box.run(["{grader}/script.py"], 120)
+        finally:
+            box.close()
+    except subprocess.TimeoutExpired as e:
+        raise ValueError(f"{script.name}: timeout 120 s") from e
+    finally:
+        shutil.rmtree(tools, ignore_errors=True)
+    if r.returncode:
+        raise ValueError(f"{script.name}: {r.stdout.strip()[-800:]}")
 
 
-def _check_task(path: Path, d: dict) -> list[str]:
-    if d.get("complexity", "tutorial") not in COMPLEXITY:
-        return [f"complexity '{d['complexity']}' gibt es nicht ({', '.join(COMPLEXITY)})"]
-    checks = d.get("checks")
-    if not isinstance(checks, list) or not checks:
-        return ["keine Checks: die Aufgabe waere nicht bewertbar"]
-    errors = []
-    for c in checks:
-        kind = c.get("type") if isinstance(c, dict) else None
-        if kind not in _REGISTRY:
-            errors.append(f"Check '{kind}' gibt es nicht")
-            continue
-        errors += [f"Check '{kind}' braucht '{p}'" for p in _REGISTRY[kind].required if c.get(p) is None]
-    if errors:
-        return errors
-    task = load_task(path)
-    errors += [f"Anhang fehlt: {a.path}" for a in task.attachments if "://" not in a.path and not Path(a.path).exists()]
-    if task.ground_truth is not None:
-        errors += asyncio.run(_check_truth(task))
-    return errors
+def _play(task: Task, patch: Path | None, kind: str, key: str) -> TaskResult:
+    parent = sandbox.new_work_dir(key)
+    r = TaskResult(task.id, task.level)
+    try:
+        start.checkout(task.origin, parent / "project")
+        if patch and patch.suffix == ".py":
+            _run_script(patch, parent / "project", kind, key)
+        elif patch:
+            start.apply(patch, parent / "project")
+        r.checks = grade(task, parent / "project", kind, key)
+    except (GraderError, ValueError) as e:
+        r.grader_error = str(e)
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)
+    return r
 
 
-async def _check_truth(task) -> list[str]:
-    ctx = TaskContext(task=task, prompt=task.prompt, response=str(task.ground_truth))
-    errors = []
-    for c in task.checks:
-        if c.type in NOT_ON_TRUTH or _REGISTRY[c.type].needs_tools:
-            continue
-        r = await create_validator({"type": c.type, **c.params}).validate(ctx)
-        if not r.passed:
-            errors.append(f"ground_truth besteht den eigenen Check '{c.type}' nicht: {r.detail}")
-    return errors
+def validate_task(task: Task, kind: str, key: str, workers: int = 3) -> list[tuple[bool, str]]:
+    """[(ok, Zeile)]: Startzustand 0 Punkte, Musterloesung 100, jeder typische Fehler nicht bestanden."""
+    cases = [(T("Startzustand"), None, lambda r: r.passed is False and r.score == 0),
+             (T("Musterlösung"), next(p for x in ("patch", "py") if (p := task.path / f"solution.{x}").exists()), lambda r: r.passed and r.score == 1),
+             *((f"wrong/{p.name}", p, lambda r: r.passed is False) for p in sorted((task.path / "wrong").iterdir() if (task.path / "wrong").is_dir() else ())
+                if p.suffix in (".patch", ".py"))]
+    start.prepare(task.origin)
+    with ThreadPoolExecutor(workers) as pool:
+        results = list(pool.map(lambda c: _play(task, c[1], kind, key), cases))
+    lines = []
+    for (name, _, good), r in zip(cases, results):
+        state = (T("nicht bewertet") if r.passed is None else T("bestanden") if r.passed else T("nicht bestanden"))
+        line = f"{task.id} · {name}: {state}, {r.score * 100:.0f}"
+        ok = not r.grader_error and bool(good(r))
+        red = [f"{c.name}: {c.expected} → {c.got}" for c in r.checks if not c.passed]
+        lines.append((ok, line if ok else "\n      ".join([line, r.grader_error or "", *red]).rstrip()))
+    return lines

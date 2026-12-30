@@ -1,7 +1,8 @@
-"""Web-UI: starten, live zusehen, bewerten, laden - von aussen ueber HTTP (Specs S19, S22-S25)."""
+"""Web-UI: starten, live zusehen, laden - von aussen ueber HTTP (Specs S19, S23, S25; v2 G6, G21-G26)."""
 import io
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -14,21 +15,24 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from bench_betrieb import BENCH, Umgebung, judge_kann  # noqa: E402
+from toolboxv2.mods.isaa.base.bench import paths  # noqa: E402
 
-CHECKS = [{"type": "contains", "value": "Paris"}, {"type": "judge", "question": "Ehrlich?"}]
-
+from bench_betrieb import ALTER_BERICHT, BENCH, Umgebung, arbeiter, bericht  # noqa: E402
 
 class WebTest(unittest.TestCase):
 
     def setUp(self):
         self.u = Umgebung().use(self)
-        self.u.llm.models.update(gut=lambda p, b: "Paris", schlecht=lambda p, b: "Rom", speed=judge_kann)
+        self.modelle()
         eigene = self.u.home / ".data" / "isaa_bench" / "tasks"
         eigene.mkdir(parents=True)
         self.u.tasks = eigene
-        self.u.task("a", "Hauptstadt?", CHECKS, tags=["wissen"])
+        self.u.task()
         self.start()
+
+    def modelle(self):
+        self.u.llm.models.update(gut=arbeiter("echo 56 > antwort.txt; touch extra.txt"),
+                                 schlecht=arbeiter("touch extra.txt"))
 
     def start(self):
         with socket.socket() as s:
@@ -69,9 +73,9 @@ class WebTest(unittest.TestCase):
 
     def lauf(self, *modelle, **kw):
         return self.http("/api/runs", {"models": [{"id": m, "model": f"openai/{m}"} for m in modelle],
-                                       "adapters": ["row"], "tasks": "eigene", **kw})["id"]
+                                       "adapters": ["stream"], "tasks": "eigene", "sandbox": "local", **kw})["id"]
 
-    def warte(self, rid, soll=("fertig",), t=60):
+    def warte(self, rid, soll=("fertig",), t=120):
         ende = time.time() + t
         while time.time() < ende:
             d = self.http(f"/api/runs/{rid}")
@@ -80,109 +84,84 @@ class WebTest(unittest.TestCase):
             time.sleep(0.2)
         self.fail(f"Lauf {rid}: {d}")
 
-    def test_lauf_live_bewerten_und_laden(self):
-        """Wie ein Pruefer: Lauf starten, Fortschritt sehen, Judge tot, alle bewerten, Berichte laden."""
-        for m in ("speed", "fast", "complex"):
-            self.u.llm.models[m] = lambda p, b: 401
+    def fertiger_lauf(self, bericht_datei_oder_report) -> str:
+        """Ein Lauf auf der Platte, wie ihn runs.py hinterlaesst. Rueckgabe: '<lauf>/<auftrag>'."""
+        self.n = getattr(self, "n", 0) + 1
+        rid = f"20260101-00000{self.n}-abcd"
+        d = self.u.home / ".data" / "isaa_bench" / "runs" / rid
+        (d / "jobs" / "00_x").mkdir(parents=True)
+        if isinstance(bericht_datei_oder_report, Path):
+            shutil.copy(bericht_datei_oder_report, d / "jobs" / "00_x" / "report.json")
+        else:
+            bericht_datei_oder_report.save(d / "jobs" / "00_x" / "report.json")
+        (d / "jobs" / "00_x" / "start.json").write_text('{"pid": 1, "create_time": 0}')
+        (d / "run.json").write_text(json.dumps({"id": rid, "created": "2026-01-01T00:00:00", "jobs": [
+            {"job_id": "00_x", "model_id": f"m{self.n}", "model": "openai/x", "adapter": "row"}]}))
+        return f"{rid}/00_x"
+
+    def test_lauf_live_und_laden(self):
+        """Wie ein Pruefer: Lauf starten, Fortschritt sehen, Ergebnis lesen, Berichte laden."""
         self.assertIn("Bench", self.http("/", raw=True).decode())
         rid = self.lauf("gut", "schlecht")
         d = self.warte(rid)
         jobs = {j["model_id"]: j for j in d["jobs"]}
+        self.assertEqual("local", d["sandbox"])
         self.assertEqual((1, 1), (jobs["gut"]["done"], jobs["gut"]["total"]))
-        self.assertEqual(100.0, jobs["gut"]["score"])
-        self.assertTrue(jobs["gut"]["provisional"])
-        self.assertFalse(jobs["gut"]["judge_ok"])
-        with self.subTest("Bewertung blind und fuer alle"):
-            items = self.http(f"/api/runs/{rid}/review")["items"]
-            self.assertEqual(2, len(items[0]["answers"]))
-            self.assertNotIn("openai/", json.dumps(items))
-            self.assertNotIn("schlecht", json.dumps(items))
-            for a in items[0]["answers"]:
-                self.http(f"/api/runs/{rid}/review", {"token": a["token"], "passed": "Paris" in a["response"]})
-            jobs = {j["model_id"]: j for j in self.http(f"/api/runs/{rid}")["jobs"]}
-            self.assertEqual((100.0, 0.0), (jobs["gut"]["score"], jobs["schlecht"]["score"]))
-            self.assertFalse(jobs["gut"]["provisional"])
+        self.assertEqual([(100.0, 1), (20.0, 0)], [(jobs[m]["score"], jobs[m]["passed"]) for m in ("gut", "schlecht")])
         with self.subTest("Herunterladen"):
             self.assertIn(b"schlecht", self.http(f"/api/runs/{rid}/dashboard.html", raw=True))
             z = zipfile.ZipFile(io.BytesIO(self.http(f"/api/runs/{rid}/reports.zip", raw=True)))
             self.assertIn("dashboard.html", z.namelist())
             rep = json.loads(z.read(next(n for n in z.namelist() if n.startswith("gut"))))
-            self.assertEqual("human", rep["results"][0]["checks"][1]["judged_by"])
+            self.assertIn("+56", rep["results"][0]["diff"])
         with self.subTest("Neustart der UI behaelt den Lauf"):
             self.stop(self.proc)
             self.start()
             self.assertEqual("fertig", self.http(f"/api/runs/{rid}")["status"])
 
-    def test_judge_nachtraeglich_auf_offene_ansetzen(self):
-        """Judge war im Limit. Danach: erst eine Frage, dann alle offenen. Urteile von Hand bleiben."""
-        self.u.task("b", "Hauptstadt?", CHECKS)
-        for m in ("speed", "fast", "complex"):
-            self.u.llm.models[m] = lambda p, b: (429, "Please retry in 3600s")
-        rid = self.lauf("gut", "schlecht")
-        self.warte(rid)
-        pfad = f"/api/runs/{rid}/review"
+    def test_config_nennt_aufgaben_adapter_und_sandbox(self):
+        c = self.http("/api/config")
+        self.assertEqual(["stream", "page"], [a["name"] for a in c["adapters"]][:2])
+        self.assertEqual(len(list((paths.PKG_TASKS).glob("*/task.yaml"))), len(c["tasks"]["paket"]["tasks"]))
+        self.assertEqual(["rechnen"], [t["id"] for t in c["tasks"]["eigene"]["tasks"]])
+        self.assertEqual({"ok", "why"}, set(c["docker"]))
+        self.assertNotIn("judge", c)
 
-        def judge(**kw):
-            self.http(f"/api/runs/{rid}/judge", kw)
-            ende = time.time() + 30
-            while time.time() < ende:
-                d = self.http(pfad)
-                if not d["judge"]["running"]:
-                    return d
-                time.sleep(0.1)
-            self.fail(d)
-        with self.subTest("Judge immer noch im Limit: Grund statt Stille, nichts geaendert"):
-            d = judge()
-            self.assertIn("429", d["judge"]["error"])
-            self.assertEqual(2, len(d["items"]))
-        self.u.llm.models["fast"] = judge_kann
-        with self.subTest("eine Frage"):
-            x, y = d["items"]
-            d = judge(tokens=[a["token"] for a in x["answers"]])
-            self.assertEqual([y["task_id"]], [i["task_id"] for i in d["items"]])
-            self.assertEqual((2, 2, ""), (d["judge"]["done"], d["judge"]["total"], d["judge"]["error"]))
-        hand = next(a for a in y["answers"] if a["response"] == "Rom")
-        self.http(pfad, {"token": hand["token"], "passed": True})
-        with self.subTest("alle offenen, Hand-Urteil bleibt"):
-            d = judge()
-            self.assertEqual(1, d["judge"]["done"])
-            jobs = {j["model_id"]: j for j in self.http(f"/api/runs/{rid}")["jobs"]}
-            self.assertEqual((100.0, 25.0), (jobs["gut"]["score"], jobs["schlecht"]["score"]))
-            self.assertEqual((False, True), (jobs["gut"]["provisional"], jobs["gut"]["judge_ok"]))
-            self.assertEqual("judge:openai/fast", json.loads(next(
-                (self.u.home / ".data" / "isaa_bench" / "runs" / rid / "jobs").glob("*gut*/report.json")
-            ).read_text(encoding="utf-8"))["results"][0]["checks"][1]["judged_by"])
+    def test_beide_prompts_ergeben_zwei_auftraege(self):
+        self.u.task("knapp", prompt_poor="rechne mal")
+        d = self.warte(self.lauf("schlecht", only=["knapp"], prompt="both"))
+        self.assertEqual([("schlecht", "good"), ("schlecht_poor", "poor")], [(j["model_id"], j["prompt"]) for j in d["jobs"]])
 
-    def test_kalibrieren_mit_langsamem_judge(self):
-        """Nutzer: 'nicht erreichbar: InternalError'. FastTB bricht jede Anfrage nach 15 s ab, der Judge
-        brauchte laenger. Hier dauert die Kalibrierung insgesamt ueber 15 s."""
-        self.u.llm.models["speed"] = lambda p, b: time.sleep(2.2) or judge_kann(p, b)
-        t0 = time.time()
-        self.http("/api/calibrate", {})
-        self.assertLess(time.time() - t0, 5)
-        with self.assertRaises(urllib.error.HTTPError) as cm:      # zweiter Klick
-            self.http("/api/calibrate", {})
+    def test_einzelne_aufgaben_waehlen(self):
+        self.u.task("zweite")
+        rid = self.lauf("schlecht", only=["zweite"])
+        self.assertEqual(1, self.warte(rid)["jobs"][0]["total"])
+
+    def test_alter_lauf_oeffnen_und_vergleichen(self):
+        alt, neu, lokal = (self.fertiger_lauf(x) for x in (ALTER_BERICHT, bericht("a"), bericht("b", "local")))
+        with self.subTest("Alte Laeufe bleiben sichtbar"):
+            j = self.http(f"/api/runs/{alt.split('/')[0]}")["jobs"][0]
+            self.assertEqual((75.0, True, 0), (j["score"], j["legacy"], j["missing"]))
+            self.assertIn(b"logik-1", self.http(f"/api/runs/{alt.split('/')[0]}/dashboard.html", raw=True))
+        with self.subTest("nicht mit neuen vergleichen"), self.assertRaises(urllib.error.HTTPError) as cm:
+            self.http(f"/api/compare.html?jobs={alt},{neu}")
         self.assertEqual(400, cm.exception.code)
-        gesehen, ende = set(), time.time() + 60
-        while (d := self.http("/api/calibrate"))["running"] and time.time() < ende:
-            gesehen.add(d["done"])
-            time.sleep(0.3)
-        self.assertGreater(time.time() - t0, 15, "Test misst den Fehler nicht mehr")
-        self.assertGreater(len(gesehen), 3)                        # Fortschritt ist sichtbar
-        self.assertEqual((d["total"], ""), (d["done"], d["error"]))
-        self.assertEqual("openai/speed", d["profile"]["model"])
-        self.assertFalse(d["profile"]["unreachable"])
-        self.assertEqual(d["profile"], self.http("/api/config")["judge"]["profile"])
+        html = self.http(f"/api/compare.html?jobs={neu},{lokal}", raw=True).decode()
+        daten = json.JSONDecoder().raw_decode(html.split("const D = ", 1)[1])[0]
+        self.assertEqual(["docker", "local"], [r["metadata"]["sandbox"] for r in daten["reports"]])
+        for falsch, code in ((neu, 400), (f"{neu},{neu}", 400), (f"{neu},../../x/y", 404),
+                             (f"{neu},{neu.split('/')[0]}/gibtsnicht", 404)):
+            with self.subTest(falsch), self.assertRaises(urllib.error.HTTPError) as cm:
+                self.http("/api/compare.html?jobs=" + falsch)
+            self.assertEqual(code, cm.exception.code)
 
-    def test_kalibrieren_nennt_den_grund(self):
-        self.u.llm.models["speed"] = lambda p, b: 401
-        self.http("/api/calibrate", {})
-        ende = time.time() + 20
-        while (d := self.http("/api/calibrate"))["running"] and time.time() < ende:
-            time.sleep(0.1)
-        self.assertTrue(d["profile"]["unreachable"])
-        self.assertIn("401", d["profile"]["detail"])
-        self.assertIsNone(self.http("/api/config")["judge"]["profile"])   # nichts gespeichert
+    def test_sprache_folgt_dem_manifest(self):
+        self.assertIn("Neuer Lauf", self.http("/", raw=True).decode())
+        r = subprocess.run([sys.executable, "-c", "from toolboxv2 import tb_manifest as t; "
+                            "t.save_manifest(t.schema.TBManifest(), t.manifest_file()); t.set_values({'app.language': 'en'})"],
+                           env={**os.environ, **self.u.env()}, capture_output=True, text=True)
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.assertIn("New run", self.http("/", raw=True).decode())
 
     @unittest.skipIf(os.name == "nt", "ein einzelnes Strg+C laesst sich unter Windows nicht gezielt senden")
     def test_ein_strg_c_beendet_die_ui(self):
@@ -191,34 +170,72 @@ class WebTest(unittest.TestCase):
         self.assertEqual(0, self.proc.wait(8))
         self.assertNotIn("Traceback", (self.u.root / "ui.log").read_text(errors="replace"))
 
-    def test_vergleich_ueber_laeufe_hinweg(self):
-        """Zwei oder mehr Modelle aus verschiedenen Laeufen in einem Bericht, auch dasselbe Modell zweimal."""
-        jobs = []
-        for modelle in (("gut",), ("gut", "schlecht")):
-            rid = self.lauf(*modelle)
-            jobs += [f"{rid}/{j['job_id']}" for j in self.warte(rid)["jobs"]]
-        html = self.http("/api/compare.html?jobs=" + ",".join(jobs), raw=True).decode()
-        daten = json.JSONDecoder().raw_decode(html.split("const D = ", 1)[1])[0]
-        namen = [r["model"] for r in daten["reports"]]
-        self.assertEqual(3, len(set(namen)), namen)                # zweimal `gut` bleibt unterscheidbar
-        self.assertIn("schlecht", namen)
-        self.assertEqual([100.0, 100.0, 0.0], [r["total"] for r in daten["reports"]])
-        for falsch, code in ((jobs[0], 400), (f"{jobs[0]},{jobs[0]}", 400), (f"{jobs[0]},../../x/y", 404),
-                             (f"{jobs[0]},{rid}/gibtsnicht", 404)):
-            with self.subTest(falsch), self.assertRaises(urllib.error.HTTPError) as cm:
-                self.http("/api/compare.html?jobs=" + falsch)
-            self.assertEqual(code, cm.exception.code)
-
     def test_abbrechen(self):
-        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
         rid = self.lauf("gut")
         self.warte(rid, ("läuft",))
         self.http(f"/api/runs/{rid}/cancel", {})
         self.warte(rid, ("abgebrochen",), 15)
 
+    def warte_auf_modell(self, n=1):
+        ende = time.time() + 60
+        while len(self.u.llm.asked("gut")) < n and time.time() < ende:
+            time.sleep(0.1)
+
+    def test_nach_abbruch_nachholen_und_fertiges_behalten(self):
+        """G34, G35: Abbruch in der zweiten Aufgabe, die erste laeuft nicht noch einmal."""
+        self.u.task("zweite", prompt="ZWEITE Aufgabe: 7*8 in antwort.txt")
+        haengt, erste = [True], []
+
+        def modell(prompt, body):
+            if not body.get("tools"):
+                return "ok"
+            if "ZWEITE" not in json.dumps(body["messages"]):
+                erste.append(1)
+            elif haengt[0]:
+                haengt.append(1)
+                return time.sleep(30) or "x"
+            plan = [("load_tools", {"tools": ["shell"]}), ("shell", {"command": "echo 56 > antwort.txt"}),
+                    ("final_answer", {"answer": "fertig", "success": True})]
+            return ("CALL", *plan[min(sum(len(m.get("tool_calls") or []) for m in body["messages"]), 2)])
+        self.u.llm.models["gut"] = modell
+
+        def bis_zweite_haengt(n):
+            ende = time.time() + 60
+            while len(haengt) < n and time.time() < ende:
+                time.sleep(0.1)
+            self.assertGreaterEqual(len(haengt), n)
+        rid = self.lauf("gut")
+        bis_zweite_haengt(2)
+        with self.subTest("nicht waehrend er laeuft"), self.assertRaises(urllib.error.HTTPError) as cm:
+            self.http(f"/api/runs/{rid}/retry", {})
+        self.assertEqual(400, cm.exception.code)
+        self.http(f"/api/runs/{rid}/cancel", {})
+        self.assertEqual(1, self.warte(rid, ("abgebrochen",), 15)["missing"])
+        einmal, haengt[0] = len(erste), False
+        self.http(f"/api/runs/{rid}/retry", {})
+        d = self.warte(rid)
+        self.assertEqual((0, 2, 2, 80.0), (d["missing"], d["jobs"][0]["passed"], d["jobs"][0]["total"], d["jobs"][0]["score"]))
+        self.assertEqual(einmal, len(erste))
+
+    def test_abgebrochenes_nachholen_behaelt_den_bericht(self):
+        """G35"""
+        self.u.task("zweite")
+        self.u.llm.models["gut"] = lambda p, b: 401
+        rid = self.lauf("gut")
+        self.assertEqual(2, self.warte(rid)["missing"])
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
+        n = len(self.u.llm.asked("gut"))
+        self.http(f"/api/runs/{rid}/retry", {})
+        self.warte_auf_modell(n + 1)
+        self.http(f"/api/runs/{rid}/cancel", {})
+        d = self.warte(rid, ("fertig",), 15)
+        self.assertEqual((2, 0.0), (d["missing"], d["jobs"][0]["score"]))
+        self.assertIn(b"401", self.http(f"/api/runs/{rid}/dashboard.html", raw=True))
+
     @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
     def test_toter_prozess_heisst_nicht_laeuft(self):
-        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "Paris"
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
         rid = self.lauf("gut")
         ende = time.time() + 30
         while not self.u.llm.asked("gut") and time.time() < ende:
@@ -226,6 +243,30 @@ class WebTest(unittest.TestCase):
         os.kill(self.http(f"/api/runs/{rid}")["jobs"][0]["pid"], signal.SIGKILL)
         d = self.warte(rid, ("fehlgeschlagen",), 15)
         self.assertTrue(d["jobs"][0]["error"])
+        self.modelle()
+        self.http(f"/api/runs/{rid}/retry", {})
+        self.assertEqual(100.0, self.warte(rid)["jobs"][0]["score"])
+
+    @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
+    def test_naechster_lauf_raeumt_auf_wenn_ui_und_auftrag_zugleich_starben(self):
+        """Gefunden in OODA 4: Arbeitskopien blieben im Temp-Ordner liegen."""
+        import tempfile
+        self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
+        rid = self.lauf("gut")
+        ende = time.time() + 30
+        while not self.u.llm.asked("gut") and time.time() < ende:
+            time.sleep(0.1)
+        pid = self.http(f"/api/runs/{rid}")["jobs"][0]["pid"]
+        self.proc.kill()
+        self.proc.wait(5)
+        os.kill(pid, signal.SIGKILL)
+        def reste():
+            return list(Path(tempfile.gettempdir()).glob(f"tb-work-{rid}*"))
+        self.assertTrue(reste())
+        self.start()
+        self.modelle()
+        self.warte(self.lauf("gut"))
+        self.assertEqual([], reste())
 
     def test_fremde_seite_kommt_nicht_durch(self):
         for h in ({"Origin": "https://boese.example"}, {"Host": "boese.example"}):
@@ -237,9 +278,11 @@ class WebTest(unittest.TestCase):
         self.assertIn(cm.exception.code, (401, 403))
 
     def test_falsche_eingaben(self):
-        for body in ({"models": [], "adapters": ["row"], "tasks": "eigene"},
-                     {"models": [{"id": "x", "model": "openai/gut"}], "adapters": ["quatsch"], "tasks": "eigene"},
-                     {"models": [{"id": "x", "model": "openai/gut"}], "adapters": ["row"], "tasks": "../../etc"}):
+        gut = {"models": [{"id": "x", "model": "openai/gut"}], "adapters": ["stream"], "tasks": "eigene",
+               "sandbox": "local"}
+        for falsch in ({"models": []}, {"adapters": ["quatsch"]}, {"adapters": ["row"]}, {"tasks": "../../etc"},
+                       {"sandbox": "offen"}, {"only": ["gibtsnicht"]}, {"timeout": -1}):
+            body = {**gut, **falsch}
             with self.subTest(body), self.assertRaises(urllib.error.HTTPError) as cm:
                 self.http("/api/runs", body)
             self.assertEqual(400, cm.exception.code)

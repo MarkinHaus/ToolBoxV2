@@ -1,0 +1,59 @@
+diff --git a/toolboxv2/flows/bench_notizen.py b/toolboxv2/flows/bench_notizen.py
+new file mode 100644
+index 0000000..5c8cf76
+--- /dev/null
++++ b/toolboxv2/flows/bench_notizen.py
+@@ -0,0 +1,53 @@
++"""Notizen je Nutzer: Seite unter /, API unter /api/notes, Anmeldung über CloudM.
++
++    tb -m bench_notizen --kwargs port=8099
++"""
++from toolboxv2 import tb_data
++from toolboxv2.tb_web import FastTB
++
++NAME = "bench_notizen"
++
++PAGE = """<h1>Notizen</h1>
++<form id="neu"><input id="text" aria-label="Neue Notiz" required><button>Anlegen</button></form>
++<ul id="liste"></ul>
++<script>
++const liste = document.getElementById("liste"), text = document.getElementById("text");
++async function laden() {
++  const d = await (await fetch("/api/notes")).json();
++  liste.replaceChildren(...d.notes.map(n => Object.assign(document.createElement("li"), {textContent: n})));
++}
++document.getElementById("neu").onsubmit = async e => {
++  e.preventDefault();
++  await fetch("/api/notes", {method: "POST", headers: {"Content-Type": "application/json"},
++                             body: JSON.stringify({text: text.value})});
++  text.value = ""; laden();
++};
++laden();
++</script>"""
++
++
++def build(tb):
++    web = FastTB("Notizen", app_instance=tb)
++    web.auth = True                     # auch localhost muss sich anmelden
++    web.serve_login_assets = True
++    store = tb_data.open_store(tb.id).namespace("bench_notizen")
++
++    @web.get("/")
++    def page():
++        return PAGE
++
++    @web.get("/api/notes")
++    def read(session):
++        return {"notes": store.get_json(session.user_id) or []}
++
++    @web.post("/api/notes")
++    def add(session, text: str):
++        store.update_json(session.user_id, lambda old: [*(old or []), text])
++        return {"ok": True}
++
++    return web
++
++
++async def run(app, args, port: int = 8099, **_):
++    app.get_mod("CloudM")
++    await build(app).serve_async(host="127.0.0.1", port=port)

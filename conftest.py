@@ -127,8 +127,9 @@ ONLINE = frozenset({
     'toolboxv2/tests/test_localui/test_ui_more.py',
     'toolboxv2/tests/test_localui/test_webrequest.py',
     'toolboxv2/tests/test_localui/test_workshop.py',
-    # isaa bench: echter Browser
+    # isaa bench: echter Browser, Docker (baut beim ersten Lauf das Image)
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_docker.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py',
     'toolboxv2/mods/isaa/model_tool_test.py',
@@ -192,8 +193,7 @@ SLOW = frozenset({
     # isaa bench: Befehl und Web-UI als echte Unterprozesse
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_laeufe.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',
-    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::AufgabenPruefungTest::test_cli_meldet_mit_exit_code',
-    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::PromptBeispieleTest::test_cli_gibt_beide_prompts_aus',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::ValidateTest',
     # isaa loop: Befehl, Agent, git und Schein-Docker als echte Prozesse
     *(f"toolboxv2/mods/IsaaLoop/tests/{f}.py" for f in ("test_control", "test_doubles", "test_empty_start", "test_generator",
                                                         "test_generator_breaks", "test_real_docker", "test_rounds",

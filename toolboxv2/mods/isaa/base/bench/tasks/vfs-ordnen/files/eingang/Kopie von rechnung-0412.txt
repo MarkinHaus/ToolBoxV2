@@ -1,0 +1,5 @@
+Rechnung 0412
+Datum: 2025-12-30
+Kunde: Nordlicht
+Betrag: 120.00 EUR
+Kontakt: buero@alt.example
