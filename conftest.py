@@ -196,7 +196,8 @@ SLOW = frozenset({
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::PromptBeispieleTest::test_cli_gibt_beide_prompts_aus',
     # isaa loop: Befehl, Agent, git und Schein-Docker als echte Prozesse
     *(f"toolboxv2/mods/IsaaLoop/tests/{f}.py" for f in ("test_control", "test_doubles", "test_empty_start", "test_generator",
-                                                        "test_real_docker", "test_rounds", "test_source")),
+                                                        "test_generator_breaks", "test_real_docker", "test_rounds",
+                                                        "test_source")),
     # tb_data P5 (V4): seriell gemessen >= 1,5 s (Unterprozesse `tb data …`, Busy-Timeout, 3 Prozesse)
     'toolboxv2/tb_data/tests/test_cli.py',
     'toolboxv2/tb_data/tests/test_concurrency.py',

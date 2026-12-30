@@ -1,6 +1,6 @@
-# OODA 4: Bauen (isaa loop, Schritt 1)
+# OODA 4: Bauen (isaa loop, Schritt 1 und 2)
 
-Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mods/IsaaLoop/README.md). Fertig ist **ein Agent, ein Lauf, Kommandozeile**. Es fehlen: Generator (Schritt 2), mehrere Agents, Web-UI.
+Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mods/IsaaLoop/README.md). Fertig sind **ein Agent, ein Lauf, Kommandozeile** (Schritt 1) und der **Generator** (Schritt 2, unten). Es fehlen: mehrere Agents, Web-UI, Team.
 
 ## Was wo liegt (`toolboxv2/mods/IsaaLoop/`)
 
@@ -47,3 +47,25 @@ Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mo
 | Kosten | `stop.tokens` wird nach jeder Runde geprüft, nicht mitten darin |
 | Container des Agents ist während der Messung pausiert | geht es nicht, steht nur eine Warnung im Log |
 | Normales `/global` in isaa (ohne `with_private_global`) | folgt Symlinks nach außen; `vfs_shell` mit `exec` läuft auf dem Host. Betrifft den Loop nicht |
+
+# Schritt 2: Generator
+
+| Datei | Aufgabe |
+|---|---|
+| `generator.py` | Gespräch, Werkzeuge des Generators, Selbsttest, Freigabe |
+| `examples/tb_data/` | Paket für `tb_data` von Hand, als Vorlage |
+| `agent.py` | gemeinsam genutzt: Sitzung öffnen, Warten auf den Anbieter, Websuche |
+
+| Prüfung | Ergebnis |
+|---|---|
+| Eingefrorene Tests (`test_generator.py`) | 20 von 20 grün |
+| Neu: `test_generator_breaks.py` (Strg+C im Selbsttest, Strg+C beim Warten, totes Modell) | 3, grün |
+| Gegenprobe | 11 Fehler eingebaut, 9 rot. Die 2 übrigen sicherten dasselbe doppelt ab; eine Hälfte ist gestrichen, die andere jetzt rot |
+| Echtes `tb_data`, echte Container, vorgegebene Antworten statt Modell | bestanden: Anfang 1,00, gebremstes `get` 0,69, kaputtes fällt durch, Streuung 0,045, längste Messung 84 s, Selbsttest 8 min |
+
+| Offen | Stand |
+|---|---|
+| Fertig-Kriterium „er erzeugt das `tb_data`-Paket selbst“ | braucht ein echtes Modell, hier nicht erreichbar. Geprüft ist alles, was das Programm tut, nicht wie gut ein Modell fragt und schreibt |
+| `setup` in `examples/tb_data/env.yaml` | die Paketliste ist geprüft, der `pip install` im Docker-Build nicht (kein Netz dort) |
+| Ein Test von `tb_data` braucht das Programm `minio` | im Eval des Beispiels ausgenommen |
+| Unruhiger Rechner | die Streuung bestimmt `min_delta`. Hier liefen Tests nebenher, auf ruhigem Rechner wird es kleiner |

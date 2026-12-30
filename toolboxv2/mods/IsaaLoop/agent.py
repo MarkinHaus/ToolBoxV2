@@ -66,6 +66,74 @@ class Clock:
             self.waited, self.since = self.waited + self.ran - self.since, None
 
 
+def be_patient(agent, model: str, clock: Clock, broken: list) -> None:
+    """Wait for a provider that is busy, without using up the round; tell a dead one from a bad request."""
+    ask = agent.a_run_llm_completion
+
+    async def patient(*args, **kw):
+        if kw.get("tools"):                         # the work itself; small helpers keep the fast model
+            kw["model"] = model
+        first, pause = time.monotonic(), 1.0
+        while True:
+            begin = time.monotonic()
+            try:
+                out = await ask(*args, **kw)
+                clock.go()
+                return out
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                code = getattr(e, "status_code", None)
+                if not kw.get("tools") or code == 400:
+                    clock.go()
+                    raise
+                if code in DEAD or time.monotonic() - first > GIVE_UP_S:
+                    broken.append(ModelDead(T("Modell {0} antwortet nicht: {1}", model, f"{code or ''} {e}")))
+                    raise
+                clock.pause(begin)
+                await asyncio.sleep(pause)
+                pause = min(pause * 2, 60)
+    agent.a_run_llm_completion = patient
+    limiter = agent.router._rate_limiter            # it waits by itself when the limit of the provider is reached
+    if limiter is None:
+        return
+    acquire = limiter.acquire
+
+    async def counted(*args, **kw):
+        clock.pause(time.monotonic())
+        try:
+            return await acquire(*args, **kw)
+        finally:
+            clock.go()
+    limiter.acquire = counted
+
+
+async def open_session(agent, sid: str, model: str, clock: Clock, broken: list):
+    """A session of an agent that works alone. What the provider breaks lands in `broken`."""
+    be_patient(agent, model, clock, broken)
+    engine = agent._get_execution_engine()
+    engine.taskmap_preinject = False                    # one more model call per run, for chats
+    engine.loop_detection = False                       # asking "is my test run over?" again and again is fine
+    session = await agent.session_manager.get_or_create(sid)
+    if session.vfs_indexer:                             # embeds files for a search that this agent does not have
+        session.vfs_indexer.stop()
+        session.vfs_indexer = None
+    agent.init_session_tools(session)
+    return session
+
+
+def forget(name: str) -> None:
+    """What isaa keeps per agent on disk."""
+    from toolboxv2 import get_app
+    shutil.rmtree(Path(get_app().data_dir) / "Agents" / name, ignore_errors=True)
+
+
+async def web_search(query: str) -> str:
+    """Search the web. Returns a short summary with sources."""
+    from toolboxv2.mods.isaa.extras.web_helper.web_search import web_search as search
+    return await search(query)
+
+
 def instructions(package: Package, state: dict, rows: list[dict], number: int) -> str:
     better = "higher" if package.score.direction == "max" else "lower"
     out = [(package.folder / "agenttask.md").read_text(encoding="utf-8").strip(), "", "# This round", "",
@@ -113,13 +181,12 @@ class Agent:
 
     def clean(self) -> None:
         """Remove the container and what isaa keeps per agent. Works after a crash too."""
-        from toolboxv2 import get_app
         self.box, self.closed = None, True
         self._registry().shutdown()
         if self.busy:                                   # a call that lost its container may have started a new one
             wait(list(self.busy), timeout=30)
             self._registry().shutdown()
-        shutil.rmtree(Path(get_app().data_dir) / "Agents" / self.name, ignore_errors=True)
+        forget(self.name)
 
     # -- one round ----------------------------------------------------------------
     def _builder(self):
@@ -143,11 +210,6 @@ class Agent:
             done.set()
             return "Round finished."
 
-        async def web_search(query: str) -> str:
-            """Search the web. Returns a short summary with sources."""
-            from toolboxv2.mods.isaa.extras.web_helper.web_search import web_search as search
-            return await search(query)
-
         async def look(path: str, question: str = "Describe what you see") -> str:
             """Look at a picture of your sandbox (png, jpg, gif, webp), e.g. a screenshot, and ask about it."""
             file = self.folder / f"look-{uuid.uuid4().hex[:8]}.png"
@@ -166,18 +228,10 @@ class Agent:
             builder.add_tool(tool, category=["core"])
         agent = await builder.build()
         clock, broken = Clock(), []
-        self._patient(agent, clock, broken)
-        engine = agent._get_execution_engine()
-        engine.taskmap_preinject = False                # one more model call per round, for chats
-        engine.loop_detection = False                   # asking "is my test run over?" again and again is fine
         sid = f"r{number}_{uuid.uuid4().hex[:6]}"       # its own folder /work/<sid>
         running = None
         try:
-            session = await agent.session_manager.get_or_create(sid)
-            if session.vfs_indexer:                     # embeds files for a search that this agent does not have
-                session.vfs_indexer.stop()
-                session.vfs_indexer = None
-            agent.init_session_tools(session)
+            session = await open_session(agent, sid, self.model, clock, broken)
             for name in BUILT_IN:                       # they wait for the container: not in the event loop
                 entry = agent.tool_manager._session_registry[sid][name]
                 entry.function = self._threaded(entry.function)
@@ -227,47 +281,6 @@ class Agent:
     async def _end(task) -> None:
         task.cancel()
         await asyncio.wait({task}, timeout=20)
-
-    def _patient(self, agent, clock: Clock, broken: list) -> None:
-        """Wait for a provider that is busy, without using up the round; tell a dead one from a bad request."""
-        ask = agent.a_run_llm_completion
-
-        async def patient(*args, **kw):
-            if kw.get("tools"):                         # the work itself; small helpers keep the fast model
-                kw["model"] = self.model
-            first, pause = time.monotonic(), 1.0
-            while True:
-                begin = time.monotonic()
-                try:
-                    out = await ask(*args, **kw)
-                    clock.go()
-                    return out
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:
-                    code = getattr(e, "status_code", None)
-                    if not kw.get("tools") or code == 400:
-                        clock.go()
-                        raise
-                    if code in DEAD or time.monotonic() - first > GIVE_UP_S:
-                        broken.append(ModelDead(T("Modell {0} antwortet nicht: {1}", self.model, f"{code or ''} {e}")))
-                        raise
-                    clock.pause(begin)
-                    await asyncio.sleep(pause)
-                    pause = min(pause * 2, 60)
-        agent.a_run_llm_completion = patient
-        limiter = agent.router._rate_limiter            # it waits by itself when the limit of the provider is reached
-        if limiter is None:
-            return
-        acquire = limiter.acquire
-
-        async def counted(*args, **kw):
-            clock.pause(time.monotonic())
-            try:
-                return await acquire(*args, **kw)
-            finally:
-                clock.go()
-        limiter.acquire = counted
 
     @staticmethod
     async def _sandbox(fn, *args):

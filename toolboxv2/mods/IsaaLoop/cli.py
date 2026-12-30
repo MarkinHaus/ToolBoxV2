@@ -1,7 +1,8 @@
-"""python -m toolboxv2.mods.IsaaLoop check|start|status|pause|resume|stop|apply"""
+"""python -m toolboxv2.mods.IsaaLoop new|check|start|status|pause|resume|stop|apply"""
 import argparse
 import json
 import os
+import shlex
 import signal
 import sys
 import time
@@ -57,6 +58,8 @@ def parser() -> argparse.ArgumentParser:
             s.add_argument("package", type=Path, help=T("Ordner mit agenttask.md, eval.py und env.yaml"))
             s.add_argument("--model", default=os.getenv("COMPLEXMODEL", ""), help=T("Modell des Agents, anbieter/name"))
         return s
+    s = add("new", new, T("Paket im Gespräch anlegen oder an einem Entwurf weiterarbeiten"), run=False)
+    s.add_argument("--source", type=Path, help=T("Projekt-Ordner; ohne: kein Projekt"))
     add("check", check, T("Paket und Rechner prüfen, nichts starten"), run=False)
     s = add("start", start, T("Ausgangsstand messen und loslegen; Strg+C pausiert"), run=False)
     g = s.add_mutually_exclusive_group()
@@ -72,6 +75,22 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--yes", action="store_true", help=T("nicht nachfragen"))
     s.add_argument("--to", type=Path, help=T("in einen neuen Ordner statt ins Projekt"))
     return p
+
+
+def new(a) -> int:
+    from .generator import talk
+
+    def ask(question):
+        """None: the input has ended"""
+        print(question, end="", file=_terminal, flush=True)
+        line = sys.stdin.readline()
+        return line.strip() if line else None
+    if not talk(a.package, a.source, a.model, say, ask):
+        return ERRORS
+    folder = shlex.quote(str(a.package.expanduser().resolve()))
+    say(T("Freigegeben. Los geht es mit: {0}", f"python -m toolboxv2.mods.IsaaLoop start {folder}"
+          + (f" --model {a.model}" if a.model else "")))
+    return 0
 
 
 def check(a) -> int:
@@ -208,10 +227,11 @@ def apply(a) -> int:
 def main(argv=None) -> int:
     a = parser().parse_args(argv)
     log = _quiet()
-    from . import evalrun, loop, package, source
+    from . import agent, evalrun, loop, package, source
     try:
         return a.fn(a)
-    except (loop.LoopError, package.PackageError, source.SourceError, evalrun.DockerError) as e:
+    except (loop.LoopError, package.PackageError, source.SourceError, evalrun.DockerError,
+            agent.ModelDead) as e:
         say(e)
         return ERRORS
     except KeyboardInterrupt:

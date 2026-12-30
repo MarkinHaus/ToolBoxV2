@@ -189,6 +189,23 @@ class Workspace:
                     target.chmod(0o755 if member.mode & 0o100 else 0o644)
         return links
 
+    def variant(self, base: str, files: dict, name: str) -> str:
+        """`base` with some files replaced -> commit"""
+        source, tree = self.package.source, self.tree
+        git(tree, "checkout", "-q", "--detach", "--force", base)
+        git(tree, "clean", "-qfdx")
+        for file, content in files.items():
+            path, target = PurePosixPath(file), tree / file
+            if path.is_absolute() or ".." in path.parts or JUNK & {*path.parts} or not _inside(path, source.edit) \
+                    or _inside(path, source.forbid) or not target.resolve().is_relative_to(tree.resolve()):
+                raise SourceError(f"{name}: {file} is not below source.edit")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(str(content), encoding="utf-8")
+        new = self._commit(tree, name)
+        if git(tree, "rev-parse", f"{new}^{{tree}}") == git(tree, "rev-parse", f"{base}^{{tree}}"):
+            raise SourceError(f"{name} changes nothing")
+        return new
+
     def remember(self, commit: str, number: int) -> None:
         """Discarded states stay readable too."""
         git(self.repo, "update-ref", f"refs/loop/round-{number}", commit)

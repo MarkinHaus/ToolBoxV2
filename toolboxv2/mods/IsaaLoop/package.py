@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from toolboxv2.tb_core.lang import T
 
+DRAFT = "draft.json"                                    # lies in a package that is not approved yet
 Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 Count = Annotated[int, Field(gt=0)]
 
@@ -120,11 +121,13 @@ def _paths(package: Package) -> list[str]:
     return out
 
 
-def load(folder) -> Package:
+def load(folder, draft: bool = False) -> Package:
     """Read and check a package. PackageError names every problem at once."""
     folder = Path(folder).expanduser().resolve()
     if not folder.is_dir():
         raise PackageError(T("Paket-Ordner {0} gibt es nicht", folder))
+    if (folder / DRAFT).exists() and not draft:
+        raise PackageError(T("{0} ist ein Entwurf ohne Freigabe. Weiter mit: {1}", folder, f"new {folder}"))
     problems = [T("{0} fehlt", n) for n in ("agenttask.md", "eval.py", "env.yaml") if not (folder / n).is_file()]
     package = None
     if (folder / "env.yaml").is_file():

@@ -24,7 +24,7 @@ class Provider(unittest.IsolatedAsyncioTestCase):
             return kw["model"]
         fake = types.SimpleNamespace(a_run_llm_completion=ask, router=types.SimpleNamespace(_rate_limiter=None))
         self.clock, self.broken = A.Clock(), []
-        A.Agent._patient(types.SimpleNamespace(model="openai/loop"), fake, self.clock, self.broken)
+        A.be_patient(fake, "openai/loop", self.clock, self.broken)
         return fake.a_run_llm_completion
 
     async def test_waiting_is_no_working_time(self):

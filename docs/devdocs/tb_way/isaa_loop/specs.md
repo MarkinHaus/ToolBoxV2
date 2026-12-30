@@ -174,7 +174,7 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 
 ## 12. Festlegungen aus den Tests (OODA 3, Schritt 2: Generator)
 
-`tests/test_generator.py`. Stand: geschrieben, **warten auf Freigabe**.
+`tests/test_generator.py`. Freigegeben und **eingefroren**. Stand: gebaut, siehe [`OODA4_bericht.md`](OODA4_bericht.md).
 
 | # | Festlegung |
 |---|---|

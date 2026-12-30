@@ -3,11 +3,16 @@
 Ein isaa-Agent verbessert ein Projekt Runde für Runde in einer Sandbox. Ein festes `eval.py` entscheidet, was bleibt. Regeln: [`specs.md`](../../../docs/devdocs/tb_way/isaa_loop/specs.md).
 
 ```bash
+python -m toolboxv2.mods.IsaaLoop new <paket> --source <projekt> --model <anbieter/modell>
+```
+
+```bash
 python -m toolboxv2.mods.IsaaLoop start <paket> --model <anbieter/modell>
 ```
 
 | Befehl | Wirkung |
 |---|---|
+| `new <paket> [--source <projekt>]` | Gespräch mit dem Generator: Er liest das Projekt, fragt den Rest, schreibt das Paket. Nach bestandenem Selbsttest gibst du es mit `j` frei. Ohne Freigabe bleibt ein Entwurf, derselbe Befehl setzt ihn fort |
 | `check <paket>` | nennt alles, was fehlt; startet nichts |
 | `start <paket>` | misst den Ausgangsstand, dann laufen die Runden. Strg+C pausiert |
 | `status [lauf] [--json]` | alle Läufe oder einer |
@@ -28,6 +33,8 @@ Beim leeren Start muss `eval.py` auch den leeren Stand bestehen lassen, z. B. `r
 Offene Änderungen im Git-Projekt: `start` verlangt `--with-changes` (sie gehören zum Ausgangsstand) oder `--only-committed` (sie bleiben außen vor).
 
 ## Paket
+
+Beispiel von Hand geschrieben: [`examples/tb_data`](examples/tb_data).
 
 | Datei | Inhalt |
 |---|---|
