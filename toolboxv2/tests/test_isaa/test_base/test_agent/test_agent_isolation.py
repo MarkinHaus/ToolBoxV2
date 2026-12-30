@@ -1,4 +1,4 @@
-"""Builder switches that isolate an agent: with_default_tools, with_private_global, with_sandbox.
+"""Builder switches that isolate an agent: with_only_custom_tools, with_private_global, with_sandbox.
 
 Real FlowAgent, sessions, VFS and engine; docker only in the live class (TB_SANDBOX_DOCKER=<image with a server>)."""
 import json
@@ -46,20 +46,22 @@ class Isolated(unittest.IsolatedAsyncioTestCase):
         return set(agent.tool_manager._session_registry.get(sid, {}))
 
     # -- tools ------------------------------------------------------------------
-    async def test_no_default_tools_leaves_only_those_of_the_builder(self):
-        agent, _ = await self.session(self.builder().with_default_tools().add_tool(ping, name="ping"))
+    async def test_only_custom_tools_leaves_those_of_the_builder(self):
+        agent, _ = await self.session(self.builder().with_only_custom_tools().add_tool(ping, name="ping"))
         self.assertEqual(self.session_tools(agent), set())
         self.assertTrue(agent.tool_manager.exists("ping"))
         for name in ("vfs_shell", "sandbox_shell", "exec_code", "look_at", "fs_copy_to_vfs"):
             self.assertFalse(agent.tool_manager.exists(name), name)
 
-    async def test_only_the_named_default_tools(self):
-        agent, _ = await self.session(self.builder().with_default_tools("sandbox_shell", "look_at"))
+    async def test_keeps_only_the_named_built_in_tools(self):
+        agent, _ = await self.session(self.builder().with_only_custom_tools(keep=["sandbox_shell", "look_at"]))
         self.assertEqual(self.session_tools(agent), {"sandbox_shell", "look_at"})
 
-    async def test_unknown_default_tool_is_an_error(self):
+    async def test_unknown_built_in_tool_is_an_error(self):
+        with self.assertRaises(TypeError):
+            self.builder().with_only_custom_tools("look_at")
         with self.assertRaisesRegex(ValueError, "sandbox_shel'"):
-            await self.session(self.builder().with_default_tools("sandbox_shel"))
+            await self.session(self.builder().with_only_custom_tools(keep=["sandbox_shel"]))
 
     async def test_without_the_switches_nothing_changes(self):
         agent, session = await self.session(self.builder())
@@ -69,7 +71,7 @@ class Isolated(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Host-weit geteilt", session.vfs.files["/vfs_guide.md"].content)
 
     async def test_building_does_not_register_the_agent(self):
-        await self.session(self.builder().with_default_tools().with_private_global(self.tmp / "g"))
+        await self.session(self.builder().with_only_custom_tools().with_private_global(self.tmp / "g"))
         self.assertNotIn(self.name, self.isaa.config.get("agents-name-list", []))
         self.assertNotIn(f"agent-instance-{self.name}", self.isaa.config)
 
@@ -125,7 +127,7 @@ class Isolated(unittest.IsolatedAsyncioTestCase):
         self.assertIn("nur lesbar", guide)
 
     async def test_config_survives_saving(self):
-        config = (self.builder().with_default_tools("look_at").with_private_global(self.tmp / "g")
+        config = (self.builder().with_only_custom_tools(keep=["look_at"]).with_private_global(self.tmp / "g")
                   .with_sandbox(import_dirs=[self.tmp], memory="1g").config)
         self.assertEqual(AgentConfig(**json.loads(config.model_dump_json())), config)
 

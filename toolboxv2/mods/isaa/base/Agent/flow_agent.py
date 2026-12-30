@@ -412,15 +412,15 @@ def _is_code_truncated(text: str) -> bool:
 _SHARED_TOOLS = frozenset({"index_global_memory", "vfs_share_create", "vfs_share_list", "vfs_share_mount"})
 
 def _choose_session_tools(amd: AgentModelData, tools: list[dict]) -> list[dict]:
-    """Only the session tools this agent may have (amd.default_tools, amd.private_global)."""
+    """Only the session tools this agent may have (amd.keep_tools, amd.private_global)."""
     if amd.private_global is not None:
         tools = [t for t in tools if t["name"] not in _SHARED_TOOLS]
-    if amd.default_tools is None:
+    if amd.keep_tools is None:
         return tools
-    wanted = set(amd.default_tools)
+    wanted = set(amd.keep_tools)
     unknown = wanted - {t["name"] for t in tools}
     if unknown:
-        raise ValueError(f"agent '{amd.name}': unknown default tools {sorted(unknown)}")
+        raise ValueError(f"agent '{amd.name}': unknown built-in tools {sorted(unknown)}")
     return [t for t in tools if t["name"] in wanted]
 
 

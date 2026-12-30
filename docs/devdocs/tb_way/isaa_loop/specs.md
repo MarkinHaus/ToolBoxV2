@@ -92,7 +92,7 @@ Ergebnis: `{"pass": true, "score": 1.18, "metrics": {…}, "notes": "…"}`
 
 | # | Regel |
 |---|---|
-| S22 | `FlowAgentBuilder` mit `with_default_tools(…)`, `with_private_global(<Lauf-Ordner>)`, `with_sandbox(import_dirs=[], export_dirs=[], …)`. Nur `build()`, nie `register_agent` |
+| S22 | `FlowAgentBuilder` mit `with_only_custom_tools(keep=[…])`, `with_private_global(<Lauf-Ordner>)`, `with_sandbox(import_dirs=[], export_dirs=[], …)`. Nur `build()`, nie `register_agent` |
 | S23 | Tools: `sandbox_shell`, `_edit`, `_view`, `_code`, `_browser`; dazu eigene: `web_search`, `look` (nur Bilder aus der Sandbox), `submit` |
 | S24 | **Nicht** dabei: `vfs_shell` (`exec` startet Dateien auf dem Host), `look_at` (liest Host-Pfade), `sandbox_connect`, `_import`, `_export` |
 | S25 | Das Modell läuft auf dem Host, kein API-Schlüssel im Container |
@@ -136,7 +136,7 @@ Ergebnis: `{"pass": true, "score": 1.18, "metrics": {…}, "notes": "…"}`
 | Stand | Punkt |
 |---|---|
 | ✅ | Import-/Export-Sperre greift, folgt Symlinks, ganze Ordner erlaubbar: `with_sandbox(import_dirs=[…])` |
-| ✅ | `with_default_tools(…)`, `with_private_global(…)`, auch für Sub-Agents |
+| ✅ | `with_only_custom_tools(keep=[…])`, `with_private_global(…)`, auch für Sub-Agents |
 | ✅ | Privates `/global` ist im Container nur lesbar. Sonst könnte er per Symlink Host-Dateien über das VFS öffnen |
 | ✅ | CPU-/RAM-Limit, Port nur an `127.0.0.1`, sicherer Parallelstart |
 | offen, S1 | `with_docker()` und `with_lsp()` werfen immer `ValueError`; der Loop braucht beide **aus** |

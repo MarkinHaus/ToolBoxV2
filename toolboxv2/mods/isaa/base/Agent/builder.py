@@ -509,8 +509,8 @@ class AgentConfig(BaseModel):
     # Knows the ToolBox and builds mods and flows. None = nobody chose: on for "self", off for all others
     system_knowledge: Optional[bool] = None
 
-    # Isolation, see with_default_tools / with_private_global / with_sandbox
-    default_tools: Optional[list[str]] = None
+    # Isolation, see with_only_custom_tools / with_private_global / with_sandbox
+    keep_tools: Optional[list[str]] = None
     private_global: Optional[str] = None
     sandbox: Optional[dict[str, Any]] = None
 
@@ -752,11 +752,12 @@ class FlowAgentBuilder:
     # ISOLATION
     # =========================================================================
 
-    def with_default_tools(self, *names: str) -> "FlowAgentBuilder":
-        """Which session tools the agent gets besides those of add_tool: only the named ones, no name = none.
-
-        Not called: all of them (vfs_shell, sandbox_*, web_shell, code on the host, ...)."""
-        self.config.default_tools = list(names)
+    def with_only_custom_tools(self, keep: list[str] | tuple[str, ...] = ()) -> "FlowAgentBuilder":
+        """Only the tools of add_tool, none of the built-in session tools (vfs_shell, sandbox_*, web_shell,
+        code on the host, ...) except those named in keep. Not called: all built-in ones too."""
+        if isinstance(keep, str):
+            raise TypeError(f"keep is a list of tool names, not {keep!r}")
+        self.config.keep_tools = list(keep)
         return self
 
     def with_private_global(self, folder: str | Path | None = None) -> "FlowAgentBuilder":
@@ -1515,7 +1516,7 @@ class FlowAgentBuilder:
                     web_config=self.config.web_config,
                     enable_jobs=self.config.enable_jobs,
                     system_knowledge=self.config.system_knowledge,
-                    default_tools=self.config.default_tools,
+                    keep_tools=self.config.keep_tools,
                     private_global=self.config.private_global,
                     sandbox=self._sandbox_options(),
                 )

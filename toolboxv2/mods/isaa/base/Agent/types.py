@@ -811,8 +811,8 @@ class AgentModelData(BaseModel):
     system_knowledge: bool | None = None
     enable_docker: bool = True
     docker_config: DockerConfig | None = None
-    # Session tools every agent gets (vfs_shell, sandbox_*, ...): None = all, list = only these names
-    default_tools: list[str] | None = None
+    # Built-in session tools (vfs_shell, sandbox_*, ...): None = all, list = only these, see with_only_custom_tools
+    keep_tools: list[str] | None = None
     # Host folder behind /global for this agent alone; None = the /global all agents share
     private_global: str | None = None
     # SandboxOptions (base/patch/sandbox_backend.py); None = policy from TB_SANDBOX_*, no limits
