@@ -442,6 +442,38 @@ class WebOberflaecheTest(_Browser):
         page.locator("#rank td").first.wait_for()
         self.assertEqual(0, page.locator("#resume").count(), "vollständig: kein Hinweis")
 
+    def test_laeufe_loeschen(self):
+        from datetime import datetime
+        laeufe = [self.fertiger_lauf(bericht(f"m{i}")).split("/")[0] for i in range(3)]
+        f = self.u.home / ".data" / "isaa_bench" / "runs" / laeufe[2] / "run.json"
+        f.write_text(f.read_text().replace("2026-01-01T00:00:00", datetime.now().isoformat(timespec="seconds")))
+        page = self.browser()
+        fragen, antwort = [], [False]
+        page.on("dialog", lambda d: (fragen.append(d.message), d.accept() if antwort[0] else d.dismiss()))
+        page.goto(f"http://127.0.0.1:{self.port}/#{laeufe[0]}")
+        knopf = page.locator(f"#run [data-delete='{laeufe[0]}']")
+        knopf.click()
+        self.assertIn("m1", fragen[0])
+        self.assertEqual(3, len(self.http("/isaabench/api/runs")["runs"]), "abgelehnt")
+        page.get_by_role("tab", name="Läufe", exact=True).click() if page.get_by_role("tab").count() else None
+        page.locator("#runs input[type=checkbox]").last.check()
+        self.assertIn("(1)", page.locator("#compare").inner_text())
+        self.bild(page, "loeschen_liste")
+        antwort[0] = True
+        page.locator(f"#runs [data-delete='{laeufe[0]}']").click()
+        page.locator("#delnote", has_text="Gelöscht: 1").wait_for()
+        self.assertEqual({laeufe[1], laeufe[2]}, {r["id"] for r in self.http("/isaabench/api/runs")["runs"]})
+        self.assertIn("(0)", page.locator("#compare").inner_text(), "Auswahl ohne den gelöschten Lauf")
+        page.get_by_role("button", name="Alte Läufe löschen").click()
+        page.wait_for_function("n => document.querySelectorAll('#runs [data-delete]').length === n", arg=1)
+        self.assertEqual([laeufe[2]], [r["id"] for r in self.http("/isaabench/api/runs")["runs"]])
+        page.get_by_role("button", name="Alte Läufe löschen").click()
+        page.locator("#delnote", has_text="Kein Lauf ist so alt.").wait_for()
+        page.locator(f"#runs [data-delete='{laeufe[2]}']").click()
+        page.locator("#runs", has_text="Noch keine.").wait_for()
+        self.assertFalse(page.locator("#old").is_visible())
+        self.assertEqual([], self.js_fehler)
+
     def test_wartezeit_auf_den_anbieter_steht_an_der_aufgabe(self):
         lauf = self.fertiger_lauf(bericht("alpha", latency_ms=60000, waited_ms=30000))
         page = self.browser()

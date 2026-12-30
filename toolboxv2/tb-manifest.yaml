@@ -59,7 +59,7 @@ services:
     pid_file: ''
     log_file: ''
     rolling_update_delay: 5
-    live_ui_host: 127.0.0.1
+    live_ui_host: localhost
     live_ui_port: 8467
     live_ui_replicas: 2
 workers:

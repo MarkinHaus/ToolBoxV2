@@ -304,6 +304,8 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G75 | Hat sich eine Aufgabe seit dem Lauf geändert oder fehlt sie, wird er nicht fortgesetzt, mit Grund. Geänderte Checks zählen nicht dazu |
 | G76 | Leeres Guthaben oder Kontingent wird nicht wiederholt. Der Lauf endet sofort, nennt den Grund und lässt sich fortsetzen |
 | G77 | Die Web-UI steht in `features/isaa/feature.yaml`. Alle Adressen beginnen mit `/isaabench`, jede antwortet nur diesem Rechner |
+| G78 | Läufe löschen: einzeln oder alle, die älter als N Tage sind, in der Web-UI und mit `delete`. Vorher kommt eine Rückfrage mit der Liste |
+| G79 | Ein laufender oder wartender Lauf wird nie gelöscht. Mit `-o` oder als HTML gespeicherte Berichte bleiben |
 
 ## 8. Nicht enthalten
 

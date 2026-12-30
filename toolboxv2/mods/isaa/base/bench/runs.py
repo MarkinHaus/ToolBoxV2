@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from itertools import product
 from pathlib import Path
@@ -184,12 +184,16 @@ class RunManager:
         return self.root / run_id
 
     def list(self) -> list[dict]:
-        ids = sorted((p.parent.name for p in self.root.glob("*/run.json")), reverse=True)
-        return [self.status(i) for i in ids]
+        out = []
+        for i in sorted((p.parent.name for p in self.root.glob("*/run.json")), reverse=True):
+            with suppress(KeyError):        # ein anderer Prozess hat ihn gerade geloescht
+                out.append(self.status(i))
+        return out
 
     def status(self, run_id: str) -> dict:
         d = self.run_dir(run_id)
-        run = _read(d / "run.json")
+        if (run := _read(d / "run.json")) is None:
+            raise KeyError(run_id)
         cancelled = (d / "cancelled").exists()
         run.setdefault("sandbox", "")
         # Laeufe des alten Frage-Bench haben keine Sandbox und lassen sich nicht nachholen
@@ -348,6 +352,22 @@ class RunManager:
                     self._sweep(job)
                 if (job / "before.json").exists() and not (job / "report.json").exists():
                     os.replace(job / "before.json", job / "report.json")
+
+    def delete(self, run_id: str) -> None:
+        """Endgueltig, mit Berichten und Logs. Mit `-o` oder als HTML gespeicherte Berichte liegen woanders und bleiben."""
+        d = self.run_dir(run_id)
+        with self._lock:
+            if self.status(run_id)["status"] in (WAITING, RUNNING):
+                raise ValueError(T("Lauf {0} läuft noch", run_id))
+            for job in (d / "jobs").glob("*"):
+                if (job / "start.json").exists() and not (job / "report.json").exists() and not (job / "swept").exists():
+                    self._sweep(job)
+                self._procs.pop(job, None)
+            # erst umbenennen: Haelt Windows eine Datei fest, scheitert es hier und der Lauf ist noch ganz
+            trash = self.root / "deleted"
+            trash.mkdir(exist_ok=True)
+            os.rename(d, trash / run_id)
+            shutil.rmtree(trash, ignore_errors=True)    # Reste nimmt das naechste Loeschen mit
 
     def retry(self, run_id: str) -> int:
         """Macht nur, was fehlt: nicht gelaufen, technischer Fehler, nicht bewertet. Rueckgabe: Anzahl der Aufgaben."""
