@@ -3,6 +3,8 @@
 Stand: 2026-12-30 · Grundlage: [`P1_bestand.md`](P1_bestand.md). Lesezeit: 5 Minuten.
 Phasenplan: 1 Bestand · **▶ 2 Analyse** · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · 7 Validieren · 8 Umstellen · 9 Validieren.
 
+> **Überholt** durch die Antworten des Owners ([P3](P3_entscheidungen.md)): Beheben per eigenem Agent ist drin (E12), nichts stoppt den Push (E8). Es gilt [`specs.md`](specs.md).
+
 ## 1. Kernaussage
 
 **Erst misst das Programm, dann sucht ein Agent, dann beweist ein zweiter.** Was sich ausrechnen lässt, macht kein LLM. Was nicht bewiesen ist, gilt nicht als Fehler. Der Reviewer ändert nie Code.
