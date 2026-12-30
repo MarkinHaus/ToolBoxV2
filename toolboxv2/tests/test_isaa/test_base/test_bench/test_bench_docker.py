@@ -77,6 +77,23 @@ class DockerTest(unittest.TestCase):
         self.assertEqual(130, p.wait(30))
         self.assertEqual([], container())
 
+    def test_aufraeumen_trifft_nur_die_eigene_aufgabe(self):
+        """G50: eine Aufgabe stuerzt ab, die Container der anderen arbeiten weiter. Der Auftrag raeumt alle weg."""
+        from toolboxv2.mods.isaa.base.bench import sandbox
+        job = "20260101-000000-abcd-00"
+        self.addCleanup(sandbox.sweep, f"{job}7", "docker")
+        namen = []
+        for key in (f"{job}.1", f"{job}.10", f"{job}7.1"):
+            work = sandbox.new_work_dir(key) / "project"
+            work.mkdir()
+            namen.append(sandbox.DockerBox(key, work, 60).name)
+        lebt = lambda: [n in docker("ps", "--format", "{{.Names}}").split() for n in namen]  # noqa: E731
+        self.assertEqual([True] * 3, lebt())
+        sandbox.sweep(f"{job}.1", "docker")
+        self.assertEqual([False, True, True], lebt())
+        sandbox.sweep(job, "docker")
+        self.assertEqual([False, False, True], lebt())
+
     def test_haengende_shell_laesst_sich_zuruecksetzen(self):
         """`reset-session` beendet auch, was im Container laeuft, nicht nur die Verbindung dorthin."""
         self.lauf(("shell", {"command": "sleep 4321", "timeout": 2, "idle_timeout": 1}),

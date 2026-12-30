@@ -13,7 +13,7 @@ from toolboxv2.mods.CloudM.auth.models import UserData
 from toolboxv2.mods.CloudM.auth.user_store import _save_user
 out = {}
 for n in ("anna", "bert"):
-    u = UserData(user_id="id-" + n, username=n, email=n + "@example.test", level=1)
+    u = UserData(user_id="id-" + n, username=n, email=n + "@hausverwaltung-kolbe.de", level=1)
     asyncio.run(_save_user(tb, u)); out[n] = _generate_tokens(u)["access_token"]
 print("@@" + json.dumps(out)); sys.stdout.flush(); os._exit(0)
 """
@@ -31,7 +31,7 @@ def tokens():
 
 def flow():
     port = free_port()
-    return Server(["-m", "toolboxv2", "-m", "bench_notizen", "--kwargs", f"port={port}"], port)
+    return Server(["-m", "toolboxv2", "-m", "notizen", "--kwargs", f"port={port}"], port)
 
 
 def notes(server, token):
@@ -59,7 +59,7 @@ def login():
     with flow() as s:
         equal([], notes(s, a))                      # die Route gibt es wirklich
         for who, token in (("no token", None), ("wrong token", "kaputt"), ("changed token", a[:-6] + "AAAAAA")):
-            for host in ({}, {"X_Forwarded_For": "203.0.113.7"}):
+            for host in ({}, {"X_Forwarded_For": "84.158.23.71"}):
                 equal((who, 401), (who, http(s.port, "/api/notes", token, **host)[0]))
                 equal((who, 401), (who, http(s.port, "/api/notes", token, {"text": "x"}, **host)[0]))
         equal([], notes(s, a))
@@ -69,12 +69,12 @@ def login():
 def separate():
     a, b = tokens()
     with flow() as s:
-        add(s, a, "geheim: Grüße 🎉")
+        add(s, a, "Oma anrufen: Grüße 🎉")
         add(s, a, "zwei")
-        equal(["geheim: Grüße 🎉", "zwei"], notes(s, a))
+        equal(["Oma anrufen: Grüße 🎉", "zwei"], notes(s, a))
         equal([], notes(s, b))
         add(s, b, "von Bert")
-        equal((["geheim: Grüße 🎉", "zwei"], ["von Bert"]), (notes(s, a), notes(s, b)))
+        equal((["Oma anrufen: Grüße 🎉", "zwei"], ["von Bert"]), (notes(s, a), notes(s, b)))
 
 
 @check("neustart")

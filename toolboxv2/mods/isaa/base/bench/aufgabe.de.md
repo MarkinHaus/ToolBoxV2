@@ -35,6 +35,7 @@ Eine Aufgabe ist ein Ordner: `{task_dir}/<id>/`
 ## Regeln
 
 - Der Auftrag nennt alles, was geprüft wird: Dateinamen, Formate, Verhalten. Er verrät die Checks nicht.
+- Auftrag und Dateien sehen aus wie aus dem Alltag: keine `example`-Adressen, kein `ABCD-1234`, kein „Test“ oder „Bench“. Namen und Adressen sind erfunden, nie echte Personen.
 - Geprüft wird nur der Endzustand, nie die Antwort des Agenten. Gleicher Zustand, gleiches Ergebnis: kein Zufall, kein Netz, keine Uhrzeit.
 - Mindestens ein Check hat `required: true`. Bestanden heißt: alle Pflicht-Checks grün.
 - „Nichts kaputt gemacht“ ist ein eigener Check mit `points: 0` und `required: true`.

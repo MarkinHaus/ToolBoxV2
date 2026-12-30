@@ -4428,7 +4428,7 @@ class ISAA_Host:
         # Startup: animated rain for 2.5s
         # app_instance.run_bg_task_advanced(self.anim.play_startup,duration=1.5)
         self.zen_plus_mode = False
-        self.max_iteration = int(os.getenv("DEFAULT_MAX_ITERATIONS", 30))
+        self.max_iteration = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100))
 
         self.app = app_instance or get_app("isaa-host")
         def _(*args, **k):
@@ -4963,7 +4963,8 @@ class ISAA_Host:
                     self._prompt_enhancer_custom = pe.get("custom", "")
                     self._prompt_enhancer_ask = pe.get("ask", False)
                     self._prompt_enhancer_history = pe.get("history", False)
-                    self.max_iteration = state.get("max_iteration", self.max_iteration)
+                    if state.get("max_iteration", 30) != 30:  # 30 = former default, saved without anyone choosing it
+                        self.max_iteration = state["max_iteration"]
                     self.verbose_audio = state.get("verbose_audio", False)
                     for name, info in state.get("agent_registry", {}).items():
                         self.agent_registry[name] = AgentInfo(

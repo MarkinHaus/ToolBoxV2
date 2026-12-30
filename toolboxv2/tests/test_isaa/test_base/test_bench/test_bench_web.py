@@ -19,6 +19,12 @@ from toolboxv2.mods.isaa.base.bench import paths  # noqa: E402
 
 from bench_betrieb import ALTER_BERICHT, BENCH, Umgebung, arbeiter, bericht  # noqa: E402
 
+
+def aufgaben_prozesse(rid: str) -> list[int]:
+    import psutil
+    return [p.pid for p in psutil.process_iter(["cmdline"]) if "_job" in (c := p.info["cmdline"] or []) and rid in " ".join(c)]
+
+
 class WebTest(unittest.TestCase):
 
     def setUp(self):
@@ -132,6 +138,18 @@ class WebTest(unittest.TestCase):
         d = self.warte(self.lauf("schlecht", only=["knapp"], prompt="both"))
         self.assertEqual([("schlecht", "good"), ("schlecht_poor", "poor")], [(j["model_id"], j["prompt"]) for j in d["jobs"]])
 
+    def test_nacheinander_steht_im_lauf_und_gilt_auch_beim_nachholen(self):
+        self.u.task("zweite")
+        self.u.llm.models["gut"] = lambda p, b: 401
+        rid = self.lauf("gut", parallel=False)
+        self.warte(rid)
+        spec = next((self.u.home / ".data" / "isaa_bench" / "runs" / rid).rglob("spec.json"))
+        self.assertEqual(1, json.loads(spec.read_text())["slots"])
+        spec.unlink()
+        self.http(f"/api/runs/{rid}/retry", {})
+        self.warte(rid)
+        self.assertEqual(1, json.loads(spec.read_text())["slots"])
+
     def test_einzelne_aufgaben_waehlen(self):
         self.u.task("zweite")
         rid = self.lauf("schlecht", only=["zweite"])
@@ -207,6 +225,9 @@ class WebTest(unittest.TestCase):
             self.assertGreaterEqual(len(haengt), n)
         rid = self.lauf("gut")
         bis_zweite_haengt(2)
+        ende = time.time() + 60
+        while not self.http(f"/api/runs/{rid}")["jobs"][0]["done"] and time.time() < ende:      # sie laufen nebeneinander
+            time.sleep(0.1)
         with self.subTest("nicht waehrend er laeuft"), self.assertRaises(urllib.error.HTTPError) as cm:
             self.http(f"/api/runs/{rid}/retry", {})
         self.assertEqual(400, cm.exception.code)
@@ -243,6 +264,10 @@ class WebTest(unittest.TestCase):
         os.kill(self.http(f"/api/runs/{rid}")["jobs"][0]["pid"], signal.SIGKILL)
         d = self.warte(rid, ("fehlgeschlagen",), 15)
         self.assertTrue(d["jobs"][0]["error"])
+        ende = time.time() + 10                 # der naechste Takt der UI raeumt auf
+        while aufgaben_prozesse(rid) and time.time() < ende:
+            time.sleep(0.2)
+        self.assertEqual([], aufgaben_prozesse(rid), "sie fragen sonst weiter das Modell")
         self.modelle()
         self.http(f"/api/runs/{rid}/retry", {})
         self.assertEqual(100.0, self.warte(rid)["jobs"][0]["score"])
@@ -266,6 +291,7 @@ class WebTest(unittest.TestCase):
         self.start()
         self.modelle()
         self.warte(self.lauf("gut"))
+        self.assertEqual([], aufgaben_prozesse(rid))
         self.assertEqual([], reste())
 
     def test_fremde_seite_kommt_nicht_durch(self):

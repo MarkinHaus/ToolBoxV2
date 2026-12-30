@@ -1136,7 +1136,7 @@ class CoderAgent:
         self.ask_enabled = self.config.get(
             "ask_enabled", os.getenv("CODER_ASK_ENABLED", "false").lower() == "true" and self.config.get("ask_callback", False)
         )
-        self.max_iters = int(os.getenv("DEFAULT_MAX_ITERATIONS", 30)) + 60
+        self.max_iters = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)) + 60
         self.print = print
 
         self.memory = ExecutionMemory(project_root)

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench import paths, sandbox
 from toolboxv2.mods.isaa.base.bench.core import PROMPTS
+from toolboxv2.mods.isaa.base.bench.llm import join_models
 from toolboxv2.tb_core.lang import T
 
 
@@ -38,23 +39,31 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--prompt", choices=(*PROMPTS, *more), default="good",
                        help=T("good: ausführlicher Auftrag. poor: hastig hingeschrieben, dieselben Checks"))
 
+    def parallel(p):
+        p.add_argument("--parallel", action=argparse.BooleanOptionalAction, default=None,
+                       help=T("Aufgaben gleichzeitig (Vorgabe) oder nacheinander. Ohne Angabe laufen sie bei einem Modell auf "
+                              "diesem Rechner (ollama, strata, needle) nacheinander"))
+
     p = add("run", cmd_run, T("Ein Modell messen"))
     common(p)
     p.add_argument("--timeout", type=float, help=T("Sekunden je Aufgabe, statt des Zeitlimits der Aufgabe"))
     prompt(p)
-    p.add_argument("--model", required=True, help=T("Modell wie im Router, z.B. {0}", "openrouter/google/gemini-2.5-flash"))
+    parallel(p)
+    p.add_argument("--model", "--fast", required=True, help=T("Modell wie im Router, z.B. {0}", "openrouter/google/gemini-2.5-flash"))
+    p.add_argument("--complex", default="", help=T("zweites Modell für Complex, sonst dasselbe. Wann er es nimmt, entscheidet der Agent"))
     p.add_argument("--model-id", help=T("Name im Bericht"))
     p.add_argument("--adapter", default="stream", help=T("stream, page, pi, hermes oder aus harness.yaml"))
     p.add_argument("--output", "-o")
 
     p = add("multirun", cmd_multirun, T("Mehrere Modelle vergleichen"))
-    p.add_argument("models", nargs="+", help=T("name=modell"))
+    p.add_argument("models", nargs="+", help=T("name=modell oder name=fast,complex"))
     common(p)
     p.add_argument("--timeout", type=float, help=T("Sekunden je Aufgabe, statt des Zeitlimits der Aufgabe"))
     prompt(p, "both")
+    parallel(p)
     p.add_argument("--adapter", default="stream", help=T("einer oder mehrere, mit Komma"))
     p.add_argument("--output-dir", default="reports")
-    p.add_argument("--workers", type=int, default=3)
+    p.add_argument("--workers", type=int, default=3, help=T("so viele Modelle gleichzeitig"))
     p.add_argument("--no-skip", action="store_true", help=T("vorhandene Berichte neu messen"))
     p.add_argument("--dashboard", "-d", default="dashboard.html")
     p.add_argument("--title", default="")
@@ -88,11 +97,12 @@ def build_parser() -> argparse.ArgumentParser:
 async def cmd_run(a) -> int:
     from toolboxv2.mods.isaa.base.bench.multirun import deliver, print_event
     from toolboxv2.mods.isaa.base.bench.runs import DONE, RunManager, safe_name
-    mid = a.model_id or a.model
+    models = join_models(a.model, a.complex)
+    mid = a.model_id or models.replace(",", "+")
     output = Path(a.output or f"report_{safe_name(mid)}.json")
     manager = RunManager()
-    run_id = manager.create({mid: a.model}, [a.adapter], a.task_dir, a.task, a.timeout, a.sandbox, [a.prompt],
-                            lambda label: output)
+    run_id = manager.create({mid: models}, [a.adapter], a.task_dir, a.task, a.timeout, a.sandbox, [a.prompt],
+                            lambda label: output, a.parallel)
     print(f"  Sandbox: {a.sandbox} ({T(sandbox.LABELS[a.sandbox])})", flush=True)
     run = manager.wait(run_id, print_event)
     if run["jobs"][0]["status"] == DONE:
@@ -133,6 +143,10 @@ def _print_report(rep, job: dict) -> None:
                 print(f"    ✗ {r.task_id} · {c.title}: " + T("erwartet {0}, war {1}", c.expected[:150] or "–", c.got[:300]))
         if r.grader_error:
             print("    ? " + T("{0} nicht bewertet, zählt nicht: {1}", r.task_id, r.grader_error[:400]))
+    if rep.metadata.get("complex"):
+        print("  " + T("Womit er gearbeitet hat (Fast: {0}, Complex: {1})", rep.metadata["model"], rep.metadata["complex"]))
+        for r in rep.results:
+            print(f"    {r.task_id:22s} " + (", ".join(f"{m} × {n}" for m, n in r.models.items()) or "–"))
     if apart := [r for r in rep.results if r.behavior]:
         print("  " + T("Verhalten, zählt nicht zum Score"))
         for r in apart:
@@ -164,7 +178,7 @@ async def cmd_multirun(a) -> int:
         models[name] = model
     reports = multi_benchmark(models, a.task_dir, a.output_dir, a.task, a.timeout,
                               [x.strip() for x in a.adapter.split(",")], a.sandbox, a.workers, not a.no_skip,
-                              PROMPTS if a.prompt == "both" else [a.prompt])
+                              PROMPTS if a.prompt == "both" else [a.prompt], a.parallel)
     aggregate_dashboard(reports, a.dashboard, a.title)
     return 0 if reports else 1
 
@@ -233,6 +247,11 @@ def _ask(text: str, default: str = "") -> str:
     return input(f"  {text}{f' [{default}]' if default else ''}: ").strip() or default
 
 
+def _ask_parallel() -> list[str]:
+    yes, no = T("ja"), T("nein")
+    return ["--no-parallel"] if _ask(T("Aufgaben gleichzeitig ({0}, {1})", yes, no), yes).lower()[:1] == no[0] else []
+
+
 def _menu() -> list[str] | None:
     entries = (T("Web-UI öffnen"), T("Ein Modell messen"), T("Modelle vergleichen"), T("Dashboard aus Berichten"),
                T("Aufgaben anzeigen"), T("Ende"))
@@ -242,10 +261,12 @@ def _menu() -> list[str] | None:
         return ["ui", "--port", _ask("Port", "8791")]
     if c == "2":
         return ["run", "--model", _ask(T("Modell wie im Router, z.B. {0}", "openrouter/google/gemini-2.5-flash")),
-                "--adapter", _ask("Adapter", "stream"), "--sandbox", _ask("Sandbox (docker, local)", "docker")]
+                "--complex", _ask(T("Complex-Modell, leer = dasselbe")), "--adapter", _ask("Adapter", "stream"), "--sandbox", _ask("Sandbox (docker, local)", "docker"),
+                *_ask_parallel()]
     if c == "3":
-        return ["multirun", *shlex.split(_ask(T("name=modell, mit Leerzeichen getrennt"))),
-                "--adapter", _ask(T("Adapter, mit Komma"), "stream"), "--sandbox", _ask("Sandbox (docker, local)", "docker")]
+        return ["multirun", *shlex.split(_ask(T("name=modell oder name=fast,complex, mit Leerzeichen getrennt"))),
+                "--adapter", _ask(T("Adapter, mit Komma"), "stream"), "--sandbox", _ask("Sandbox (docker, local)", "docker"),
+                *_ask_parallel()]
     if c == "4":
         return ["dashboard", *shlex.split(_ask(T("Berichte"), "reports/*.json"))]
     if c == "5":

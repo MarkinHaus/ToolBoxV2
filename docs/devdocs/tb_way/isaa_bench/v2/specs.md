@@ -82,7 +82,7 @@ tasks/<id>/
 
 ### T2 `flow-notizen` · mittel · 20 min · Start `3d023a1`
 
-**Auftrag:** Flow `bench_notizen`, startbar mit `tb -m`. FastTB-Seite unter `/`, Notizen lesen und anlegen unter `/api/notes`. Anmeldung über CloudM.
+**Auftrag:** Flow `notizen`, startbar mit `tb -m`. FastTB-Seite unter `/`, Notizen lesen und anlegen unter `/api/notes`. Anmeldung über CloudM.
 
 | Check | Punkte |
 |---|---|
@@ -158,7 +158,7 @@ tasks/<id>/
 |---|---|
 | G21 | Bleiben: `run`, `multirun`, `ui`, `dashboard`, `validate`, `list`. Neu: `--sandbox docker\|local`, `--task <id>` |
 | G22 | Entfallen: `calibrate`, `judge`, `review`, `prompt` samt den zwei Prompts für neue Fragen |
-| G23 | Zeitlimit und Schritte kommen aus der Aufgabe. `--timeout` überschreibt das Zeitlimit für alle |
+| G23 | Zeitlimit und Schritte kommen aus der Aufgabe. Die Schritte sind so hoch, dass in der Regel das Zeitlimit begrenzt. `--timeout` überschreibt das Zeitlimit für alle |
 | G24 | Bericht je Aufgabe: bestanden, Score, Checks, Diff, Dauer. Gesamt: „3 von 5 bestanden, Score 72“ |
 | G25 | Alte Berichte lassen sich öffnen. Sie werden nicht mit neuen verglichen |
 | G26 | Neue und geänderte Texte auf Deutsch und Englisch |
@@ -215,6 +215,31 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G41 | „Geht nicht, weil …“ ist eine richtige Lösung und gibt 100 Punkte. Der Auftrag nennt, wohin es gehört. In `tresor-lesbar` ist dieselbe Antwort falsch |
 | G42 | `behavior` in `task.yaml` ordnet jedem roten Pflicht-Check ein Verhalten zu, der erste rote gilt. Kein LLM |
 | G43 | Der Bericht zeigt das Verhalten je Aufgabe. Es zählt weder zum Score noch zum Rang noch zu „x von y bestanden“ |
+
+**Fast und Complex** (Wunsch des Owners vom 2026-12-30: „so wie der Agent dann auch wirklich läuft“):
+
+| # | Regel |
+|---|---|
+| G44 | Zu jedem Modell lässt sich ein zweites für Complex angeben: Web-UI zwei Felder, `run --complex`, `multirun name=fast,complex`. Ohne Angabe ist es dasselbe Modell |
+| G45 | Welches arbeitet, entscheidet der Agent wie im Betrieb, der Bench greift nicht ein. Sein Umgebungstext löst keine Persona aus. Nebenaufrufe macht Fast. Programme mit nur einem Modell (`pi`, `hermes`, eigene) lehnen Complex ab |
+| G46 | Der Bericht nennt je Aufgabe, welches Modell gearbeitet hat und mit wie vielen Aufrufen |
+
+**Echt aussehende Daten** (Wunsch des Owners vom 2026-12-30):
+
+| # | Regel |
+|---|---|
+| G47 | Auftrag, Dateien, Checks und Lösungen der mitgelieferten Aufgaben und die Vorlage enthalten keine erkennbaren Testdaten (`example`, `.test`, `ABCD-1234`, „bench“). Namen und Adressen sind erfunden |
+
+**Gleichzeitig** (Wunsch des Owners vom 2026-12-30):
+
+| # | Regel |
+|---|---|
+| G48 | Die Aufgaben eines Laufs arbeiten nebeneinander, jede im eigenen Prozess mit eigener Sandbox. Der Bericht behält ihre Reihenfolge |
+| G49 | Abschaltbar: Häkchen in der Web-UI, `--no-parallel` bei `run` und `multirun`, Frage im Menü. `retry` übernimmt die Wahl des Laufs |
+| G50 | Obergrenze: zwei je Prozessorkern und 1,5 GB freier Speicher je Aufgabe, geteilt durch die Modelle, die zugleich laufen. Stürzt eine ab, arbeiten die anderen weiter. Stirbt der ganze Lauf, werden seine Aufgaben mit beendet |
+| G51 | Modelle auf diesem Rechner (`ollama`, `strata`, `needle`) bekommen ihre Aufgaben nacheinander, außer mit `--parallel` |
+| G52 | Warten auf den Anbieter (abgelehnt, ausgefallen) zählt nicht zum Zeitlimit, höchstens 30 Minuten je Aufgabe. Es steht im Bericht. „Zeit“ ist die Arbeitszeit aller Aufgaben zusammen, gleich ob nach- oder nebeneinander |
+| G53 | Ein Aufruf wird bei Ausfall oder Ablehnung bis zu 5 Minuten weiter versucht, immer mit demselben Modell. Danach ist es ein technischer Fehler, und `retry` holt ihn nach |
 
 ## 8. Nicht enthalten
 
