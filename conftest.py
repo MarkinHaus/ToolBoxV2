@@ -68,6 +68,7 @@ AREAS = {
     "localui": ("toolboxv2/tb_core/localUI/tests", "toolboxv2/tests/test_localui",
                 "toolboxv2/tb_core/localCLI/tests", "toolboxv2/tb_core/cliAdapter/tests"),
     "container": ("toolboxv2/mods/ContainerManager/tests",),
+    "isaa_loop": ("toolboxv2/mods/IsaaLoop/tests",),
     "isaa_ui": ("toolboxv2/mods/isaa/ui/tests",),
     "videoflow": ("toolboxv2/mods/videoFlow/tests/api",
                   "toolboxv2/mods/videoFlow/tests/engine/test_models.py",
@@ -193,6 +194,9 @@ SLOW = frozenset({
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::AufgabenPruefungTest::test_cli_meldet_mit_exit_code',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::PromptBeispieleTest::test_cli_gibt_beide_prompts_aus',
+    # isaa loop: Befehl, Agent, git und Schein-Docker als echte Prozesse
+    *(f"toolboxv2/mods/IsaaLoop/tests/{f}.py" for f in ("test_control", "test_doubles", "test_real_docker",
+                                                        "test_rounds", "test_source")),
     # tb_data P5 (V4): seriell gemessen >= 1,5 s (Unterprozesse `tb data …`, Busy-Timeout, 3 Prozesse)
     'toolboxv2/tb_data/tests/test_cli.py',
     'toolboxv2/tb_data/tests/test_concurrency.py',

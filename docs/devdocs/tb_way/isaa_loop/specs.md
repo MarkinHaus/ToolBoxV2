@@ -1,6 +1,6 @@
 # Specs: isaa loop (OODA 2)
 
-> **Source of Truth**, sobald freigegeben. Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md) und deine Antworten. Stand: **wartet auf Freigabe**.
+> **Source of Truth**, freigegeben 2026-12-30. Grundlage: [`OODA1_analyse.md`](OODA1_analyse.md) und deine Antworten. Stand: Tests zu Schritt 1 geschrieben (§11), **warten auf Freigabe**.
 
 ## 1. Entscheidungen
 
@@ -152,3 +152,21 @@ Ergebnis: `{"pass": true, "score": 1.18, "metrics": {…}, "notes": "…"}`
 | 3 | `parallel` mit Austausch | 4 Agents, Verteilung nach S29 im Protokoll nachweisbar |
 | 4 | Web-UI | Lauf komplett über den Browser |
 | 5 | Team | beide Arten in beiden Modi |
+
+## 11. Festlegungen aus den Tests (OODA 3, Schritt 1)
+
+Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufen Befehl, isaa-Agent, Git und Dateien. Ersetzt sind LLM-Anbieter und das Programm `docker`; mit `TB_LOOP_DOCKER=1` auch echte Container.
+
+| # | Festlegung |
+|---|---|
+| T1 | Aufruf: `python -m toolboxv2.mods.IsaaLoop <befehl>`. Ohne Lauf-Angabe gilt der letzte Lauf |
+| T2 | `eval.py` nutzt `from loop_eval import NEW, BASE, HOLDOUT, run, result`. `run` startet Kandidaten-Code als anderer Nutzer, `result` beendet das Eval |
+| T3 | Offene Änderungen im Repo: `--with-changes` oder `--only-committed`, sonst kein Start |
+| T4 | Kein Projekt: das Paket bringt den Ordner `start/` mit, `apply` braucht `--to <ordner>` |
+| T5 | `source.path` ist der Wurzelordner des Repos. Ein Unterordner wird abgelehnt, mit der richtigen Angabe in der Meldung |
+| T6 | `apply` überschreibt nie: Branch schon da oder Datei inzwischen geändert → Abbruch |
+| T7 | `pause` wartet das Rundenende ab, Strg+C pausiert sofort (Runde beginnt neu), `stop` beendet endgültig |
+| T8 | Docker kaputt oder Modell dauerhaft tot → pausiert mit Grund, die Runde zählt nicht |
+| T9 | Nichts geändert → `discard` ohne Eval. Ergebnis über 200 MB → `discard` mit Grund |
+| T10 | Runde 0 in `results.jsonl` ist der Ausgangsstand (`base`) |
+| T11 | `team: off` heißt: der Agent bekommt kein `spawn_sub_agent`. Dafür braucht der Builder noch einen Schalter |
