@@ -1,6 +1,6 @@
 # OODA 1 – Analyse: `web.push … MessageTooLarge`
 
-Stand: `38c0538`. Nur Analyse, kein Code geändert. **Wartet auf deine Antworten (§5).**
+Stand: `38c0538`. Nur Analyse, kein Code geändert. **Beantwortet: F1 c, F2 c, F3 a. Es gilt [`specs.md`](specs.md).**
 
 **Kern:** Die OBS-Live-Ansicht schickt am Ende jedes Agentenlaufs den **ganzen Lauf mit allen Prompts** an alle Prozesse. Ab 1 MiB lehnt tb_com ab. Die Meldung stört nur im Log: Der Agentenlauf und die gespeicherten Daten sind nicht betroffen. Dahinter liegt aber ein größerer Fehler: Die Live-Ansicht bekommt **überhaupt keine** Live-Nachrichten, auch keine kleinen.
 
