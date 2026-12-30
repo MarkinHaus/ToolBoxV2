@@ -28,6 +28,9 @@
     'Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.':
       'The agent knows docs, mods and flows and can build new ones. Switched off, this costs no tokens.',
     'Standard ({0})': 'Default ({0})',
+    'Skills aus npx skills add': 'Skills from npx skills add',
+    'Der Agent liest die Skills, die auf diesem Server mit „npx skills add … -g -a universal“ installiert sind.':
+      'The agent reads the skills installed on this server with "npx skills add … -g -a universal".',
     'An': 'On',
     'Aus': 'Off',
     'Fehler: {0}': 'Error: {0}',
@@ -476,6 +479,14 @@ const src = modal.querySelector('#m-text').value;
             <option value="off" ${cfg.system_knowledge === false ? 'selected' : ''}>${escape(T`Aus`)}</option>
           </select>
         </div>
+        <div><label for="f-npx">${escape(T`Skills aus npx skills add`)}</label>
+          <p class="es-help">${escape(T`Der Agent liest die Skills, die auf diesem Server mit „npx skills add … -g -a universal“ installiert sind.`)}</p>
+          <select id="f-npx">
+            <option value="">${escape(T`Standard (${cfg.npx_skills_default ? T`an` : T`aus`})`)}</option>
+            <option value="on" ${cfg.npx_skills === true ? 'selected' : ''}>${escape(T`An`)}</option>
+            <option value="off" ${cfg.npx_skills === false ? 'selected' : ''}>${escape(T`Aus`)}</option>
+          </select>
+        </div>
         <details class="cfg-advanced">
           <summary>Advanced</summary>
           <div><label>Max Tokens Output</label><input id="f-mto" type="number" value="${cfg.max_tokens_output ?? 2048}"></div>
@@ -528,6 +539,7 @@ const src = modal.querySelector('#m-text').value;
           use_fast_response: chk('#f-fast-resp'),
           stream: chk('#f-stream'),
           system_knowledge: { on: true, off: false }[fieldsHost.querySelector('#f-know').value] ?? null,
+          npx_skills: { on: true, off: false }[fieldsHost.querySelector('#f-npx').value] ?? null,
           verbose_logging: chk('#f-verbose'),
           obs: {
             enabled: chk('#f-obs-en'),
@@ -592,10 +604,11 @@ const src = modal.querySelector('#m-text').value;
       list.innerHTML = skills.map(s => `
         <div class="skill-item" data-skill-id="${escape(s.id)}" data-source="${escape(s.source)}">
           <div class="skill-name">${escape(s.name)}</div>
-          <div class="skill-triggers">${escape((s.triggers || []).join(', '))}</div>
+          <div class="skill-triggers">${escape(s.source === 'npx' ? 'npx · ' + s.description : (s.triggers || []).join(', '))}</div>
         </div>
       `).join('');
       list.querySelectorAll('.skill-item').forEach(el => {
+        if (el.dataset.source === 'npx') return;  // its folder is the source, nothing to edit here
         el.addEventListener('click', () => editSkill(el, skills.find(x => x.id === el.dataset.skillId), agentName, load));
       });
     };
@@ -633,7 +646,7 @@ const src = modal.querySelector('#m-text').value;
       fileInput.value = '';
     });
     panel.querySelector('#sk-import-gh').addEventListener('click', async () => {
-      const url = await window.ISAA.UI.prompt('GitHub URL (Ordner /tree/, raw .json, oder .zip):');
+      const url = await window.ISAA.UI.prompt('GitHub URL (Ordner /tree/ mit SKILL.md oder .json, raw .json, oder .zip):');
       if (!url) return;
       try {
         const r = await post(`/api/agents/${encodeURIComponent(agentName)}/skills/import`, { github_url: url });

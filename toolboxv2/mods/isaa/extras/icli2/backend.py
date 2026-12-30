@@ -445,8 +445,11 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
         if key == "system_knowledge":
             from ..system_knowledge.commands import switch
             return {"text": switch(self.isaa, self.agent, value)}
+        if key == "npx_skills":
+            from ..npx_skills.commands import switch
+            return {"text": switch(self.isaa, self.agent, value)}
         if key != "max_iterations":
-            raise ValueError("Einstellbar: max_iterations, system_knowledge, fast_llm_model, "
+            raise ValueError("Einstellbar: max_iterations, system_knowledge, npx_skills, fast_llm_model, "
                              "complex_llm_model, immediate_offload_ratio, "
                              "heavy_hitter_min_tokens  (Beispiel: /set max_iterations 50)")
         if not value.isdigit() or not 1 <= int(value) <= 10000:

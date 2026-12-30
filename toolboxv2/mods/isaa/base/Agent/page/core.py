@@ -1581,6 +1581,8 @@ class PageEngine:
         for t in tools:  # make the skill's tools usable
             self.capsule._run.add(f"tool:{t}")
         self.emit("skill_activated", skill=title, tools=list(tools))
+        if loaded.get("text"):  # too long for P3 and needed at once: the whole text is the result
+            return Result(f"ok: skill '{title}' activated, follow it:\n\n{loaded['text']}")
         return Result(
             f"ok: skill '{title}' activated"
             + (f" (+{len(tools)} tools: {', '.join(tools)})" if tools else "")

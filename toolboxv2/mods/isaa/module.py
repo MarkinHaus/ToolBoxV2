@@ -2084,6 +2084,7 @@ class Tools(MainTool):
 
         self.config[instance_key] = agent_instance
         agent_instance._save_system_knowledge = lambda choice: self._store_system_knowledge(agent_name, choice)
+        agent_instance._save_npx_skills = lambda choice: self._store_switch(agent_name, "npx_skills", choice)
         try:
             self._restore_packed_tools(agent_name, agent_instance)
             _task = asyncio.create_task(self._auto_pack(agent_name, agent_instance))
@@ -2110,14 +2111,26 @@ class Tools(MainTool):
         return effective(agent_name, enabled)
 
     def _store_system_knowledge(self, agent_name: str, choice: bool | None) -> None:
+        self._store_switch(agent_name, "system_knowledge", choice)
+
+    def set_npx_skills(self, agent_name: str, enabled: bool | None) -> bool:
+        """Switch for any agent, built or not (extras/npx_skills). Returns what is in effect."""
+        from toolboxv2.mods.isaa.extras.npx_skills import effective, valid
+        instance = self.config.get(f"agent-instance-{agent_name}")
+        if instance is not None:
+            return instance.set_npx_skills(enabled)
+        self._store_switch(agent_name, "npx_skills", valid(enabled))
+        return effective(agent_name, enabled)
+
+    def _store_switch(self, agent_name: str, key: str, choice: bool | None) -> None:
         """Every place the next build reads from: waiting builder, configuration in memory, agent.json."""
         from toolboxv2.mods.isaa.extras.system_knowledge import store
         builder = row_agent_builder_sto.get(agent_name)
         if builder is not None:
-            builder.config.system_knowledge = choice
+            setattr(builder.config, key, choice)
         if agent_name in self.agent_data:
-            self.agent_data[agent_name]["system_knowledge"] = choice
-        store(Path(f"{get_app().data_dir}/Agents/{agent_name}/agent.json"), choice)
+            self.agent_data[agent_name][key] = choice
+        store(Path(f"{get_app().data_dir}/Agents/{agent_name}/agent.json"), choice, key)
 
     async def delete_agent(self, agent_name: str) -> bool:
         """

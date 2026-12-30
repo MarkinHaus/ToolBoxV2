@@ -8,6 +8,7 @@ import io
 import json
 import zipfile
 import unittest
+import unittest.mock
 
 from toolboxv2.mods.isaa.ui.routes import skills as skills_routes
 
@@ -53,6 +54,33 @@ class ZipImportHelpers(unittest.TestCase):
     def test_file_bytes_from_string_and_bytes(self):
         self.assertEqual(skills_routes._file_bytes("abc"), b"abc")
         self.assertEqual(skills_routes._file_bytes(b"xyz"), b"xyz")
+
+    MD = "---\nname: my-skill\ndescription: Use when the user asks for fruit\n---\nDo it.\n"
+
+    def test_import_zip_takes_skill_md(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("repo/skills/my-skill/SKILL.md", self.MD)
+            zf.writestr("repo/skills/bad/SKILL.md", "nothing")
+        sm = FakeSkillsManager()
+        imported, errors = skills_routes._import_zip_bytes(sm, buf.getvalue(), True)
+        self.assertEqual((["imported_my_skill"], 1), (imported, len(errors)))
+        skill = sm.skills["imported_my_skill"]
+        self.assertEqual(("Do it.", "Use when the user asks for fruit"), (skill.instruction, skill.description))
+        self.assertIn("fruit", skill.triggers)
+        self.assertFalse({"user", "asks"} & set(skill.triggers))
+
+    def test_import_github_repository_with_skill_md(self):
+        api = "https://api.github.com/repos/o/r/contents/"
+        pages = {api + "?ref=main": [{"type": "dir", "name": "skills", "path": "skills"}],
+                 api + "skills?ref=main": [{"type": "dir", "name": "a", "path": "skills/a"}],
+                 api + "skills/a?ref=main": [{"type": "file", "name": "SKILL.md", "path": "skills/a/SKILL.md",
+                                              "download_url": "raw"}]}
+        sm = FakeSkillsManager()
+        with unittest.mock.patch.object(
+                skills_routes, "_fetch_bytes",
+                lambda url, timeout=20: (self.MD if url == "raw" else json.dumps(pages[url])).encode()):
+            self.assertEqual((["imported_my_skill"], []), skills_routes._import_github(sm, "https://github.com/o/r", True))
 
     def test_import_zip_skips_manifest(self):
         sm = FakeSkillsManager()

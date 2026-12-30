@@ -3587,6 +3587,8 @@ BEISPIELE:
         if not self.is_sub_agent:
             from toolboxv2.mods.isaa.extras import system_knowledge
             system_knowledge.sync(self.agent)  # before this run counts as running
+            from toolboxv2.mods.isaa.extras import npx_skills
+            npx_skills.sync(self.agent)
         self._active_executions[ctx.run_id] = ctx
         self._session_last_run[session_id] = ctx.run_id
         ctx.session_id = session_id
@@ -5901,6 +5903,12 @@ BEISPIELE:
                 f"   Source: {skill.source}"
             )
 
+        if not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras import npx_skills
+            for skill in npx_skills.skills_of(self.agent):
+                if not query or query.lower() in f"{skill.name} {skill.description}".lower():
+                    lines.append(f"✅ [{skill.id}] {skill.name}\n   {skill.description}\n   Source: npx")
+
         if not lines:
             if query:
                 return f"Keine Skills gefunden für '{query}'. Nutze list_skills ohne query um alle zu sehen."
@@ -5922,6 +5930,12 @@ BEISPIELE:
                     skill = s
                     skill_id = sid
                     break
+
+        if skill is None and not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras import npx_skills
+            skill = npx_skills.load(self.agent, skill_id, self._current_session)
+            if skill is not None:
+                skill_id = skill.id
 
         if skill is None:
             return f"Skill '{skill_id}' nicht gefunden. Nutze list_skills um verfügbare Skills zu sehen."
@@ -6222,6 +6236,10 @@ BEISPIELE:
             line = prompt_line(self.agent)
             if line:
                 static_parts.append("\n" + line)
+            from toolboxv2.mods.isaa.extras.npx_skills import prompt_block
+            block = prompt_block(self.agent)
+            if block:
+                static_parts.append("\n" + block)
 
         # Agent-Weltmodell: letzter statischer Teil. Aendert sich selten; steht es hier statt
         # oben (in system_message), entwertet eine Aenderung nur diesen Rest des Cache-Praefixes.
@@ -6852,10 +6870,12 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
         """
         # 1. Resolve matched_skills from IDs
         if hasattr(ctx, '_cold_skill_ids') and ctx._cold_skill_ids:
+            from toolboxv2.mods.isaa.extras import npx_skills
             from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
             resolved = []
             for sid in ctx._cold_skill_ids:
-                skill = self.skills_manager.skills.get(sid) or guide_by_id(self.agent, sid)
+                skill = (self.skills_manager.skills.get(sid) or guide_by_id(self.agent, sid)
+                         or npx_skills.load(self.agent, sid, session))
                 if skill:
                     resolved.append(skill)
             ctx.matched_skills = resolved

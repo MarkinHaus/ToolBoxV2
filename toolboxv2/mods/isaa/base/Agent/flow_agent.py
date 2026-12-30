@@ -3208,6 +3208,22 @@ class FlowAgent:
         system_knowledge.sync(self)
         return self.system_knowledge
 
+    @property
+    def npx_skills(self) -> bool:
+        """Does this agent read the skills installed with ``npx skills add``? (extras/npx_skills)"""
+        from toolboxv2.mods.isaa.extras.npx_skills import effective
+        return effective(self.amd.name, self.amd.npx_skills)
+
+    def set_npx_skills(self, enabled: bool | None) -> bool:
+        """Switch it on or off, or back to the default with None. Counts from the next run on and is saved with the
+        agent. Returns what is in effect."""
+        from toolboxv2.mods.isaa.extras import npx_skills
+        self.amd.npx_skills = npx_skills.valid(enabled)
+        save = getattr(self, "_save_npx_skills", None)  # set by the isaa module
+        if save is not None:
+            save(enabled)
+        return self.npx_skills
+
     def add_tools(self, tools: list[dict]):
         """Register multiple tools."""
         for tool in tools:

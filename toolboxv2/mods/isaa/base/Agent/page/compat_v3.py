@@ -94,6 +94,8 @@ class PageExecutionEngine:
     def _new_ctx(self, query: str, session_id: str) -> ExecutionContext:
         from toolboxv2.mods.isaa.extras import system_knowledge
         system_knowledge.sync(self.agent)  # before this run counts as running
+        from toolboxv2.mods.isaa.extras import npx_skills
+        npx_skills.sync(self.agent)
         ctx = ExecutionContext(self.engine, session_id=session_id, query=query)
         self._active_executions[ctx.run_id] = ctx
         self._session_last_run[session_id] = ctx.run_id
