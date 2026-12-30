@@ -763,7 +763,6 @@
   "Entwurf gespeichert. Weiter mit: {0}": "Draft saved. Go on with: {0}",
   "{0} ist ein Entwurf ohne Freigabe. Weiter mit: {1}": "{0} is a draft that is not approved. Go on with: {1}",
   "Stopp": "Stop",
-  "mode: Teams gibt es noch nicht, nur team: off": "mode: teams do not exist yet, only team: off",
   "Agent {0}: Score {1} aus Runde {2}": "Agent {0}: score {1} from round {2}",
   "Modus": "Mode",
   "isaa loop: {0}  (Strg+C beendet die UI; Läufe laufen weiter)": "isaa loop: {0}  (Ctrl+C ends the UI; runs go on)",

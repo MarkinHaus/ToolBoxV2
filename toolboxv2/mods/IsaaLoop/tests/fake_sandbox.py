@@ -57,7 +57,7 @@ def write(b):
     p = Path(inside(b["file"]))
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("a" if b.get("append") else "w") as f:
-        f.write(b["content"])
+        f.write(inside(b["content"]) if p.name.endswith(".cmd.sh") else b["content"])    # a script of the shell
     return {"file": b["file"], "bytes_written": len(b["content"])}
 
 

@@ -222,3 +222,18 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T38 | Live-Log: je Agent und Runde jeder Werkzeug-Aufruf mit Eingabe und Antwort (gekürzt auf 2000 Zeichen), dazu die Bilder, die der Agent angesehen hat (höchstens 30 je Runde). Liegt im Lauf-Ordner unter `agent-<n>/log/`, der Agent sieht es nicht |
 | T39 | Diff je Ergebnis: gegen den Stand davor oder gegen den Anfang |
 | T40 | `apply` im Browser: Git → Branch, kein Projekt → Zielordner nötig, Ordner ohne Git → erst nach Rückfrage |
+
+## 15. Festlegungen aus den Tests (OODA 3, Schritt 5: Team)
+
+`tests/test_team.py`.
+
+| # | Festlegung |
+|---|---|
+| T41 | Mit `team: shared` oder `isolated` bekommt der Agent ein Werkzeug `team(tasks)`: je Aufgabe ein Helfer, höchstens 4 gleichzeitig. Es kehrt zurück, wenn alle fertig sind, mit der Antwort von jedem. Beliebig oft je Runde |
+| T42 | Helfer haben dieselben Sandbox-Werkzeuge, `look` und `web_search`, aber weder `submit` noch `team`. Ihr Gespräch beginnt leer: Projektaufgabe, eigene Teilaufgabe, änderbare Pfade |
+| T43 | `shared`: alle arbeiten im selben Ordner, jeder mit eigenen Shells. Was sie schreiben, ist sofort im Ergebnis |
+| T44 | `isolated`: jeder Helfer bekommt eine Kopie des Stands, wie er beim Aufruf ist. Der Agent erfährt die Ordner und übernimmt selbst. Was er nicht übernimmt, zählt nicht |
+| T45 | Alle teilen sich **einen** Container, also auch dessen `limits`. Rundenzeit und Tokens gelten für das ganze Team |
+| T46 | Scheitert ein Helfer, erfährt es der Agent und macht weiter. Ist das Modell tot, pausiert der Lauf wie sonst |
+| T47 | Rundenende beendet auch die Helfer und ihre Shell-Jobs, bevor das Ergebnis geholt wird |
+| T48 | Geht in beiden Modi: bei n Agents hat jeder sein eigenes Team |

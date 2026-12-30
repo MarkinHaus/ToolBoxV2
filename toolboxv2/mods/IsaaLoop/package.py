@@ -142,8 +142,6 @@ def load(folder, draft: bool = False) -> Package:
         problems += _paths(package)
         if not package.stop.model_dump(exclude_none=True):
             problems.append(T("stop: mindestens ein Ende angeben (rounds, plateau, score, tokens oder hours)"))
-        if package.mode.team != "off":
-            problems.append(T("mode: Teams gibt es noch nicht, nur team: off"))
         if not package.network:
             problems.append(T("network: false gibt es für den Agent noch nicht; das Eval läuft immer ohne Netz"))
     if problems:

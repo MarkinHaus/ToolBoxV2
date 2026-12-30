@@ -39,7 +39,7 @@ all, an evaluation that measures the right thing and cannot be cheated.
 
 Way of working:
 - Read the project first. Ask only what you cannot find there, a few questions at a time: goal, what is measured, what \
-must not be touched, minutes per round, when to stop, one agent or several at a time, all in the language of the user. Each final_answer goes to the \
+must not be touched, minutes per round, when to stop, one agent or several at a time, with helpers or without, all in the language of the user. Each final_answer goes to the \
 user and ends your turn.
 - Be generous with times, a round that is cut off is lost work. Long rounds are fine when the user agrees. At least one \
 stop has to be talked about expressly.
@@ -59,8 +59,10 @@ env.yaml (unknown fields are errors):
   limits: {cpus: 2, memory: 4g}         # optional
   time: {round_min: 60, eval_min: 15}
   score: {direction: max, min_delta: 0.03, repeat: 5}     # min_delta: the self test raises it to the noise it measures
-  mode: {agents: 1, share: half}        # several agents work at the same time, each needs `limits` and costs tokens;
-                                        # share: half, all or none of the others get the best state
+  mode: {agents: 1, share: half, team: off}   # several agents work at the same time, each needs `limits` and costs tokens;
+                                        # share: half, all or none of the others get the best state;
+                                        # team: each agent may give parts to helpers, for big tasks: shared = all in
+                                        # one folder, isolated = each in a copy, the agent takes what is good
   stop: {rounds: 20, plateau: 5}        # at least one of rounds, plateau, score, tokens, hours
 
 eval.py runs as root in a fresh container without network:

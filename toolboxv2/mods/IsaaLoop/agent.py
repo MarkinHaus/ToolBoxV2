@@ -19,6 +19,7 @@ BUILT_IN = ["sandbox_shell", "sandbox_edit", "sandbox_view", "sandbox_code", "sa
 HINT_AT = 0.8
 SHOWN = 2000                                            # characters of a call that the log keeps
 PICTURES = 30                                           # per round
+HELPERS = 4                                             # at the same time, they share one container
 GIVE_UP_S = 3600                                        # that long the provider may fail before the run pauses
 DEAD = {401, 402, 403, 404}                             # waiting does not help
 IMAGES = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF")
@@ -26,6 +27,10 @@ IMAGES = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF")
 ROLE = """You improve one project in a loop. Each round you get your best state so far in your sandbox, make ONE \
 well-founded change and submit it. A fixed evaluation that you cannot change then decides: better is kept, \
 everything else is thrown away. You work alone, nobody answers questions."""
+
+ROLE_LEAD = ROLE.replace("You work alone, nobody answers questions.", "Helpers can do parts of it for you. No human answers questions.")
+ROLE_HELPER = """You do one part of the work of another agent that improves a project in a sandbox. Do exactly your part. \
+Nobody answers questions; your last answer is all that the other agent gets to see."""
 
 
 class ModelDead(RuntimeError):
@@ -151,6 +156,13 @@ def instructions(package: Package, state: dict, rows: list[dict], number: int, p
            f"- You have {package.time.round_min:g} minutes. Call submit(idea) when you are done; when the time is up, "
            "the state of your files counts as it is.",
            "- The evaluation runs afterwards in a fresh container without network."]
+    if package.mode.team != "off":
+        out += [f"- You have helpers: team(tasks) gives each task to one of them, up to {HELPERS} at a time, and returns "
+                "their answers. A helper knows the project task and what you write to it, nothing else. Use them for parts "
+                "that do not depend on each other. " + (
+                    "They work in your folder: tell each one which files are its own." if package.mode.team == "shared" else
+                    "Each one works in a copy of your folder as it is at that moment. You learn where the copies are and "
+                    "copy into your folder what is good; the rest is lost.")]
     if package.setup:
         out += ["- It is prepared with these commands; run them in your sandbox if you need the same tools:",
                 *(f"    {s}" for s in package.setup)]
@@ -167,6 +179,23 @@ def instructions(package: Package, state: dict, rows: list[dict], number: int, p
                 + (f", notes: {r['notes'][-300:]}" if r["notes"] else "") for r in mine]
         out += ["", "Do not repeat what was discarded. If nothing helped lately, try something quite different."]
     return "\n".join(out)
+
+
+def part(package: Package, task: str) -> str:
+    """What a helper is told."""
+    source, shared = package.source, package.mode.team == "shared"
+    return "\n".join([
+        "The project and its goal, as background:", "",
+        (package.folder / "agenttask.md").read_text(encoding="utf-8").strip(), "", "# Your part", "",
+        f"Your task: {task}", "",
+        "- The project is in the working directory of your sandbox tools. "
+        + ("The others of your team work in the same folder at the same time: change only files that belong to your task."
+           if shared else "It is a copy for you alone."),
+        f"- Only this may be changed: {', '.join(source.edit)}"
+        + (f"; off limits inside of it: {', '.join(source.forbid)}" if source.forbid else "") + ".",
+        "- There is one browser for the whole team.",
+        "- Your last answer goes to the agent that gave you the task, it sees nothing else of your work: say what you "
+        "did or found, in which files, and what is open."])
 
 
 class Journal:
@@ -188,16 +217,17 @@ class Journal:
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
         return text if len(text) <= SHOWN else f"{text[:SHOWN // 2]}\n…\n{text[-SHOWN // 2:]}"
 
-    def watch(self, name: str, fn):
-        """The same function (sync or async), with its calls in the log."""
+    def watch(self, name: str, fn, who: str | None = None):
+        """The same function (sync or async), with its calls in the log. who: the helper that calls"""
         import functools
         import inspect
+        more = {"who": who} if who else {}
 
         def begin(args, kw):
-            self.note(name, input=self.short({**dict(enumerate(args)), **kw}))
+            self.note(name, input=self.short({**dict(enumerate(args)), **kw}), **more)
 
         def end(out):
-            self.note(name, output=self.short(out))
+            self.note(name, output=self.short(out), **more)
             return out
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
@@ -211,12 +241,12 @@ class Journal:
                 return end(fn(*args, **kw))
         return watched
 
-    def picture(self, file: Path) -> None:
+    def picture(self, file: Path, who: str | None = None) -> None:
         if self.pictures < PICTURES:
             self.pictures += 1
             name = f"round-{self.number}-{self.pictures}.img"
             shutil.copy(file, self.folder / name)
-            self.note("look", picture=name)
+            self.note("look", picture=name, **({"who": who} if who else {}))
 
 
 class Agent:
@@ -225,7 +255,7 @@ class Agent:
     def __init__(self, folder: Path, package: Package, run_id: str, model: str, number: int = 1):
         self.folder, self.package, self.model = Path(folder), package, model
         self.name = f"loop_{run_id}_{number}"
-        self.box, self.closed, self.busy = None, False, set()
+        self.box, self.closed, self.busy, self.boxes = None, False, set(), []
 
     # -- container ----------------------------------------------------------------
     def _registry(self):
@@ -251,14 +281,14 @@ class Agent:
         forget(self.name)
 
     # -- one round ----------------------------------------------------------------
-    def _builder(self):
+    def _builder(self, role: str = ROLE):
         import os
 
         from toolboxv2.mods.isaa.base.Agent.builder import AgentConfig, FlowAgentBuilder
         limits = self.package.limits
         return (FlowAgentBuilder(AgentConfig(name=self.name))
                 .with_models(os.getenv("FASTMODEL") or self.model, self.model)
-                .with_system_message(ROLE).with_checkpointing(False)
+                .with_system_message(role).with_checkpointing(False)
                 .with_only_custom_tools(keep=BUILT_IN).with_sub_agents(False).with_docker(False).with_lsp(False)
                 .with_private_global(self.folder / "global")
                 .with_sandbox(import_dirs=[], export_dirs=[], memory=limits.memory, cpus=limits.cpus,
@@ -273,46 +303,79 @@ class Agent:
             done.set()
             return "Round finished."
 
-        async def look(path: str, question: str = "Describe what you see") -> str:
-            """Look at a picture of your sandbox (png, jpg, gif, webp), e.g. a screenshot, and ask about it."""
-            file = self.folder / f"look-{uuid.uuid4().hex[:8]}.png"
-            try:
-                await asyncio.to_thread(self._fetch, box, path, file, 20 * 1024 ** 2)
-                if not file.read_bytes()[:4].startswith(IMAGES):
-                    return f"Error: {path} is not a picture"
-                journal.picture(file)
-                return await agent.look_at(str(file), question)
-            except TooLarge as e:
-                return f"Error: {e}"
-            finally:
-                file.unlink(missing_ok=True)
+        async def team(tasks: list[str]) -> str:
+            """Give parts of your work to helpers. They work at the same time; you get the answer of each one when all are \
+done. tasks: one text per helper, complete in itself: goal, files, what to report."""
+            if not isinstance(tasks, list) or not 0 < len(tasks) <= HELPERS:
+                return f"Error: tasks is a list of 1 to {HELPERS} texts"
+            new = [asyncio.create_task(helper(str(n), str(t))) for n, t in enumerate(tasks, len(helpers) + 1)]
+            helpers.extend(new)
+            return "\n\n".join(await asyncio.gather(*new))
 
-        builder = self._builder()
-        for tool in (submit, web_search, look):
-            builder.add_tool(journal.watch(tool.__name__, tool), category=["core"])
-        agent = await builder.build()
-        clock, broken = Clock(), []
-        sid = f"r{number}_{uuid.uuid4().hex[:6]}"       # its own folder /work/<sid>
-        running = None
-        try:
+        async def helper(who: str, task: str) -> str:
+            own = f"{sid}-{who}"                        # with a copy: the name of its folder
+            try:
+                agent, _ = await join(own, ROLE_HELPER, lambda session: self._beside(session, box, who), [], who)
+                out = str(await agent.a_run(part(self.package, task), session_id=own, max_iterations=1_000_000) or "")
+            except Exception as e:
+                get_logger().error(f"IsaaLoop: helper {who} broke off", exc_info=e)
+                out = f"failed: {type(e).__name__}: {e}"[:2000]
+            finally:
+                working.discard(own)
+            return f"# Helper {who}" + (f", folder /work/{own}" if self.package.mode.team == "isolated" else "") + f"\n{out}"
+
+        async def join(sid: str, role: str, place, tools: list, who: str | None = None):
+            """An agent of this round -> the agent, its place in the sandbox"""
+            async def look(path: str, question: str = "Describe what you see") -> str:
+                """Look at a picture of your sandbox (png, jpg, gif, webp), e.g. a screenshot, and ask about it."""
+                file = self.folder / f"look-{uuid.uuid4().hex[:8]}.png"
+                try:
+                    await asyncio.to_thread(self._fetch, box, path, file, 20 * 1024 ** 2)
+                    if not file.read_bytes()[:4].startswith(IMAGES):
+                        return f"Error: {path} is not a picture"
+                    journal.picture(file, who)
+                    return await agent.look_at(str(file), question)
+                except TooLarge as e:
+                    return f"Error: {e}"
+                finally:
+                    file.unlink(missing_ok=True)
+
+            builder = self._builder(role)
+            for tool in (web_search, look, *tools):
+                builder.add_tool(journal.watch(tool.__name__, tool, who), category=["core"])
+            agent = await builder.build()
+            agents[sid] = agent
             session = await open_session(agent, sid, self.model, clock, broken)
             for name in BUILT_IN:                       # they wait for the container: not in the event loop
                 entry = agent.tool_manager._session_registry[sid][name]
-                entry.function = journal.watch(name, self._threaded(entry.function))
-            box = await self._sandbox(self._open, session, archive)
+                entry.function = journal.watch(name, self._threaded(entry.function), who)
+            box = await self._sandbox(place, session)
+            working.add(sid)
+            return agent, box
+
+        clock, broken, helpers, agents, working = Clock(), [], [], {}, set()
+        sid = f"r{number}_{uuid.uuid4().hex[:6]}"       # its own folder /work/<sid>
+        running = None
+        lead = self.package.mode.team != "off"
+        try:
+            agent, box = await join(sid, ROLE_LEAD if lead else ROLE, lambda session: self._open(session, archive),
+                                    [submit, team] if lead else [submit])
             clock.restart()
             limit, told = self.package.time.round_min * 60, False
             running = asyncio.create_task(agent.a_run(instructions(self.package, state, rows, number, peer),
                                                       session_id=sid, max_iterations=1_000_000))
             while not running.done() and not done.is_set() and clock.used < limit:
                 if not told and clock.used >= limit * HINT_AT:
-                    told = agent.steer(sid, f"{HINT_AT:.0%}".replace("%", " %") + " of the round are over. Finish what "
-                                       "you have, make sure that it works, and call submit(idea).")
+                    over = f"{HINT_AT:.0%}".replace("%", " %") + " of the round are over. Finish what you have, make sure " \
+                                                                 "that it works, and "
+                    for one in working - {sid}:
+                        agents[one].steer(one, over + "answer.")
+                    told = agent.steer(sid, over + "call submit(idea).")
                 await asyncio.wait({running}, timeout=0.2)
             late = not running.done() and not done.is_set()
             failed = running.exception() if running.done() and not done.is_set() else None
             answer = "" if failed or not running.done() or done.is_set() else str(running.result() or "")
-            await self._end(running)
+            await self._end(running, *helpers)
             if broken and not done.is_set():
                 raise broken[0]
             if failed:
@@ -320,12 +383,13 @@ class Agent:
             target = self.folder / "result.tar"
             await self._sandbox(self._collect, box, target)
             idea = said[-1] if said else answer
-            return Work(target, idea[:2000], agent.total_tokens_in + agent.total_tokens_out,
+            return Work(target, idea[:2000], sum(a.total_tokens_in + a.total_tokens_out for a in agents.values()),
                         T("Rundenzeit war zu Ende") if late else "", failed)
         finally:
             if running:
-                await self._end(running)
-            await agent.close(no_save=True)
+                await self._end(running, *helpers)
+            for one in agents.values():
+                await one.close(no_save=True)
 
     def _threaded(self, fn):
         def guarded(done, kw):
@@ -345,9 +409,10 @@ class Agent:
         return call
 
     @staticmethod
-    async def _end(task) -> None:
-        task.cancel()
-        await asyncio.wait({task}, timeout=20)
+    async def _end(*tasks) -> None:
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks, timeout=20)
 
     @staticmethod
     async def _sandbox(fn, *args):
@@ -370,17 +435,34 @@ class Agent:
         if isinstance(box, dict):
             raise SandboxDead(box.get("stderr") or str(box))
         if self.box is not None:                        # only the state of this round is there
-            box.exec(f"rm -rf '{self.box.workdir}'")
-        self.box = box
+            box.exec("rm -rf " + " ".join(f"'{x}'" for x in {b.workdir for b in self.boxes}))
+        self.box, self.boxes = box, [box]
         for r in (box.upload(str(archive), ".in.tar"), box.exec("tar -xf .in.tar && rm -f .in.tar", timeout=600)):
             if not r["success"] or r["returncode"]:
                 raise SandboxDead(T("Der Stand kommt nicht in die Sandbox: {0}", r["stderr"]))
         return box
 
+    def _beside(self, session, box, who: str):
+        """The sandbox of a helper: the folder of the agent, or a copy of it."""
+        from toolboxv2.mods.isaa.base.patch.sandbox_tools import _backend
+        if self.package.mode.team == "shared":
+            session._sandbox_backend = new = box.beside(who)
+        else:
+            new = _backend(session)
+            if isinstance(new, dict):
+                raise SandboxDead(new.get("stderr") or str(new))
+        self.boxes.append(new)
+        if new.workdir != box.workdir:
+            r = box.exec(f"tar -cf - --exclude=./.shell . | tar -xf - -C '{new.workdir}'", timeout=600)
+            if not r["success"] or r["returncode"]:
+                raise SandboxDead(T("Der Stand kommt nicht in die Sandbox: {0}", r["stderr"]))
+        return new
+
     def _collect(self, box, target: Path) -> None:
         import shlex
-        for label in box.SESSION_LABELS:                # its shell jobs must not write any more
-            box.exec_session(label=label, reset=True)
+        for one in self.boxes:                          # their shell jobs must not write any more
+            for label in one.SESSION_LABELS:
+                one.exec_session(label=label, reset=True)
         names = " ".join(shlex.quote(f"./{n}" if n.startswith("-") else n) for n in self.package.source.edit)
         r = box.exec(f"rm -f .out.tar; set --; for f in {names}; do if [ -e \"$f\" ] || [ -L \"$f\" ]; then set -- \"$@\" \"$f\"; "
                      "fi; done; if [ $# = 0 ]; then tar -cf .out.tar -T /dev/null; else "

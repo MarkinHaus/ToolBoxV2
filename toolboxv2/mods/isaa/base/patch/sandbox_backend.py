@@ -22,6 +22,7 @@ ObservabilityLayer (shell exec -> _audit, file transfer -> record_vfs_delta).
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -464,6 +465,14 @@ class AIOSandboxBackend:
         self._emit_fn = obs_emit
         self._shell_session = "tb-" + re.sub(r"[^A-Za-z0-9_-]", "-", workdir.strip("/").replace("/", "-"))[:48]
         self._shell_ready = False
+        self._jobs = ".shell"
+
+    def beside(self, name: str) -> "AIOSandboxBackend":
+        """The same folder for a second worker, with shells of its own: neither sees nor stops the jobs of the other."""
+        other = copy.copy(self)
+        other._shell_session = f"{self._shell_session}-{safe_name(name)}"
+        other._shell_ready, other._shell_cursors, other._jobs = False, {}, f".shell/{safe_name(name)}"
+        return other
 
     # -- obs (Phase 5 choke point) --------------------------------------------
     def _emit(self, kind: str, payload: dict) -> None:
@@ -575,7 +584,7 @@ class AIOSandboxBackend:
     SESSION_LABELS = ("A", "B", "C")
 
     def _job_paths(self, label: str) -> dict:
-        base = f"{self.workdir.rstrip('/')}/.shell"
+        base = f"{self.workdir.rstrip('/')}/{self._jobs}"
         return {"dir": base, "log": f"{base}/{label}.log", "pid": f"{base}/{label}.pid",
                 "exit": f"{base}/{label}.exit", "script": f"{base}/{label}.cmd.sh"}
 
