@@ -84,9 +84,16 @@ class IconTest(LiveCase):
         wait_for(lambda: self.proc("service:ruhe")["state"] == "running", 30, "it runs again")
 
         time.sleep(8)
-        p, seconds = psutil.Process(icon), 30
+        p, seconds, built, last = psutil.Process(icon), 30, {}, None
+        paths = json.loads(self.tray("menu", "--json").stdout)["paths"]
         before = p.cpu_times()
-        time.sleep(seconds)
+        for _ in range(seconds * 4):
+            time.sleep(0.25)
+            built.update({c.pid: c for c in p.children()})
+            now = {x: os.stat(x).st_mtime_ns for x in paths if os.path.exists(x)}
+            if last is not None and now != last:
+                print("changed:", [x for x in now if now[x] != last.get(x)], flush=True)
+            last = now
         after = p.cpu_times()
         memory = p.memory_info()
         mb = getattr(memory, "private", memory.rss) / 2**20
@@ -96,7 +103,7 @@ class IconTest(LiveCase):
         cpu = (after.user + after.system - before.user - before.system) / seconds * 100
         print(f"idle: {mb:.1f} MB, {cpu:.3f} % CPU", flush=True)
         self.assertLessEqual(cpu, 0.5)
-        self.assertEqual([], p.children())
+        self.assertEqual({}, built, "a menu is built only when something changed")
         self.icon_log_is_empty()
 
         job = self.job()

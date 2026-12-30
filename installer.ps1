@@ -95,6 +95,7 @@ $INSTALL_PATH     = $Path
 $ENVIRONMENT      = "development"
 $INSTANCE_ID      = "tbv2_main"
 $FEATURES         = "core cli"
+$script:TbLanguage = ""       # StrictMode default: only a config sets it
 $script:tbFeaturesCfg = ""   # R9-BUG1: StrictMode-Default, wird evtl. von Config ueberschrieben
 $OPT_NGINX        = $false
 $OPT_DOCKER       = $false

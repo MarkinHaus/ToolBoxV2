@@ -58,6 +58,15 @@ class IconTest(BarCase):
         self.gone(new, 25, "service")
         self.gone(icon, 15, "icon")
 
+    def test_the_menu_is_there_before_the_icon(self):
+        """GNOME reads the menu once when the icon appears; an empty one it never opens and never reads again."""
+        p = subprocess.Popen(self.home.cmd("tray", "start"), cwd=self.home.root, env=self.home.env(), stdin=subprocess.DEVNULL)
+        self.addCleanup(p.wait)
+        end = time.monotonic() + 40
+        while not self.bar.items and time.monotonic() < end:
+            time.sleep(0.002)
+        self.assertEqual("Beenden", self.bar.labels()[-1:] and self.bar.labels()[-1])
+
     def test_an_uninstalled_toolbox_leaves_no_icon(self):
         icon = self.start()
         shutil.rmtree(self.home.path)

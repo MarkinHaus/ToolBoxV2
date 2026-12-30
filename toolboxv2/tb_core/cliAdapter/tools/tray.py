@@ -110,10 +110,14 @@ class Tray(Tool):
             profile = get_manifest().app.profile
             why = (T("{0} Aufträge laufen", jobs) if jobs else
                    T("Das ist ein Server, seine Webseite geht aus") if profile and profile.value == "server" else "")
+            nobody = processes.ProcessError(T("{0}. Trotzdem beenden: tb tray quit --yes", why))
             if why and not sys.stdin.isatty():
-                raise processes.ProcessError(T("{0}. Trotzdem beenden: tb tray quit --yes", why))
-            if why and input(T("{0}. Zum Beenden „beenden“ eintippen: ", why)).strip() != T("beenden"):
-                return 1
+                raise nobody
+            try:
+                if why and input(T("{0}. Zum Beenden „beenden“ eintippen: ", why)).strip() != T("beenden"):
+                    return 1
+            except EOFError:                        # Windows calls NUL a terminal
+                raise nobody from None
         try:
             menu.quit_all()
         except processes.ProcessError as e:

@@ -231,6 +231,7 @@ class Icon:
         self.bus.export("/StatusNotifierItem", Item(self.shell.ico))
         self.bus.export("/Menu", self.menu)
         await self.bus.request_name(self.name)
+        await self.refresh()                # before the bar knows us: GNOME never opens a menu that was empty then
         for _ in range(BAR_S * 2):          # after the login the bar may come later than we do
             if there := await self.register():
                 break
@@ -240,7 +241,6 @@ class Icon:
         self.bus.add_message_handler(self.owner)
         await self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s",
                         (f"type='signal',member='NameOwnerChanged',arg0='{BAR}'",))
-        await self.refresh()
         self.shell.tell(ready=True)
         while self.shell.menu.get("enabled", True) and not self.shell.stopped() and self.bus.connected:
             if self.shell.look():
