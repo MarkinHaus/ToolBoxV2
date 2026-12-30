@@ -1085,6 +1085,7 @@ class ExecutionContext:
     matched_skills: List[Skill] = field(default_factory=list)
     active_persona: PersonaProfile = field(default_factory=PersonaProfile)
     loop_warning_given: bool = False
+    focus_shifts: int = 0
 
     # Context Budget
     context_config: ContextBudgetConfig = field(default_factory=ContextBudgetConfig)
@@ -1206,6 +1207,7 @@ class ExecutionContext:
             "max_iterations": self.max_iterations,
             "last_response": self.last_response,
             "resume_count": self.resume_count,
+            "focus_shifts": self.focus_shifts,
             "steering": list(self.steering),
 
         "matched_skill_ids": [s.id for s in self.matched_skills] if self.matched_skills else [],
@@ -1240,6 +1242,7 @@ class ExecutionContext:
         ctx.max_iterations = int(data.get("max_iterations", os.getenv("DEFAULT_MAX_ITERATIONS", 100)))
         ctx.last_response = data.get("last_response", "")
         ctx.resume_count = data.get("resume_count", 0)
+        ctx.focus_shifts = data.get("focus_shifts", 0)
         ctx.steering = list(data.get("steering", []))
 
         ctx._cold_skill_ids = data.get("matched_skill_ids", [])
@@ -1845,7 +1848,9 @@ def clean_tc_dict(tc: dict):
     func["arguments"] = json.dumps(args, ensure_ascii=False)
     return tc
 
-FINAL_ALONE = "Action pattern not valid !!! NO tools called. use final_answer ALONE !"
+ALONE = "Action pattern not valid !!! NO tools called. use {} ALONE !"
+SOLO_TOOLS = ("final_answer", "shift_focus")    # one ends the run, the other clears the history the others would answer into
+FOCUS_BONUS = 5     # so many shift_focus calls of a run bring extra iterations, else a run could go on forever
 
 # (engine, session) of the run in this task
 _run_session: contextvars.ContextVar = contextvars.ContextVar("isaa_run_session", default=(None, None))
@@ -2382,8 +2387,8 @@ BEISPIELE:
                     final_tc = None
                     final_tc, normal_tcs, sub_agent_tcs, think_tcs = self._classify_tool_calls(response.tool_calls, dict_mode=False)
                     normal_tcs.extend(think_tcs)
-                    if final_tc and len(response.tool_calls) > 1:
-                        self._refuse_calls(ctx, FINAL_ALONE)
+                    if solo := self._solo_beside_others(response.tool_calls):
+                        self._refuse_calls(ctx, solo)
                         continue
                     if final_tc:
                         _obs = getattr(self.agent, 'obs', None)
@@ -2842,9 +2847,9 @@ BEISPIELE:
 
                         # ── Loop 1: Classify ──────────────────────────────────────────
                         final_tc, normal_tcs, sub_agent_tcs, think_tcs = self._classify_tool_calls(tool_calls, dict_mode=False)
-                        if final_tc and len(tool_calls) > 1:      # before tool_start: none of them runs
-                            self._refuse_calls(ctx, FINAL_ALONE)
-                            yield enrich({"type": "warning", "message": FINAL_ALONE})
+                        if solo := self._solo_beside_others(tool_calls):      # before tool_start: none of them runs
+                            self._refuse_calls(ctx, solo)
+                            yield enrich({"type": "warning", "message": solo})
                             continue
 
                         # Emit tool_start for all
@@ -3332,9 +3337,9 @@ BEISPIELE:
                     if hasattr(response, "tool_calls") and response.tool_calls:
                         # Classify
                         final_tc, normal_tcs, sub_agent_tcs, think_tcs = self._classify_tool_calls(response.tool_calls, dict_mode=False)
-                        if final_tc and len(response.tool_calls) > 1:      # before tool_start: none of them runs
-                            self._refuse_calls(ctx, FINAL_ALONE)
-                            yield enrich({"type": "warning", "message": FINAL_ALONE})
+                        if solo := self._solo_beside_others(response.tool_calls):      # before tool_start: none of them runs
+                            self._refuse_calls(ctx, solo)
+                            yield enrich({"type": "warning", "message": solo})
                             continue
 
                         # Emit tool_start for all
@@ -4083,6 +4088,12 @@ BEISPIELE:
         """None of the calls of this turn ran. The reason is their answer, so the history stays valid."""
         _sub._answer_open_tool_calls(ctx.working_history, f"[not run] {why}")
 
+    @staticmethod
+    def _solo_beside_others(tool_calls: list) -> str:
+        """Why none of these calls may run, or ''. Names are clean after _classify_tool_calls."""
+        names = [tc.function.name for tc in tool_calls]
+        return next((ALONE.format(n) for n in SOLO_TOOLS if n in names and len(names) > 1), "")
+
     def _classify_tool_calls(
         self, tool_calls: list, dict_mode: bool = False,
     ) -> tuple[dict | None, list, list, list]:
@@ -4090,7 +4101,6 @@ BEISPIELE:
         Returns (final_tc, normal_tcs, sub_agent_tcs, think_tcs).
         dict_mode=True for execute_stream (dicts), False for execute (objects).
         """
-        SOLO_TOOLS = {"final_answer", "shift_focus"}
         final_tc = None
         normal_tcs = []
         sub_agent_tcs = []
@@ -4105,7 +4115,7 @@ BEISPIELE:
                 if dict_mode
                 else tc.function.name
             )
-            if f_name in SOLO_TOOLS:
+            if f_name == "final_answer":
                 final_tc = tc
                 break
             elif (
@@ -5063,13 +5073,17 @@ BEISPIELE:
                 if ctx.working_history
                 else {"role": "system", "content": self.agent.amd.system_message}
             )
+            # Der Aufruf selbst bleibt: gleich kommt sein Ergebnis dahinter. Ebenso der Auftrag, sonst kennt ihn niemand mehr.
+            call = [m for m in ctx.working_history if "shift_focus" in str(m.get("tool_calls"))][-1:]
+            task = ctx.query.split("\n\n--- FOKUS-WECHSEL ---")[0].strip()
             ctx.working_history = [
                 system_prompt,
                 {
                     "role": "system",
                     "content": f"Vorheriger Abschnitt abgeschlossen. Stand: {summary_of_achievements}",
                 },
-                {"role": "user", "content": f"Neues Ziel: {next_objective}. Fahre fort."},
+                {"role": "user", "content": f"Auftrag: {task}\n\nNeues Ziel: {next_objective}. Fahre fort."},
+                *call,
             ]
 
             #  hot-swap — neues Topic-Guide bei Fokus-Wechsel re-injizieren.
@@ -5108,7 +5122,9 @@ BEISPIELE:
             ctx.loop_detector.reset()
             ctx.loop_warning_given = False
 
-            ctx.max_iterations += 10
+            ctx.focus_shifts += 1
+            if ctx.focus_shifts <= FOCUS_BONUS:
+                ctx.max_iterations += 10
 
             # Optional: Tool-Relevanz für neues Ziel neu berechnen
             self._calculate_tool_relevance(ctx, next_objective)

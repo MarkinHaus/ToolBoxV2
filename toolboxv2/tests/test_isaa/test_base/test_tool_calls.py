@@ -328,6 +328,39 @@ class Running(Case):
                     self.assertEqual([("read", "b")], ran)
                     self.assertIn("Invalid JSON", self.answers()[0])
 
+    def shift(self, *more, stream=True):
+        focus = tc("cs", "shift_focus", '{"summary_of_achievements":"a gelesen","next_objective":"b schreiben"}', index=0)
+        return [calls(focus, *more), END] if stream else whole(focus, *more)
+
+    async def test_shift_focus_clears_the_history_and_the_run_goes_on(self):
+        for model, stream, pieces in (("zglm/x", True, True), ("zglm/x", False, False), ("ollama/x", True, False)):
+            say = (lambda c: [calls(c), END]) if pieces else whole
+            with self.subTest(model=model, stream=stream):
+                ran, answer, _ = await self.work(model, say(tc("c0", "read", A, index=0)), self.shift(stream=pieces),
+                                                 say(tc("c1", "write", B, index=0)), say(tc("cf", "final_answer", FINAL, index=0)),
+                                                 stream=stream)
+                self.assertEqual(([("read", "a"), ("write", "b")], "fertig"), (ran, answer))
+                self.assertIn("Fokus erfolgreich gewechselt", self.answers(2)[0])
+                before, after = (self.provider.sent[i]["messages"] for i in (1, 2))
+                self.assertIn("inhalt", str(before))
+                self.assertNotIn("inhalt", str([m for m in after if m["role"] == "tool"]))
+                ids = {c["id"] for m in after for c in m.get("tool_calls") or []}
+                self.assertEqual(ids, {m["tool_call_id"] for m in after if m["role"] == "tool"})
+                for text in ("a gelesen", "b schreiben", "Auftrag: aufgabe"):
+                    self.assertIn(text, str([m for m in after if m["role"] != "assistant"]))
+
+    async def test_shift_focus_beside_other_calls_runs_nothing(self):
+        for stream in (True, False):
+            with self.subTest(stream=stream):
+                last = DONE if stream else whole(tc("cf", "final_answer", FINAL))
+                ran, answer, _ = await self.work("zglm/x", self.shift(tc("c1", "write", B, index=1), stream=stream), last, stream=stream)
+                self.assertEqual(([], "fertig"), (ran, answer))
+                self.assertTrue(all(a.startswith("[not run]") and "shift_focus ALONE" in a for a in self.answers()))
+
+    async def test_shift_focus_does_not_keep_a_run_alive_forever(self):
+        await self.work("zglm/x", *[self.shift() for _ in range(90)])
+        self.assertLess(len(self.provider.sent), 4 + 5 * 10 + 5)
+
     async def test_finished_calls_are_not_asked_for_again(self):
         two = [calls(tc("c0", "write", A, index=0)), calls(tc("c1", "write", B, index=1))]
         for title, first in (("finish=length", [*two, ev({}, "length")]),
