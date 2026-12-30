@@ -681,7 +681,9 @@ class PersonaProfile:
 
 from toolboxv2.mods.isaa.base.Agent.default_personas import (
     _BUILTIN_PERSONAS,
+    _FALLBACK_PERSONAS,
     _PERSONA_KEYWORDS,
+    keyword_hits,
 )
 
 
@@ -737,8 +739,8 @@ class PersonaRouter:
         if matched_skills:
             for skill in matched_skills:
                 name_lower = skill.name.lower()
-                for persona_key, keywords in _PERSONA_KEYWORDS.items():
-                    hit_kw = next((kw for kw in keywords if kw in name_lower), None)
+                for persona_key in _PERSONA_KEYWORDS:
+                    hit_kw = next(iter(keyword_hits(persona_key, name_lower)), None)
                     if hit_kw:
                         return (
                             dataclasses.replace(
@@ -749,23 +751,12 @@ class PersonaRouter:
                         )
 
         # 3. Keyword classification
-        scores: dict[str, int] = {}
-        best_kw_per_persona: dict[str, str] = {}
-        for persona_key, keywords in _PERSONA_KEYWORDS.items():
-            for kw in keywords:
-                if kw in query_lower:
-                    scores[persona_key] = scores.get(persona_key, 0) + 1
-                    if persona_key not in best_kw_per_persona:
-                        best_kw_per_persona[persona_key] = kw
-
-        if scores:
-            best = max(scores, key=scores.get)
-            if scores[best] >= 1 and best in self.personas:
-                return (
-                    dataclasses.replace(self.personas[best], source="matched"),
-                    best_kw_per_persona.get(best),
-                    None,
-                )
+        hits = {key: found for key in _PERSONA_KEYWORDS if (found := keyword_hits(key, query_lower))}
+        if hits:
+            # most hits; on a tie a specific persona beats a fallback, then the more specific (longer) keywords win
+            best = max(hits, key=lambda k: (len(hits[k]), k not in _FALLBACK_PERSONAS, sum(map(len, hits[k]))))
+            if best in self.personas:
+                return dataclasses.replace(self.personas[best], source="matched"), hits[best][0], None
 
         # 4. Default
         return PersonaProfile(), None, None
@@ -773,7 +764,7 @@ class PersonaRouter:
     def _match_intent_to_persona(self, intent_key: str) -> PersonaProfile | None:
         intent_lower = intent_key.lower()
         for persona_key, keywords in _PERSONA_KEYWORDS.items():
-            if any(kw in intent_lower for kw in keywords[:3]):
+            if any(kw in keywords[:3] for kw in keyword_hits(persona_key, intent_lower)):
                 return PersonaProfile(
                     **{
                         k: getattr(self.personas[persona_key], k)
@@ -1246,7 +1237,7 @@ class ExecutionContext:
         ctx.current_iteration = data.get("current_iteration", 0)
         ctx.loop_warning_given = data.get("loop_warning_given", False)
         ctx.loop_detector.history = data.get("loop_detector_history", [])
-        ctx.max_iterations = int(data.get("max_iterations", os.getenv("DEFAULT_MAX_ITERATIONS", 30)))
+        ctx.max_iterations = int(data.get("max_iterations", os.getenv("DEFAULT_MAX_ITERATIONS", 100)))
         ctx.last_response = data.get("last_response", "")
         ctx.resume_count = data.get("resume_count", 0)
         ctx.steering = list(data.get("steering", []))
@@ -2254,7 +2245,7 @@ BEISPIELE:
         self,
         query: str,
         session_id: str,
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 60)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
         ctx: "ExecutionContext | None" = None,
         get_ctx: bool = False,
         persist_blocking: bool = False,
@@ -2274,7 +2265,7 @@ BEISPIELE:
         Args:
             query: User query
             session_id: Session identifier
-            max_iterations: Max iterations (default 30)
+            max_iterations: Max iterations (default 100)
             ctx: Existing ExecutionContext (for resume)
             get_ctx: If True, return (result, ctx) tuple
 
@@ -2541,7 +2532,7 @@ BEISPIELE:
         self,
         query: str,
         session_id: str,
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 60)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
         ctx: "ExecutionContext | None" = None,
         model=None,
         persist_blocking: bool = False,
@@ -2723,17 +2714,18 @@ BEISPIELE:
 
                     async def pump_stream():
                         # Sub-agents try again after an error or an empty reply; the main agent
-                        # has exactly one attempt, as before.
-                        delays = _sub.RETRY_DELAYS if self.is_sub_agent else ()
+                        # only when the provider broke off in the middle of the reply.
+                        delays = _sub.RETRY_DELAYS if self.is_sub_agent else _sub.BROKEN_REPLY_DELAYS
                         attempt_fn = stream_fn
                         for delay in (*delays, None):
                             try:
                                 last_tc = None
                                 last_usage = None
-                                text = False
+                                text = begun = False
                                 if attempt_fn is None:
                                     attempt_fn = await open_stream()
                                 async for item in attempt_fn():
+                                    begun = True
                                     await multiplex_queue.put({"_type": "chunk", "data": item})
                                     if hasattr(item, "tool_calls"):
                                         last_tc = item.tool_calls
@@ -2751,7 +2743,8 @@ BEISPIELE:
                                 await multiplex_queue.put({"_type": "tool_error", "error": err})
                                 return
                             except Exception as err:
-                                if delay is None or is_permanent_error(err):
+                                again = not is_permanent_error(err) if self.is_sub_agent else begun and _sub.is_outage(err)
+                                if delay is None or not again:
                                     await multiplex_queue.put({"_type": "error", "error": err})
                                     return
                                 await multiplex_queue.put({"_type": "retry", "error": err, "delay": delay})
@@ -6893,7 +6886,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
     async def resume_from_disk(
         self,
         run_id: str,
-        max_iterations: int = 30,
+        max_iterations: int = 100,
         content: str = "",
         stream: bool = False,
     ):
@@ -6935,7 +6928,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
             )
         return await self.resume_from_checkpoint(ctx_snapshot, max_iterations, content, stream)
 
-    async def resume_from_checkpoint(self, ctx_snapshot: dict, max_iterations: int = 30, content: str = "",
+    async def resume_from_checkpoint(self, ctx_snapshot: dict, max_iterations: int = 100, content: str = "",
                                      stream: bool = False):
         """Go on from ExecutionContext.to_checkpoint(), also in another process. Same result as resume_from_disk."""
         # 2. Reconstruct ExecutionContext
@@ -7033,7 +7026,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
     async def resume(
         self,
         execution_id: str,
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 30)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
         content="",
         stream=False,
     ) -> str | tuple[Callable[[...], Any], ExecutionContext] | tuple[str, ExecutionContext]:

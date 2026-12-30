@@ -366,6 +366,14 @@ def _remove_media_by_type(
     return cleaned, removed
 
 
+def _llm_patience() -> float:
+    """Sekunden, die ein Aufruf bei Ausfall oder Rate-Limit des Anbieters weiter versucht wird."""
+    try:
+        return max(0.0, float(os.getenv("ISAA_LLM_PATIENCE", "60")))
+    except ValueError:
+        return 60.0
+
+
 def _inject_media_notice(messages: list[dict], removed: list[dict]) -> list[dict]:
     """Fügt einen Hinweis über entfernte Medien ein"""
     if not removed:
@@ -611,6 +619,7 @@ class FlowAgent:
             self._router = CompletionRouter(
                 rate_limiter=rate_limiter,
                 strict_mode=False,  # fallback to litellm for unmapped providers
+                patience=_llm_patience(),
             )
             setup_default_adapters(self._router)
         return self._router
@@ -1922,7 +1931,7 @@ class FlowAgent:
         session_id: str | None = None,
         execution_id: str | None = None,
         human_online: bool = False,
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS",30)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS",100)),
         get_ctx: bool = False,
         persist_blocking: bool = False,
         **kwargs,
@@ -1935,7 +1944,7 @@ class FlowAgent:
             session_id: Session identifier
             execution_id: For continuing paused execution
             human_online: Allow human-in-the-loop
-            max_iterations: Max ReAct iterations (default 25)
+            max_iterations: Max ReAct iterations (default 100)
             get_ctx: Return (result, ExecutionContext) tuple
             **kwargs: Additional options
 
@@ -2055,7 +2064,7 @@ class FlowAgent:
         engine = self._get_execution_engine()
         return engine.list_executions()
 
-    async def resume_execution(self, execution_id: str, max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 30)),
+    async def resume_execution(self, execution_id: str, max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
                                content="", stream=False) -> str:
         """
         Resume a paused execution.
@@ -2142,7 +2151,7 @@ class FlowAgent:
     async def resume_last_execution(
         self,
         content: str = "",
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 30)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
         stream: bool = False,
         execution_id: str | None = None,
     ):
@@ -2202,7 +2211,7 @@ class FlowAgent:
         session_id: str | None = None,
         execution_id: str | None = None,
         human_online: bool = False,
-        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 30)),
+        max_iterations: int = int(os.getenv("DEFAULT_MAX_ITERATIONS", 100)),
         user_lightning_model: bool | None = None,
         persist_blocking: bool = False,
         **kwargs,
@@ -2311,7 +2320,7 @@ class FlowAgent:
         session_id: str | None = None,
         execution_id: str | None = None,
         human_online: bool = False,
-        max_iterations: int = 15,
+        max_iterations: int = 100,
         term_width: int = 80,
         **kwargs,
     ) -> AsyncGenerator[str, None]:

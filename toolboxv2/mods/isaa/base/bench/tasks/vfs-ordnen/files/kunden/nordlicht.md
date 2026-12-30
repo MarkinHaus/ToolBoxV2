@@ -1,3 +1,3 @@
 # Nordlicht
 
-Rechnungen an buero@alt.example
+Rechnungen an buero@brennicke-holzbau.de

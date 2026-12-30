@@ -340,7 +340,7 @@ isaa:
       key_rotation_mode: balance
       max_retries: 3
       wait_if_all_exhausted: true
-    max_iteration: 30
+    max_iteration: 100
     coder_stream: true
     with_google_tools: true
     max_history: 100

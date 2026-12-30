@@ -1,17 +1,17 @@
-diff --git a/toolboxv2/flows/bench_notizen.py b/toolboxv2/flows/bench_notizen.py
+diff --git a/toolboxv2/flows/notizen.py b/toolboxv2/flows/notizen.py
 new file mode 100644
 index 0000000..5c1763e
 --- /dev/null
-+++ b/toolboxv2/flows/bench_notizen.py
++++ b/toolboxv2/flows/notizen.py
 @@ -0,0 +1,53 @@
 +"""Notizen je Nutzer: Seite unter /, API unter /api/notes, Anmeldung über CloudM.
 +
-+    tb -m bench_notizen --kwargs port=8099
++    tb -m notizen --kwargs port=8099
 +"""
 +from toolboxv2 import tb_data
 +from toolboxv2.tb_web import FastTB
 +
-+NAME = "bench_notizen"
++NAME = "notizen"
 +
 +PAGE = """<h1>Notizen</h1>
 +<form id="neu"><input id="text" aria-label="Neue Notiz" required><button>Anlegen</button></form>
@@ -36,7 +36,7 @@ index 0000000..5c1763e
 +    web = FastTB("Notizen", app_instance=tb)
 +    web.auth = True                     # auch localhost muss sich anmelden
 +    web.serve_login_assets = True
-+    store = tb_data.open_store(tb.id).namespace("bench_notizen")
++    store = tb_data.open_store(tb.id).namespace("notizen")
 +
 +    @web.get("/")
 +    def page():

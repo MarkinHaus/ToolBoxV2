@@ -1,6 +1,7 @@
 """Modellnamen vor dem Lauf pruefen, mit den Anbietern des `CompletionRouter`. Kein litellm."""
 from __future__ import annotations
 
+import re
 import tempfile
 from pathlib import Path
 
@@ -12,6 +13,25 @@ from toolboxv2.tb_core.lang import T
 
 class UnknownModel(ValueError):
     pass
+
+
+def split_models(text: str) -> tuple[str, str]:
+    """`fast` oder `fast,complex` -> (Fast, Complex). Ohne Angabe ist Complex dasselbe Modell."""
+    parts = [p.strip() for p in text.split(",")]
+    if not all(parts) or len(parts) > 2:
+        raise ValueError(T("{0}: erwartet wird ein Modell oder zwei mit Komma, fast,complex", text))
+    return parts[0], parts[-1]
+
+
+def join_models(fast: str, complex_: str = "") -> str:
+    return f"{fast},{complex_}" if complex_ and complex_ != fast else fast
+
+
+def runs_here(models: str) -> bool:
+    """Rechnet eines davon auf einem einzelnen Rechner des Nutzers? Dort warten gleichzeitige Anfragen aufeinander,
+    ohne dass es jemand meldet, und das Zeitlimit laeuft. `ollama/...:cloud` reicht Ollama nur weiter."""
+    return any(m.split("/")[0] in ("ollama", "strata", "needle") and not re.search(r"[:-]cloud$", m)
+               for m in split_models(models))
 
 
 def make_router() -> CompletionRouter:

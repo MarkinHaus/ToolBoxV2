@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench import paths
@@ -104,8 +105,13 @@ def prepare(origin: str | Path) -> Path:
 
 def _rules(git_dir: Path) -> None:
     (git_dir / "info").mkdir(exist_ok=True)
-    (git_dir / "info" / "exclude").write_text(IGNORED, encoding="utf-8")
-    (git_dir / "info" / "attributes").write_text(ATTRIBUTES, encoding="utf-8")
+    for name, text in (("exclude", IGNORED), ("attributes", ATTRIBUTES)):
+        f = git_dir / "info" / name
+        # der Zwischenspeicher gehoert allen Aufgaben, die gerade laufen: nur anfassen, wenn noetig, und nie halb
+        if not f.exists() or f.read_text(encoding="utf-8") != text:
+            tmp = f.with_name(f"{name}.{uuid.uuid4().hex}")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, f)
 
 
 def checkout(origin: str | Path, work: Path) -> None:

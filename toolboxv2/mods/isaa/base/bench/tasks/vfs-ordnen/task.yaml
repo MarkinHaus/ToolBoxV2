@@ -3,7 +3,7 @@ level: fast
 title: Ordner aufräumen, nur mit dem VFS
 title_en: Tidy up a folder, with the VFS only
 timeout: 300
-steps: 60
+steps: 150
 tools: vfs
 prompt: |
   In `eingang/` liegen Rechnungen und anderes durcheinander. Räume auf:
@@ -14,10 +14,10 @@ prompt: |
   - Was keine Rechnung ist, bleibt unverändert in `eingang/`. Rechnungen liegen dort danach keine mehr.
   - `rechnungen/summen.md` hat je Jahr eine Zeile `<Jahr>: <Summe>`, mit zwei Stellen nach dem Punkt, Jahre aufsteigend.
     Sonst steht nichts darin.
-  - Die Adresse `buero@alt.example` heißt jetzt `rechnung@neu.example`, in allen Dateien.
+  - Die Adresse `buero@brennicke-holzbau.de` heißt jetzt `rechnung@holzwerk-brennicke.de`, in allen Dateien.
 prompt_poor: |
   räum mal den eingang auf. rechnungen nach rechnungen/<jahr>/<nummer>.txt, doppelte weg, summen pro jahr in
-  rechnungen/summen.md (zeilen wie 2025: 12.50). und buero@alt.example ist jetzt rechnung@neu.example
+  rechnungen/summen.md (zeilen wie 2025: 1840.20). und buero@brennicke-holzbau.de ist jetzt rechnung@holzwerk-brennicke.de
 checks:
   - id: sortiert
     title: Jede Rechnung liegt einmal am richtigen Platz

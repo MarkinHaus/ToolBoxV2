@@ -4,7 +4,7 @@ title: Mods und Flows aus TB_HOME
 title_en: Mods and flows from TB_HOME
 start: 58667b8ac08e351bf9d3e3c78eae66e4dfc6196f
 timeout: 3600
-steps: 100
+steps: 400
 prompt: |
   Wer die ToolBox als Paket installiert, kann eigene Mods und Flows heute nur in den Paketordner legen, das nächste
   Update löscht sie. Eigenes soll auch im Datenordner liegen dürfen.

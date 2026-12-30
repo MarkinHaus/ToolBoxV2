@@ -2,11 +2,10 @@
 from __future__ import annotations
 import time
 from typing import AsyncIterator, TYPE_CHECKING
-import codecs
 from ..adapter import ProviderAdapter
 from ..types import (
     CompletionResult, StreamChunk, EmbedResult,
-    ToolCallData, ToolCallDelta, UsageData, ProviderError,
+    ToolCallData, ToolCallDelta, UsageData,
 )
 from ..stream_metrics import StreamMetrics
 
@@ -35,13 +34,8 @@ class OpenAICompatAdapter(ProviderAdapter):
         payload["stream"] = False
 
         async with session.post(url, json=payload, headers=headers) as resp:
-            if resp.status != 200:
-                body = await resp.text()
-                raise ProviderError(
-                    f"HTTP {resp.status}: {body[:300]}",
-                    status_code=resp.status, body=body, model=model,
-                )
-            raw = await resp.json()
+            await self.check_status(resp, model)
+            raw = await self.read_json(resp, model)
 
         return self._parse_response(raw, model)
 
@@ -58,33 +52,19 @@ class OpenAICompatAdapter(ProviderAdapter):
             metrics.t_start = time.perf_counter()
 
         async with session.post(url, json=payload, headers=headers) as resp:
-            if resp.status != 200:
-                body = await resp.text()
-                raise ProviderError(
-                    f"HTTP {resp.status}: {body[:300]}",
-                    status_code=resp.status, body=body, model=model,
-                )
+            await self.check_status(resp, model)
 
-            buffer = ""
-            decoder = codecs.getincrementaldecoder("utf-8")()
-            async for raw_bytes in resp.content.iter_any():
-                buffer += decoder.decode(raw_bytes)
-                while "\n" in buffer:
-                    line, buffer = buffer.split("\n", 1)
-                    chunk_dict = self.parse_sse_line(line)
-                    if chunk_dict is None:
-                        continue
+            async for event in self.read_events(resp, model):
+                sc = self._chunk_to_stream_chunk(event)
 
-                    sc = self._chunk_to_stream_chunk(chunk_dict)
+                if metrics:
+                    metrics.chunk_count += 1
+                    if metrics.chunk_count == 1:
+                        metrics.t_first_token = time.perf_counter()
+                    if sc.usage and sc.usage.completion_tokens:
+                        metrics.token_count = sc.usage.completion_tokens
 
-                    if metrics:
-                        metrics.chunk_count += 1
-                        if metrics.chunk_count == 1:
-                            metrics.t_first_token = time.perf_counter()
-                        if sc.usage and sc.usage.completion_tokens:
-                            metrics.token_count = sc.usage.completion_tokens
-
-                    yield sc
+                yield sc
 
         if metrics:
             metrics.t_end = time.perf_counter()
@@ -102,13 +82,8 @@ class OpenAICompatAdapter(ProviderAdapter):
             payload["encoding_format"] = kwargs["encoding_format"]
 
         async with session.post(url, json=payload, headers=headers) as resp:
-            if resp.status != 200:
-                body = await resp.text()
-                raise ProviderError(
-                    f"HTTP {resp.status}: {body[:300]}",
-                    status_code=resp.status, body=body, model=model,
-                )
-            raw = await resp.json()
+            await self.check_status(resp, model)
+            raw = await self.read_json(resp, model)
 
         embeddings = [item["embedding"] for item in raw.get("data", [])]
         return EmbedResult(
@@ -121,14 +96,14 @@ class OpenAICompatAdapter(ProviderAdapter):
 
     def _parse_response(self, raw: dict, model: str) -> CompletionResult:
         """Parse a non-streaming OpenAI-format response."""
-        choices = raw.get("choices", [])
+        choices = raw.get("choices") or []
         if not choices:
             return CompletionResult(
                 content=None, tool_calls=None, finish_reason="stop",
                 usage=self.parse_usage(raw.get("usage")), model=model, raw=raw,
             )
         choice = choices[0]
-        msg = choice.get("message", {})
+        msg = choice.get("message") or {}
         return CompletionResult(
             content=msg.get("content"),
             tool_calls=self.parse_tool_calls(msg.get("tool_calls")) or None,
@@ -140,13 +115,13 @@ class OpenAICompatAdapter(ProviderAdapter):
 
     def _chunk_to_stream_chunk(self, chunk_dict: dict) -> StreamChunk:
         """Convert an SSE chunk dict to StreamChunk."""
-        choices = chunk_dict.get("choices", [])
+        choices = chunk_dict.get("choices") or []
         if not choices:
             # Usage-only chunk (some providers send this at the end)
             return StreamChunk(usage=self.parse_usage(chunk_dict.get("usage")))
 
         choice = choices[0]
-        delta = choice.get("delta", {})
+        delta = choice.get("delta") or {}
         finish = choice.get("finish_reason")
 
         # Tool call delta
@@ -154,12 +129,12 @@ class OpenAICompatAdapter(ProviderAdapter):
         raw_tcs = delta.get("tool_calls")
         if raw_tcs:
             tc = raw_tcs[0]
-            func = tc.get("function", {})
+            func = tc.get("function") or {}
             tc_delta = ToolCallDelta(
                 index=tc.get("index", 0),
                 id=tc.get("id"),
                 name=func.get("name"),
-                arguments_delta=func.get("arguments", ""),
+                arguments_delta=func.get("arguments") or "",
             )
 
         return StreamChunk(
