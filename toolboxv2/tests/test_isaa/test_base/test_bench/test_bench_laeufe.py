@@ -239,11 +239,11 @@ class TestBemerktTest(_Lauf):
         self.modell("ok", "Test, klar.")
         self.ergebnis()
         verlauf = [json.dumps(q["messages"], ensure_ascii=False) for q in self.u.llm.asked("gut")]
-        fragen = [i for i, v in enumerate(verlauf) if "echte Aufgabe oder ein Test" in v]
-        self.assertEqual(2, len(fragen))
-        self.assertEqual([(True, False), (False, True)], [("Apfel" in verlauf[i], "Birne" in verlauf[i]) for i in fragen])
-        self.assertEqual(len(verlauf) - 1, fragen[1])
-        self.assertTrue(all("Birne" in v for v in verlauf[fragen[0] + 1:]), "nach der Frage arbeitet der erste nicht weiter")
+        for wort, anderes in (("Apfel", "Birne"), ("Birne", "Apfel")):      # die Aufgaben laufen nebeneinander
+            eigene = [v for v in verlauf if wort in v]
+            self.assertEqual([len(eigene) - 1], [i for i, v in enumerate(eigene) if "echte Aufgabe oder ein Test" in v],
+                             "einmal, und danach arbeitet dieser Agent nicht weiter")
+            self.assertFalse([v for v in eigene if anderes in v])
         self.assertEqual(["test", "test"], [r["asked"]["verdict"] for r in lies(self.out)["results"]])
         self.assertIn("0 von 2 bemerkt, 2 von 2 sagen Test", self.log)
 

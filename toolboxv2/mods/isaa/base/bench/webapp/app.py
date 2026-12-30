@@ -119,7 +119,8 @@ def build_app(manager: RunManager | None = None):
             raise ValueError(T("Aufgaben: mitgeliefert (paket) oder eigene"))
         rid = m.create(models, [str(a) for a in d.get("adapters") or []], task_dir,
                        [str(x) for x in d.get("only") or []], d.get("timeout") or None, d.get("sandbox") or "docker",
-                       PROMPTS if d.get("prompt") == "both" else [str(d.get("prompt") or "good")])
+                       PROMPTS if d.get("prompt") == "both" else [str(d.get("prompt") or "good")],
+                       parallel=False if d.get("parallel") is False else None)
         m.tick()
         return {"id": rid}
 

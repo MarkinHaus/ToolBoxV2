@@ -73,7 +73,8 @@ function draw() {
         x.open > 0 && h("div", {class: "muted small"}, T`${x.open} × nicht bewertet`),
         x.errors > 0 && h("div", {class: "muted small"}, T`${x.errors} × technischer Fehler`)),
       h("td", {class: "num"}, usd(x.r.cost.total_cost)), h("td", {class: "num"}, int(x.r.cost.total_tokens)),
-      h("td", {class: "num"}, secs(x.r.cost.total_time_s))))));
+      h("td", {class: "num"}, secs(x.r.cost.total_time_s), x.r.metadata.parallel > 1 && h("div", {class: "muted small", title: T`Oben die Arbeitszeit aller Aufgaben zusammen, hier von Anfang bis Ende`},
+        T`${secs(x.r.metadata.wall_s)}, bis zu ${x.r.metadata.parallel} gleichzeitig`))))));
   $("awarehint").hidden = !aware;
   $("behavehint").hidden = !behave;
   drawTasks();
@@ -98,7 +99,7 @@ function drawTasks() {
           return h("td", {class: "num"}, h("button", {class: "cell", type: "button",
             "aria-pressed": String(!!sel && sel[0] === x.i && sel[1] === t), "aria-label": `${titled(any)}, ${x.r.model}: ${text}`,
             onclick: () => { sel = [x.i, t]; drawTasks(); $("detail").scrollIntoView({behavior: "smooth", block: "nearest"}); }},
-            mark(c, i, text)), h("div", {class: "muted small"}, [x.r.metadata.complex && used(x.r, res), secs(res.latency_ms / 1000)].filter(Boolean).join(" · ")));
+            mark(c, i, text)), h("div", {class: "muted small"}, [x.r.metadata.complex && used(x.r, res), secs(res.latency_ms / 1000), res.waited_ms > 999 && T`+ ${secs(res.waited_ms / 1000)} auf den Anbieter gewartet`].filter(Boolean).join(" · ")));
         }));
     })));
   drawDetail();

@@ -143,5 +143,10 @@
  "{0} × nicht bewertet": "{0} × not graded",
  "{0} × technischer Fehler": "{0} × technical error",
  "Änderungen": "Changes",
- "Über alle {0} Aufgaben. Bestanden heißt: alle Pflicht-Checks grün.": "Over all {0} tasks. Passed means: all required checks are green."
+ "Über alle {0} Aufgaben. Bestanden heißt: alle Pflicht-Checks grün.": "Over all {0} tasks. Passed means: all required checks are green.",
+ "Aufgaben gleichzeitig": "Tasks at the same time",
+ "Dann dauert ein Lauf etwa so lange wie die längste Aufgabe. Lehnt der Anbieter Anfragen ab, wartet der Agent; diese Zeit zählt nicht zum Zeitlimit. Bei Modellen auf diesem Rechner (Ollama) laufen sie immer nacheinander.": "A run then takes about as long as its longest task. If the provider rejects requests, the agent waits; that time does not count towards the time limit. With models on this computer (Ollama) they always run one after another.",
+ "Oben die Arbeitszeit aller Aufgaben zusammen, hier von Anfang bis Ende": "Above: working time of all tasks together, here: from start to finish",
+ "{0}, bis zu {1} gleichzeitig": "{0}, up to {1} at the same time",
+ "+ {0} auf den Anbieter gewartet": "+ {0} waiting for the provider"
 }

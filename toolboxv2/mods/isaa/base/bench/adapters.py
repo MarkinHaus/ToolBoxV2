@@ -9,6 +9,7 @@ technische Fehler werden geworfen. Gemessen wird immer mit Streaming.
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
 from pathlib import Path
@@ -40,6 +41,9 @@ def assignment(task: Task, box, vfs: bool) -> str:
         if all(on[m] for m in re.findall(r"[a-z]+", marks)):
             out.append(line.replace("{cwd}", str(box.shell_cwd)).replace("{minutes}", f"{task.timeout / 60:.0f}"))
     return "\n".join(out).replace("{prompt}", task.prompt.strip(), 1)
+
+
+PATIENCE = 300      # Sekunden, die ein Aufruf bei Ausfall oder Ablehnung weiter versucht wird. Danach: technischer Fehler, `retry`
 
 
 class StreamAdapter:
@@ -111,6 +115,9 @@ class StreamAdapter:
             session.vfs.unmount("/project", save_changes=False)
             _close_shells(sid)
 
+    def waited(self) -> float:
+        return self.agent.router.waited
+
     async def ask(self, trace: Trace) -> dict:
         return await ask(self.agent.router, self.tap, trace.response)
 
@@ -146,6 +153,8 @@ async def _bench_agent(model: str, engine: str, complex_: str):
     if limiter is not None:  # Specs S2: nie still ein anderes Modell messen
         handler.enable_model_fallback = limiter.enable_model_fallback = False
         limiter.fallback_manager = type(limiter.fallback_manager)(use_defaults=False)
+        limiter.persist_learned_limits = False      # andere Aufgaben schreiben gerade dieselbe Datei
+    agent.router.patience = float(os.getenv("ISAA_LLM_PATIENCE_LONG") or PATIENCE)
     return agent
 
 

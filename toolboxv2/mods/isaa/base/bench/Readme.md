@@ -78,6 +78,20 @@ Wann er welches nimmt, entscheidet er wie im Betrieb: `stream` nach der Persona,
 Bei den mitgelieferten Aufgaben arbeitet mit `stream` Complex, nur `vfs-ordnen` läuft auf Fast (Stand 2026-12-30).
 Der Bericht zeigt je Aufgabe, welches gearbeitet hat. In der Web-UI sind die Modelle aus `FASTMODEL` und `COMPLEXMODEL` vorbelegt.
 
+## Gleichzeitig
+
+Die Aufgaben eines Laufs arbeiten nebeneinander. Er dauert dann etwa so lange wie die längste Aufgabe, bei vielen Absagen des Anbieters länger.
+
+| Nacheinander | |
+|---|---|
+| Web-UI | Häkchen „Aufgaben gleichzeitig“ entfernen |
+| `run`, `multirun` | `--no-parallel` |
+
+- **Obergrenze:** zwei je Prozessorkern und 1,5 GB freier Speicher je Aufgabe, geteilt durch die Modelle, die zugleich laufen (`--workers`).
+- **Modell auf diesem Rechner** (`ollama`, `strata`, `needle`): immer nacheinander, sonst warten die Aufgaben aufeinander und das Zeitlimit läuft. `--parallel` erzwingt es.
+- **Anbieter lehnt ab oder fällt aus:** Der Agent wartet und versucht es bis zu 5 Minuten weiter. Das zählt nicht zum Zeitlimit und steht im Bericht. Reicht es nicht, holt `retry` die Aufgabe nach.
+- Bei `pi`, `hermes` und eigenen Programmen regelt das Programm selbst, was bei einer Absage passiert. Dort zählt Warten zum Zeitlimit.
+
 ## Sandbox
 
 | `--sandbox` | Schutz |

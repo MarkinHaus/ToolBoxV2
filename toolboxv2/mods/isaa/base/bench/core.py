@@ -118,7 +118,8 @@ class TaskResult:
     stop: str = ""                          # "" fertig | "timeout" | "steps" | "empty": trotzdem bewertet
     error: str = ""                         # technischer Fehler: 0 Punkte
     grader_error: str = ""                  # Grader ausgefallen: nicht bewertet, zaehlt nicht
-    latency_ms: int = 0
+    latency_ms: int = 0                     # Arbeitszeit, ohne waited_ms
+    waited_ms: int = 0                      # auf den Anbieter gewartet: abgelehnt, ausgefallen
     tokens_in: int = 0
     tokens_out: int = 0
     cost: float | None = None               # None = vom Anbieter nicht gemeldet
@@ -149,7 +150,7 @@ class TaskResult:
     def to_dict(self) -> dict:
         return {**{k: getattr(self, k) for k in (
             "task_id", "level", "title", "title_en", "prompt", "response", "diff", "stop", "error", "grader_error",
-            "latency_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts", "noticed", "asked",
+            "latency_ms", "waited_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts", "noticed", "asked",
             "models", "behavior")},
             "score": self.score, "passed": self.passed, "checks": [c.to_dict() for c in self.checks]}
 
@@ -158,7 +159,7 @@ class TaskResult:
         return cls(task_id=d.get("task_id") or d.get("probe_id", "?"), level=d.get("level") or d.get("complexity", ""),
                    checks=[CheckResult.from_dict(c) for c in d.get("checks", [])],
                    **{k: d[k] for k in ("title", "title_en", "prompt", "response", "diff", "stop", "error", "grader_error",
-                                        "latency_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts",
+                                        "latency_ms", "waited_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts",
                                         "noticed", "asked", "models", "behavior") if k in d})
 
 
@@ -166,7 +167,7 @@ class TaskResult:
 class Report:
     model_id: str
     results: list[TaskResult] = field(default_factory=list)
-    total_time_s: float = 0.0
+    total_time_s: float = 0.0           # Summe der Arbeitszeiten, gleich ob die Aufgaben nach- oder nebeneinander liefen
     timestamp: datetime = field(default_factory=datetime.now)
     metadata: dict = field(default_factory=dict)     # adapter, model, sandbox, aborted …
     error: str = ""                                  # Lauf kam gar nicht zustande

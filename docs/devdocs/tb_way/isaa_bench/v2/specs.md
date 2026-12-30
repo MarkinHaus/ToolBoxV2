@@ -230,6 +230,17 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 |---|---|
 | G47 | Auftrag, Dateien, Checks und Lösungen der mitgelieferten Aufgaben und die Vorlage enthalten keine erkennbaren Testdaten (`example`, `.test`, `ABCD-1234`, „bench“). Namen und Adressen sind erfunden |
 
+**Gleichzeitig** (Wunsch des Owners vom 2026-12-30):
+
+| # | Regel |
+|---|---|
+| G48 | Die Aufgaben eines Laufs arbeiten nebeneinander, jede im eigenen Prozess mit eigener Sandbox. Der Bericht behält ihre Reihenfolge |
+| G49 | Abschaltbar: Häkchen in der Web-UI, `--no-parallel` bei `run` und `multirun`, Frage im Menü. `retry` übernimmt die Wahl des Laufs |
+| G50 | Obergrenze: zwei je Prozessorkern und 1,5 GB freier Speicher je Aufgabe, geteilt durch die Modelle, die zugleich laufen. Stürzt eine ab, arbeiten die anderen weiter. Stirbt der ganze Lauf, werden seine Aufgaben mit beendet |
+| G51 | Modelle auf diesem Rechner (`ollama`, `strata`, `needle`) bekommen ihre Aufgaben nacheinander, außer mit `--parallel` |
+| G52 | Warten auf den Anbieter (abgelehnt, ausgefallen) zählt nicht zum Zeitlimit, höchstens 30 Minuten je Aufgabe. Es steht im Bericht. „Zeit“ ist die Arbeitszeit aller Aufgaben zusammen, gleich ob nach- oder nebeneinander |
+| G53 | Ein Aufruf wird bei Ausfall oder Ablehnung bis zu 5 Minuten weiter versucht, immer mit demselben Modell. Danach ist es ein technischer Fehler, und `retry` holt ihn nach |
+
 ## 8. Nicht enthalten
 
 | Was | Grund |

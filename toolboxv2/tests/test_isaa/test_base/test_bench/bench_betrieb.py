@@ -182,6 +182,7 @@ class Umgebung:
                     TB_HOME=str(self.home), BLITZMODEL="openai/speed", FASTMODEL="openai/fast",
                     COMPLEXMODEL="openai/complex", SUMMARYMODEL="openai/fast", ISAA_AUTO_PACK="0",
                     TB_EMBED_LOCAL="0", TB_EMBED_AUTOINSTALL="0", ISAA_LLM_RETRIES="1", ISAA_LLM_PATIENCE="0",
+                    ISAA_LLM_PATIENCE_LONG="1",
                     PYTHONPATH=os.pathsep.join([str(self.block), str(REPO)]), PYTHONIOENCODING="utf-8")
 
     def use(self, case):

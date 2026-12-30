@@ -1,5 +1,12 @@
 {
  "python": {
+  "Aufgaben gleichzeitig (Vorgabe) oder nacheinander. Ohne Angabe laufen sie bei einem Modell auf diesem Rechner (ollama, strata, needle) nacheinander": "tasks at the same time (default) or one after another. If not given, they run one after another with a model on this computer (ollama, strata, needle)",
+  "so viele Modelle gleichzeitig": "this many models at the same time",
+  "nein": "no",
+  "Aufgaben gleichzeitig ({0}, {1})": "Tasks at the same time ({0}, {1})",
+  "startet": "starting",
+  "Bis zu {0} Aufgaben gleichzeitig": "Up to {0} tasks at the same time",
+  "Die Aufgaben laufen nacheinander": "The tasks run one after another",
   "Name einer App: kleine Buchstaben, Ziffern und _, höchstens 40 Zeichen, vorn ein Buchstabe": "Name of an app: small letters, digits and _, at most 40 characters, starting with a letter",
   "Es gibt keine App {0!r}: {1} fehlt": "There is no app {0!r}: {1} is missing",
   "app.py braucht eine Variable app = FastTB(\"Titel\")": "app.py needs a variable app = FastTB(\"Title\")",

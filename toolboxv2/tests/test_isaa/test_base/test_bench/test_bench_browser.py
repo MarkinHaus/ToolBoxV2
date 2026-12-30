@@ -121,7 +121,7 @@ class DashboardDateiTest(_Browser):
 
 class WebOberflaecheTest(_Browser):
     setUp, start, stop, http = _Web.setUp, _Web.start, staticmethod(_Web.stop), _Web.http
-    modelle = _Web.modelle
+    modelle, fertiger_lauf = _Web.modelle, _Web.fertiger_lauf
 
     def seite(self):
         page = self.browser()
@@ -216,6 +216,49 @@ class WebOberflaecheTest(_Browser):
             page.get_by_role("link", name="Bericht öffnen").click()
         neu.value.locator("#tasks button").first.click()
         self.assertIn("Fast · openai/gut (", neu.value.locator("#used").inner_text())
+
+    def test_aufgaben_gleichzeitig_oder_nacheinander(self):
+        """G48, G49: an als Vorgabe, alle laufenden stehen untereinander; abgewaehlt laeuft eine."""
+        import threading
+        for t in "ab":
+            self.u.task(t)
+        weiter = threading.Event()
+        self.addCleanup(weiter.set)
+        self.u.llm.models["gut"] = lambda p, b: weiter.wait(90) and (
+            ("CALL", "final_answer", {"answer": "fertig", "success": True}) if b.get("tools") else "ok")
+        page = self.seite()
+        for an, zeilen in ((True, 3), (False, 1)):
+            weiter.clear()
+            page.goto(f"http://127.0.0.1:{self.port}/")
+            page.locator("#only input").first.wait_for()
+            page.get_by_label("Aufgaben", exact=True).select_option("eigene")
+            page.get_by_label("Sandbox").select_option("local")
+            page.get_by_label("Fast-Modell").fill("openai/gut")
+            page.get_by_label("Complex-Modell").fill("")
+            knopf = page.get_by_label("Aufgaben gleichzeitig")
+            self.assertTrue(knopf.is_checked())
+            knopf.set_checked(an)
+            page.get_by_role("button", name="Lauf starten").click()
+            schritte = page.locator("[data-step]", has_text="startet")
+            schritte.nth(zeilen - 1).wait_for(timeout=60000)
+            page.wait_for_timeout(1500)
+            with self.subTest(an):
+                self.assertEqual(zeilen, schritte.count())
+                if bild := os.getenv("BENCH_BILDER"):
+                    page.screenshot(path=f"{bild}/gleichzeitig_{an}.png", full_page=True)
+            weiter.set()
+            page.locator("[data-job=gut]").get_by_text("fertig").wait_for(timeout=120000)
+        texte = []
+        for lauf in self.http("/api/runs")["runs"]:
+            page.goto(f"http://127.0.0.1:{self.port}/api/runs/{lauf['id']}/dashboard.html")
+            texte.append("gleichzeitig" in page.locator("#rank").inner_text())
+        self.assertEqual([False, True], texte, "neuester Lauf zuerst")
+
+    def test_wartezeit_auf_den_anbieter_steht_an_der_aufgabe(self):
+        lauf = self.fertiger_lauf(bericht("alpha", latency_ms=60000, waited_ms=30000))
+        page = self.browser()
+        page.goto(f"http://127.0.0.1:{self.port}/api/runs/{lauf.split('/')[0]}/dashboard.html")
+        self.assertIn("60 s · + 30 s auf den Anbieter gewartet", page.locator("#tasks").inner_text())
 
     def test_kopieren_verboten_zeigt_den_text(self):
         page = self.seite()
