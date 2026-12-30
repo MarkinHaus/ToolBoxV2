@@ -11,7 +11,7 @@ def _host_is_loopback(host: str) -> bool:
     """Host-Header (mit/ohne Port, auch '[::1]:port') ist ein Loopback-Name."""
     host = (host or "").strip().lower()
     host = host[1:].split("]")[0] if host.startswith("[") else host.split(":")[0]
-    return _is_loopback(host)
+    return _is_loopback(host) or host.endswith(".localhost")
 
 
 def _peer_is_local(request: ParsedRequest) -> bool:

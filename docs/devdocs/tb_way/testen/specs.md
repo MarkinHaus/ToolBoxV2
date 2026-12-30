@@ -47,7 +47,7 @@ Eine Tabelle, ein Ort. Jeder Test gehört zu **genau einem** Bereich. Passen zwe
 | `container` | `toolboxv2/mods/ContainerManager/tests` | — |
 | `isaa_ui` | `toolboxv2/mods/isaa/ui/tests` | — |
 | `videoflow` | `toolboxv2/mods/videoFlow/tests` ohne die F8-Dateien | — |
-| `desktop` | `tests/gui_tray`, `tests/test_tray_start_local_ui.py` (E17) | — |
+| `desktop` | `tests/gui_tray`, `toolboxv2/tb_core/tray/tests` | — |
 | `repo` | `tests/test_compose_consistency.py` (E17) | — |
 | `kurse` | `toolboxv2/mods/Kurse/tests` (E20) | — |
 | `registry` | `tb-registry/tests`, eigene venv, eigener pytest-Lauf | — |

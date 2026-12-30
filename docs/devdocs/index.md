@@ -40,7 +40,7 @@ Reference documentation for ToolBoxV2 core utilities and infrastructure.
 | [Cache](cache.md) | `utils/system/cache.py` | FileCache (shelve) + MemoryCache (dict+TTL) |
 | [Requirements Builder](reqbuilder.md) | `utils/extras/reqbuilder.py` | Stub — requirements.txt generator (not implemented) |
 | [Live Debugger](live_debugger.md) | `utils/extras/live_debugger.py` | Thread + async task stack dumps |
-| [Fallback Tray](fallback_tray.md) | `utils/extras/fallback_tray.py` | System tray icon fallback |
+| [Tray](../../toolboxv2/tb_core/tray/md/specs.md) | `tb_core/tray/` | The one tray icon, `tb tray`, quit everything |
 
 ## How-to Guides
 

@@ -28,6 +28,22 @@ class _Browser(unittest.TestCase):
         return page
 
 
+    def schmal(self, page):
+        page.set_viewport_size({"width": 390, "height": 844})
+
+    def tab(self, page, name):
+        page.get_by_role("tab", name=name, exact=True).click()
+
+    def bild(self, page, name):
+        if ordner := os.getenv("BENCH_BILDER"):
+            page.screenshot(path=f"{ordner}/{name}.png")
+
+    def nur(self, page, sichtbar, *alle):
+        """Genau dieser Bereich ist zu sehen, und nichts steht seitlich ueber."""
+        self.assertEqual([sichtbar], [x for x in alle if page.locator(x).is_visible()])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+
+
 class DashboardDateiTest(_Browser):
     """Heruntergeladener Bericht ohne Server."""
 
@@ -57,6 +73,30 @@ class DashboardDateiTest(_Browser):
         detail = page.locator("#detail").inner_text()
         for wort in ("Antwort stimmt", "Pflicht", "'56'", "'57'", "+56"):
             self.assertIn(wort, detail)
+
+    def test_handy_zeigt_tabs(self):
+        """G54: je Bereich ein Tab; am grossen Bildschirm steht alles untereinander."""
+        page = self.dashboard(bericht("alpha", punkte=(False, True)), bericht("beta"))
+        alle = ("#ranking", "#bytask", "#detail")
+        self.assertEqual(0, page.get_by_role("tab").count())
+        self.assertTrue(page.locator("#ranking").is_visible() and page.locator("#bytask").is_visible())
+        self.schmal(page)
+        self.assertEqual(["Rangliste", "Nach Aufgabe"], page.get_by_role("tab").all_inner_texts())
+        self.nur(page, "#ranking", *alle)
+        self.bild(page, "handy_rangliste")
+        score = page.locator("[data-model=alpha] .score")
+        self.assertEqual(("20,0 %", "Score"), (score.inner_text(), score.get_attribute("data-label")))
+        self.assertLessEqual(score.bounding_box()["x"] + score.bounding_box()["width"], 390, "ohne seitliches Schieben")
+        page.get_by_role("tab", name="Rangliste").press("ArrowRight")
+        self.nur(page, "#bytask", *alle)
+        self.bild(page, "handy_aufgaben")
+        page.get_by_role("button", name="alpha").click()
+        self.nur(page, "#detail", *alle)
+        self.assertIn("'57'", page.locator("#detail").inner_text())
+        self.bild(page, "handy_details")
+        self.assertEqual(1, page.locator("#detail td[data-label^=Erwartet]:visible").count(), "leeres Feld")
+        self.tab(page, "Rangliste")
+        self.nur(page, "#ranking", *alle)
 
     def test_gemischte_sandbox_warnt(self):
         page = self.dashboard(bericht("alpha"), bericht("beta", "local"))
@@ -152,6 +192,38 @@ class WebOberflaecheTest(_Browser):
         with page.context.expect_page() as neu:
             knopf.click()
         self.assertEqual(2, neu.value.locator("[data-model]").count())
+
+    def test_handy_zeigt_tabs(self):
+        """G54: Neuer Lauf, Lauf, Laeufe. Starten und Oeffnen fuehren zum Lauf, und der Takt der Seite wechselt den Tab nicht."""
+        alle = ("#new", "#run", "#history")
+        page = self.seite()
+        self.schmal(page)
+        page.locator("#only input").first.wait_for()
+        self.assertEqual(["Neuer Lauf", "Läufe"], page.get_by_role("tab").all_inner_texts(), "noch kein Lauf da")
+        self.nur(page, "#new", *alle)
+        self.bild(page, "handy_neu")
+        page.get_by_label("Aufgaben", exact=True).select_option("eigene")
+        page.get_by_label("Sandbox").select_option("local")
+        page.get_by_label("Fast-Modell").fill("openai/gut")
+        page.get_by_label("Complex-Modell").fill("")
+        page.get_by_role("button", name="Lauf starten").click()
+        zeile = page.locator("[data-job=gut]")
+        zeile.wait_for()
+        self.nur(page, "#run", *alle)
+        zeile.get_by_text("fertig").wait_for(timeout=120000)
+        self.bild(page, "handy_lauf")
+        self.tab(page, "Läufe")
+        page.wait_for_timeout(2500)
+        self.nur(page, "#history", *alle)
+        self.bild(page, "handy_laeufe")
+        page.locator("#runs button").first.click()
+        self.nur(page, "#run", *alle)
+        page.reload()
+        page.locator("[data-job=gut]").wait_for()
+        self.nur(page, "#run", *alle)
+        self.proc.kill()                        # auch das muss man auf jedem Tab sehen
+        page.get_by_text("Keine Verbindung zur UI").wait_for()
+        self.nur(page, "#run", *alle)
 
     def test_erste_eigene_aufgabe_anlegen_und_anleitung_kopieren(self):
         """G36"""

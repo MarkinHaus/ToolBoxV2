@@ -11,7 +11,7 @@ import unittest
 
 class TestAutoMountSourceAlias(unittest.TestCase):
     def test_start_app_already_true_when_auto_mounted(self):
-        from toolboxv2.tb_core.localUI import tray_api
+        from toolboxv2.tb_core.localUI import mounts
         from toolboxv2.utils.system import user_apps
 
         class Owner:
@@ -19,13 +19,13 @@ class TestAutoMountSourceAlias(unittest.TestCase):
 
         entry = {"mount": {"module": "fake.pkg.appmod", "prefix": "isaa"}}
         orig_get = user_apps.get_user_app
-        tray_api.set_owner_app(Owner())
+        mounts.set_owner_app(Owner())
         user_apps.get_user_app = lambda name: entry
         try:
-            res = tray_api._cmd_start_app("isaa", _persist=False)
+            res = mounts._cmd_start_app("isaa", _persist=False)
         finally:
             user_apps.get_user_app = orig_get
-            tray_api.set_owner_app(None)
+            mounts.set_owner_app(None)
         self.assertEqual(res.get("merged"), True)
         self.assertEqual(res.get("already"), True, str(res))
 

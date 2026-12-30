@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 
+from toolboxv2.mods.isaa.extras import npx_skills
 from toolboxv2.mods.isaa.extras.system_knowledge import effective, valid
 
 # Fields that can be hot-applied to an existing built agent.
@@ -26,6 +27,7 @@ HOT_FIELDS = {
     "web_config",
     "context_config",
     "system_knowledge",
+    "npx_skills",
 }
 
 # Fields that force a rebuild.
@@ -66,7 +68,8 @@ def register(app, ctx):
         cfg = isaa.agent_data.get(name) #TODO fix dosnot foud self agent
         if cfg is None:
             return (404, {"error": "Agent not found"})
-        return {**cfg, "system_knowledge_default": effective(name, None)}
+        return {**cfg, "system_knowledge_default": effective(name, None),
+                "npx_skills_default": npx_skills.effective(name, None)}
 
     @app.put("/api/agents/{name}/config")
     async def update_config(name: str, request):
@@ -75,8 +78,10 @@ def register(app, ctx):
         if not cfg:
             return (404, {"error": "Agent not found"})
         body.pop("system_knowledge_default", None)
+        body.pop("npx_skills_default", None)
         try:
             valid(body.get("system_knowledge"))
+            npx_skills.valid(body.get("npx_skills"))
         except ValueError as e:
             return (400, {"error": str(e)})
 
@@ -96,6 +101,8 @@ def register(app, ctx):
 
         if "system_knowledge" in changed_hot:
             isaa.set_system_knowledge(name, cfg["system_knowledge"])
+        if "npx_skills" in changed_hot:
+            isaa.set_npx_skills(name, cfg["npx_skills"])
 
         # Hot-apply where possible.
         instance = isaa.config.get(f"agent-instance-{name}")

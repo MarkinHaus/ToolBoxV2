@@ -191,23 +191,6 @@ def prepare_mini_failsafe() -> bool:
     return True
 
 
-def _start_tray(app, url: str) -> bool:
-    """Start the system-tray icon if pystray is available. Best-effort."""
-    try:
-        import pystray  # noqa: F401
-    except Exception:
-        return False
-    try:
-        import os as _os
-        _os.environ["TB_TRAY_URL"] = url
-        from toolboxv2.utils.extras.fallback_tray import run_fallback_tray
-        import threading
-        threading.Thread(target=run_fallback_tray, args=(app,), daemon=True).start()
-        return True
-    except Exception:
-        return False
-
-
 def _serve_local_ui(port: int = 8467) -> bool:
     """Serve localUI (tb_core/localUI) on a loopback port. Blocks."""
     from toolboxv2 import get_app
@@ -241,9 +224,8 @@ def launch_ui(app, prefer: str = "auto", host: str = "127.0.0.1",
         except Exception as e:
             print(f"Desktop app does not start ({type(e).__name__}: {e}), using the browser")
 
-    # 2) Local web UI + tray + browser.
+    # 2) Local web UI + browser; it brings the tray along (tb_core/tray).
     if prefer in ("auto", "web", "browser"):
-        _start_tray(app, f"http://{host}:{port}")
         if _serve_local_ui(port):   # opens the browser, blocks until Ctrl+C
             return "web"
 

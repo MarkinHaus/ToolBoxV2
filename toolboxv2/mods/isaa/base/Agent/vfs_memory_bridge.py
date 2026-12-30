@@ -302,12 +302,16 @@ class VFSMemoryIndexer:
 
     # ── eligibility ───────────────────────────────────────────────────────
 
+    def _in_shared_global(self, path: str) -> bool:
+        """A private /global is an ordinary mount: its files never get into the memory all agents share."""
+        return path.startswith(GLOBAL_PREFIX) and not getattr(self.vfs, "private_global", False)
+
     def _space_for(self, path: str, session_scoped: bool = False) -> str:
         """/global → shared global space. Otherwise: the initial backfill writes
         into the agent-global space (once per agent, reused by all sessions);
         live on_change writes go to this session's space (the few
         session-specific files)."""
-        if path.startswith(GLOBAL_PREFIX):
+        if self._in_shared_global(path):
             return GLOBAL_INDEX_SPACE
         return self.space if session_scoped else self.agent_space
 
@@ -324,7 +328,7 @@ class VFSMemoryIndexer:
                 pass
         # /global IS a mount + shared store — but explicitly wanted in memory.
         # Allow it before the mount/shared checks below would reject it.
-        if path.startswith(GLOBAL_PREFIX):
+        if self._in_shared_global(path):
             if not _global_path_eligible(path[len(GLOBAL_PREFIX):]):
                 return False
             f = self.vfs.files.get(path)
@@ -436,7 +440,7 @@ class VFSMemoryIndexer:
     def _get_content(self, path: str) -> str | None:
         # /global files are lazy shadow files — read through the manager so
         # unloaded shadows still index correctly.
-        if path.startswith(GLOBAL_PREFIX):
+        if self._in_shared_global(path):
             try:
                 from toolboxv2.mods.isaa.base.patch.power_vfs import get_global_vfs
 
@@ -464,13 +468,13 @@ class VFSMemoryIndexer:
 
     def _known(self, path: str) -> dict[str, str]:
         """Indexed state path belongs to: /global is the same for all agents and lies once at the store."""
-        store = self._store(GLOBAL_INDEX_SPACE) if path.startswith(GLOBAL_PREFIX) else None
+        store = self._store(GLOBAL_INDEX_SPACE) if self._in_shared_global(path) else None
         return self._hashes if store is None else _global_hashes(store)
 
     async def _unindex(self, path: str):
         # a path may have been indexed in the agent space (backfill) or this
         # session's space (live) — invalidate both; global stays separate.
-        if path.startswith(GLOBAL_PREFIX):
+        if self._in_shared_global(path):
             spaces = [GLOBAL_INDEX_SPACE]
         else:
             spaces = [self.space, self.agent_space]
@@ -499,7 +503,7 @@ class VFSMemoryIndexer:
         mtime = getattr(f, "local_mtime", None)
         # The session that wrote a /global file knows it by other numbers (characters, time before
         # the write) than all others: only the file itself gives everyone the same hash.
-        local = getattr(f, "local_path", None) if path.startswith(GLOBAL_PREFIX) else None
+        local = getattr(f, "local_path", None) if self._in_shared_global(path) else None
         if local and not getattr(f, "is_dirty", False):
             try:
                 st = os.stat(local)

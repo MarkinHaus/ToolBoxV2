@@ -32,6 +32,7 @@ from toolboxv2.mods.isaa.base.patch.sandbox_backend import (
     SandboxPolicy,
     SandboxRegistry,
     get_policy,
+    inside,
     sandbox_sdk_unavailable,
 )
 
@@ -41,6 +42,10 @@ if TYPE_CHECKING:
 
 def _err(msg: Any, returncode: int = 1) -> dict:
     return {"success": False, "stdout": "", "stderr": str(msg), "returncode": returncode}
+
+
+def _attr(session: "AgentSessionV2", name: str) -> Any:
+    return vars(session).get(name)
 
 
 def _obs_emitter(session: "AgentSessionV2"):
@@ -66,7 +71,8 @@ def _backend(session: "AgentSessionV2") -> AIOSandboxBackend | dict:
     if be is not None:
         return be
     agent_name = getattr(session, "agent_name", None) or "default"
-    reg = SandboxRegistry.for_agent(agent_name)
+    reg = SandboxRegistry.for_agent(agent_name, options=_attr(session, "sandbox_options"),
+                                    private_global=_attr(session, "private_global"))
     be = reg.backend_for_session(session.session_id, obs_emit=_obs_emitter(session))
     if isinstance(be, dict):  # error from lifecycle (docker missing etc.)
         return be
@@ -295,10 +301,10 @@ def make_sandbox_import(session: "AgentSessionV2"):
                 return be.write(dst, data)
             pol = get_policy(session)
             allowed = pol.allowed_import_dirs
-            if allowed and not any(os.path.abspath(source_path).startswith(os.path.abspath(a))
-                                   for a in allowed):
+            if allowed is not None and not inside(source_path, allowed):
                 return _err(f"import blocked by policy: {source_path} outside "
-                            f"allowed_import_dirs={allowed}")
+                            f"allowed_import_dirs={allowed} (more folders: TB_SANDBOX_IMPORT_DIRS "
+                            f"or FlowAgentBuilder.with_sandbox)")
             if os.path.isfile(source_path) and \
                     os.path.getsize(source_path) > pol.max_transfer_mb * 1024 * 1024:
                 return _err(f"import blocked by policy: file > {pol.max_transfer_mb}MB")
@@ -329,10 +335,10 @@ def make_sandbox_export(session: "AgentSessionV2"):
                     return _err(f"export blocked by policy: only {out_prefix}* may leave the "
                                 f"sandbox (move the file there first, or host sets export_prefix='')")
             allowed = pol.allowed_export_dirs
-            if allowed and not any(os.path.abspath(host_path).startswith(os.path.abspath(a))
-                                   for a in allowed):
+            if allowed is not None and not inside(host_path, allowed):
                 return _err(f"export blocked by policy: {host_path} outside "
-                            f"allowed_export_dirs={allowed}")
+                            f"allowed_export_dirs={allowed} (more folders: TB_SANDBOX_EXPORT_DIRS "
+                            f"or FlowAgentBuilder.with_sandbox)")
             probe = be.exec(f"test -d '{src_abs}' && echo DIR || echo FILE")
             if probe.get("success") and "DIR" in probe.get("stdout", ""):
                 return be.download_dir(sandbox_path, host_path)  # arrives as .zip
@@ -379,11 +385,14 @@ def make_sandbox_permissions(session: "AgentSessionV2"):
             "policy": pol.to_dict(),
             "workdir": getattr(be, "workdir", f"/work/{session.session_id} (after connect)"),
             "backend": getattr(be, "label", "not connected"),
-            "host_mounts": [{"host": h, "sandbox": c, "live": True} for h, c in configured_mounts()],
+            "host_mounts": [{"host": h, "sandbox": c, "live": True}
+                            for h, c in configured_mounts(_attr(session, "private_global"))],
             "notes": [
                 "Inside the sandbox you have FULL control (shell, code, browser, edits).",
                 "Only the host boundary (Schleuse) is gated: see allowed_import_dirs / "
                 "allowed_export_dirs / export_prefix / max_transfer_mb.",
+                "/work/global is your own VFS /global, read-only here. sandbox_export writes there."
+                if _attr(session, "private_global") else
                 "/work/global is shared live across ALL agents and sessions.",
             ],
         }

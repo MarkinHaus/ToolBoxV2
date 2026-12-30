@@ -21,6 +21,7 @@ from __future__ import annotations
 SETTINGS_KEYS: tuple[str, ...] = (
     "max_iterations",
     "system_knowledge",
+    "npx_skills",
     "voice_input_device",
     "voice_output_device",
     "tts_provider",
@@ -32,6 +33,7 @@ SUBCOMMANDS: dict[str, tuple[tuple[int, tuple[str, ...]], ...]] = {
     "/plugin": ((0, ("install", "confirm", "discard", "remove", "market", "markets")),),
     "/set": ((0, SETTINGS_KEYS),),
     "/model": ((1, ("fast", "complex", "both")),),
+    "/skill": ((0, ("add", "remove", "npx", "trust", "untrust")),),
     "/job": ((0, ("fire", "pause", "remove")),),
 }
 

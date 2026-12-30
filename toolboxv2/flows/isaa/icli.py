@@ -4061,6 +4061,10 @@ F6 during execution       - Move agent to background
 /skill merge <keep_id> <remove_id>
 /skill boost <skill_id> 0.3
 /skill import <path>      - import skills from directory/skill file
+/skill add <owner/repo> [--skill <name>] - Install with `npx skills add` (~/.agents/skills)
+/skill remove <name>      - Remove a skill installed that way
+/skill npx [on|off|default] [agent] - Which agent reads them (default: only self)
+/skill trust | untrust    - Allow the skills in ./.agents/skills of this folder
 /skill export <id> <path> - Export skill or all skills
     """,
 
@@ -6914,6 +6918,8 @@ class ISAA_Host:
             },
             "/skill": {
                 "list": None,
+                "add": None, "remove": None, "trust": None, "untrust": None,
+                "npx": {w: {a: None for a in agents} for w in ("on", "off", "default")},
                 "show": current_skills if current_skills else None,
                 "edit": current_skills if current_skills else None,
                 "delete": current_skills if current_skills else None,
@@ -9915,6 +9921,8 @@ class ISAA_Host:
                 n = getattr(sk, "name", None)
                 if n:
                     names.add(n)
+            from toolboxv2.mods.isaa.extras.npx_skills import skills_of
+            names.update(s.name for s in skills_of(agent))
         except Exception:
             pass
         self._skill_command_names = names
@@ -9960,6 +9968,10 @@ class ISAA_Host:
         if sk is None:
             sk = next((s for s in sm.skills.values()
                        if getattr(s, "name", None) in cands), None)
+        if sk is None:
+            from toolboxv2.mods.isaa.extras.npx_skills import load
+            session = agent.session_manager.get(self.active_session_id)
+            sk = next((s for s in (load(agent, c, session) for c in cands) if s is not None), None)
         if sk is None:
             return False
 
@@ -12680,10 +12692,20 @@ class ISAA_Host:
     async def _cmd_skill(self, args: list[str]):
         """Handle /skill commands."""
         if not args:
-            print_status("Usage: /skill <list|show|edit|delete|boost|merge|import|export> [id]", "warning")
+            print_status("Usage: /skill <list|show|edit|delete|boost|merge|import|export|add|remove|npx|trust> [id]", "warning")
             return
 
         action = args[0].lower()
+
+        from toolboxv2.mods.isaa.extras.npx_skills import commands as npx_commands
+        if action in npx_commands.COMMANDS:
+            try:
+                print_status(await npx_commands.run(self.isaa_tools, self.active_agent_name,
+                                                    " ".join([action, *args[1:]])), "success")
+                await self._refresh_skill_names()
+            except ValueError as e:
+                print_status(str(e), "error")
+            return
 
         try:
             agent = await self.isaa_tools.get_agent(self.active_agent_name)
@@ -12808,6 +12830,7 @@ class ISAA_Host:
                 )
 
             print_box_footer()
+            print_status(npx_commands.switch(self.isaa_tools, self.active_agent_name), "info")
 
         elif action == "merge":
             if len(args) < 3:

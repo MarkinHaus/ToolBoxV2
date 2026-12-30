@@ -47,6 +47,7 @@ export async function reload() {
 // ------------------------------------------------------------ Konto
 
 /** Passkeys gelten nur für einen Namen, nie für eine IP: deshalb immer localhost. */
+const named = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);   // F7: a device behind a tunnel
 const onLocalhost = path => `${location.protocol}//localhost${location.port ? ':' + location.port : ''}${path}`;
 function drawWho() {
   const p = S.settings.person;
@@ -61,11 +62,12 @@ export function account() {
     h('dl', { className: 'pairs' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
     h('p', { className: 'soft' }, T`Die ToolBox läuft auch ohne Konto. Admin-Rechte brauchst du nur für Benutzerverwaltung und Löschbefehle.`),
     h('div', { className: 'row', style: 'margin-top:14px' },
-      !p.signed_in && S.state.login && h('a', { className: 'button main', href: onLocalhost('/web/assets/login.html?next=/') }, T`Anmelden oder Passkey anlegen`),
-      p.signed_in && !a.linked && S.state.login && h('a', { className: 'button', href: onLocalhost('/web/mainContent.html') }, T`Konto verwalten`),
+      !named && !p.signed_in && S.state.login && h('a', { className: 'button main', href: onLocalhost('/web/assets/login.html?next=/') }, T`Anmelden oder Passkey anlegen`),
+      !named && p.signed_in && !a.linked && S.state.login && h('a', { className: 'button', href: onLocalhost('/web/mainContent.html') }, T`Konto verwalten`),
       !a.linked && h('a', { className: 'button', href: '/account' }, T`Gerät verknüpfen`),
       p.signed_in && !a.linked && button(T`Abmelden`, guard(async () => { await signOut(); d.close(); await reload(); notice(T`Abgemeldet.`) }))),
-    !p.signed_in && !S.state.login && h('p', { className: 'bad' }, T`Die Anmeldeseite fehlt, weil die Web-Oberfläche nicht gebaut ist. „Gerät verknüpfen“ geht trotzdem.`)));
+    named && !p.signed_in && h('p', { className: 'soft' }, T`Anmelden: auf diesem Gerät im Terminal mit tb login. Danach gilt es auch hier.`),
+    !named && !p.signed_in && !S.state.login && h('p', { className: 'bad' }, T`Die Anmeldeseite fehlt, weil die Web-Oberfläche nicht gebaut ist. „Gerät verknüpfen“ geht trotzdem.`)));
 }
 async function signOut() {
   const r = await fetch('/web/logoutS', { method: 'POST', redirect: 'manual' });

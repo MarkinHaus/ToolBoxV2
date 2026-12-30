@@ -32,7 +32,10 @@ def _blocks(file, base, seen):
         if key == "include":
             for pattern in values:
                 pattern = Path(pattern).expanduser()
-                root, rest = (Path(pattern.anchor), pattern.relative_to(pattern.anchor)) if pattern.is_absolute() else (base, pattern)
+                root, rest = base, pattern
+                if pattern.anchor:                  # on Windows "/etc/x" has one and still is not absolute
+                    full = base / pattern
+                    root, rest = Path(full.anchor), full.relative_to(full.anchor)
                 for f in sorted(root.glob(str(rest))) if rest.parts else ():
                     out += _blocks(f.resolve(), base, seen)
         elif key in ("host", "match"):

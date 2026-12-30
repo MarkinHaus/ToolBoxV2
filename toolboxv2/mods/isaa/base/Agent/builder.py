@@ -509,6 +509,20 @@ class AgentConfig(BaseModel):
     # Knows the ToolBox and builds mods and flows. None = nobody chose: on for "self", off for all others
     system_knowledge: Optional[bool] = None
 
+    # Isolation, see with_only_custom_tools / with_private_global / with_sandbox
+    keep_tools: Optional[list[str]] = None
+    sub_agents: bool = True
+    private_global: Optional[str] = None
+    sandbox: Optional[dict[str, Any]] = None
+
+    # Docker VFS and LSP of the sessions. None = the default of AgentModelData
+    enable_docker: Optional[bool] = None
+    enable_lsp: Optional[bool] = None
+    docker_config: Optional[DockerConfig] = None
+
+    # Reads the skills of `npx skills add`. None = nobody chose: on for "self", off for all others
+    npx_skills: Optional[bool] = None
+
     # Rule config path
     rule_config_path: Optional[str] = None
 
@@ -742,6 +756,59 @@ class FlowAgentBuilder:
         ``agent.set_system_knowledge(...)``."""
         self.config.system_knowledge = enabled
         return self
+
+    def with_npx_skills(self, enabled: Optional[bool] = True) -> "FlowAgentBuilder":
+        """The agent reads the skills installed with ``npx skills add`` (extras/npx_skills).
+
+        True or False always wins; None (default) means on for "self" only. A built agent changes it with
+        ``agent.set_npx_skills(...)``."""
+        self.config.npx_skills = enabled
+        return self
+
+    # =========================================================================
+    # ISOLATION
+    # =========================================================================
+
+    def with_only_custom_tools(self, keep: list[str] | tuple[str, ...] = ()) -> "FlowAgentBuilder":
+        """Only the tools of add_tool, none of the built-in session tools (vfs_shell, sandbox_*, web_shell,
+        code on the host, ...) except those named in keep. Not called: all built-in ones too."""
+        if isinstance(keep, str):
+            raise TypeError(f"keep is a list of tool names, not {keep!r}")
+        self.config.keep_tools = list(keep)
+        return self
+
+    def with_private_global(self, folder: str | Path | None = None) -> "FlowAgentBuilder":
+        """/global is a folder of this agent alone; its sandbox sees it read-only at /work/global.
+
+        The agent then sees nothing of other agents: no shared files, shares or shared memory, no vault.
+        folder: host folder, created if missing; default <data_dir>/Agents/private/<agent>."""
+        if folder is None:
+            from toolboxv2 import get_app
+            from toolboxv2.mods.isaa.base.patch.sandbox_backend import safe_name
+            folder = Path(get_app().data_dir) / "Agents" / "private" / safe_name(self.config.name)
+        self.config.private_global = str(Path(folder).expanduser().resolve())
+        return self
+
+    def with_sandbox(self, *, import_dirs: list[str | Path] | None = None,
+                     export_dirs: list[str | Path] | None = None,
+                     memory: str | None = None, cpus: float | None = None,
+                     alone: bool = False) -> "FlowAgentBuilder":
+        """Host folders the agent may copy into / out of its sandbox, and what its container may use.
+
+        import_dirs, export_dirs: None = the default (TB_SANDBOX_*), [] = none at all.
+        memory: as for docker, e.g. "4g"; cpus: e.g. 2 or 0.5.
+        alone: its container cannot reach other containers, the internet stays."""
+        def paths(dirs):
+            return None if dirs is None else [str(Path(d).expanduser().resolve()) for d in dirs]
+        self.config.sandbox = {"import_dirs": paths(import_dirs), "export_dirs": paths(export_dirs),
+                               "memory": memory, "cpus": cpus, "alone": alone}
+        return self
+
+    def _sandbox_options(self):
+        if self.config.sandbox is None:
+            return None
+        from toolboxv2.mods.isaa.base.patch.sandbox_backend import SandboxOptions
+        return SandboxOptions(**self.config.sandbox)
 
     # =========================================================================
     # RATE LIMITER CONFIGURATION
@@ -1101,6 +1168,11 @@ class FlowAgentBuilder:
             self.add_tool(obj, name=tool_name, category=category or module.__name__)
 
         iprint(f"Added tools from module {module.__name__}")
+        return self
+
+    def with_sub_agents(self, enabled: bool = True) -> "FlowAgentBuilder":
+        """May the agent start sub-agents (spawn_sub_agent and the tools around it)? Not called: yes."""
+        self.config.sub_agents = enabled
         return self
 
     def with_docker_vfs(self, config: DockerConfig | None = None) -> "FlowAgentBuilder":
@@ -1468,7 +1540,17 @@ class FlowAgentBuilder:
                     web_config=self.config.web_config,
                     enable_jobs=self.config.enable_jobs,
                     system_knowledge=self.config.system_knowledge,
+                    npx_skills=self.config.npx_skills,
+                    keep_tools=self.config.keep_tools,
+                    sub_agents=self.config.sub_agents,
+                    docker_config=self.config.docker_config,
+                    private_global=self.config.private_global,
+                    sandbox=self._sandbox_options(),
                 )
+                if self.config.enable_docker is not None:
+                    amd.enable_docker = self.config.enable_docker
+                if self.config.enable_lsp is not None:
+                    amd.enable_lsp = self.config.enable_lsp
                 # Select the execution engine (v3 default | page drop-in).
                 amd.engine = getattr(self.config, "engine", "v3")
 

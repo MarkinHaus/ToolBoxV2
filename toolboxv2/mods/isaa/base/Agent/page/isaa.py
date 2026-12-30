@@ -718,7 +718,7 @@ def _warm_start_hook(store: "VfsStore"):
 def _skill_loader(agent):
     """Build the ``skill_loader`` callback for the ``activate_skill`` action.
 
-    ``load(name_or_id) -> {instruction, tools, title} | None``.  Looks the skill
+    ``load(name_or_id) -> {instruction, tools, title[, text]} | None``.  Looks the skill
     up in the agent's ``SkillsManager`` (by id first, then by ``.name``).  The
     engine writes the instruction into P3 and grants ``tool:<t>`` for each tool
     the skill uses.
@@ -733,6 +733,15 @@ def _skill_loader(agent):
         if skill is None:
             from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
             skill = guide_by_id(agent, name)
+        if skill is None:
+            from toolboxv2.mods.isaa.extras import npx_skills
+            manager = getattr(agent, "session_manager", None)
+            sid = CURRENT_SESSION.get()
+            skill = npx_skills.load(agent, name, manager.get(sid) if manager is not None and sid else None)
+            if skill is not None:
+                return {"instruction": f"Active. Its text is the result of activate_skill({skill.name!r}); call that "
+                                       "again if you no longer see it.",
+                        "text": skill.instruction, "tools": [], "title": skill.name}
         if skill is None:
             return None
         return {
@@ -1121,11 +1130,13 @@ def _bind_world_model(engine: PageEngine, agent, live: bool = True) -> None:
     Aenderung nur das Ende des Cache-Praefixes entwertet; mit live=True bei jeder Aenderung neu."""
     import hashlib
     from toolboxv2.mods.isaa.base.Agent.builder import on_world_model_change, world_model_block
+    from toolboxv2.mods.isaa.extras import npx_skills
     from toolboxv2.mods.isaa.extras.system_knowledge import on_change, prompt_line
     base = engine.static
 
     def refresh(_wm=None) -> None:
-        block = "\n\n".join(b for b in (prompt_line(agent, page=True) if live else "", world_model_block(agent)) if b)
+        own = (prompt_line(agent, page=True), npx_skills.prompt_block(agent)) if live else ()
+        block = "\n\n".join(b for b in (*own, world_model_block(agent)) if b)
         engine.static = f"{base}\n\n{block}" if block else base
         engine.static_hash = hashlib.sha256(engine.static.encode()).hexdigest()[:12]
 
@@ -1133,6 +1144,7 @@ def _bind_world_model(engine: PageEngine, agent, live: bool = True) -> None:
     if live:
         on_world_model_change(agent, refresh)
         on_change(agent, refresh)
+        npx_skills.on_change(agent, refresh)
 
 
 def get_base_page_engine(agent, root: str | Path | None = None, cfg: Config | None = None) -> PageEngine:

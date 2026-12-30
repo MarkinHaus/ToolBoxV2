@@ -241,6 +241,12 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G52 | Warten auf den Anbieter (abgelehnt, ausgefallen) zählt nicht zum Zeitlimit, höchstens 30 Minuten je Aufgabe. Es steht im Bericht. „Zeit“ ist die Arbeitszeit aller Aufgaben zusammen, gleich ob nach- oder nebeneinander |
 | G53 | Ein Aufruf wird bei Ausfall oder Ablehnung bis zu 5 Minuten weiter versucht, immer mit demselben Modell. Danach ist es ein technischer Fehler, und `retry` holt ihn nach |
 
+**Handy** (Wunsch des Owners vom 2026-12-30):
+
+| # | Regel |
+|---|---|
+| G54 | Bis 700 px Breite zeigen Web-UI und Bericht einen Bereich je Tab statt alles untereinander: Neuer Lauf, Lauf, Läufe; Rangliste, Nach Aufgabe, Details. Starten, Öffnen und Anklicken führen zum passenden Tab. Breite Tabellen werden zu Blöcken, die Seite lässt sich nicht seitlich schieben. Darüber steht alles wie bisher untereinander |
+
 ## 8. Nicht enthalten
 
 | Was | Grund |

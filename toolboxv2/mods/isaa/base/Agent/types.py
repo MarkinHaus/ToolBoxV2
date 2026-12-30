@@ -809,8 +809,18 @@ class AgentModelData(BaseModel):
     enable_jobs: bool = True
     # looks up and builds for the ToolBox; None = nobody chose, then only "self" (extras/system_knowledge)
     system_knowledge: bool | None = None
+    # reads the skills of `npx skills add`; None = nobody chose, then only "self" (extras/npx_skills)
+    npx_skills: bool | None = None
     enable_docker: bool = True
     docker_config: DockerConfig | None = None
+    # Built-in session tools (vfs_shell, sandbox_*, ...): None = all, list = only these, see with_only_custom_tools
+    keep_tools: list[str] | None = None
+    # spawn_sub_agent and the tools around it
+    sub_agents: bool = True
+    # Host folder behind /global for this agent alone; None = the /global all agents share
+    private_global: str | None = None
+    # SandboxOptions (base/patch/sandbox_backend.py); None = policy from TB_SANDBOX_*, no limits
+    sandbox: Any = None
     obs_config: ObservabilityConfig = field(default_factory=ObservabilityConfig)
     context_config: ContextBudgetConfig = field(default_factory=ContextBudgetConfig)
     web_config: AgentWebConfig = field(default_factory=AgentWebConfig)

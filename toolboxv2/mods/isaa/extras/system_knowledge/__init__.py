@@ -68,14 +68,14 @@ def prompt_line(agent, page: bool = False) -> str:
     return PAGE_LINE if page else LINE
 
 
-def store(path, choice: bool | None) -> bool:
+def store(path, choice: bool | None, key: str = "system_knowledge") -> bool:
     """Write only this key into the agent.json. False: the agent was never saved."""
     from toolboxv2.tb_manifest._fileio import atomic_write_text
     path = Path(path)
     if not path.exists():
         return False
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["system_knowledge"] = choice
+    data[key] = choice
     atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False))
     return True
 

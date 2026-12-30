@@ -43,7 +43,6 @@
     "allow-get-data-paths",
     "allow-check-worker-health",
     "allow-get-api-urls",
-    "allow-update-tray-status",
     "allow-save-settings",
     "allow-load-settings",
     "allow-switch-mode",

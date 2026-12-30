@@ -91,6 +91,7 @@ Enter starten · Tab Details · + sammeln · F2 Dienste · F3 Browser · Esc End
 | `flow_tools.py` | isaa-Tools §4a |
 | `tips.py` | Regeln für Tipps |
 | `service.py` | Läufe, Verlauf, Auslöser, Dateien: die Logik hinter den Routen, auch für das Terminal-Menü |
+| `tunnel.py` | F7 von einem anderen Gerät (§6a) |
 | `static/` | `index.html`, `app.css`, `core.js` (API, Läufe, Formulare), `app.js` (Ansichten), `grid.js` (Raster), `frame.js` (im iframe) |
 
 | `../localCLI/menu.py` | Terminal-Menü §2b |
@@ -204,6 +205,26 @@ Manifest `app.language`: `de` (Vorgabe) oder `en`. Beschrieben in [`lang/README.
 | HTML-Ausgabe | iframe mit `sandbox="allow-scripts allow-forms"` ohne `allow-same-origin`, CSP ohne Netzzugriff. Grund: HTML aus dem Internet oder von einem Agenten darf nicht im Namen der UI Code starten |
 | Interaktives HTML | `hx-get`, `hx-post`, `hx-target`, `hx-swap`, `hx-trigger`, `hx-vals` laufen über `frame.js`. Erlaubt sind nur Funktionen **desselben** Mods (`/api/<Mod>/<fn>`) bzw. derselbe Flow (`/api/flow/<name>` oder leer) |
 | Geheimfelder | Parameter mit `password`, `token`, `secret`, `key` im Namen: verdeckte Eingabe, nie im Verlauf |
+| Erreichbar | nur von diesem Rechner: `127.0.0.1`. `services.manager.live_ui_host` im Manifest (Vorgabe `127.0.0.1`) ist die Stelle, an der es später geöffnet wird. Heute hat localUI keine Anmeldung, und jeder, der sie erreicht, gilt als Besitzer. Deshalb wird jeder andere Wert mit **CRITICAL SECURITY FAILURE** gemeldet und nicht benutzt |
+| **CRITICAL SECURITY FAILURE** (offen) | localUI nimmt Schreibzugriffe von jedem Port auf `localhost` an (`tb_web.access.is_allowed_origin`). Ein anderer Webserver auf diesem Rechner, der fremde Seiten zeigt, könnte sie damit bedienen. F7 umgeht das mit eigenen Namen |
+| **CRITICAL SECURITY FAILURE** (offen) | Auf einem Rechner mit mehreren Betriebssystem-Konten erreicht jedes davon `127.0.0.1`, also auch die normale localUI. Der Tunnel (§6a) ist davor geschützt, `tb local-ui` nicht |
+
+## 6a. Für den Browser eines anderen Geräts (F7)
+
+`tb local-ui --tunnel --port N [--account NAME]`, gestartet vom `ssh` der anderen CLI (localCLI/specs.md §4). Eine eigene Instanz;
+eine laufende localUI wird weder benutzt noch geändert, `local_ui.json` nicht geschrieben. Zeitpläne führt sie nicht aus.
+
+| Punkt | Regel |
+|---|---|
+| Schlüssel | 256 Bit aus `secrets`, gilt einmal und 2 Minuten. Er geht nur durch `ssh` an die andere CLI, nie auf den Bildschirm oder in ein Log. Auf dem eigenen PC steht er kurz in der Prozessliste, im Aufruf des Browsers; benutzt ist er wertlos. `/?key=…` tauscht ihn gegen ein Cookie (`HttpOnly`, `SameSite=Strict`) |
+| Ohne Cookie | 403 auf alles: Seiten, Dateien, API, WebSocket. `tb_web` fragt dafür `app.gate(environ)` vor jeder anderen Prüfung |
+| Antwort an die CLI | eine JSON-Zeile je Schlüssel `{"tunnel": 1, "key": …}` oder `{"tunnel": 1, "error": …}`. Im Terminal steht stattdessen der Link |
+| Neuer Schlüssel | je Zeile auf stdin |
+| Ende | wenn stdin endet, also mit der Verbindung |
+| Konto | Ist dort niemand angemeldet (oder nur der lokale Admin), geht es. Sonst muss der andere PC dasselbe Konto haben, oder es steht in `services.manager.live_ui_accounts` (`tb manifest set services.manager.live_ui_accounts anna,bert`, `*` für alle) |
+| **CRITICAL SECURITY FAILURE**, wenn man das Konto als Schutz versteht | Den Namen nennt der andere PC, geprüft wird er nicht. Die Regel verhindert Verwechslungen. Schutz ist der SSH-Schlüssel: Wer ihn hat, darf auf dem Gerät ohnehin alles, was dieses Betriebssystem-Konto darf |
+| Rechte | wie dort im Terminal: Wer sich dort mit `tb login` als Admin angemeldet hat, ist es im Browser. Die Seite „Konto“ sagt, dass man sich dort anmeldet |
+| Grenze | isaa auf dem Gerät kann Seiten dieser Instanz nicht selbst abrufen |
 
 ## 7. Verhalten
 
@@ -238,8 +259,10 @@ Manifest `app.language`: `de` (Vorgabe) oder `en`. Beschrieben in [`lang/README.
 | `tb_manifest/schema.py` | Feld `paths.flows_dir` (Vorgabe `./flows`) |
 | `mods/isaa` (Bau des Agenten) | E20: Tool-Liste registrieren |
 | `__main__.py` | Runner `local-ui` |
-| `init_onboarding.py`, `tauri_integration.py`, `fallback_tray.py` | E2 |
+| `init_onboarding.py`, `tauri_integration.py` | E2 (das Tray steht in `tb_core/tray`) |
 | `utils/clis/local_cli.py` | E19 |
+| `tb_web/server.py`, `tb_web/access.py` | F7: `app.gate` vor allem anderen; Namen unter `.localhost` gelten als dieser Rechner |
+| `tb_manifest/schema.py` | `services.manager.live_ui_accounts` (F7) |
 | `conftest.py`, `pyproject.toml` | Testbereich `localui`; `static/` ins Wheel, `tests/` nicht |
 
 Nicht angefasst, nur gemeldet: F5, F6, F9, F13, F14.

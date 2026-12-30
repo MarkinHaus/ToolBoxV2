@@ -432,12 +432,30 @@ class FeatureMixin:
             hint = (trig or (desc[0] if desc else ""))[:60]
             rows.append({"value": sid, "label": ("✓ " if on else "· ") + (getattr(sk, "name", None) or sid),
                          "hint": hint})
+        from ..npx_skills import skills_of, waiting
+        agent = await self._agent()
+        for found in skills_of(agent):
+            on = found.id in self._skill_context
+            rows.append({"value": found.id, "label": ("✓ " if on else "· ") + found.name,
+                         "hint": f"npx · {found.description}"[:60]})
+        if getattr(agent, "npx_skills", False) is True and (new := waiting()):
+            rows.append({"value": "trust", "label": f"+ {len(new)} Skills dieses Projekts freigeben",
+                         "hint": ", ".join(s.name for s in new)[:60]})
         return f"Skills: {self.agent}", rows
 
     async def _do_skill(self, name: str) -> dict:
         self._features_init()
         sm = await self._skills_manager()
         sk = sm.skills.get(name)
+        if sk is None and name.split(" ")[0] in ("add", "remove", "npx", "trust", "untrust"):
+            from ..npx_skills.commands import run
+            return {"text": await run(self.isaa, self.agent, name)}
+        if sk is None:
+            from ..npx_skills import load
+            agent = await self._agent()
+            sessions = getattr(agent, "session_manager", None)
+            sk = load(agent, name, sessions.get(self.session) if sessions is not None else None)
+            name = getattr(sk, "id", name)
         if sk is None:
             raise ValueError(f"Skill nicht gefunden: {name}")
         label = getattr(sk, "name", None) or name

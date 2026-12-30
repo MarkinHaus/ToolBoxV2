@@ -2,7 +2,6 @@
 import argparse
 import asyncio
 import json
-import re
 import signal
 import socket
 import sys
@@ -47,12 +46,12 @@ def _mount(item):
     """FastTB-App in diesen Server haengen; zurueck kommt ihre Adresse."""
     from toolboxv2 import mods
     from toolboxv2.utils.system.code_paths import link_mods
-    from . import tray_api
+    from . import mounts
     if item.get("registry"):
-        r = tray_api._cmd_start_app(item["name"])
+        r = mounts._cmd_start_app(item["name"])
     else:
         link_mods(mods)
-        r = tray_api._cmd_mount_app(module="toolboxv2.mods." + item["module"], attr=item["attr"],
+        r = mounts._cmd_mount_app(module="toolboxv2.mods." + item["module"], attr=item["attr"],
                                     prefix=item["name"].replace(".", "-"), source="app:" + item["name"])
     if not r.get("merged"):
         raise Problem(400, T("Die App startet nicht: ") + str(
@@ -60,9 +59,9 @@ def _mount(item):
     return r["prefix"]
 
 
-def create_app(prefix="main", tb_app=None):
+def create_app(prefix="main", tb_app=None, schedule=True):
     """(FastTB-App, Service). Zeitplaene laufen, solange der Service offen ist."""
-    app, svc = FastTB(title=T("ToolBox lokal"), app_instance=tb_app), Service(prefix, schedule=True)
+    app, svc = FastTB(title=T("ToolBox lokal"), app_instance=tb_app), Service(prefix, schedule)
     app.hot_reload = app.inject_style = False
     app.require_device_account = False
     app.serving_port = None
@@ -271,8 +270,8 @@ def create_app(prefix="main", tb_app=None):
 
     @route("POST", "unmount")
     async def unmount(d):
-        from . import tray_api
-        if not tray_api._cmd_unmount_app(str(d.get("source") or "")).get("unmounted"):
+        from . import mounts
+        if not mounts._cmd_unmount_app(str(d.get("source") or "")).get("unmounted"):
             raise Problem(404, T("Diese App läuft nicht"))
         return {"ok": True}
 
@@ -316,6 +315,10 @@ def create_app(prefix="main", tb_app=None):
     @route("POST", "language")
     async def set_language(d):
         return {"language": await later(hub.set_language, d.get("language"))}
+
+    @route("POST", "tray")
+    async def set_tray(d):
+        return {"tray": await later(hub.set_tray, d.get("enabled"), d.get("autostart"))}
 
     @route("POST", "profile")
     async def profile(d):
@@ -396,19 +399,35 @@ def free_port(wanted):
     raise OSError(T("Kein freier Port ab {0}", wanted))
 
 
-def build(prefix="main", tb_app=None):
+def build(prefix="main", tb_app=None, schedule=True):
     """(FastTB-App, Service) samt Tray-Schnittstelle, fuer `tb local-ui`, `tb workers` und den Desktop."""
-    from . import own_apps, tray_api
+    from ..tray.api import mount_tray_api
+    from . import mounts, own_apps
     from .account_sync import AccountSync
     if tb_app is None:
         from toolboxv2 import get_app
         tb_app = get_app(from_="localui")
-    app, svc = create_app(prefix, tb_app)
+    app, svc = create_app(prefix, tb_app, schedule)
     svc.account_sync = AccountSync(tb_app)
-    tray_api.mount_tray_api(app)
-    tray_api.register_collective_commands(app)
+    mount_tray_api(app)
+    mounts.register_collective_commands(app)
     own_apps.attach(app)
     return app, svc
+
+
+def start_detached():
+    """`tb local-ui` in the background; it outlives this process. What it says stands in .info/local_ui_start.log."""
+    import subprocess
+
+    from toolboxv2.tb_manifest import info_dir
+
+    from ..tray import tb
+    own = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
+           else {"start_new_session": True})
+    info_dir().mkdir(parents=True, exist_ok=True)
+    with open(info_dir() / "local_ui_start.log", "ab") as log:
+        subprocess.Popen(tb("local-ui", "--no-browser"), cwd=Path(__file__).parents[3], stdin=subprocess.DEVNULL,
+                         stdout=log, stderr=log, **own)
 
 
 def until_end(app, svc, server):
@@ -448,14 +467,31 @@ def serve(tb_app=None, port=None, browser=True):
     if use != wanted:
         print(T("Port {0} ist belegt.", wanted), flush=True)
     threading.Thread(target=show, args=(f"http://{HOST}:{use}",), daemon=True).start()
+    from .. import tray
+    tray.ensure()
     until_end(app, svc, server)
     return 0
 
 
+def only_here(host):
+    """Where localUI may listen: this machine, whatever the manifest says. Everything local counts as its owner."""
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(T("CRITICAL SECURITY FAILURE: services.manager.live_ui_host = {0} würde localUI ohne Anmeldung ins Netz "
+                "stellen. Es bleibt bei {1}", host, HOST), file=sys.stderr, flush=True)
+    return HOST
+
+
 def main(argv=None):
     from toolboxv2 import get_app
+    from toolboxv2.tb_web.endpoint import resolve_local_ui_endpoint
     p = argparse.ArgumentParser(prog="tb local-ui", description=T("Lokale Oberfläche im Browser öffnen"))
     p.add_argument("--port", type=int, help=T("Wunschport (Vorgabe: 8467)"))
     p.add_argument("--no-browser", action="store_true", help=T("nur starten, Browser nicht öffnen"))
+    p.add_argument("--tunnel", action="store_true", help=T("für F7 von einem anderen Gerät: nur mit Schlüssel, endet mit der Verbindung"))
+    p.add_argument("--account", default="", help=T("mit --tunnel: Konto des anderen Geräts"))
     a = p.parse_args(argv)
+    if a.tunnel:
+        from . import tunnel
+        return tunnel.serve(a.port, a.account)
+    only_here(resolve_local_ui_endpoint()[0])
     return serve(get_app("localUI"), a.port, not a.no_browser)

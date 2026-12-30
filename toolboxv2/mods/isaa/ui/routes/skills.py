@@ -27,9 +27,10 @@ def register(app, ctx):
     @app.get("/api/agents/{name}/skills")
     async def list_skills(name: str):
         agent, sm = await _get_skills_manager(isaa, name)
-        if sm is None:
-            return []
-        return [s.to_dict() for s in sm.skills.values()]
+        from toolboxv2.mods.isaa.extras.npx_skills import skills_of
+        own = [] if sm is None else [s.to_dict() for s in sm.skills.values()]
+        return own + [{"id": s.id, "name": s.name, "description": s.description, "triggers": [], "source": "npx"}
+                      for s in skills_of(agent)]
 
     @app.post("/api/agents/{name}/skills")
     async def add_skill(name: str, request):
@@ -130,7 +131,7 @@ def register(app, ctx):
         """Import skills from an uploaded ZIP (multipart) or a GitHub URL (json body).
 
         JSON body forms:
-          {"github_url": "https://github.com/owner/repo/tree/main/skills"}
+          {"github_url": "https://github.com/owner/repo/tree/main/skills"}    # folder of *.json or of <skill>/SKILL.md
           {"github_url": "https://raw.githubusercontent.com/.../skill.json"}
           {"zip_url": "https://.../skills.zip"}
         Multipart form: file=<zip>
@@ -178,6 +179,9 @@ def register(app, ctx):
 # Import helpers
 # ============================================================================
 
+_MAX_FOLDERS = 40       # one request each, GitHub allows 60 an hour without a login
+
+
 def _file_bytes(field) -> bytes:
     if isinstance(field, dict):
         d = field.get("data") or field.get("content") or b""
@@ -212,6 +216,21 @@ def _skill_from_dict(sm, data: dict) -> bool:
     return True
 
 
+def _skill_from_md(sm, text: str) -> str | None:
+    """Import the text of a SKILL.md; its other files are not taken along (npx skills add does that)."""
+    import tempfile
+    from pathlib import Path
+    from toolboxv2.mods.isaa.base.Agent.skills import SkillIOAnthropicFormat
+    io_ = SkillIOAnthropicFormat(sm)
+    with tempfile.TemporaryDirectory() as tmp:
+        md = Path(tmp) / "SKILL.md"
+        md.write_text(text, encoding="utf-8")
+        meta, _ = io_.parse_skill_md(md)
+        if meta is None or not io_.import_single_skill(Path(tmp), overwrite=True):
+            return None
+    return io_._generate_skill_id(meta.name)
+
+
 def _import_zip_bytes(sm, data: bytes, overwrite: bool):
     imported, errors = [], []
     try:
@@ -223,6 +242,13 @@ def _import_zip_bytes(sm, data: bytes, overwrite: bool):
         if not fn.endswith(".json") or fn.startswith("_") or "/" in fn.lstrip("./") and fn.split("/")[-1].startswith("_"):
             if fn.endswith("_manifest.json") or fn == "_manifest.json":
                 continue
+        if fn.split("/")[-1] == "SKILL.md":
+            sid = _skill_from_md(sm, zf.read(info).decode("utf-8", "replace"))
+            if sid:
+                imported.append(sid)
+            else:
+                errors.append(f"{fn}: name or description missing")
+            continue
         if not fn.endswith(".json"):
             continue
         if fn.split("/")[-1] == "_manifest.json":
@@ -279,6 +305,27 @@ def _import_github(sm, url: str, overwrite: bool):
     listing = json.loads(_fetch_bytes(api).decode("utf-8"))
     if isinstance(listing, dict):
         listing = [listing]
+    mds = [i for i in listing if i.get("type") == "file" and i.get("name") == "SKILL.md"]
+    if not mds:  # a folder of skills; the root of a repository usually has them in skills/
+        def folders(items):
+            return [i for i in items if i.get("type") == "dir" and not i.get("name", "").startswith(".")]
+
+        def contents(item):
+            return json.loads(_fetch_bytes(
+                f"https://api.github.com/repos/{owner}/{repo}/contents/{item['path']}?ref={branch}").decode("utf-8"))
+        subs = folders(listing)
+        if not path:
+            subs = [f for d in subs if d["name"] == "skills" for f in folders(contents(d))]
+        for sub in subs[:_MAX_FOLDERS]:
+            mds += [i for i in contents(sub) if i.get("type") == "file" and i.get("name") == "SKILL.md"]
+        if len(subs) > _MAX_FOLDERS:
+            errors.append(f"only the first {_MAX_FOLDERS} of {len(subs)} folders were read")
+    for item in mds:
+        sid = _skill_from_md(sm, _fetch_bytes(item["download_url"]).decode("utf-8", "replace"))
+        if sid:
+            imported.append(sid)
+        else:
+            errors.append(f"{item['path']}: name or description missing")
     for item in listing:
         if item.get("type") != "file" or not item.get("name", "").endswith(".json"):
             continue

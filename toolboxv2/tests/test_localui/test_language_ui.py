@@ -113,6 +113,13 @@ class EnglishTerminalTest(CLICase):
         t.press("2" + DOWN + "3" + ENTER)
         self.assertEqual("ok", self.finished()["status"])
 
+    def test_the_descriptions_of_the_commands(self):
+        """They are read by a process of its own, which has no manifest."""
+        found = self.home.python("from toolboxv2.tb_core.localUI import commands\n"
+                                 "out({e['id']: e['help'] for e in commands.entries()})")
+        self.assertEqual("Open the local interface in the browser", found["local-ui"])
+        self.assertNotRegex(found["login"], GERMAN)
+
     def test_commands_and_their_errors(self):
         self.assertIn("Services", self.home.tb("status").stdout)
         self.assertIn("There is no device 'nowhere'", self.home.tb("@nowhere").stderr)

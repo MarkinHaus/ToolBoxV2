@@ -45,6 +45,8 @@ class SessionManager:
         web_headless: bool = False,
         web_single_site: str | None = None,
         web_trusted_sites: list[str] | None = None,
+        private_global: str | None = None,
+        sandbox: Any = None,
     ):
         """
         Initialize SessionManager.
@@ -78,6 +80,9 @@ class SessionManager:
         self.web_headless = web_headless
         self.web_single_site = web_single_site
         self.web_trusted_sites = web_trusted_sites
+
+        self.private_global = private_global
+        self.sandbox = sandbox
 
         # Session storage
         self.sessions: dict[str, AgentSessionV2] = {}
@@ -166,6 +171,8 @@ class SessionManager:
             skills_manager=self.skills_manager if not personal_skills else None,
             vfs=vfs,
             parent=parent,
+            private_global=self.private_global,
+            sandbox=self.sandbox,
         )
 
         await session.initialize()
@@ -330,7 +337,9 @@ class SessionManager:
                     data=session_data,
                     memory_instance=self._memory_instance,
                     summarizer=self._summarizer,
-                    docker_config=self.docker_config
+                    docker_config=self.docker_config,
+                    private_global=self.private_global,
+                    sandbox=self.sandbox,
                 )
                 self.sessions[session_id] = session
             except Exception as e:

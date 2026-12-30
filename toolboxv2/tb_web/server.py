@@ -477,9 +477,17 @@ class Server:
 
     # ------------------------------------------------------------------ HTTP and SSE
 
+    def _stopped(self, r: web.Request) -> Optional[web.Response]:
+        """app.gate(environ) -> None or (status, headers, body): asked before everything else, static files included."""
+        gate = getattr(self.handler._app, "gate", None)
+        answer = gate(make_environ(r, None, 0, self.worker.config.behind_proxy)) if gate else None
+        return answer and web.Response(status=answer[0], headers=answer[1], body=answer[2])
+
     async def _answer(self, r: web.Request) -> web.StreamResponse:
         if self._closing:
             return web.Response(status=503, text="server shuts down", headers={"Connection": "close"})
+        if (stopped := self._stopped(r)) is not None:
+            return stopped
         if r.headers.get("Upgrade", "").lower() == "websocket":
             return await self._websocket(r)
         self._busy += 1
