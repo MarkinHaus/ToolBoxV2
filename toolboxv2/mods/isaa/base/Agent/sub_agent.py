@@ -91,12 +91,12 @@ class RetryingLLM:
                 logger.warning("Sub-agent LLM call failed (%s), next attempt in %ss", e, delay)
             await asyncio.sleep(delay)
 
-    async def stream(self, messages: list[dict], tools: list[dict]) -> AsyncIterator[str]:
+    async def stream(self, messages: list[dict], tools: list[dict]) -> AsyncIterator:   # text, at the end a Reply
         for delay in (*RETRY_DELAYS, None):
             try:
                 # the engine shows the text after the call anyway, so a failed half never gets out
                 chunks = [c async for c in self._llm.stream(messages, tools)]
-                if not "".join(chunks).strip():
+                if not any(c.strip() if isinstance(c, str) else c.calls for c in chunks):
                     raise EmptyReplyError("the model returned an empty reply")
                 break
             except Exception as e:
@@ -947,7 +947,8 @@ class SubAgentManager:
         return "\n\n".join(["SUB-AGENT ERGEBNISSE:", *(self.describe(r) for r in results.values())])
 
 
-def _answer_open_tool_calls(history: list[dict]) -> None:
+def _answer_open_tool_calls(history: list[dict], text: str = "[interrupted before this tool returned - check its effect "
+                                                            "before repeating it]") -> None:
     """A run stopped inside a tool leaves calls without an answer, which providers reject."""
     for i in range(len(history) - 1, -1, -1):
         calls = history[i].get("tool_calls")
@@ -955,7 +956,7 @@ def _answer_open_tool_calls(history: list[dict]) -> None:
             answered = {m.get("tool_call_id") for m in history[i + 1:] if m.get("role") == "tool"}
             history[i + 1:i + 1] = [
                 {"role": "tool", "tool_call_id": c["id"], "name": c["function"]["name"],
-                 "content": "[interrupted before this tool returned - check its effect before repeating it]"}
+                 "content": text}
                 for c in calls if c["id"] not in answered]
             return
 

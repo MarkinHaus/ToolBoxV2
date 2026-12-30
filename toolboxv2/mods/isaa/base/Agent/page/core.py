@@ -21,7 +21,7 @@ import json
 import mimetypes
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
 from functools import lru_cache
 from pathlib import Path
@@ -41,6 +41,8 @@ class Call:
     id: str
     name: str
     args: dict
+    error: str = ""                   # arguments unreadable: the call must not run, the model gets this
+    extra: dict | None = None         # provider's extra_content (Gemini signature), goes back unchanged
 
 
 @dataclass
@@ -50,6 +52,7 @@ class Reply:
     reasoning: str = ""
     usage: dict = field(default_factory=dict)
     interrupted: bool = False         # P5a: stream stopped early by a mid-stream steer
+    history_extras: dict = field(default_factory=dict)  # fields the provider wants back on this message
 
 
 @dataclass
@@ -63,9 +66,10 @@ class Exec:
 class LLM(Protocol):
     async def complete(self, messages: list[dict], tools: list[dict]) -> Reply: ...
     # Optional: implement stream() to enable live token streaming.
-    # Yields str chunks; the engine accumulates them into a full Reply.
+    # Yields str chunks (the visible text) and, at the end, a Reply with the tool calls.
+    # Text is never searched for calls: an example in an answer must not run.
     # If absent, the engine falls back to complete().
-    async def stream(self, messages: list[dict], tools: list[dict]) -> AsyncIterator[str]: ...  # type: ignore[empty-body]
+    async def stream(self, messages: list[dict], tools: list[dict]) -> AsyncIterator[str | Reply]: ...  # type: ignore[empty-body]
 
 
 class Tools(Protocol):
@@ -354,66 +358,6 @@ class Session:
     gate_fired: bool = False
     run: str = ""
     rendered: tuple = (-1, "", 0)
-
-
-def _parse_streamed(text: str) -> Reply:
-    """Build a Reply from accumulated streaming text.
-
-    The engine expects tool calls embedded as a JSON block (the same format most
-    OpenAI-compatible streaming endpoints emit when the full text is collected):
-
-        ```json
-        [{"id": "c1", "name": "final_answer", "args": {"answer": "42"}}]
-        ```
-
-    Plain text with no such block = answer with no tool calls.
-    """
-    import re as _re
-    block = _re.search(r"```json\s*(\[.*?\])\s*```", text, _re.DOTALL)
-    if not block:
-        # Try a bare JSON array at the end of the text
-        block = _re.search(r"(\[\s*\{.*?\}\s*\])\s*$", text, _re.DOTALL)
-    if block:
-        try:
-            raw_calls = json.loads(block.group(1))
-            calls = [
-                Call(
-                    id=c.get("id", f"s{i}"),
-                    name=c.get("name", ""),
-                    args=c.get("args", {}),
-                )
-                for i, c in enumerate(raw_calls)
-                if c.get("name")
-            ]
-            # Remove the JSON block from the visible content
-            content = text[: block.start()].strip()
-            return Reply(content=content, calls=calls)
-        except (json.JSONDecodeError, TypeError):
-            pass
-    return Reply(content=text)
-
-
-def _clean_chunks(chunks: list[str], visible: str) -> list[str]:
-    """Beschneidet die rohen Stream-Chunks auf den sichtbaren Text (visible).
-
-    _parse_streamed() entfernt den Tool-Call-JSON-Block aus dem content.  Die rohen
-    Chunks enthalten ihn aber noch.  Hier werden Chunks so gekürzt, dass ihre Summe
-    exakt `visible` ergibt – der JSON-Block-Teil wird verworfen.
-    """
-    if not visible:
-        return []
-    out: list[str] = []
-    remaining = len(visible)
-    for ch in chunks:
-        if remaining <= 0:
-            break
-        if len(ch) <= remaining:
-            out.append(ch)
-            remaining -= len(ch)
-        else:
-            out.append(ch[:remaining])
-            remaining = 0
-    return out
 
 
 # ================================================================== engine
@@ -1063,13 +1007,16 @@ class PageEngine:
             # ---- streaming path: accumulate chunks, then hand the full text to the caller
             accumulated = ""
             interrupted = False
+            end = Reply()
             delays = iter(self.cfg.broken_reply_delays)
             try:
                 while True:
                     try:
                         # stream() is an async generator -> iterate directly (no await on the call)
                         async for chunk in self.llm.stream(msgs, TOOL_SCHEMA):
-                            if isinstance(chunk, str) and chunk:
+                            if isinstance(chunk, Reply):
+                                end = chunk
+                            elif isinstance(chunk, str) and chunk:
                                 accumulated += chunk
                                 chunks.append(chunk)
                             if s.steer_pending:  # P5a: a steer arrived mid-stream -> stop here
@@ -1083,7 +1030,7 @@ class PageEngine:
                         delay = next(delays, None) if accumulated and outage and outage(e) else None
                         if delay is None:
                             raise
-                        accumulated, chunks = "", []
+                        accumulated, chunks, end = "", [], Reply()
                         await asyncio.sleep(delay)
             except (AttributeError, NotImplementedError):
                 # LLM declares stream() but does not actually support it -> fall back.
@@ -1095,12 +1042,7 @@ class PageEngine:
                     # tool-call/final — it is unfinished work to be closed as a tail item.
                     reply = Reply(content=accumulated, interrupted=True)
                 else:
-                    # Parse the accumulated text into a Reply (tool-call JSON block or plain text).
-                    reply = _parse_streamed(accumulated)
-                    # Only expose the VISIBLE text as chunks (reply.content). The tool-call
-                    # JSON block that _parse_streamed stripped must not reach the client as
-                    # content. Rebuild chunks so the sum equals reply.content exactly.
-                    chunks = _clean_chunks(chunks, reply.content)
+                    reply = replace(end, content=accumulated)
         else:
             # ---- non-streaming path (context steps, or LLM without stream())
             reply = await self.llm.complete(msgs, TOOL_SCHEMA)
@@ -1285,9 +1227,10 @@ class PageEngine:
     def _push_turn(self, s: Session, reply: Reply, results: list[Result]) -> None:
         msgs = [{"role": "assistant", "content": reply.content or None, "tool_calls": [
             {"id": c.id, "type": "function",
-             "function": {"name": c.name, "arguments": json.dumps(c.args)}}
+             "function": {"name": c.name, "arguments": json.dumps(c.args)},
+             **({"extra_content": c.extra} if c.extra else {})}
             for c in reply.calls
-        ]}]
+        ], **reply.history_extras}]
         msgs += [
             {"role": "tool", "tool_call_id": c.id, "name": c.name,
              "content": self._inline(s, r.text)}
@@ -1498,6 +1441,8 @@ class PageEngine:
 
     # ------------------------------------------------------------ actions
     async def _dispatch(self, s: Session, st: Step, call: Call) -> Result:
+        if call.error:
+            return Result(f"error: {call.name} did not run, {call.error}", False)
         spec = ACTIONS.get(call.name)
         if spec is None:
             return Result(f"error: unknown action {call.name!r}", False)

@@ -3,7 +3,6 @@ import asyncio
 import unittest
 from types import SimpleNamespace
 
-from toolboxv2.mods.isaa.base.Agent.page.core import _parse_streamed
 from toolboxv2.mods.isaa.base.Agent.page.isaa import FlowAgentLLM
 
 
@@ -13,9 +12,10 @@ def reply(content, tool_calls):
             return SimpleNamespace(content=content, tool_calls=tool_calls)
 
     async def collect():
-        return "".join([c async for c in FlowAgentLLM(Agent()).stream([], [])])
-    r = _parse_streamed(asyncio.run(collect()))
-    return r.content, [(c.name, c.args) for c in r.calls]
+        return [c async for c in FlowAgentLLM(Agent()).stream([], [])]
+    parts = asyncio.run(collect())
+    text = "".join(p for p in parts if isinstance(p, str))
+    return text, [(c.name, c.args) for p in parts if not isinstance(p, str) for c in p.calls]
 
 
 class CompleteMessageTest(unittest.TestCase):

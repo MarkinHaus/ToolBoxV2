@@ -247,6 +247,16 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 |---|---|
 | G54 | Bis 700 px Breite zeigen Web-UI und Bericht einen Bereich je Tab statt alles untereinander: Neuer Lauf, Lauf, Läufe; Rangliste, Nach Aufgabe, Details. Starten, Öffnen und Anklicken führen zum passenden Tab. Breite Tabellen werden zu Blöcken, die Seite lässt sich nicht seitlich schieben. Darüber steht alles wie bisher untereinander |
 
+**Werkzeug-Aufrufe in isaa** (Wunsch des Owners vom 2026-12-30):
+
+| # | Regel |
+|---|---|
+| G55 | Jeder Aufruf eines Anbieters kommt genau einmal an, mit eigener id, gleich in welcher Form er geschickt wird |
+| G56 | `final_answer` steht allein. Sonst läuft keiner der Aufrufe, und das Modell erfährt es |
+| G57 | Unlesbare Argumente laufen nicht. Das Modell bekommt den Fehler als Ergebnis |
+| G58 | Jeder Aufruf im Verlauf hat vor der nächsten Anfrage eine Antwort |
+| G59 | Text ist nie ein Aufruf |
+
 ## 8. Nicht enthalten
 
 | Was | Grund |

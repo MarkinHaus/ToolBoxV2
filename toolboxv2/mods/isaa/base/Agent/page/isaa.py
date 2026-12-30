@@ -14,7 +14,7 @@ Bekannte API-Korrekturen gegenüber Spec-Text (verifiziert gegen echten Code):
 
 4. LLM-Streaming: FlowAgentLLM implementiert die optionale stream()-Methode,
    die den async-Generator von a_run_llm_completion direkt durchreicht.
-   Die Engine akkumuliert Chunks und parst Tool-Calls aus dem Gesamttext.
+   Die Tool-Calls kommen als letztes Element, ein Reply.
 """
 from __future__ import annotations
 
@@ -78,39 +78,21 @@ def _chunk_text(item) -> str:
     return ""
 
 
-def _extract_tool_calls(item) -> list[dict]:
-    """Extrahiert Tool-Calls aus einem finalen ModelResponse-/Result-Objekt.
-    Gibt [{"id", "name", "args"}, ...] zurück (args als dict)."""
-    tcs = None
-    # .choices[0].message.tool_calls
-    try:
-        tcs = item.choices[0].message.tool_calls
-    except (AttributeError, IndexError):
-        pass
-    # direkt .tool_calls (result_obj aus _process_streaming_response)
-    if tcs is None:
-        tcs = getattr(item, "tool_calls", None)
-    if not tcs:
-        return []
-
+def _calls(msg) -> list[Call]:
+    """Tool-Aufrufe einer fertigen Nachricht. Unlesbare Argumente: der Aufruf traegt den Fehler und laeuft nicht."""
+    from toolboxv2.mods.isaa.base.Agent.execution_engine import _parse_tool_arguments
+    from toolboxv2.mods.isaa.base.llm_router.tool_calls import new_id
     out = []
-    for i, tc in enumerate(tcs):
+    for tc in getattr(msg, "tool_calls", None) or []:
         fn = getattr(tc, "function", None)
-        name = getattr(fn, "name", None) if fn else None
-        raw = getattr(fn, "arguments", "{}") if fn else "{}"
-        if not name:
+        if not getattr(fn, "name", None):
             continue
+        raw, args, error = getattr(fn, "arguments", None), {}, ""
         try:
-            args = raw if isinstance(raw, dict) else json.loads(raw or "{}")
-        except json.JSONDecodeError:
-            try:
-                from toolboxv2.mods.isaa.base.Agent.execution_engine import (
-                    _parse_tool_arguments,
-                )
-                args = _parse_tool_arguments(raw)
-            except Exception:
-                args = {}
-        out.append({"id": getattr(tc, "id", None) or f"c{i}", "name": name, "args": args})
+            args = raw if isinstance(raw, dict) else _parse_tool_arguments(raw or "{}")
+        except ValueError as e:
+            args, error = {"_raw_error": str(raw)}, f"its arguments are not a valid JSON object: {e}"
+        out.append(Call(getattr(tc, "id", None) or new_id(), fn.name, args, error, getattr(tc, "extra_content", None)))
     return out
 
 
@@ -168,37 +150,18 @@ class FlowAgentLLM:
             else:
                 return Reply(content=str(last) if last else "")
 
-        calls = []
-        for tc in getattr(msg, "tool_calls", None) or []:
-            raw = getattr(tc.function, "arguments", "{}")
-            try:
-                args = raw if isinstance(raw, dict) else json.loads(raw or "{}")
-            except json.JSONDecodeError:
-                try:
-                    from toolboxv2.mods.isaa.base.Agent.execution_engine import (
-                        _parse_tool_arguments,
-                    )
-                    args = _parse_tool_arguments(raw)
-                except Exception:
-                    args = {}
-            calls.append(Call(
-                id=getattr(tc, "id", f"c{len(calls)}"),
-                name=tc.function.name,
-                args=args,
-            ))
-
         return Reply(
             content=getattr(msg, "content", "") or "",
-            calls=calls,
+            calls=_calls(msg),
             reasoning=getattr(msg, "reasoning_content", None) or "",
+            history_extras=getattr(msg, "history_extras", None) or {},
         )
 
     # ---- streaming path (Action-Schritte, live Token-Ausgabe)
     async def stream(
         self, messages: list[dict], tools: list[dict]
-    ) -> AsyncIterator[str]:
-        """Liefert Text-Chunks live.  Tool-Calls kommen am Ende als JSON-Block,
-        damit _parse_streamed() in core.py sie erkennt.
+    ) -> AsyncIterator[str | Reply]:
+        """Liefert Text-Chunks live und am Ende ein Reply mit den Tool-Calls.
 
         a_run_llm_completion (async-Methode, stream=True) gibt die Generator-FUNKTION
         `internal_stream` zurück.  Diese yielded Text-Chunks (str) und am Ende – bei
@@ -217,12 +180,11 @@ class FlowAgentLLM:
             reply = self._parse_model_response(stream_fn)
             if reply.content:
                 yield reply.content
-            if final_calls := _extract_tool_calls(stream_fn):
-                yield "\n```json\n" + json.dumps(final_calls) + "\n```"
+            yield reply
             return
         agen = stream_fn() if callable(stream_fn) else stream_fn
 
-        final_calls = []
+        end = None
         async for item in agen:
             if isinstance(item, str):
                 if item:
@@ -236,13 +198,10 @@ class FlowAgentLLM:
             text = _delta_text(item)
             if text:
                 yield text
-            calls = _extract_tool_calls(item)
-            if calls:
-                final_calls = calls
-
-        # Tool-Calls als JSON-Block anhängen -> _parse_streamed() findet sie
-        if final_calls:
-            yield "\n```json\n" + json.dumps(final_calls) + "\n```"
+            if getattr(item, "tool_calls", None) or getattr(item, "reasoning_content", None):
+                end = item
+        if end is not None:
+            yield self._parse_model_response(end)
 
 
 # ================================================================== Tools
