@@ -11,7 +11,6 @@ import glob
 import os
 import re
 import shlex
-import shutil
 import uuid
 from pathlib import Path
 
@@ -191,23 +190,10 @@ async def cmd_validate(a) -> int:
 
 
 async def cmd_new(a) -> int:
-    from toolboxv2.mods.isaa.base.bench import start
-    from toolboxv2.mods.isaa.base.bench.loader import load_task
-    if not re.fullmatch(r"[\w-]+", a.id):
-        raise ValueError(T("id {0} hat Sonderzeichen", a.id))
-    folder = Path(a.task_dir or paths.own_tasks_dir()) / a.id
-    if folder.exists():
-        raise ValueError(T("{0} gibt es schon", folder))
-    origin = [f"start: {start.resolve(a.commit)}"] if a.commit else []
-    shutil.copytree(paths.PKG / "vorlage", folder, ignore=shutil.ignore_patterns("__pycache__"))
-    if a.commit:
-        shutil.rmtree(folder / "files")
-    f = folder / "task.yaml"
-    text = f.read_text(encoding="utf-8").replace("{id}", a.id)
-    f.write_text(text.replace("{origin}", "\n".join([*origin, *(["tools: vfs"] if a.vfs else [])])), encoding="utf-8")
-    load_task(folder)
+    from toolboxv2.mods.isaa.base.bench.own import new_task, validate_command
+    folder = new_task(a.id, a.task_dir, a.vfs, a.commit)
     print("  " + T("Angelegt: {0}", folder) + "\n  " + T("Anpassen: task.yaml, checks.py, solution.py, wrong/") +
-          "\n  " + T("Prüfen: {0}", f"python -m toolboxv2.mods.isaa.base.bench validate --task-dir \"{folder.parent}\" --task {a.id}"))
+          "\n  " + T("Prüfen: {0}", validate_command(folder.parent, a.id)))
     return 0
 
 

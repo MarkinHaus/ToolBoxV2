@@ -8,7 +8,7 @@ import threading
 import zipfile
 from pathlib import Path
 
-from toolboxv2.mods.isaa.base.bench import llm, paths, sandbox
+from toolboxv2.mods.isaa.base.bench import llm, own, paths, sandbox
 from toolboxv2.mods.isaa.base.bench.adapters import BUILTIN, adapter_names, check_target
 from toolboxv2.mods.isaa.base.bench.core import PROMPTS
 from toolboxv2.mods.isaa.base.bench.dashboard import Dashboard, render
@@ -84,9 +84,16 @@ def build_app(manager: RunManager | None = None):
         why = sandbox.docker_problem()
         return {"adapters": _adapters(), "providers": llm.known_providers(),
                 "tasks": {k: _describe_tasks(d) for k, d in _task_sets().items()},
+                "guide": own.guide(),
                 "docker": {"ok": not why, "why": why},
                 "models": list(dict.fromkeys(filter(None, (os.getenv(k) for k in (
                     "FASTMODEL", "COMPLEXMODEL", "BLITZMODEL", "SUMMARYMODEL")))))}
+
+    @app.post("/api/tasks")
+    @_guarded
+    async def example_task():
+        """Eine lauffaehige VFS-Aufgabe als Anfang."""
+        return {"path": str(own.new_task(own.EXAMPLE, vfs=True))}
 
     @app.get("/api/runs")
     @_guarded

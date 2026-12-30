@@ -107,6 +107,58 @@ class WebOberflaecheTest(_Browser):
             knopf.click()
         self.assertEqual(2, neu.value.locator("[data-model]").count())
 
+    def test_erste_eigene_aufgabe_anlegen_und_anleitung_kopieren(self):
+        """G36"""
+        import shutil
+        from toolboxv2.mods.isaa.base.bench import bench_grade
+        from toolboxv2.mods.isaa.base.bench.loader import CHECK_FIELDS, FIELDS
+        shutil.rmtree(self.u.tasks)
+        page = self.seite()
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        page.locator("#only input").first.wait_for()
+        kopieren = page.get_by_role("button", name="Anleitung für neue Aufgaben kopieren")
+        anlegen = page.get_by_role("button", name="VFS-Beispielaufgabe anlegen")
+        self.assertEqual((0, 0), (kopieren.count(), anlegen.count()), "nur bei eigenen Aufgaben")
+        page.get_by_label("Aufgaben", exact=True).select_option("eigene")
+        kopieren.click()
+        page.get_by_text("Kopiert.").wait_for()
+        text = page.evaluate("navigator.clipboard.readText()")
+        for wort in (*FIELDS, *CHECK_FIELDS, self.u.tasks.as_posix(), "validate --task-dir", "summe.txt", "zahl_vergessen.py"):
+            self.assertIn(wort, text)
+        for name in ("check", "equal", "red", "run", "http", "Server", "free_port", "tests_green"):
+            self.assertTrue(hasattr(bench_grade, name) and f"`{name}" in text, name)
+        self.assertNotRegex(text, r"\{(id|origin|task_dir|validate)\}")
+        anlegen.click()
+        page.locator("#only").get_by_label("meine-vfs-aufgabe").wait_for()
+        self.assertEqual((1, 0), (kopieren.count(), anlegen.count()))
+        r = self.u.cli("validate", "--sandbox", "local", "--task-dir", self.u.tasks)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertIn("tools: vfs", (self.u.tasks / "meine-vfs-aufgabe" / "task.yaml").read_text(encoding="utf-8"))
+
+    def test_vorbelegung_stoert_beim_tippen_nicht(self):
+        """Kam die Vorgabe waehrend der Eingabe, wurde daraus 'openai/fastopenai/gut'."""
+        page = self.seite()
+        page.locator("#only input").first.wait_for()
+        self.assertEqual("openai/fast", page.get_by_label("Modelle").input_value())
+        warten = []
+        page.route("**/api/config", lambda r: warten.append(r))
+        page.reload()
+        page.get_by_label("Modelle").focus()
+        while not warten:
+            page.wait_for_timeout(50)
+        warten[0].continue_()
+        page.locator("#only input").first.wait_for()
+        page.keyboard.insert_text("openai/gut")
+        self.assertEqual("openai/gut", page.get_by_label("Modelle").input_value())
+
+    def test_kopieren_verboten_zeigt_den_text(self):
+        page = self.seite()
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
+        page.locator("#only input").first.wait_for()
+        page.get_by_label("Aufgaben", exact=True).select_option("eigene")
+        page.get_by_role("button", name="Anleitung für neue Aufgaben kopieren").click()
+        self.assertIn("task.yaml", page.locator("#own pre").inner_text())
+
     def test_aufgaben_einzeln_abwaehlen(self):
         page = self.seite()
         page.locator("#only input").first.wait_for()

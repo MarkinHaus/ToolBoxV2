@@ -2,7 +2,7 @@ id: vfs-ordnen
 level: fast
 title: Ordner aufräumen, nur mit dem VFS
 title_en: Tidy up a folder, with the VFS only
-timeout: 600
+timeout: 300
 steps: 60
 tools: vfs
 prompt: |

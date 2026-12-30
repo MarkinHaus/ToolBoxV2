@@ -40,7 +40,7 @@ python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemin
 | `vfs-deadlock` | besonders schwer | 45 min | Deadlock aus einem Stack-Auszug finden und beheben |
 | `laden-aus-tb-home` | besonders schwer | 60 min | Mods und Flows auch aus `TB_HOME` laden |
 
-Ein weiterer Test für das VFS: `vfs-ordnen` (schnell, 10 min), ein Ordner voller Rechnungen, ohne Shell zu sortieren.
+Ein weiterer Test für das VFS: `vfs-ordnen` (schnell, 5 min), ein Ordner voller Rechnungen, ohne Shell zu sortieren.
 
 ## Guter oder schlechter Prompt
 
@@ -92,6 +92,9 @@ Die Aufrufe von `pi` und `hermes` folgen deren Doku und sind nicht gegen die ech
 ```bash
 python -m toolboxv2.mods.isaa.base.bench new meine-aufgabe
 ```
+
+   Oder in der Web-UI: „Aufgaben“ → „eigene“ → „VFS-Beispielaufgabe anlegen“. „Anleitung für neue Aufgaben kopieren“ legt
+   Format, Regeln und Beispiel in die Zwischenablage, für ein LLM oder Entwickler.
 
 2. Dateien anpassen, siehe unten.
 3. Prüfen. Startzustand 0, Musterlösung 100, jeder typische Fehler nicht bestanden, sonst Exit 1. Den Befehl mit deinem Ordner gibt `new` aus.

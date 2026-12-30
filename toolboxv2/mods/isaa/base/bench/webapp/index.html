@@ -14,7 +14,7 @@
  <div><label class="f" for="prompt">{{Prompt}}</label><select id="prompt"><option value="good">{{gut}}</option><option value="poor">{{schlecht}}</option><option value="both">{{beide vergleichen}}</option></select></div>
  <div><label class="f" for="timeout">{{Zeitlimit für alle (Minuten)}}</label><input id="timeout" type="number" min="1" max="120" placeholder="{{aus der Aufgabe}}"></div>
  <p class="small" style="grid-column:1/-1;margin:0" id="boxhint" role="status"></p>
- <fieldset style="grid-column:1/-1"><legend class="muted small">{{Auswahl}}</legend><div id="only"></div></fieldset>
+ <fieldset style="grid-column:1/-1"><legend class="muted small">{{Auswahl}}</legend><div id="only"></div><div id="own"></div></fieldset>
 </div><p class="err" id="formerr" role="alert"></p>
 <button class="main" type="submit" id="start" disabled>{{Lauf starten}}</button></form></section>
 <section class="card" id="run" hidden></section>
@@ -41,7 +41,23 @@ function drawTasks() {
   const t = cfg.tasks[$("tasks").value];
   $("only").replaceChildren(...t.tasks.map(x => h("label", {class: "task"}, h("input", {type: "checkbox", value: x.id, checked: true}),
     titled(x), h("span", {class: "muted small"}, ` · ${level(x.level)} · ${Math.round(x.timeout / 60)} min`))));
-  $("formerr").textContent = t.error || (t.tasks.length ? "" : T`Noch keine Aufgaben in ${t.path}`);
+  $("formerr").textContent = t.error;
+  drawOwn(t);
+}
+function drawOwn(t) {
+  const own = $("tasks").value === "eigene", empty = !t.tasks.length && !t.error;
+  const note = h("p", {class: "muted small", role: "status"}, empty ? T`Noch keine Aufgaben in ${t.path}` : T`Ordner: ${t.path}`);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(cfg.guide); note.textContent = T`Kopiert. Füge es einem LLM ein oder gib es weiter.`; }
+    catch { note.replaceChildren(T`Der Browser lässt das Kopieren nicht zu. Hier zum Markieren:`, h("pre", {}, cfg.guide)); }
+  };
+  const create = async () => {
+    try { await api("/api/tasks", {}); cfg = await api("/api/config"); drawTasks(); }
+    catch (e) { note.textContent = e.message; }
+  };
+  $("own").replaceChildren(...own ? [note, h("div", {class: "row"},
+    empty && h("button", {type: "button", onclick: create}, T`VFS-Beispielaufgabe anlegen`),
+    h("button", {type: "button", title: T`Format, Regeln und Beispiel als Text, für ein LLM oder Entwickler`, onclick: copy}, T`Anleitung für neue Aufgaben kopieren`))] : []);
 }
 function drawBox() {
   const local = $("sandbox").value === "local";
@@ -53,7 +69,7 @@ async function init() {
   cfg = await api("/api/config");
   const names = cfg.providers.join(", ") || T`keine, API-Schlüssel fehlt`;
   $("mhint").textContent = T`Eins je Zeile, mit Anbieter davor. Eigener Name: name=modell. Anbieter: ${names}`;
-  if (cfg.models.length && !$("models").value) $("models").value = cfg.models[0];
+  if (cfg.models.length && !$("models").value && document.activeElement !== $("models")) $("models").value = cfg.models[0];
   $("adapters").replaceChildren(...cfg.adapters.map((a, i) => h("label", {title: a.why, class: a.ok ? "" : "muted"},
     h("input", {type: "checkbox", value: a.name, disabled: !a.ok, checked: !i}), a.name,
     !a.ok ? " " + T`(nicht installiert)` : a.local && " " + T`(nur lokal)`)));

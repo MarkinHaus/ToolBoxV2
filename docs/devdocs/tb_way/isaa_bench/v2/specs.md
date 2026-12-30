@@ -139,7 +139,7 @@ tasks/<id>/
 
 **Falsch:** nur eine der zwei Sperren; Aufräumen in `__del__` gestrichen und Watcher laufen weiter.
 
-### T6 `vfs-ordnen` · schnell · 10 min · Start `files/` · nur VFS (Nachtrag)
+### T6 `vfs-ordnen` · schnell · 5 min · Start `files/` · nur VFS (Nachtrag)
 
 **Auftrag:** Rechnungen nach Jahr und Nummer ablegen, doppelte entfernen, Summen je Jahr schreiben, eine Adresse überall ersetzen.
 
@@ -184,6 +184,7 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G30 | Startzustand ist ein Commit der ToolBox (`start`) oder ein Ordner `files/` |
 | G31 | `tools: vfs` nimmt dem Agenten die Shell. Bewertet wird der Ordner auf der Platte. `pi`, `hermes` und eigene Programme haben kein VFS und werden abgelehnt |
 | G32 | `bench new <id>` legt eine Aufgabe an, die `validate` sofort besteht. Musterlösung und Fehler dürfen Python-Skripte sein |
+| G36 | Web-UI, eigene Aufgaben: Gibt es noch keine, legt ein Knopf eine lauffähige VFS-Aufgabe an. Ein zweiter kopiert eine Anleitung, die ohne das Repo reicht, in der Sprache der UI |
 
 **Gleiche Bedingungen:**
 
