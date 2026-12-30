@@ -307,6 +307,16 @@ class ReviewTest(BarCase):
                 self.assertEqual(there, processes.app()["running"], shift)
 
 
+class JobNameTest(unittest.TestCase):
+
+    def test_only_a_function_loses_its_dot(self):
+        from toolboxv2.tb_core.tray import menu, processes
+        for label, seen in (("Nap.rest", "● Nap rest"), ("data export notes.v2.txt", "● data export notes.v2.txt")):
+            job = processes.Proc("job:1", label, "job", "running", 1)
+            jobs = next(e for e in menu.build([job], {"running": False, "installed": False}) if e.id == "jobs")
+            self.assertEqual(seen, jobs.children[0].label)
+
+
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("gio"), "needs Linux and gio, which starts programs like GNOME does")
 class LoginLineTest(TrayCase):
 

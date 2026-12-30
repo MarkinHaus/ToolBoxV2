@@ -25,6 +25,11 @@ def _dot(p):
     return "●" if p.state == "running" else "○"
 
 
+def _job(label):
+    """`Mod.function` is `Mod function` here; the dot of a file name stays."""
+    return label.replace(".", " ") if label.replace(".", "", 1).isidentifier() else label
+
+
 def _procs(procs):
     out = []
     for p in [p for p in procs if p.kind in ("service", "daemon", "localui")][:PROCS]:
@@ -59,7 +64,7 @@ def build(procs, app):
         title = (T("Aufträge") if not active else T("Aufträge (1 läuft)") if len(active) == 1 else
                  T("Aufträge ({0} laufen)", len(active)))
         out.append(Entry("jobs", title, children=tuple(
-            Entry(f"proc:{p.id}", f"{_dot(p)} {p.label.replace('.', ' ')}", p.state, bool(p.state == "running"),
+            Entry(f"proc:{p.id}", f"{_dot(p)} {_job(p.label)}", p.state, bool(p.state == "running"),
                   (Entry(f"proc:{p.id}:stop", T("Stoppen")),) if p.state == "running" else ()) for p in jobs[:JOBS])))
     ask = (T("1 Auftrag läuft: trotzdem beenden") if len(active) == 1 else
            T("{0} Aufträge laufen: trotzdem beenden", len(active)))
