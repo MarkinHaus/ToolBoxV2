@@ -25,14 +25,15 @@ jobs:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env: { TB_LIVE: "1", TB_LIVE_PICTURES: "${{ github.workspace }}/pictures", PYTHONUTF8: "1" }
+    env: { TB_LIVE: "1", PYTHONUTF8: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: Install into a venv, like uv tool does
         run: |
-          pip install -q uv && uv venv .v --python 3.12 && mkdir -p pictures
+          pip install -q uv && uv venv .v --python 3.12
+          mkdir -p "$RUNNER_TEMP/pictures" && echo "TB_LIVE_PICTURES=$RUNNER_TEMP/pictures" >> "$GITHUB_ENV"
           echo "PY=$([ "$RUNNER_OS" = Windows ] && echo .v/Scripts/python.exe || echo .v/bin/python)" >> "$GITHUB_ENV"
       - run: uv pip install -q --python "$PY" -e ".[web,tray]" pytest pytest-asyncio
       - &web
@@ -50,7 +51,7 @@ jobs:
             $([ "$RUNNER_OS" = Windows ] && echo --deselect $T/test_quit.py::LimitsTest::test_another_tb_home_goes_on)
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "tray-${{ matrix.os }}", path: pictures }
+        with: { name: "tray-${{ matrix.os }}", path: "${{ runner.temp }}/pictures" }
 
   installer:
     strategy:
@@ -75,14 +76,15 @@ jobs:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    env: { TB_LIVE: "1", TB_LIVE_PICTURES: "${{ github.workspace }}/pictures", PYTHONUTF8: "1" }
+    env: { TB_LIVE: "1", PYTHONUTF8: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: Install
         run: |
-          pip install -q uv && uv venv .v --python 3.12 && mkdir -p pictures
+          pip install -q uv && uv venv .v --python 3.12
+          mkdir -p "$RUNNER_TEMP/pictures" && echo "TB_LIVE_PICTURES=$RUNNER_TEMP/pictures" >> "$GITHUB_ENV"
           echo "PY=$([ "$RUNNER_OS" = Windows ] && echo .v/Scripts/python.exe || echo .v/bin/python)" >> "$GITHUB_ENV"
       - run: uv pip install -q --python "$PY" -e ".[web,tray]" pytest pytest-asyncio
       - *web
@@ -100,4 +102,4 @@ jobs:
         run: $PY -m pytest toolboxv2/tb_core/tray/tests/test_live.py -k App -v -s --tb=short --tb-tiers fast,slow,online
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "app-${{ matrix.os }}", path: pictures }
+        with: { name: "app-${{ matrix.os }}", path: "${{ runner.temp }}/pictures" }

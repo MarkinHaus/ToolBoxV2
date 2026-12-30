@@ -10,7 +10,7 @@ U.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes
 U.GetMenuItemCount.argtypes = [ctypes.c_void_p]
 U.GetMenuStringW.argtypes = [ctypes.c_void_p, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
 MN_GETHMENU, WM_RBUTTONUP, TRAY_MESSAGE, BY_POSITION = 0x01E1, 0x0205, 0x0400 + 11, 0x400      # pystray: WM_USER + 11
-ENTER, ESC, RIGHT, DOWN, ALT = 0x0D, 0x1B, 0x27, 0x28, 0x12
+ENTER, ESC, RIGHT, DOWN = 0x0D, 0x1B, 0x27, 0x28
 
 
 def icon_processes():
@@ -67,11 +67,19 @@ def _popups():
     return [h for h, name, _ in _windows() if name == "#32768" and U.IsWindowVisible(h)]
 
 
+def _to_front(hwnd):
+    """A real click on the icon allows it to come to the front; our message does not. Else the keys go to another window."""
+    U.SystemParametersInfoW(0x2001, 0, None, 0)                         # SPI_SETFOREGROUNDLOCKTIMEOUT: none
+    me, other = ctypes.WinDLL("kernel32").GetCurrentThreadId(), U.GetWindowThreadProcessId(U.GetForegroundWindow(), None)
+    U.AttachThreadInput(me, other, True)
+    U.SetForegroundWindow(hwnd)
+    U.AttachThreadInput(me, other, False)
+
+
 def open_menu(pid):
     U.SetCursorPos(400, 400)
     before = set(_popups())
-    _key(ALT)                       # who had the last key may hand over the foreground; a real click on the icon does it too
-    U.AllowSetForegroundWindow(pid)
+    _to_front(icon_windows(pid)[0])
     for hwnd in icon_windows(pid):
         U.PostMessageW(hwnd, TRAY_MESSAGE, 0, WM_RBUTTONUP)
         try:
