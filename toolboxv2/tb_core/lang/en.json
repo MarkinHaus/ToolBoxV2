@@ -712,6 +712,7 @@
   "Der Agent wird gestartet": "Starting the agent",
   "Mindestens ein Modell und ein Adapter nötig": "At least one model and one adapter are needed",
   "timeout muss zwischen 1 und 7200 Sekunden liegen": "timeout must be between 1 and 7200 seconds",
+  "Lauf {0} lässt sich nicht fortsetzen, diese Aufgaben haben sich seitdem geändert: {1}. Bitte neu starten": "Run {0} cannot be continued, these tasks have changed since then: {1}. Please start a new run",
   "Fehlende Aufgaben nachholen: {0}": "Run the missing tasks: {0}",
   "Fehlende Aufgaben: {0} (nicht gelaufen, technischer Fehler oder nicht bewertet). Nachholen: {1}": "Missing tasks: {0} (not run, technical error or not graded). Run them: {1}",
   "Fehlende Aufgaben eines Laufs nachholen, Fertiges bleibt": "Run the missing tasks of a run, finished ones stay",

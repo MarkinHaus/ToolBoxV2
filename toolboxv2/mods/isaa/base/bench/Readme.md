@@ -24,8 +24,8 @@ python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemin
 | Befehl | Zweck |
 |---|---|
 | `run`, `multirun` | messen. `--task <id>` wählt Aufgaben, `--timeout` ersetzt ihr Zeitlimit. `multirun` misst vorhandene Berichte nur mit `--no-skip` neu |
-| `retry [lauf]` | nur nachholen, was fehlt: nach Abbruch, technischem Fehler oder ohne Bewertung. Ohne Namen der letzte Lauf mit Lücken. Der Bericht aus `-o` wird ersetzt, ein Dashboard danach mit `dashboard` neu erzeugen |
-| `ui`, `dashboard a.json b.json` | Web-UI; HTML-Vergleich aus Berichten |
+| `retry [lauf]` | einen Lauf fortsetzen, in der Web-UI „Fortsetzen“. Macht nur, was fehlt: nach Abbruch, technischem Fehler oder ohne Bewertung. Ohne Namen der letzte Lauf mit Lücken. Der Bericht aus `-o` wird ersetzt, ein Dashboard danach mit `dashboard` neu erzeugen |
+| `ui`, `dashboard a.json b.json` | Web-UI, auch in `tb local-ui` unter „isaa bench“; HTML-Vergleich aus Berichten |
 | `validate` | Aufgaben ohne Modell prüfen |
 | `new <id>` | eigene Aufgabe aus einer Vorlage anlegen |
 | `list` | Aufgaben, Checks und Adapter |

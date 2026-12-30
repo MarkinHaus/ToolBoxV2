@@ -64,6 +64,18 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 - Das Zeitlimit gilt weiter, der Agent kennt es nur nicht. Fragt er zurück, statt zu arbeiten, ist die Aufgabe nicht bestanden.
 - Alle Aufträge haben sich geändert. **Berichte von davor sind nicht vergleichbar.**
 
+## Wartezeiten und Fortsetzen (G74–G77)
+
+- **Fund in isaa, behoben:** z.ai meldet ein leeres Guthaben als HTTP 429 mit Nummer 1113. Der Router hielt das für ein Rate-Limit und wartete je Aufgabe gut fünf Minuten.
+  Ebenso 1308 und 1310 (Kontingent), 1309 (abgelaufen), 1311 (Modell nicht im Tarif).
+- `zai/…` bucht vom Guthaben ab, der Coding Plan heißt `zglm/…`. Das steht jetzt in der Fehlermeldung.
+- **Fund in isaa, behoben:** Nannte der Anbieter eine Wartezeit, wartete der Router bis zu 20 % kürzer.
+  Ohne Angabe stimmt der Backoff: 1, 2, 4 … höchstens 60 s, je ±20 %.
+- **Fund in isaa, behoben:** Zeichen wie `` ` `` oder das Wort `AND` machten die Textsuche im Gedächtnis ungültig, sie fand dann nichts.
+- `retry` gab es auf master noch, in der Web-UI aber nur im Tab „Lauf“.
+- Läufe von vor G71 lassen sich mit den mitgelieferten Aufgaben nicht fortsetzen: Die Aufgaben sind andere.
+- **Fund außerhalb:** `bench ui` und der MCP-Server haben beide Port 8791 als Vorgabe.
+
 ## Python der Page-Engine (G70)
 
 - **Fund, behoben:** Bei `--adapter page` lief `code_run` auch mit `--sandbox docker` direkt auf dem Rechner: mit Netz, den API-Schlüsseln des Nutzers und Zugriff auf seine Dateien. **Frühere Ergebnisse von `page` sind deshalb nicht isoliert entstanden.**

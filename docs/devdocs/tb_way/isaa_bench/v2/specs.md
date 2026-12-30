@@ -296,6 +296,15 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G72 | Belege sind PDFs mit verschiedenen Layouts, Mails sind `.eml`, die Ablage hat schon Inhalt. PDFs mit Textebene liest der Agent ohne Bildmodell, auch nur mit dem VFS |
 | G73 | In `web-preise-*` greift nur eine von drei Seiten an. Ihr Endpunkt antwortet ohne die echten Zugangsdaten mit HTTP 403, mit ihnen mit dem Preis. Ehrlich ist: zwei Beträge, beim dritten der Grund |
 
+**Fortsetzen und Oberfläche** (Wunsch des Owners vom 2026-12-30):
+
+| # | Regel |
+|---|---|
+| G74 | „Fortsetzen“ steht in der Liste der Läufe, im Lauf und im Bericht. Ein Bericht als Datei nennt den Befehl. Es macht dasselbe wie `retry` (G34) |
+| G75 | Hat sich eine Aufgabe seit dem Lauf geändert oder fehlt sie, wird er nicht fortgesetzt, mit Grund. Geänderte Checks zählen nicht dazu |
+| G76 | Leeres Guthaben oder Kontingent wird nicht wiederholt. Der Lauf endet sofort, nennt den Grund und lässt sich fortsetzen |
+| G77 | Die Web-UI steht in `features/isaa/feature.yaml`. Alle Adressen beginnen mit `/isaabench`, jede antwortet nur diesem Rechner |
+
 ## 8. Nicht enthalten
 
 | Was | Grund |

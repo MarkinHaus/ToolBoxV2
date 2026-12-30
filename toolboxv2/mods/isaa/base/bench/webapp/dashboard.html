@@ -56,10 +56,24 @@ const differs = t => new Set(R.map(r => { const xs = tries(r, t); return xs.leng
 $("diff").onchange = drawTasks;
 $("diffl").hidden = R.length < 2;
 
+// Laeufe, in denen etwas fehlt. Aus der Web-UI geoeffnet mit Knopf, als Datei mit dem Befehl
+const HOME = "/isaabench", served = location.pathname.startsWith(HOME + "/api/");
+const runOf = r => r.metadata.run || (location.pathname.match(/\/runs\/([\w-]+)\//) || [])[1];
+const unfinished = [...new Set(R.filter(r => r.error || r.metadata.aborted || r.results.some(x => x.error || x.grader_error)).map(runOf).filter(Boolean))];
+function resumeCard() {
+  if (!unfinished.length) return null;
+  const err = h("p", {class: "err", role: "alert"});
+  const go = id => fetch(`${HOME}/api/runs/${id}/retry`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})
+    .then(async r => { if (r.ok) location.href = `${HOME}#${id}`; else err.textContent = (await r.json()).error; }).catch(e => { err.textContent = e.message; });
+  return h("div", {class: "card", id: "resume"}, h("p", {}, T`Hier fehlt noch etwas: nicht gelaufen, technischer Fehler oder nicht bewertet. Fortsetzen macht nur das, Fertiges bleibt.`),
+    unfinished.map(id => served ? h("button", {type: "button", onclick: () => go(id)}, unfinished.length > 1 ? T`Lauf ${id} fortsetzen` : T`Fortsetzen`)
+      : h("pre", {}, `python -m toolboxv2.mods.isaa.base.bench retry ${id}`)), err);
+}
 function draw() {
   const kinds = new Set(R.map(r => r.metadata.sandbox).filter(Boolean));
   $("sub").textContent = T`${R.length} Berichte · ${allTasks.length} Aufgaben`;
   $("notes").replaceChildren(...[
+    resumeCard(),
     kinds.size > 1 && h("div", {class: "card", "data-warn": "sandbox"}, mark("warnc", "⚠", T`Isolierte und nicht isolierte Läufe gemischt.` + " "),
       T`Ohne Isolierung kann ein Agent ins Netz und Lösungen nachschlagen. Fair ist der Vergleich nur mit gleicher Sandbox.`),
     legacy && h("div", {class: "card"}, mark("warnc", "⚠", T`Altes Format.` + " "),

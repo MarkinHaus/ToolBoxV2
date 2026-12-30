@@ -1,6 +1,7 @@
 """Aufgaben laden (Specs v2 §5). Kaputtes bricht mit Grund ab, statt still zu fehlen."""
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -95,3 +96,14 @@ def load_tasks(task_dir: str | Path, only: list[str] | None = None) -> list[Task
     if not tasks:
         raise ValueError(T("Keine Aufgaben in {0}", task_dir))
     return sorted(tasks, key=lambda t: (LEVELS.index(t.level), t.id))
+
+
+def fingerprint(task: Task) -> str:
+    """Kennung dessen, was der Agent bekommt: Auftrag, Werkzeuge, Dateien, Seiten. Die Checks gehoeren nicht dazu, ein
+    reparierter Grader darf einen Lauf fortsetzen."""
+    h = hashlib.sha256(repr((task.prompt, task.prompt_poor, task.tools, task.start)).encode())
+    for folder in ("files", "pages"):
+        for p in sorted((task.path / folder).rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts:
+                h.update(repr((p.relative_to(task.path).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest())).encode())
+    return h.hexdigest()[:16]

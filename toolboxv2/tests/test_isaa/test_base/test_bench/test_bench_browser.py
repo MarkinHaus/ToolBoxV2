@@ -204,7 +204,7 @@ class DashboardDateiTest(_Browser):
 
 class WebOberflaecheTest(_Browser):
     setUp, start, stop, http = _Web.setUp, _Web.start, staticmethod(_Web.stop), _Web.http
-    modelle, fertiger_lauf = _Web.modelle, _Web.fertiger_lauf
+    modelle, fertiger_lauf, lauf, warte = _Web.modelle, _Web.fertiger_lauf, _Web.lauf, _Web.warte
 
     def seite(self):
         page = self.browser()
@@ -302,7 +302,7 @@ class WebOberflaecheTest(_Browser):
         page.locator("#only input").first.wait_for()
         self.assertEqual(["openai/fast", "openai/complex"], [page.get_by_label(f"{x}-Modell").input_value() for x in ("Fast", "Complex")])
         warten = []
-        page.route("**/api/config", lambda r: warten.append(r))
+        page.route("**/isaabench/api/config", lambda r: warten.append(r))
         page.reload()
         page.get_by_label("Fast-Modell").focus()
         while not warten:
@@ -364,8 +364,8 @@ class WebOberflaecheTest(_Browser):
             weiter.set()
             page.locator("[data-job=gut]").get_by_text("fertig").wait_for(timeout=120000)
         texte = []
-        for lauf in self.http("/api/runs")["runs"]:
-            page.goto(f"http://127.0.0.1:{self.port}/api/runs/{lauf['id']}/dashboard.html")
+        for lauf in self.http("/isaabench/api/runs")["runs"]:
+            page.goto(f"http://127.0.0.1:{self.port}/isaabench/api/runs/{lauf['id']}/dashboard.html")
             texte.append("gleichzeitig" in page.locator("#rank").inner_text())
         self.assertEqual([False, True], texte, "neuester Lauf zuerst")
 
@@ -395,7 +395,7 @@ class WebOberflaecheTest(_Browser):
         for falsch in ("", "0", "21"):
             feld.fill(falsch)
             start.click()
-        self.assertEqual([], self.http("/api/runs")["runs"], "falsche Zahl startet nichts")
+        self.assertEqual([], self.http("/isaabench/api/runs")["runs"], "falsche Zahl startet nichts")
         feld.fill("2")
         self.bild(page, "formular_durchgaenge")
         start.click()
@@ -409,10 +409,43 @@ class WebOberflaecheTest(_Browser):
             page.get_by_role("link", name="Bericht öffnen").click()
         self.assertEqual("0 bis 80 %", neu.value.locator("[data-range]").inner_text())
 
+    def test_fortsetzen_in_liste_und_bericht(self):
+        """G74, G76: Guthaben leer, der Lauf bricht ab. Danach geht es an jeder Stelle weiter, an der man ihn sieht."""
+        self.u.task("zweite")
+        gut = self.u.llm.models["gut"]
+        self.u.llm.models["gut"] = lambda p, b: ("HTTP", 429, {"error": {"code": "1113", "message": "Insufficient balance or no resource package."}})
+        rid = self.lauf("gut", parallel=False)
+        self.warte(rid)
+        self.assertLessEqual(len(self.u.llm.asked("gut")), 3, "nicht minutenlang wiederholt")
+        page = self.seite()
+        page.goto(f"http://127.0.0.1:{self.port}/#{rid}")
+        zeile = page.locator("[data-job=gut]")
+        zeile.get_by_text("Guthaben oder Kontingent beim Anbieter verbraucht").wait_for()
+        knopf = page.locator(f"[data-resume='{rid}']")
+        self.assertEqual("Fortsetzen (2)", knopf.inner_text())
+        self.bild(page, "fortsetzen_liste")
+        bericht_ = f"http://127.0.0.1:{self.port}/isaabench/api/runs/{rid}/dashboard.html"
+        page.goto(bericht_)
+        self.assertIn("Guthaben", page.locator("#rank").inner_text())
+        self.bild(page, "fortsetzen_bericht")
+        datei = self.u.root / "bericht.html"
+        datei.write_bytes(self.http(f"/isaabench/api/runs/{rid}/dashboard.html?laden=1", raw=True))
+        page.goto(datei.as_uri())
+        self.assertIn(f"retry {rid}", page.locator("#resume").inner_text())
+        self.assertEqual(0, page.locator("#resume button").count())
+        self.u.llm.models["gut"] = gut
+        page.goto(bericht_)
+        page.locator("#resume").get_by_role("button", name="Fortsetzen").click()
+        page.locator("[data-job=gut]").get_by_text("2/2").wait_for(timeout=90000)
+        self.assertEqual((0, 50.0), (self.warte(rid)["missing"], self.http(f"/isaabench/api/runs/{rid}")["jobs"][0]["score"]))
+        page.goto(bericht_)
+        page.locator("#rank td").first.wait_for()
+        self.assertEqual(0, page.locator("#resume").count(), "vollständig: kein Hinweis")
+
     def test_wartezeit_auf_den_anbieter_steht_an_der_aufgabe(self):
         lauf = self.fertiger_lauf(bericht("alpha", latency_ms=60000, waited_ms=30000))
         page = self.browser()
-        page.goto(f"http://127.0.0.1:{self.port}/api/runs/{lauf.split('/')[0]}/dashboard.html")
+        page.goto(f"http://127.0.0.1:{self.port}/isaabench/api/runs/{lauf.split('/')[0]}/dashboard.html")
         self.assertIn("60 s · + 30 s auf den Anbieter gewartet", page.locator("#tasks").inner_text())
 
     def test_kopieren_verboten_zeigt_den_text(self):
