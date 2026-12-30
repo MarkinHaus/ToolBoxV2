@@ -116,7 +116,7 @@ class Source(LoopTest):
         self.e.model([value(5), submit()])
         self.e.start(package)
         self.assertEqual("5", self.e.at_best())
-        self.assertIn("--to", self.e.loop("apply", "--yes", code=1))
+        self.assertIn("to=", self.e.loop("apply", "--yes", code=1))
         self.e.loop("apply", "--yes", "--to", self.e.root / "ziel")
         self.assertEqual("5", (self.e.root / "ziel/src/value.txt").read_text().strip())
         self.assertEqual("1", (package / "start/src/value.txt").read_text().strip())

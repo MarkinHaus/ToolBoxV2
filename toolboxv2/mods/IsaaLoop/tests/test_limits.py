@@ -46,7 +46,7 @@ class Limits(LoopTest):
     def test_what_cannot_be(self):
         self.e.model([value(2), submit()], [value(3), submit()])
         self.e.start(self.e.package(self.e.project(), stop={"rounds": 2, "score": 2}))
-        for args, word in ((["--rounds", 1], "--rounds"), (["--rounds", 9], "score"), (["--minutes", 9], "score")):
+        for args, word in ((["--rounds", 1], "rounds="), (["--rounds", 9], "score"), (["--minutes", 9], "score")):
             self.assertIn(word, self.e.loop("resume", *args, code=1))
         for args in (["--rounds", 0], ["--rounds", "x"], ["--minutes", "nan"], ["--minutes", -1]):
             self.e.loop("resume", *args, code=2)
