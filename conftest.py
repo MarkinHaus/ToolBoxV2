@@ -194,6 +194,7 @@ SLOW = frozenset({
     'toolboxv2/tb_core/tray/tests/test_quit.py',
     'toolboxv2/tb_core/tray/tests/test_cli.py',
     'toolboxv2/tb_core/tray/tests/test_app.py',
+    'toolboxv2/tb_core/tray/tests/test_ways.py',
     'toolboxv2/tb_core/cliAdapter/tests/test_com_tool.py',
     'toolboxv2/tb_core/cliAdapter/tests/test_contract.py::CostTest',
     'toolboxv2/tb_core/cliAdapter/tests/test_logs_tool.py::LargeLogTest',

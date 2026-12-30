@@ -6,6 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ..lang import T
+from .processes import ProcessError
+
 NAME = "ToolBoxV2"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -15,14 +18,23 @@ def _home():
     return str(home())
 
 
+def _login():
+    from . import tb
+    cmd = tb("--sm")
+    if cmd is None:
+        raise ProcessError(T("Die ToolBox ist nicht installiert, nur die App"))
+    return cmd
+
+
 def _windows(on):
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
         if on:
-            python = sys.executable
+            python, *rest = _login()
             code = f"import os,runpy,sys;os.environ['TB_HOME']={_home()!r};sys.argv[1:]=['--sm'];" \
                    "runpy.run_module('toolboxv2',run_name='__main__')"
-            winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, subprocess.list2cmdline([python, "-c", code]))
+            winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(
+                [python, "-c", code] if rest[0] == "-m" else [python, *rest]))
         else:
             try:
                 winreg.DeleteValue(key, NAME)
@@ -37,7 +49,7 @@ def _mac(on):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(plistlib.dumps({
         "Label": "com.toolboxv2.tray", "RunAtLoad": True, "EnvironmentVariables": {"TB_HOME": _home()},
-        "ProgramArguments": [sys.executable, "-m", "toolboxv2", "--sm"]}))
+        "ProgramArguments": _login()}))
 
 
 def _linux(on):
@@ -46,7 +58,7 @@ def _linux(on):
     if not on:
         return path.unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    run = shlex.join(["env", f"TB_HOME={_home()}", sys.executable, "-m", "toolboxv2", "--sm"])
+    run = shlex.join(["env", f"TB_HOME={_home()}", *_login()])
     path.write_text(f"[Desktop Entry]\nType=Application\nName=ToolBox\nExec={run}\nTerminal=false\n", encoding="utf-8")
 
 

@@ -142,7 +142,8 @@ class Entry:
 | Ohne Änderung | kein Kindprozess, kein Netz, kein Schreiben |
 | Grenze Speicher | höchstens **35 MB** (Linux; heute 54 MB und mehr). Entwurf gemessen: 18,7 MB. Unter 5 MB ginge nur ohne Python, das ist verworfen |
 | Grenze CPU im Leerlauf | höchstens **0,3 %** eines Kerns. Entwurf gemessen: 0,025 % |
-| Windows, macOS | gleiche Bauart; die Grenze wird in Phase 7 gemessen und hier eingetragen |
+| Windows, macOS | gleiche Bauart. In Wine lässt sich Speicher nicht messen, darum erst in Phase 9 auf echten Geräten |
+| Verpackte App | der Sidecar lädt heute ganz `toolboxv2`: rund 55 MB. In Phase 8 muss `--tray` davor abzweigen |
 
 Fehler: `ProcessError` (geht nicht, mit Grund) und `NoDesktop` (kein Icon möglich, mit Grund). Beide stehen im Log, nichts wird verschluckt.
 
@@ -157,7 +158,7 @@ Das Rust-Tray wird entfernt (E13). Die App hat dann kein eigenes Icon und kein e
 | App meldet sich an | `GET /tray/events` an der localUI mit den Kopfzeilen `X-ToolBox-App: <Version>` und `X-ToolBox-Exe: <Pfad>`. Kopfzeilen statt Adresse, damit keine Webseite einen Programmpfad unterschieben kann. Solange die Verbindung steht, gilt die App als „läuft“ |
 | Tray an App | Ereignis `{"type": "app", "do": "show" \| "mode_app" \| "mode_hud" \| "quit"}`, dazu wie heute `open_url` |
 | App starten | gestartet wird der Pfad, unter dem sich die App zuletzt gemeldet hat, sonst der von `tb gui install`. So wird auch eine App gefunden, die über ihren eigenen Installer kam |
-| App startet zuerst | Ihr Sidecar ruft `tray.ensure()` auf. Verpackt gibt es kein `python -m`, darum startet er sich selbst mit `tb-worker --tray` |
+| App startet zuerst | Ihr Sidecar ruft `tray.ensure()` auf. Verpackt gibt es kein `python -m`, darum startet er sich selbst mit `tb-worker --tray`. Klicks, Terminal und Autostart laufen über das installierte `tb` (`<TB_HOME>/bin`, sonst `PATH`). Fehlt es, nennt das Tray den Grund |
 | App ohne ToolBox | Vor der Installation gibt es kein Tray, nur das Fenster des Installers |
 
 | Route | Zweck |

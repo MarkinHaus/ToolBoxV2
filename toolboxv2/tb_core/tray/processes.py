@@ -45,6 +45,8 @@ def _since(pid):
 def _what(argv):
     """(kind, name) of a command line, None if it is no `tb`."""
     names = [os.path.basename(a).lower() for a in argv]
+    if {"--tray", "--tb-tray"} & {*argv[:4]}:           # packed: the icon and its clicks (tray.command)
+        return "own", ""
     if any(n.startswith("tb-worker") for n in names[:1]) or "toolboxv2.tb_core.localui.desktop" in names:
         return "localui", ""
     if "icon.py" in names[:3] or "job_runner.py" in names:
@@ -115,8 +117,8 @@ def find(everything=False):
         if name == "tray" or not (s["running"] or s["auto_start"]):
             continue
         known |= {s["pid"]} if s["running"] else set()
-        out.append(Proc(f"service:{name}", name, "service", "running" if s["running"] else "stopped", s["pid"],
-                        _since(s["pid"]) if s["running"] else None))
+        now = ("running", s["pid"], _since(s["pid"])) if s["running"] else ("stopped",)
+        out.append(Proc(f"service:{name}", name, "service", *now))
     a = app()
     if a["running"]:
         known.add(a["pid"])

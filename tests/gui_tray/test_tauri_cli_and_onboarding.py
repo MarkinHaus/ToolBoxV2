@@ -124,7 +124,7 @@ def test_daemon_setzt_tb_tray_url_vor_tray_start():
     src = (Path(__file__).resolve().parents[2] / "toolboxv2" / "__main__.py").read_text(encoding="utf-8")
     assert 'os.environ["TB_TRAY_URL"] = _tray_url' in src
     assert src.index('os.environ["TB_TRAY_URL"] = _tray_url') < src.index(
-        "from toolboxv2.utils.extras.fallback_tray import run_fallback_tray"
+        "tray.ensure()"
     )
 
 

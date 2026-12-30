@@ -585,6 +585,7 @@
   "PID {0}: {1}": "PID {0}: {1}",
   "localUI antwortet nicht: {0}": "localUI does not answer: {0}",
   "localUI": "localUI",
+  "Die ToolBox ist nicht installiert, nur die App": "The ToolBox is not installed, only the app",
   "Kein Terminalprogramm gefunden": "No terminal program found"
  },
  "web": {

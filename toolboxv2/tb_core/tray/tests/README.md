@@ -9,6 +9,7 @@ Ausführen: `tb --test desktop` · mit Windows (Wine) und echter Leiste: `tb --t
 | `test_quit` | was „Beenden“ beendet und was nie: A2, A3, A7, A13 | slow |
 | `test_cli` | `tb tray`, Autostart, Seite im echten Terminal: A8, A9, A10 | slow |
 | `test_app` | Tray und Tauri-App, wer `/tray/*` benutzen darf: A11, A12 | slow |
+| `test_ways` | Beenden über localUI, verpackte App, gelöschter Datenordner, Wettlauf um die Sperre (Phase 7) | slow |
 | `test_panel` | `xfce4-panel` mit echtem Mauszeiger: A1, A2 | online |
 | `test_windows` | Windows oder Wine, mit Maus und Tasten: A1, A2, A4, A10, A16 | online |
 

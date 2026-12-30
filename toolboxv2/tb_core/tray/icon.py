@@ -7,6 +7,7 @@ import importlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 
@@ -87,7 +88,11 @@ class Shell:
 
 
 def main(info, *tray):
-    held = lock(Path(info) / "tray.lock")
+    for _ in range(10):             # `running()` holds it for a moment, another icon for good
+        held = lock(Path(info) / "tray.lock")
+        if held is not None:
+            break
+        time.sleep(0.05)
     if held is None:
         return 0
     shell = Shell(info, tray)

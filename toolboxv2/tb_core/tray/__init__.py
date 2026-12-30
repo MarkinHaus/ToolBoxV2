@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-START_S = 45
+START_S = 80            # a busy Windows needs its time; if the icon ends, nobody waits
 
 
 class NoDesktop(Exception):
@@ -68,9 +68,20 @@ def packed():
                 or Path(sys.executable).stem.startswith("tb-worker"))
 
 
+def tb(*args):
+    """Command line of `tb <args>`; None: the packed app is there, but no ToolBox is installed."""
+    if not packed():
+        return [sys.executable, "-m", "toolboxv2", *args]
+    import shutil
+
+    from toolboxv2.tb_manifest import home
+    found = shutil.which("tb", path=str(home() / "bin")) or shutil.which("tb")
+    return [found, *args] if found else None
+
+
 def command(*args):
     """Command line of `tb tray <args>`."""
-    return [sys.executable, *(["--tb-tray"] if packed() else ["-m", "toolboxv2", "tray"]), *args]
+    return tb("tray", *args) or [sys.executable, "--tb-tray", *args]
 
 
 def _spawn():
