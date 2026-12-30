@@ -146,7 +146,7 @@ class Entry:
 | Menü bauen, Klick ausführen | je ein kurzer eigener Prozess (`tb tray menu --json`, `tb tray do <id>`), der danach weg ist |
 | Prüfung alle 2 s | nur Änderungszeit der Zustandsdateien und ob die bekannten Nummern leben. Keine Suche über alle Prozesse |
 | Ohne Änderung | kein Kindprozess, kein Netz, kein Schreiben |
-| Grenze Speicher | höchstens **35 MB** (Linux; heute 54 MB und mehr). Entwurf gemessen: 18,7 MB. Unter 5 MB ginge nur ohne Python, das ist verworfen |
+| Grenze Speicher | so wenig wie möglich, höchstens **150 MB**, und es wächst nicht mit der Zeit. Vorher galten 35 MB, die Grenze hast du am Ende von Phase 9 gelockert. Unter Linux prüft der Test weiter 35 MB |
 | Grenze CPU im Leerlauf | höchstens **0,3 %** eines Kerns. Entwurf gemessen: 0,025 % |
 | Windows, macOS | gleiche Bauart. In Wine lässt sich Speicher nicht messen, darum in Phase 9 auf echten Geräten gemessen ([`P9_bericht.md`](P9_bericht.md)) |
 | Verpackte App | die ausgelieferte App enthält keinen Sidecar `tb-worker` mehr, sie startet das installierte `tb`. Dann gilt dieselbe Grenze. Nur ein alter, mit `tb gui build-worker` gepackter Worker lädt ganz `toolboxv2` (rund 55 MB) |
@@ -217,7 +217,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
 | A14 | Jeder Text deutsch und englisch | Wächter |
 | A15 | Das Icon ist das Favicon | Linux |
 | A16 | Das Icon-Fenster gehört dem Hauptthread; der Prozess ist weder CLI noch Daemon | Wine, Windows; macOS: ohne Hauptthread kein Icon |
-| A17 | Leerlauf: höchstens 35 MB, höchstens 0,3 % CPU, kein Kindprozess | alle |
+| A17 | Leerlauf: höchstens 150 MB (Linux 35 MB) ohne Wachstum, höchstens 0,3 % CPU, kein Kindprozess | alle |
 
 Jede Prüfung bekommt eine Gegenprobe. Bereich `tb --test desktop`; Wine und Panel laufen als Stufe `online` und werden mit Grund übersprungen, wenn die Programme fehlen. Windows und macOS prüft `.github/workflows/tray.yml` bei jeder Änderung am Tray, dort auch Installieren, Aktualisieren und Deinstallieren mit dem echten Installer.
 

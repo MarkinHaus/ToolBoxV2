@@ -6,6 +6,7 @@ Only with TB_LIVE=1: it operates the menu bar of the machine it runs on and ente
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,14 @@ class LiveCase(TrayCase):
         log = self.home.path / ".info" / "tray.log"
         self.assertEqual(0, p.returncode, (p.stdout + p.stderr)[-1500:] + (log.read_text(errors="replace") if log.exists() else ""))
         return self.status()["icon"]["pid"]
+
+    def memory(self, pid):
+        """MB that belong to this process alone, as Task Manager and Activity Monitor show it."""
+        if WINDOWS:
+            return psutil.Process(pid).memory_info().private / 2**20
+        out = subprocess.run(["footprint", str(pid)], capture_output=True, text=True).stdout
+        size, unit = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", out).groups()
+        return float(size) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[unit]
 
     def fail_with_log(self, why):
         self.fail(f"{why}\n{(self.home.path / '.info' / 'tray.log').read_text(errors='replace')[-3000:]}")
@@ -95,13 +104,10 @@ class IconTest(LiveCase):
                 print("changed:", [x for x in now if now[x] != last.get(x)], flush=True)
             last = now
         after = p.cpu_times()
-        memory = p.memory_info()
-        mb = getattr(memory, "private", memory.rss) / 2**20
-        if not WINDOWS:
-            out = subprocess.run(["footprint", str(icon)], capture_output=True, text=True).stdout
-            print(*out.splitlines()[:6], sep="\n", flush=True)
+        mb = self.memory(icon)
         cpu = (after.user + after.system - before.user - before.system) / seconds * 100
         print(f"idle: {mb:.1f} MB, {cpu:.3f} % CPU", flush=True)
+        self.assertLessEqual(mb, 150)
         self.assertLessEqual(cpu, 0.5)
         self.assertEqual([], [str(c) for c in built.values()], "a menu is built only when something changed")
         self.icon_log_is_empty()
@@ -114,6 +120,22 @@ class IconTest(LiveCase):
         self.gone(job, 40)
         self.gone(icon, 40)
         wait_for(lambda: not self.own(), 20, "nothing is left")
+
+    def test_memory_does_not_grow(self):
+        """The icon is there all day, and every change in the list gives it a new menu."""
+        self.service()
+        icon = self.start()
+
+        def changes(n):
+            for _ in range(n):
+                for what in ("stop", "start"):
+                    self.assertEqual(0, self.tray("do", f"proc:service:ruhe:{what}").returncode)
+                    time.sleep(3)
+            return self.memory(icon)
+        first, last = changes(2), changes(8)
+        print(f"memory: {first:.1f} MB, 16 menus later {last:.1f} MB", flush=True)
+        self.assertLessEqual(last - first, 5)
+        self.icon_log_is_empty()
 
     def test_switched_off_and_on(self):
         icon = self.start()
