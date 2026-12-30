@@ -4,7 +4,6 @@
  "Im Gespräch entstehen Aufgabe und Eval. Ein Entwurf mit demselben Namen geht weiter.": "Task and eval come from the talk. A draft with the same name goes on.",
  "Name oder ganzer Pfad": "Name or full path",
  "Projekt-Ordner, leer = kein Projekt": "Project folder, empty = no project",
- "Modell": "Model",
  "Gespräch beginnen": "Begin the talk",
  "Lauf starten": "Start a run",
  "Paket": "Package",
@@ -97,5 +96,10 @@
  "Neu": "New",
  "Details": "Details",
  "Protokoll": "Log",
- "Unterschied": "Difference"
+ "Unterschied": "Difference",
+ "Offene Gespräche:": "Open talks:",
+ "Fast-Modell": "Fast model",
+ "Complex-Modell": "Complex model",
+ "dasselbe": "the same",
+ "Modelle ändern": "Change models"
 }

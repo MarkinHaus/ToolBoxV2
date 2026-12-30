@@ -32,7 +32,7 @@ class WebCase(LoopTest):
         log = (self.e.root / "ui.log").open("ab")
         self.addCleanup(log.close)
         self.ui = subprocess.Popen([sys.executable, "-m", LOOP, "ui", "--port", str(self.port)], cwd=self.e.root,
-                                   env=self.e.env(COMPLEXMODEL="openai/loop"), stdin=subprocess.DEVNULL,
+                                   env=self.e.env(FASTMODEL="openai/loop", COMPLEXMODEL="openai/loop"), stdin=subprocess.DEVNULL,
                                    stdout=log, stderr=log, start_new_session=True)
         self.addCleanup(self.close)
         for _ in range(300):
@@ -114,6 +114,24 @@ class Runs(WebCase):
         self.assertIn("loop/tempo", said)
         self.assertEqual("5", git(project, "show", "loop/tempo:src/value.txt"))
         self.assertEqual(id_, self.e.status()["id"])                # the terminal sees the same run
+
+    def test_a_round_without_a_change_shows_none(self):
+        self.e.model([value(3), submit()], [submit("nichts")])
+        id_ = self.start(self.e.package(self.e.project(), stop={"rounds": 2}))
+        rows = self.reaches(id_, "fertig")["rows"]
+        diff = [self.http(f"/api/runs/{id_}/diff?commit={r['commit']}&to=before&number={r['round']}&agent=1")["diff"] for r in rows[1:]]
+        self.assertIn("-1\n+3", diff[0])
+        self.assertEqual("", diff[1])
+
+    def test_go_on_while_the_last_process_still_cleans_up(self):
+        docker = self.e.root / "bin/docker"
+        docker.write_text(docker.read_text().replace("import runpy, sys", "import runpy, sys, time\nif sys.argv[1] == 'rm': time.sleep(1.5)"))
+        self.e.model([value(3), submit()], [value(4), submit()])
+        id_ = self.start(self.e.package(self.e.project(), stop={"rounds": 2}))
+        self.http(f"/api/runs/{id_}/pause", {})
+        self.assertEqual(1, self.reaches(id_, "pausiert")["round"])
+        self.http(f"/api/runs/{id_}/resume", {})
+        self.assertEqual(2, self.reaches(id_, "fertig")["round"])
 
     def test_open_changes_need_a_decision(self):
         project = self.e.project()
@@ -269,6 +287,16 @@ class Talking(WebCase):
         self.assertEqual(0, self.ui.returncode)
         left = subprocess.run(["pgrep", "-f", f"IsaaLoop new {self.e.root}"], capture_output=True, text=True).stdout
         self.assertEqual(("", []), (left, self.e.containers()))
+
+    def test_two_models(self):
+        c = self.http("/api/config")
+        self.assertEqual(("openai/loop", ""), (c["model"], c["complex"]))
+        self.e.llm.models["zwei"] = self.e.model([value(3), submit()], [value(4), submit()])
+        id_ = self.start(self.e.package(self.e.project()), complex="openai/zwei")
+        self.assertEqual("openai/loop,openai/zwei", self.reaches(id_, "fertig")["model"])
+        self.http(f"/api/runs/{id_}/resume", {"rounds": 2, "model": "openai/zwei"})
+        r = until(lambda: (r := self.run_(id_))["round"] == 2 and r)
+        self.assertEqual("openai/zwei", r["model"])
 
     def test_limits_have_to_be_numbers(self):
         package = str(self.e.package(self.e.project()))

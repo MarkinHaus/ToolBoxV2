@@ -18,7 +18,10 @@ _terminal = None
 
 
 def say(*text) -> None:
-    print(*text, file=_terminal or sys.stdout, flush=True)
+    try:
+        print(*text, file=_terminal or sys.stdout, flush=True)
+    except OSError:                                     # the terminal is gone; there is still something to put away
+        pass
 
 
 def _quiet() -> Path:
@@ -65,8 +68,13 @@ def parser() -> argparse.ArgumentParser:
             s.add_argument("run", nargs="?", help=T("Name eines Laufs oder sein Anfang; ohne: der letzte"))
         else:
             s.add_argument("package", type=Path, help=T("Ordner mit agenttask.md, eval.py und env.yaml"))
-            s.add_argument("--model", default=os.getenv("COMPLEXMODEL", ""), help=T("Modell des Agents, anbieter/name"))
+            models(s)
         return s
+
+    def models(s):
+        s.add_argument("--model", default="", help=T("Modell für alles, anbieter/name; ohne: $FASTMODEL und $COMPLEXMODEL"))
+        s.add_argument("--fast", default="", help=T("nur das Fast-Modell des Agents"))
+        s.add_argument("--complex", default="", help=T("nur das Complex-Modell des Agents"))
     s = add("new", new, T("Paket im Gespräch anlegen oder an einem Entwurf weiterarbeiten"), run=False)
     s.add_argument("--source", type=Path, help=T("Projekt-Ordner; ohne: kein Projekt"))
     s.add_argument("--json", action="store_true", help=T("für Programme"))
@@ -83,7 +91,9 @@ def parser() -> argparse.ArgumentParser:
     limits(s)
     add("status", status, T("Läufe zeigen")).add_argument("--json", action="store_true", help=T("für Programme"))
     add("pause", pause, T("Nach der laufenden Runde anhalten"))
-    limits(add("resume", resume, T("Nach der letzten fertigen Runde weitermachen; mit --rounds auch, wenn alle Runden gelaufen sind")))
+    s = add("resume", resume, T("Nach der letzten fertigen Runde weitermachen; mit --rounds auch, wenn alle Runden gelaufen sind"))
+    limits(s)
+    models(s)
     add("stop", stop, T("Endgültig beenden, der beste Stand bleibt"))
     s = add("apply", apply, T("Den besten Stand übernehmen"))
     s.add_argument("--yes", action="store_true", help=T("nicht nachfragen"))
@@ -100,8 +110,18 @@ def ui(a) -> int:
     return 0
 
 
+def _models(a, now: str = "") -> str:
+    from .agent import choose_models
+    try:
+        return choose_models(a.model, a.fast, a.complex, now)
+    except ValueError as e:
+        from .loop import LoopError
+        raise LoopError(str(e)) from None
+
+
 def new(a) -> int:
     from .generator import talk
+    model = _models(a)
 
     def tell(**what):
         say(json.dumps(what, ensure_ascii=False))
@@ -113,21 +133,21 @@ def new(a) -> int:
             print(question, end="", file=_terminal, flush=True)
         line = sys.stdin.readline()
         return None if not line else json.loads(line).strip() if a.json else line.strip()
-    if not talk(a.package, a.source, a.model, (lambda *t: tell(say=" ".join(map(str, t)))) if a.json else say, ask):
+    if not talk(a.package, a.source, model, (lambda *t: tell(say=" ".join(map(str, t)))) if a.json else say, ask):
         return ERRORS
     if a.json:
         tell(approved=True)
         return 0
     folder = shlex.quote(str(a.package.expanduser().resolve()))
     say(T("Freigegeben. Los geht es mit: {0}", f"python -m toolboxv2.mods.IsaaLoop start {folder}"
-          + (f" --model {a.model}" if a.model else "")))
+          + (f" --model {model}" if a.model or a.fast or a.complex else "")))
     return 0
 
 
 def check(a) -> int:
     from . import loop, package
     p = package.load(a.package)
-    if problems := loop.missing(p, a.model):
+    if problems := loop.missing(p, _models(a)):
         raise loop.LoopError("\n".join(problems))
     say(T("{0}: alles da", p.name))
     return 0
@@ -136,16 +156,18 @@ def check(a) -> int:
 def start(a) -> int:
     from . import loop
     say(T("Ausgangsstand wird gemessen …"))
-    return _follow(loop.create(a.package, a.model, a.changes, a.rounds, a.minutes))
+    return _follow(loop.create(a.package, _models(a), a.changes, a.rounds, a.minutes))
 
 
 def resume(a) -> int:
     from . import loop
-    return _follow(loop.get(a.run), a.rounds, a.minutes)
+    run = loop.get(a.run)
+    other = _models(a, run.info["model"])
+    return _follow(run, a.rounds, a.minutes, other if other != run.info["model"] else None)
 
 
 def _line(row: dict, many: bool = False) -> str:
-    score = "-" if row["score"] is None else f"{row['score']:g}"
+    score = "-" if row["score"] is None else f"{row['score']:.8g}"
     text = " ".join(row["idea"].split())[:100]
     if row["score"] is None or not text:                # why it does not count
         text = " · ".join(x for x in (text, " ".join(row["notes"].split())[-160:]) if x)
@@ -153,24 +175,30 @@ def _line(row: dict, many: bool = False) -> str:
     return f"{row['round']:>4}  {who}{row['decision']:<8} {score:>10}  {text}"
 
 
-def _follow(run, rounds=None, minutes=None) -> int:
+def _pair(models: str) -> str:
+    fast, _, complex_ = models.partition(",")
+    return T("{0} (Fast) und {1} (Complex)", fast, complex_) if complex_ else fast
+
+
+def _follow(run, rounds=None, minutes=None, model=None) -> int:
     """Work on the run in this process until it is over or paused."""
     from toolboxv2.tb_web import runs
 
     from . import loop
-    job, pressed = loop.begin(run, rounds, minutes), []
+    job, pressed = loop.begin(run, rounds, minutes, model), []
     runner = runs.Runner()
 
     def ctrl_c(*_):
         pressed.append(1)
         loop.interrupted.set()
         runner._interrupt(job.id)
-    for name in ("SIGINT", "SIGTERM", "SIGHUP"):        # the terminal closes: pause too
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), ctrl_c)
+    loop.on_signals(ctrl_c)
     if links := run.info.get("submodules"):
         say(T("Submodule bleiben für die Agents und das Eval leer: {0}", ", ".join(links)))
-    say(T("Lauf {0}, Modell {1}. Strg+C pausiert.", run.id, run.info["model"]))
+    if files := run.info.get("filtered"):
+        say(T("Git-Filter wie LFS laufen nicht. In diesen {0} Dateien sehen Agents und Eval, was Git speichert, bei LFS nur "
+              "Platzhalter: {1}", len(files), ", ".join(files[:5]) + (" …" if len(files) > 5 else "")))
+    say(T("Lauf {0}, Modell {1}. Strg+C pausiert.", run.id, _pair(run.info["model"])))
     shown, many = 0, len(run.state["agents"]) > 1
     runner.start()
     while True:
@@ -195,10 +223,10 @@ def _show(s: dict) -> None:
     names = {runs.WAITS: T("wartet"), runs.RUNS: T("läuft"), runs.DONE: T("fertig"), runs.FAILED: T("fehler"),
              runs.CANCELLED: T("abgebrochen"), runs.PAUSED: T("pausiert"), "unterbrochen": T("unterbrochen")}
     say(T("{0}: {1}, Runde {2}, Score {3} (Anfang {4})", s["id"], names[s["state"]], s["round"],
-            f"{s['best']['score']:g}", f"{s['base']['score']:g}") + (f" · {s['reason']}" if s["reason"] else ""))
+            f"{s['best']['score']:.8g}", f"{s['base']['score']:.8g}") + (f" · {s['reason']}" if s["reason"] else ""))
     if len(s["agents"]) > 1:
         for a in s["agents"]:
-            say("  " + T("Agent {0}: Score {1} aus Runde {2}", a["agent"], f"{a['score']:g}", a["round"]))
+            say("  " + T("Agent {0}: Score {1} aus Runde {2}", a["agent"], f"{a['score']:.8g}", a["round"]))
 
 
 def status(a) -> int:
@@ -251,7 +279,7 @@ def apply(a) -> int:
         raise SourceError(T("Der Lauf hat kein Projekt. Gib mit --to <ordner> an, wohin das Ergebnis soll."))
     if info["head"] is not None:
         branch = space.to_branch(info["head"], best["commit"], T("isaa loop {0}: Score {1} statt {2} nach {3} Runden", run.id,
-                                                                 f"{best['score']:g}", f"{run.state['base']['score']:g}",
+                                                                 f"{best['score']:.8g}", f"{run.state['base']['score']:.8g}",
                                                                  best["round"]))
         look = f"git diff HEAD {branch}" if info["head"] else f"git checkout {branch}"
         say(T("Branch {0} in {1} angelegt. Ansehen: {2}", branch, package.root, look))
@@ -269,6 +297,7 @@ def main(argv=None) -> int:
     a = parser().parse_args(argv)
     log = _quiet()
     from . import agent, evalrun, loop, package, source
+    loop.on_signals(signal.default_int_handler)         # until something finer takes over
     try:
         return a.fn(a)
     except (loop.LoopError, package.PackageError, source.SourceError, evalrun.DockerError,

@@ -174,6 +174,84 @@ class Files(LoopTest):
         base = space.create()["base"]
         self.assertNotIn("isaa_loop", git(space.repo, "ls-tree", "-r", "--name-only", base))
 
+    def test_an_edit_folder_with_nothing_in_it_yet(self):
+        for with_git in (False, True):
+            project = self.e.files(self.e.root / f"leer-{with_git}")
+            (project / "neu").mkdir()
+            if with_git:
+                git(project, "init", "-q")
+                git(project, "add", "-A")
+                git(project, "commit", "-qm", "a")
+            self.begin(project, ["neu"])
+            (self.box / "neu").mkdir(exist_ok=True)
+            (self.box / "neu/a.txt").write_text("a")
+            self.assertEqual(["neu/a.txt"], self.space.changed(self.base, self.back()))
+            shutil.rmtree(self.space.folder)
+            shutil.rmtree(self.box)
+
+    def test_an_edit_folder_that_git_does_not_have(self):
+        project = self.e.project()
+        (project / "neu").mkdir()
+        (project / "neu/a.txt").write_text("a")
+        with self.assertRaisesRegex(SourceError, "source.edit"):
+            self.begin(project, ["neu"], with_changes=False)
+        shutil.rmtree(self.space.folder)
+        self.commit(project, **{".gitignore": "neu/\n"})
+        git(project, "rm", "-rq", "--cached", "neu")
+        git(project, "commit", "-qm", "ignoriert")
+        with self.assertRaisesRegex(SourceError, "source.edit"):
+            self.begin(project, ["neu"])
+
+    def test_settings_of_the_user_and_diff_drivers(self):
+        config = self.e.root / "gitconfig"
+        (self.e.root / "ignore").write_text("*.csv\n")
+        config.write_text(f'[core]\n\texcludesFile = {self.e.root / "ignore"}\n[diff "up"]\n\ttextconv = tr a-z A-Z <\n')
+        with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config)):
+            project = self.e.project(with_git=False)
+            (project / "src/data.csv").write_text("alt")
+            self.begin(project)
+            self.assertTrue((self.box / "src/data.csv").exists())
+            (self.box / "src/new.csv").write_text("neu")
+            self.assertEqual(["src/new.csv"], self.space.changed(self.base, self.back()))
+            shutil.rmtree(self.space.folder)
+            shutil.rmtree(self.box)
+            shutil.rmtree(project)
+            project = self.e.project()
+            self.commit(project, **{".gitattributes": "*.txt diff=up\n", "src__wort.txt": "klein\n"})
+            self.begin(project)
+            (self.box / "src/wort.txt").write_text("gross\n")
+            new = self.back()
+            self.assertIn("+gross", self.space.diff(self.base, new))
+            self.space.to_branch(git(project, "rev-parse", "HEAD"), new, "x")
+        self.assertEqual("gross", git(project, "show", "loop/tempo:src/wort.txt"))
+
+    def test_changes_that_turn_a_file_into_a_folder(self):
+        project = self.e.project()
+        self.commit(project, src__a="a", src__d__x="x")
+        (project / "src/a").unlink()
+        (project / "src/a").mkdir()
+        (project / "src/a/b").write_text("b")
+        shutil.rmtree(project / "src/d")
+        (project / "src/d").write_text("d")
+        self.begin(project, with_changes=True)
+        self.assertEqual(("b", "d"), ((self.box / "src/a/b").read_text(), (self.box / "src/d").read_text()))
+
+    def test_copied_twice(self):
+        project = self.e.project(with_git=False)
+        self.begin(project)
+        (self.box / "src/value.txt").write_text("5")
+        (self.box / "src/neu.txt").write_text("n")
+        self.space.to_folder(self.base, self.back())
+        (self.box / "src/value.txt").write_text("6")
+        (self.box / "src/neu.txt").unlink()
+        last = self.back()
+        (project / "src/value.txt").write_text("vom Nutzer")
+        with self.assertRaises(SourceError):
+            self.space.to_folder(self.base, last)
+        (project / "src/value.txt").write_text("5")
+        self.space.to_folder(self.base, last)
+        self.assertEqual(("6", False), ((project / "src/value.txt").read_text(), (project / "src/neu.txt").exists()))
+
     def test_packages_that_cannot_work(self):
         project = self.e.project()
         package = self.e.package(project)
@@ -288,6 +366,24 @@ result(first, 1, notes="VERSTELLT")
         self.assertEqual("unterbrochen", self.e.status()["state"])
         self.e.loop("stop")
         self.assertEqual(("abgebrochen", []), (self.e.status()["state"], self.e.containers()))
+
+    def test_signals_during_the_first_measurement(self):
+        project = self.e.project()
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            p = self.e.spawn_start(self.e.package(project, "import time\ntime.sleep(60)"))
+            until(self.e.containers)
+            p.send_signal(sig)
+            self.assertEqual(130, p.wait(30))
+            self.assertEqual(([], []), (self.e.containers(), [*self.e.root.rglob("isaa_loop/runs/*")]))
+
+    def test_filters_like_lfs_are_told(self):
+        project = self.e.project()
+        (project / ".gitattributes").write_text("*.bin filter=lfs\n")
+        (project / "src/gross.bin").write_text("zeiger")
+        git(project, "add", "-A")
+        git(project, "commit", "-qm", "lfs")
+        self.e.model([submit()])
+        self.assertRegex(self.e.start(self.e.package(project)), r"LFS.*src/gross\.bin")
 
     def test_ctrl_c_while_the_container_starts(self):
         fake, slow = self.e.root / "bin/docker", self.e.root / "bin/docker-fast"

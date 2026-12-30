@@ -101,6 +101,7 @@ class Workspace:
         self.repo.mkdir(parents=True)
         git(self.repo, "init", "-q", f"--object-format={git(root, 'rev-parse', '--show-object-format') if is_git else 'sha1'}")
         git(self.repo, "config", "gc.auto", "0")
+        git(self.repo, "config", "core.excludesFile", os.devnull)       # what the user ignores everywhere is their affair
         (self.repo / ".git/info").mkdir(exist_ok=True)
         (self.repo / ".git/info/attributes").write_text(ATTRIBUTES)
         if is_git:
@@ -110,11 +111,13 @@ class Workspace:
             else:
                 self._commit(self.repo, "start")
             if changed and with_changes:
+                # First everything goes: a file may have become a folder, or the other way round
+                folders = {n for n in changed if (root / n).is_dir() and not (root / n).is_symlink()}
+                for name in changed:                    # a folder in both: another repository, e.g. a submodule
+                    if name not in folders or not (self.repo / name).is_dir():
+                        _remove(self.repo / name)
                 for name in changed:
-                    if (root / name).is_dir() and not (root / name).is_symlink():
-                        continue                        # another repository in it, e.g. a submodule
-                    _remove(self.repo / name)
-                    if os.path.lexists(root / name):
+                    if name not in folders and os.path.lexists(root / name):
                         (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(root / name, self.repo / name, follow_symlinks=False)
                 self._commit(self.repo, "changes that were not committed")
@@ -127,12 +130,34 @@ class Workspace:
         base = git(self.repo, "rev-parse", "HEAD")
         git(self.repo, "update-ref", "refs/loop/base", base)
         git(self.repo, "worktree", "add", "-q", "--detach", self.tree, base)
-        size = sum(f.lstat().st_size for name in self.package.source.edit for f in [_place(self.tree, name)]
+        for name in self.package.source.edit:
+            if not os.path.lexists(_place(self.tree, name)) and self._left_out(root, name, is_git):
+                raise SourceError(T("source.edit: {0} fehlt im Ausgangsstand. Git ignoriert es, oder es ist nicht committet", name))
+        size = sum(f.lstat().st_size for name in self.package.source.edit for f in [_place(self.tree, name)] if os.path.lexists(f)
                    for f in ([f] if not f.is_dir() else f.rglob("*")) if not f.is_dir() and ".git" not in f.parts)
         if size > MAX_BYTES:
             raise TooLarge(T("Was die Agents ändern dürfen (edit), ist zusammen größer als {0} MB. Grenze es ein.",
                              MAX_BYTES // 1024 ** 2))
-        return {"base": base, "head": head, "submodules": [n for mode, n in self._entries(base) if mode == "160000"]}
+        return {"base": base, "head": head, "submodules": [n for mode, n in self._entries(base) if mode == "160000"],
+                "filtered": self._filtered(root) if head else []}
+
+    @staticmethod
+    def _left_out(root: Path, name: str, is_git: bool) -> bool:
+        """Is there something, or could never come back, that the start does not have?"""
+        path = root / name
+        if path.is_file() or path.is_dir() and any(not f.is_dir() and not _junk(f.relative_to(root)) for f in path.rglob("*")):
+            return True
+        try:
+            return is_git and git(root, "check-ignore", "-q", "--", name) == ""
+        except SourceError:                             # not ignored
+            return False
+
+    @staticmethod
+    def _filtered(root: Path) -> list[str]:
+        """Files that git stores in another form than the user sees them, e.g. with LFS. The run sees what is stored."""
+        got = git(root, "check-attr", "-z", "--stdin", "filter", input=git(root, "ls-files", "-z", text=False), text=False)
+        parts = got.decode(errors="surrogateescape").split("\0")
+        return [name for name, value in zip(parts[::3], parts[2::3]) if value not in ("unspecified", "unset")]
 
     def _entries(self, commit: str) -> list[tuple[str, str]]:
         """(mode, path) of every file"""
@@ -269,7 +294,7 @@ class Workspace:
 
     # -- give back --------------------------------------------------------------------
     def diff(self, a: str, b: str) -> str:
-        return git(self.repo, "diff", "--no-ext-diff", "--no-color", a, b)
+        return git(self.repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", a, b)
 
     def changed(self, a: str, b: str) -> list[str]:
         return [x for x in git(self.repo, "diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if x]
@@ -277,7 +302,7 @@ class Workspace:
     def to_branch(self, head: str, best: str, message: str) -> str:
         """One commit on top of the commit the run started from ("" = the first one). Neither the files nor HEAD of the project change."""
         root, branch = self.package.root, f"loop/{self.package.name}"
-        patch = git(self.repo, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-color",
+        patch = git(self.repo, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color",
                     head or git(self.repo, "hash-object", "-t", "tree", "--stdin", input=b""), best, text=False)
         with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
             index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
@@ -312,12 +337,14 @@ class Workspace:
 
     def to_folder(self, base: str, best: str) -> list[str]:
         """Copy the changes into a project without git. Files that changed since the start stop everything."""
-        root, names = self.package.root, self.changed(base, best)
+        root, note = self.package.root, self.folder / "applied"
+        states = [base] + ([note.read_text()] if note.exists() else [])         # what was copied before is ours too
+        names = sorted({n for s in states for n in self.changed(s, best)})
         new = {n: self._blob(best, n) for n in names}
         gone = {n for n in names if new[n] is None}
 
-        def untouched(name: str) -> bool:
-            now, old = root / name, self._blob(base, name)
+        def untouched(name: str, state: str) -> bool:
+            now, old = root / name, self._blob(state, name)
             if not now.parent.resolve().is_relative_to(root):
                 return False
             if old is None:                             # a folder may stand there, if nothing of it stays
@@ -326,10 +353,11 @@ class Workspace:
             if now.is_symlink():
                 return old[1] == "120000" and os.fsencode(os.readlink(now)) == old[0]
             return old[1] != "120000" and now.is_file() and now.read_bytes() == old[0]
-        if moved := [n for n in names if not untouched(n)]:
+        if moved := [n for n in names if not any(untouched(n, s) for s in states)]:
             raise SourceError(T("Seit dem Start geändert, nichts wurde kopiert: {0}", ", ".join(moved)))
         for name in gone:
-            (root / name).unlink()
+            if os.path.lexists(root / name):
+                (root / name).unlink()
         for name in names:
             if new[name] is None:
                 continue
@@ -346,6 +374,7 @@ class Workspace:
             target.write_bytes(content)
             rights = target.stat().st_mode & 0o777
             target.chmod(rights | 0o111 if mode == "100755" else rights & ~0o111)
+        note.write_text(best)
         return names
 
     def to_new(self, best: str, folder: Path) -> None:

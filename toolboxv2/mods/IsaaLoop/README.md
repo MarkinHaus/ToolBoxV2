@@ -22,6 +22,14 @@ python -m toolboxv2.mods.IsaaLoop start <paket> --model <anbieter/modell>
 | `apply [lauf]` | besten Stand übernehmen: Branch `loop/<name>`, Dateien nach Rückfrage, oder `--to <ordner>` |
 | `ui [--port 8792]` | alles davon im Browser, siehe unten |
 
+Modelle: isaa arbeitet mit zweien, **Fast** und **Complex**, und entscheidet selbst, welches was macht. Gilt für `new`, `check`, `start` und `resume`:
+
+| Angabe | Wirkung |
+|---|---|
+| `--model X` | ein Modell für beides |
+| `--fast F` · `--complex C` | getrennt; auch einzeln, das andere bleibt |
+| nichts | `$FASTMODEL` und `$COMPLEXMODEL`; bei `resume` die Modelle des Laufs |
+
 Quelle (`source` in `env.yaml`):
 
 | Fall | `path` | `edit` | Ergebnis |
@@ -62,8 +70,8 @@ Dann `http://127.0.0.1:8792` öffnen. Nur dieser Rechner kommt darauf.
 | Bereich | Was du dort machst |
 |---|---|
 | Neues Paket | Gespräch mit dem Generator, am Ende `Freigeben`. `Unterbrechen` lässt den Entwurf liegen, derselbe Name setzt ihn fort |
-| Lauf starten | Paket wählen, auf Wunsch andere Runden und Minuten. Bei offenen Änderungen im Projekt fragt die Seite nach |
-| Lauf | Score je Agent, wer wessen Stand bekam, alle Runden. Pause, Weiter, Beenden, mehr Runden, besten Stand übernehmen |
+| Lauf starten | Paket wählen, Fast- und Complex-Modell (leer = dasselbe), auf Wunsch andere Runden und Minuten. Bei offenen Änderungen im Projekt fragt die Seite nach |
+| Lauf | Score je Agent, wer wessen Stand bekam, alle Runden. Pause, Weiter, Beenden, mehr Runden, Modelle ändern, besten Stand übernehmen |
 | Runde anklicken | Unterschied zum Stand davor oder zum Anfang, dazu jeder Schritt des Agents und die Bilder, die er sich angesehen hat. Die laufende Runde siehst du live |
 
 Auf schmalen Bildschirmen liegen die Bereiche hinter Reitern am unteren Rand: Neu, Läufe, Lauf, Runden, Details.
@@ -97,4 +105,4 @@ Projekt-Code immer über `run(…)` starten: Er läuft als anderer Nutzer und ka
 | Zeiten mit `run(…).seconds` messen | zählt nur das Programm, nicht das Aufräumen danach |
 | Der Agent liest `eval.py`, `holdout/` sieht er nicht | was er nicht wissen soll, gehört nach `holdout/`. Liegt das Paket im Projekt, muss `holdout/` von Git ignoriert sein |
 
-Submodule bleiben für Agents und Eval leer, `start` sagt es.
+Submodule bleiben für Agents und Eval leer. Dateien mit Git-Filter (LFS) sehen sie so, wie Git sie speichert, bei LFS also nur den Platzhalter. `start` sagt beides.

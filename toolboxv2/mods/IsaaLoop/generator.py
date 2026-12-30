@@ -10,7 +10,6 @@ import math
 import os
 import shlex
 import shutil
-import signal
 import tempfile
 import uuid
 from pathlib import Path, PurePosixPath
@@ -22,7 +21,7 @@ from toolboxv2.tb_core.lang import T
 
 from .agent import Clock, forget, open_session
 from .evalrun import DockerError, Eval, alive, image
-from .loop import LoopError, _measure, root
+from .loop import LoopError, _measure, on_signals, root
 from .package import DRAFT, Package, PackageError, git_root, load
 from .source import SourceError, Workspace, git
 
@@ -206,10 +205,9 @@ class Generator:
     async def _build(self) -> None:
         from toolboxv2.mods.isaa.base.Agent.builder import AgentConfig, FlowAgentBuilder
 
-        from .agent import web_search
+        from .agent import web_search, with_models
         self.tmp = Path(tempfile.mkdtemp(prefix="new-", dir=self._drafts()))
-        builder = (FlowAgentBuilder(AgentConfig(name=self.name))
-                   .with_models(os.getenv("FASTMODEL") or self.model, self.model)
+        builder = (with_models(FlowAgentBuilder(AgentConfig(name=self.name)), self.model)
                    .with_system_message(ROLE).with_checkpointing(False)
                    .with_only_custom_tools().with_sub_agents(False).with_docker(False).with_lsp(False)
                    .with_private_global(self.tmp / "global"))
@@ -381,10 +379,10 @@ def _up(x: float) -> float:
 
 def talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
     """The whole dialog. True: approved. ask(question, approval) -> line, None = the input has ended"""
-    from toolboxv2.mods.isaa.base.bench.llm import check_model
+    from .agent import check_models
     g = Generator(folder, source, model, say)
     try:
-        check_model(model)
+        check_models(model)
     except ValueError as e:
         raise LoopError(str(e)) from None
     alive()
@@ -413,9 +411,7 @@ def talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
             working.clear()
 
     def guard():
-        for name in ("SIGINT", "SIGBREAK"):             # SIGBREAK: Windows, from the web UI
-            if hasattr(signal, name):
-                signal.signal(getattr(signal, name), ctrl_c)
+        on_signals(ctrl_c)
     g.guard = guard
     # Asking happens between the turns, not inside of the event loop: Ctrl+C has to end it
     with asyncio.Runner() as runner:

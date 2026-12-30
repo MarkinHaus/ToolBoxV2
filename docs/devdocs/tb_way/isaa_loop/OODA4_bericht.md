@@ -162,3 +162,20 @@ Ein Prüfer ohne Vorwissen meldete für Schritt 1 bis 3 **21 Fehler, alle behobe
 | Nach einem Absturz sperrten liegen gebliebene `*.lock` den Lauf | werden beim Fortsetzen entfernt |
 | Strg+C beim Start des Containers ließ ihn liegen | der Start bricht ab und räumt auf |
 | Gestarteter Code konnte `eval.py` Dateien unterschieben | nach jedem `run(…)` wiederhergestellt |
+
+## Zweite Gegenprüfung (alle Schritte)
+
+Ein neuer Prüfer ohne Vorwissen meldete **17 Fehler, keinen schweren, alle behoben**. Die wichtigsten:
+
+| Fund | Lösung |
+|---|---|
+| `start` brach bei leerem `edit`-Ordner ab | erlaubt, fehlende Ordner werden erklärt |
+| Terminal zu während der ersten Messung: Container blieb | alle Signale räumen auf |
+| UI: nach Wechsel zwischen zwei Läufen fehlten die Details | werden neu geladen |
+| UI: Runde ohne Änderung zeigte die Änderung einer älteren | zeigt jetzt nichts |
+| Globale Git-Einstellungen (`excludesFile`, `textconv`) störten | gelten im Lauf nicht |
+| LFS-Dateien waren ohne Hinweis nur Platzhalter | `start` nennt sie |
+
+Beim Beheben selbst gefunden: `loop.py` fehlte der Import von `PackageError`.
+
+**Angepasst im Testhelfer** `loop_env.py`: Das Schein-Modell beantwortet Aufrufe ohne Werkzeuge mit „ok“. Seit `--model` für beide Modelle gilt, landen dort auch die Nebenaufrufe von isaa.

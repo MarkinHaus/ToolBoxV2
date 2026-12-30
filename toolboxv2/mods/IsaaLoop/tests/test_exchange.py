@@ -62,6 +62,14 @@ class Exchange(unittest.TestCase):
         self.assertEqual(([2, 3], ["c1", "b1"]), self.go(p, s, {"c1": 12, "b1": 25}, 3))
         self.assertEqual((25, "b1", True), tuple(s["agents"][0][k] for k in ("score", "commit", "sure")))
 
+    def test_nobody_stays_below_the_start(self):
+        p = self.package()
+        s = self.state(p, 50, None, None)
+        before = {"round": 1, "score": 30, "commit": "b1", "idea": "", "idle": 0, "sure": False}
+        s["agents"][0].update(round=2, before=before)
+        self.go(p, s, {"c1": 12, "b1": 6}, 3)
+        self.assertEqual((10, "base"), tuple(s["agents"][0][k] for k in ("score", "commit")))
+
     def test_nobody_has_anything_left(self):
         p = self.package()
         s = self.state(p, 50, None, None)

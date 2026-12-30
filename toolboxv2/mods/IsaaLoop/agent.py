@@ -1,6 +1,7 @@
 """One round of one agent: its state into the sandbox, let it work, fetch the result (specs §6)."""
 import asyncio
 import json
+import os
 import shutil
 import time
 import uuid
@@ -75,13 +76,32 @@ class Clock:
             self.waited, self.since = self.waited + self.ran - self.since, None
 
 
-def be_patient(agent, model: str, clock: Clock, broken: list) -> None:
+def choose_models(both: str = "", fast: str = "", complex_: str = "", now: str = "") -> str:
+    """What the user gave -> "model", or "fast,complex" when they differ. A FlowAgent works with both and decides itself
+    which one does what. now: those of a run that is there already, otherwise $FASTMODEL and $COMPLEXMODEL count."""
+    from toolboxv2.mods.isaa.base.bench.llm import join_models, split_models
+    known = split_models(both or now) if both or now else (os.getenv("FASTMODEL", ""), os.getenv("COMPLEXMODEL", ""))
+    fast, complex_ = fast or known[0], complex_ or known[1]
+    return join_models(fast or complex_, complex_)
+
+
+def check_models(models: str) -> None:
+    """ValueError: isaa does not know who offers one of them."""
+    from toolboxv2.mods.isaa.base.bench.llm import check_model, split_models
+    for model in dict.fromkeys(split_models(models) if models else [""]):
+        check_model(model)
+
+
+def with_models(builder, models: str):
+    from toolboxv2.mods.isaa.base.bench.llm import split_models
+    return builder.with_models(*split_models(models))
+
+
+def be_patient(agent, models: str, clock: Clock, broken: list) -> None:
     """Wait for a provider that is busy, without using up the round; tell a dead one from a bad request."""
     ask = agent.a_run_llm_completion
 
     async def patient(*args, **kw):
-        if kw.get("tools"):                         # the work itself; small helpers keep the fast model
-            kw["model"] = model
         first, pause = time.monotonic(), 1.0
         while True:
             begin = time.monotonic()
@@ -97,6 +117,8 @@ def be_patient(agent, model: str, clock: Clock, broken: list) -> None:
                     clock.go()
                     raise
                 if code in DEAD or time.monotonic() - first > GIVE_UP_S:
+                    fast, complex_ = models.split(",")[0], models.split(",")[-1]
+                    model = kw.get("model") or (complex_ if kw.get("model_preference") == "complex" else fast)
                     broken.append(ModelDead(T("Modell {0} antwortet nicht: {1}", model, f"{code or ''} {e}")))
                     raise
                 clock.pause(begin)
@@ -286,12 +308,9 @@ class Agent:
 
     # -- one round ----------------------------------------------------------------
     def _builder(self, role: str = ROLE):
-        import os
-
         from toolboxv2.mods.isaa.base.Agent.builder import AgentConfig, FlowAgentBuilder
         limits = self.package.limits
-        return (FlowAgentBuilder(AgentConfig(name=self.name))
-                .with_models(os.getenv("FASTMODEL") or self.model, self.model)
+        return (with_models(FlowAgentBuilder(AgentConfig(name=self.name)), self.model)
                 .with_system_message(role).with_checkpointing(False)
                 .with_only_custom_tools(keep=BUILT_IN).with_sub_agents(False).with_docker(False).with_lsp(False)
                 .with_private_global(self.folder / "global")
@@ -299,6 +318,7 @@ class Agent:
                               alone=True))
 
     async def work(self, archive: Path, state: dict, rows: list[dict], number: int, peer: dict | None = None) -> Work:
+        slots = asyncio.Semaphore(HELPERS)              # the model may call team several times at once
         done, said, journal = asyncio.Event(), [], Journal(self.folder, number)
 
         def submit(idea: str) -> str:
@@ -319,8 +339,9 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
         async def helper(who: str, task: str) -> str:
             own = f"{sid}-{who}"                        # with a copy: the name of its folder
             try:
-                agent, _ = await join(own, ROLE_HELPER, lambda session: self._beside(session, box, who), [], who)
-                out = str(await agent.a_run(part(self.package, task), session_id=own, max_iterations=1_000_000) or "")
+                async with slots:
+                    agent, _ = await join(own, ROLE_HELPER, lambda session: self._beside(session, box, who), [], who)
+                    out = str(await agent.a_run(part(self.package, task), session_id=own, max_iterations=1_000_000) or "")
             except Exception as e:
                 get_logger().error(f"IsaaLoop: helper {who} broke off", exc_info=e)
                 out = f"failed: {type(e).__name__}: {e}"[:2000]

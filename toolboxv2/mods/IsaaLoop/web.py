@@ -18,6 +18,7 @@ from pathlib import Path
 from toolboxv2.tb_core.lang import T, language
 
 from . import loop
+from .agent import choose_models
 from .evalrun import DockerError, alive
 from .package import DRAFT, PackageError, git_root, load
 from .source import SourceError, Workspace, changes
@@ -85,10 +86,10 @@ class Start:
 class Talk:
     """`new --json` as a process; its lines are the talk."""
 
-    def __init__(self, folder: Path, source: str, model: str):
+    def __init__(self, folder: Path, source: str, models: list[str]):
         self.id, self.folder, self.events, self.ask = uuid.uuid4().hex[:12], folder, [], None
         self.process = _spawn("new", folder, "--json", *(["--source", source] if source else []),
-                              *(["--model", model] if model else []),
+                              *models,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._listen, daemon=True).start()
 
@@ -187,6 +188,14 @@ def _text(d: dict, key: str) -> str:
     return str(d.get(key) or "").strip()
 
 
+def _models(d: dict) -> list[str]:
+    """model alone is for everything, complex the second one"""
+    fast, complex_ = _text(d, "model"), _text(d, "complex")
+    if complex_:
+        return [*(["--model", fast] if fast else []), "--complex", complex_]
+    return ["--model", fast] if fast else []
+
+
 def _limits(d: dict) -> list[str]:
     """rounds and minutes as options of the command"""
     out = []
@@ -221,7 +230,8 @@ def build_app():
                 alive()
             except DockerError as e:
                 why = str(e)
-            return {"model": os.getenv("COMPLEXMODEL", ""), "docker": why, "packages": _known_packages(),
+            fast, _, complex_ = choose_models().partition(",")
+            return {"model": fast, "complex": complex_, "docker": why, "packages": _known_packages(),
                     "folder": str(packages())}
         return await asyncio.to_thread(look)
 
@@ -251,7 +261,7 @@ def build_app():
                     and (count := len(changes(package.root))):
                 return 409, {"undecided": count, "error": T("{0} Änderungen in {1} sind nicht committet.", count, package.root)}
             flag = [] if with_changes is None else ["--with-changes" if with_changes else "--only-committed"]
-            s = Start(package.name, "start", folder, *(["--model", _text(d, "model")] if _text(d, "model") else []), *flag, *limits)
+            s = Start(package.name, "start", folder, *_models(d), *flag, *limits)
             starts[s.id] = s
             return {"id": s.id}
         return await asyncio.to_thread(go)
@@ -283,7 +293,11 @@ def build_app():
     async def act(run_id: str, action: str, request):
         run = _run(run_id)
         if action == "resume":
-            s = Start(run.id, "resume", run.id, *_limits(_body(request)))
+            for _ in range(600):                        # "paused" is there before its process has cleaned up
+                if not run.working or run.status == loop.runs.RUNS:
+                    break
+                await asyncio.sleep(0.1)
+            s = Start(run.id, "resume", run.id, *_limits(_body(request)), *_models(_body(request)))
             for _ in range(150):
                 await asyncio.sleep(0.1)
                 if s.process.poll() is not None or run.working:
@@ -300,15 +314,22 @@ def build_app():
 
     @app.get("/api/runs/{run_id}/diff")
     @_guarded
-    async def diff(run_id: str, commit: str = "", to: str = "start"):
-        """A state of the run against the start of the run or against the state that the agent had before."""
+    async def diff(run_id: str, commit: str = "", to: str = "start", number: int = 0, agent: int = 0):
+        """The state of a line of the table against the start of the run or against what the agent had before that round."""
         def look():
             run = _run(run_id)
             if commit not in {r["commit"] for r in run.rows}:
                 raise KeyError(commit)
             space = Workspace(run.folder, run.package)
             base = run.info["base"]
-            text = space.diff(base if to == "start" or commit == base else f"{commit}^", commit)
+            before = base if to == "start" or commit == base else f"{commit}^"
+            made = next(r for r in run.rows if r["commit"] == commit)
+            if to != "start" and int(number) and (made["round"], made["agent"]) != (int(number), int(agent)):
+                # Nothing new came out of that round: the agent changed nothing or handed in the state of another one
+                had = [base] + [r["commit"] for r in run.rows if r["agent"] == int(agent) and r["round"] < int(number)
+                                and r["decision"] in ("keep", "adopted")]
+                before = commit if commit in had else had[-1]
+            text = space.diff(before, commit)
             return {"diff": text[:DIFF_CHARS], "cut": len(text) > DIFF_CHARS}
         return await asyncio.to_thread(look)
 
@@ -348,7 +369,7 @@ def build_app():
         if any(t.folder == folder and t.process.poll() is None for t in talks.values()):
             raise ValueError(T("An {0} wird schon gearbeitet", folder))
         folder.parent.mkdir(parents=True, exist_ok=True)
-        t = Talk(folder, _text(d, "source"), _text(d, "model"))
+        t = Talk(folder, _text(d, "source"), _models(d))
         talks[t.id] = t
         return {"id": t.id}
 

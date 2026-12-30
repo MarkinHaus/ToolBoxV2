@@ -12,7 +12,7 @@ svg text{fill:var(--ink2);font:12px system-ui,sans-serif}svg .strong{fill:var(--
 .say.note{font:13px ui-monospace,monospace;color:var(--ink2);max-width:none;margin:2px 0;padding:2px 0}.big{font-size:26px;font-weight:600}.add{color:var(--good)}.del{color:var(--crit)}
 #talkbox,#log{max-height:460px;overflow:auto}#log{margin-top:10px}#log img{max-width:100%;border-radius:8px}
 tr.pick{cursor:pointer}tr.pick:hover{background:var(--bg)}
-input.count{width:90px}#tabs,.phone{display:none}
+input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tabs,.phone{display:none}
 @media(max-width:760px){
  body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}h1+p{display:none}
  #tabs{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
@@ -42,15 +42,17 @@ input.count{width:90px}#tabs,.phone{display:none}
 <form id="new"><div class="grid">
  <div><label class="f" for="nname">{{Name oder ganzer Pfad}}</label><input id="nname" required autocomplete="off" placeholder="mein-paket"></div>
  <div><label class="f" for="nsource">{{Projekt-Ordner, leer = kein Projekt}}</label><input id="nsource" autocomplete="off"></div>
- <div><label class="f" for="nmodel">{{Modell}}</label><input id="nmodel" placeholder="openrouter/…"></div></div>
+ <div><label class="f" for="nmodel">{{Fast-Modell}}</label><input id="nmodel" placeholder="openrouter/…"></div>
+ <div><label class="f" for="ncomplex">{{Complex-Modell}}</label><input id="ncomplex" placeholder="{{dasselbe}}"></div></div>
 <p><button class="main" type="submit">{{Gespräch beginnen}}</button></p></form>
-<div id="talk" hidden><h3 id="talkname"></h3><div id="talkbox" aria-live="polite"></div>
+<div class="row" id="talks" style="margin-bottom:10px"></div><div id="talk" hidden><h3 id="talkname"></h3><div id="talkbox" aria-live="polite"></div>
  <form id="say"><label class="f" for="text" id="saylabel"></label><textarea id="text" rows="3"></textarea>
  <div class="row" style="margin-top:8px" id="saybuttons"></div></form></div></section>
 <section class="card" data-in="runs" id="startbox"><h2>{{Lauf starten}}</h2>
 <form id="start"><div class="grid">
  <div><label class="f" for="package">{{Paket}}</label><input id="package" list="packages" required autocomplete="off"><datalist id="packages"></datalist></div>
- <div><label class="f" for="model">{{Modell}}</label><input id="model" placeholder="openrouter/…"></div>
+ <div><label class="f" for="model">{{Fast-Modell}}</label><input id="model" placeholder="openrouter/…"></div>
+ <div><label class="f" for="complex">{{Complex-Modell}}</label><input id="complex" placeholder="{{dasselbe}}"></div>
  <div><label class="f" for="rounds">{{Runden}}</label><input id="rounds" type="number" min="1" step="1" inputmode="numeric" placeholder="{{wie im Paket}}"></div>
  <div><label class="f" for="minutes">{{Minuten je Runde}}</label><input id="minutes" type="number" min="0" step="any" inputmode="decimal" placeholder="{{wie im Paket}}"></div></div>
 <p class="small" id="dockerhint" role="status"></p><p class="err" id="starterr" role="alert"></p>
@@ -82,7 +84,7 @@ const STATE = {"wartet": ["", "○", T`wartet`], "läuft": ["", "●", T`läuft`
 const DECISION = {base: ["", "•", T`Anfang`], keep: ["good", "✓", T`behalten`], discard: ["", "–", T`verworfen`], crash: ["crit", "✗", T`Absturz`],
   adopted: ["", "→", T`übernommen`]};
 const REASON = {rounds: T`alle Runden gelaufen`, plateau: T`länger nichts verbessert`, score: T`Ziel-Score erreicht`, tokens: T`Token-Grenze erreicht`, hours: T`Zeit abgelaufen`};
-const num = v => v == null ? "—" : v.toLocaleString(NUM, {maximumSignificantDigits: 5});
+const num = v => v == null ? "—" : v.toLocaleString(NUM, Math.abs(v) < 1000 ? {maximumSignificantDigits: 6} : {maximumFractionDigits: 2});
 const color = a => a > 8 ? "var(--ink2)" : `var(--s${a})`;
 function s(tag, attrs, ...kids) {
   const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -123,7 +125,7 @@ narrow.addEventListener("change", () => run && drawRun());
 // -- generator --------------------------------------------------------------------
 $("new").onsubmit = async e => {
   e.preventDefault(); $("alert").textContent = "";
-  try { talk = (await api("/api/talks", {package: $("nname").value, source: $("nsource").value, model: $("nmodel").value})).id; seen = 0; $("talkbox").replaceChildren(); hear(); }
+  try { talk = (await api("/api/talks", {package: $("nname").value, source: $("nsource").value, model: $("nmodel").value, complex: $("ncomplex").value})).id; pick(talk); }
   catch (err) { fail("alert")(err); }
 };
 $("say").onsubmit = e => { e.preventDefault(); send($("text").value); };
@@ -132,12 +134,20 @@ async function send(text) {
   if (!text.trim()) return;
   try { await api("/api/talks/" + talk, {text}); $("text").value = ""; hear(); } catch (e) { fail("alert")(e); }
 }
+function pick(id) { talk = id; seen = 0; $("talkbox").replaceChildren(); $("text").value = ""; hear(); }
+function drawTalks(all) {                                 // more than the one on the page is open
+  const open = all.filter(t => t.state !== "over" || t.id === talk);
+  $("talks").replaceChildren(...open.some(t => t.id !== talk) ? [h("span", {class: "muted small"}, T`Offene Gespräche:`), ...open.map(t => button(t.folder.split(/[\\/]/).pop(), () => pick(t.id), {"aria-pressed": String(t.id === talk)}))] : []);
+}
 let hearing = 0;
 async function hear() {
   const mine = ++hearing, id = talk;
   if (!id) return;
   let t;
-  try { t = await api(`/api/talks/${id}?after=${seen}`); } catch (e) { return void ($("talk").hidden = true, talk = null); }
+  try { t = await api(`/api/talks/${id}?after=${seen}`); } catch (e) {
+    if (mine !== hearing) return;
+    if (!e.error) return void setTimeout(() => mine === hearing && hear(), 1000);     // no connection: ask again
+    return void ($("talk").hidden = true, talk = null); }
   if (mine !== hearing) return;
   $("talk").hidden = false; $("talkname").textContent = t.folder; seen = t.count;
   const box = $("talkbox"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -162,14 +172,14 @@ async function hear() {
 // -- start ------------------------------------------------------------------------
 async function configure() {
   const c = await api("/api/config");
-  for (const id of ["model", "nmodel"]) if (!$(id).value) $(id).value = c.model;
+  for (const id of ["", "n"]) if (!$(id + "model").value && !$(id + "complex").value) { $(id + "model").value = c.model; $(id + "complex").value = c.complex; }
   $("packages").replaceChildren(...c.packages.filter(p => !p.draft && !p.problem).map(p => h("option", {value: p.path}, p.name)));
   $("dockerhint").replaceChildren(c.docker ? mark("crit", "✗", c.docker) : mark("good", "✓", T`Docker läuft`));
 }
 function startbuttons(undecided) {
   const go = changes => async () => { $("starterr").textContent = "";
-    try { await api("/api/runs", {package: $("package").value, model: $("model").value, rounds: $("rounds").value, minutes: $("minutes").value, changes}); startbuttons(); refresh(); }
-    catch (e) { $("starterr").textContent = e.message; startbuttons(e.undecided); } };
+    try { await api("/api/runs", {package: $("package").value, model: $("model").value, complex: $("complex").value, rounds: $("rounds").value, minutes: $("minutes").value, changes}); startbuttons(); refresh(); }
+    catch (e) { $("starterr").textContent = e.message; startbuttons(e.undecided); configure().catch(() => {}); } };
   $("start").onsubmit = e => { e.preventDefault(); if (!undecided) go(null)(); };
   $("startbuttons").replaceChildren(...undecided ? [button(T`Mit diesen Änderungen starten`, go(true)), button(T`Nur mit dem letzten Commit starten`, go(false)), button(T`Abbrechen`, () => { $("starterr").textContent = ""; startbuttons(); })]
     : [h("button", {class: "main", type: "submit"}, T`Starten`)]);
@@ -178,7 +188,7 @@ $("package").oninput = () => { $("starterr").textContent = ""; startbuttons(); }
 
 // -- runs ---------------------------------------------------------------------------
 let wanted = null;                                         // the tab to open as soon as the run is there
-function choose(id) { current = id; location.hash = id; shown = ""; run = null; detail = null; follow = true; $("detail").hidden = true; for (const x of ["runerr", "runsay"]) $(x).textContent = ""; show("runs"); wanted = "run"; refresh(); }
+function choose(id) { current = id; location.hash = id; shown = ""; run = null; detail = null; follow = true; live = {agent: 1, number: 0, count: 0, works: false}; $("log").replaceChildren(); $("detail").hidden = true; for (const x of ["runerr", "runsay"]) $(x).textContent = ""; show("runs"); wanted = "run"; refresh(); }
 function drawRuns(d) {
   $("starts").replaceChildren(...d.starts.map(x => h("div", {}, h("div", {class: "row"}, x.failed ? mark("crit", "✗", T`${x.label} startet nicht`) : mark("", "●", T`${x.label}: Ausgangsstand wird gemessen`),
     x.failed && button(T`Weg damit`, () => api(`/api/starts/${x.id}/forget`, {}).then(refresh))), x.failed && h("pre", {}, x.text))));
@@ -188,17 +198,23 @@ function drawRuns(d) {
 }
 let busy = false;
 async function act(name, body) {
+  const mine = current;
   busy = true; $("runerr").textContent = $("runsay").textContent = ""; shown = ""; drawHead();
-  try { $("runsay").textContent = (await api(`/api/runs/${current}/${name}`, body || {})).text; }
-  catch (e) { fail("runerr")(e); }
+  try { const got = await api(`/api/runs/${mine}/${name}`, body || {}); if (mine === current) $("runsay").textContent = got.text; }
+  catch (e) { if (mine === current) fail("runerr")(e); }
   busy = false; shown = ""; refresh();
 }
 function drawHead() {
-  const r = run, works = ["läuft", "wartet"].includes(r.state), over = ["fertig", "abgebrochen"].includes(r.state), goes = !works && r.state !== "abgebrochen", better = r.best.commit !== r.base.commit;
-  const to = h("input", {id: "to", "aria-label": T`Zielordner`, placeholder: T`Zielordner`, style: "width:260px"});
+  const r = run, works = ["läuft", "wartet"].includes(r.state), over = ["fertig", "abgebrochen"].includes(r.state), same = $("head").dataset.run === r.id, old = $("more"), goes = !works && r.state !== "abgebrochen", better = r.best.commit !== r.base.commit;
+  const to = h("input", {id: "to", "aria-label": T`Zielordner`, placeholder: T`Zielordner`, style: "width:260px", value: same && $("to")?.value || ""});
   const count = h("input", {id: "more", class: "count", type: "number", min: r.round + 1, step: 1, inputmode: "numeric", "aria-label": T`Runden insgesamt`, title: T`Runden insgesamt`,
-    value: over ? r.round + (r.rounds || r.round || 1) : r.rounds || ""});
-  const on = () => act("resume", count.value === String(r.rounds || "") ? {} : {rounds: count.value});
+    value: same && old && old.value !== old.defaultValue && +old.value > r.round ? old.value : over ? r.round + (r.rounds || r.round || 1) : r.rounds || ""});
+  const [fast, complex] = r.model.split(","), kept = (id, now) => same && $(id) && $(id).value !== $(id).defaultValue ? $(id).value : now;
+  const field = (id, label, now, empty) => h("div", {}, h("label", {class: "f", for: id}, label), h("input", {id, value: kept(id, now), placeholder: empty}));
+  const models = h("details", {id: "models", open: same && !!$("models")?.open}, h("summary", {}, T`Modelle ändern`), h("div", {class: "grid"}, field("rfast", T`Fast-Modell`, fast, ""), field("rcomplex", T`Complex-Modell`, complex || "", T`dasselbe`)));
+  const on = () => { const m = $("rfast").value.trim() || fast, c = $("rcomplex").value.trim(), other = m !== fast || (c || m) !== (complex || fast);
+    act("resume", {...count.value === String(r.rounds || "") ? {} : {rounds: count.value}, ...other && {model: m, complex: c}}); };
+  $("head").dataset.run = r.id;
   $("head").replaceChildren(...[h("h2", {style: "margin:0"}, r.id), mark(...STATE[r.state]), h("span", {class: "muted"}, REASON[r.reason] || r.reason),
     works && button(T`Pause nach der Runde`, () => act("pause"), {disabled: busy}), goes && h("label", {class: "small muted", for: "more"}, T`Runden insgesamt`), goes && count,
     goes && button(over ? T`Mehr Runden laufen lassen` : T`Weiter`, on, {disabled: busy, class: over ? null : "main"}),
@@ -206,14 +222,14 @@ function drawHead() {
     better && r.kind === "none" && to,
     better && button(T`Besten Stand übernehmen`, () => { const x = r.kind === "none" ? to.value.trim() : "";
       if (r.kind === "none" && !x) return void ($("runerr").textContent = T`Gib den Zielordner an`);
-      if (r.kind !== "folder" || confirm(T`Dateien in ${r.source} überschreiben? Den Unterschied siehst du unten bei der besten Runde.`)) act("apply", {to: x}); }, {disabled: busy})].filter(Boolean));
+      if (r.kind !== "folder" || confirm(T`Dateien in ${r.source} überschreiben? Den Unterschied siehst du unten bei der besten Runde.`)) act("apply", {to: x}); }, {disabled: busy}), goes && models].filter(Boolean));
 }
 function tile(label, value, note) { return h("div", {}, h("div", {class: "muted small"}, label), h("div", {class: "big"}, value), h("div", {class: "muted small"}, note)); }
 function drawRun() {
   const r = run; $("run").hidden = false; drawHead();
   const who = r.count > 1 && r.best.agent ? T`Agent ${r.best.agent}, Runde ${r.best.round}` : r.best.round ? T`aus Runde ${r.best.round}` : T`noch der Anfang`;
   $("tiles").replaceChildren(tile(T`Bester Score`, num(r.best.score), who), tile(T`Anfang`, num(r.base.score), r.direction === "max" ? T`mehr ist besser` : T`weniger ist besser`),
-    tile(T`Runde`, r.rounds ? `${r.round}/${r.rounds}` : r.round), tile(T`Tokens`, int(r.tokens), r.model));
+    tile(T`Runde`, r.rounds ? `${r.round}/${r.rounds}` : r.round), tile(T`Tokens`, int(r.tokens), pair(...r.model.split(","))));
   drawChart(); drawTree(); drawRows();
 }
 function ticks(lo, hi) {
@@ -269,7 +285,7 @@ async function drawDetail(r, to) {
   $("detail").hidden = false;
   $("dhead").replaceChildren(h("h2", {style: "margin:0"}, r.agent && run.count > 1 ? T`Runde ${r.round}, Agent ${r.agent}` : T`Runde ${r.round}`), mark(...DECISION[r.decision]));
   $("against").replaceChildren(button(T`Unterschied zum Stand davor`, () => drawDetail(r, "before"), {"aria-pressed": String(to === "before")}), button(T`Unterschied zum Anfang`, () => drawDetail(r, "start"), {"aria-pressed": String(to === "start")}));
-  try { const d = await api(`/api/runs/${current}/diff?commit=${r.commit}&to=${to}`);
+  try { const d = await api(`/api/runs/${current}/diff?commit=${r.commit}&to=${to}&number=${r.round}&agent=${r.agent}`);
     $("diff").replaceChildren(h("pre", {}, d.diff ? d.diff.split("\n").map(x => h("div", {class: /^\+(?!\+\+ )/.test(x) ? "add" : /^-(?!-- )/.test(x) ? "del" : null}, x || " ")) : T`kein Unterschied`), ...d.cut ? [h("p", {class: "muted"}, T`Der Rest ist zu lang für den Browser.`)] : []);
   } catch (e) { $("diff").replaceChildren(h("p", {class: "err"}, e.message)); }
 }
@@ -300,7 +316,8 @@ async function hearLog() {
 async function refresh() {
   const d = await api("/api/runs");
   if (!current && d.runs.length) current = d.runs[0].id;
-  if (!talk) { const t = d.talks.find(x => x.state !== "over"); if (t) { talk = t.id; seen = 0; hear(); } }
+  if (!talk) { const t = d.talks.find(x => x.state !== "over"); if (t) pick(t.id); }
+  drawTalks(d.talks);
   drawRuns(d);
   const r = d.runs.find(x => x.id === current), mine = current;
   if (!r) { $("run").hidden = $("detail").hidden = true; return drawTabs(); }

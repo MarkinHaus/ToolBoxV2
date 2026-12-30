@@ -265,3 +265,26 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T60 | SIGTERM und ein geschlossenes Terminal pausieren wie Strg+C |
 | T61 | `holdout/` im Projekt, für die Agents sichtbar → das Paket wird abgelehnt |
 | T62 | `check` prüft auch das Image der Sandbox (und holt es) und ob `limits.cpus` zum Rechner passt |
+
+## 18. Zwei Modelle (Wunsch)
+
+`tests/test_models.py`, dazu Web und Browser.
+
+| # | Festlegung |
+|---|---|
+| T63 | Der Agent läuft mit Fast und Complex. `--model` gilt für beide, `--fast` und `--complex` für je eins und gehen vor. Ohne Angabe gelten `$FASTMODEL` und `$COMPLEXMODEL`; fehlt eins, ist es dasselbe |
+| T64 | Welches arbeitet, entscheidet isaa wie im Betrieb, der Loop greift nicht mehr ein. Vorher machte immer Complex die Arbeit |
+| T65 | Dieselben zwei Felder in der UI bei Gespräch und Start; beim Fortsetzen unter „Modelle ändern“ |
+| T66 | Beide werden vor dem Start geprüft. Im Status steht `modell` oder `fast,complex` |
+
+## 19. Festlegungen aus der zweiten Gegenprüfung
+
+| # | Festlegung |
+|---|---|
+| T67 | Ein leerer `edit`-Ordner ist erlaubt. Fehlt er, weil Git ihn ignoriert oder er nicht committet ist, sagt `start` das |
+| T68 | SIGTERM und ein geschlossenes Terminal räumen auch während der ersten Messung und des Selbsttests auf. `nohup` behält seine Wirkung |
+| T69 | In einen Ordner ohne Git lässt sich mehrmals übernehmen: Was `apply` selbst kopiert hat, gilt nicht als Änderung des Nutzers |
+| T70 | Höchstens 4 Helfer je Agent, auch wenn das Modell `team` mehrfach zugleich aufruft |
+| T71 | Kein Agent bleibt nach dem Nachmessen unter dem Anfang |
+| T72 | „Unterschied zum Stand davor“ zeigt bei einer Runde ohne Änderung nichts |
+| T73 | Mehrere offene Gespräche: Die UI listet sie, man wechselt per Knopf |

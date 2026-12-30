@@ -8,6 +8,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import tarfile
 import threading
 import time
@@ -20,10 +21,10 @@ from toolboxv2.tb_core.lang import T
 from toolboxv2.mods.isaa.base.bench.core import write_atomic
 from toolboxv2.tb_web import runs
 
-from .agent import Agent, ModelDead, SandboxDead, Work
+from .agent import Agent, ModelDead, SandboxDead, check_models
 from .evalrun import DockerError, Eval, Verdict, alive, image, processors, sandbox_image
-from .package import Package, load
-from .source import SourceError, TooLarge, Workspace
+from .package import PackageError, Package, load
+from .source import SourceError, Workspace
 
 JOB = "isaa_loop"
 SUSPICIOUS = 3                                          # so many states in a row that do not pass: look at the start again
@@ -61,8 +62,7 @@ def missing(package: Package, model: str) -> list[str]:
     except ImportError as e:
         out.append(T("agent-sandbox fehlt ({0}): pip install agent-sandbox", e))
     try:
-        from toolboxv2.mods.isaa.base.bench.llm import check_model
-        check_model(model)
+        check_models(model)
     except ValueError as e:
         out.append(str(e))
     memory = package.limits.memory
@@ -201,23 +201,30 @@ def _adjust(folder: Path, rounds: int | None, minutes: float | None) -> None:
         raise
 
 
-def _more(run: Run, rounds: int | None, minutes: float | None) -> None:
-    """Go on with other limits, also when the run came to its end."""
+def _more(run: Run, rounds: int | None, minutes: float | None, model: str | None) -> None:
+    """Go on with other limits or models, also when the run came to its end."""
     state = run.state
     if rounds is not None and rounds <= state["round"]:
         raise LoopError(T("{0} Runden sind schon gelaufen. Gib mit --rounds an, wie viele es insgesamt werden sollen", state["round"]))
     if state["ended"] == runs.CANCELLED or run.status == runs.CANCELLED:
         raise LoopError(T("{0} ist beendet", run.id))
-    before = run.package
+    if model:
+        try:
+            check_models(model)
+        except ValueError as e:
+            raise LoopError(str(e)) from None
+    env = run.folder / "package/env.yaml"
+    before = env.read_text(encoding="utf-8")
     _adjust(run.folder / "package", rounds, minutes)
     if rounds is not None:                              # wanted: so many rounds more, improvement or not
         state["idle"] = 0
     if state["ended"]:
         if reason := _over(run.package, state):
-            _adjust(run.folder / "package", before.stop.rounds, before.time.round_min)
+            env.write_text(before, encoding="utf-8")
             raise LoopError(T("{0} bleibt beendet, die Grenze {1} ist erreicht", run.id, reason))
         run.info["job"] = ""                            # the old one is done, it gets a new one
     run.info["stop"] = run.package.stop.model_dump(exclude_none=True)
+    run.info["model"] = model or run.info["model"]
     run._write("run.json", run.info)
     run._write("state.json", state | {"ended": "", "reason": ""})
 
@@ -266,12 +273,13 @@ def create(folder, model: str, with_changes: bool | None = None, rounds: int | N
     return Run(id_)
 
 
-def begin(run: Run, rounds: int | None = None, minutes: float | None = None) -> runs.Run:
+def begin(run: Run, rounds: int | None = None, minutes: float | None = None, model: str | None = None) -> runs.Run:
     """Let this process work on the run, also after a pause or a crash. A Runner has to be started for it.
-    rounds: how many there will be in total, with it a run that is done goes on; minutes: the time of a round"""
+    rounds: how many there will be in total, with it a run that is done goes on; minutes: the time of a round;
+    model: other ones, see choose_models"""
     with _claim(run):
-        if (rounds or minutes) and not run.working:
-            _more(run, rounds, minutes)
+        if (rounds or minutes or model) and not run.working:
+            _more(run, rounds, minutes, model)
         return _begin(run)
 
 
@@ -368,6 +376,13 @@ def _agents(run: Run, package: Package) -> list[Agent]:
 
 
 interrupted = threading.Event()                         # Ctrl+C: put the round away and pause
+
+
+def on_signals(handler) -> None:
+    """Ctrl+C, a request to end and a closed terminal all mean the same. nohup keeps its meaning."""
+    for name in ("SIGINT", "SIGBREAK", "SIGTERM", "SIGHUP"):            # SIGBREAK: Windows, from the web UI
+        if (number := getattr(signal, name, None)) and (name != "SIGHUP" or signal.getsignal(number) != signal.SIG_IGN):
+            signal.signal(number, handler)
 
 
 async def _job(active, id: str) -> dict:
@@ -495,7 +510,7 @@ async def _exchange(package: Package, space: Workspace, test: Eval, state: dict,
             break
         verdict = await _measured(test, best["commit"])
         before = owner["before"]
-        if not verdict.passed or before and not package.better(verdict.score, before["score"]):
+        if not verdict.passed or not package.better(verdict.score, (before or state["base"])["score"]):
             # It was luck: back to the state before, or to the start if that one was luck too
             back = before or {**{k: state["base"][k] for k in ("round", "score", "commit")}, "idea": "", "sure": True}
             owner.update({"sure": False, **back}, before=None)

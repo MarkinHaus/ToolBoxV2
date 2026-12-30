@@ -151,10 +151,51 @@ class Browser(WebCase):
         self.sees("#head", "fertig")
         self.sees("#tiles", "2/2")
         self.page.fill("#more", "3")
+        self.e.llm.models["zwei"] = self.e.llm.models["loop"]
+        self.page.get_by_text("Modelle ändern").click()
+        self.page.fill("#rcomplex", "openai/zwei")
         self.click("Mehr Runden laufen lassen")
         self.sees("#tiles", "3/3")
         self.sees("#head", "fertig")
         self.sees("#rows", "DREI")
+        self.sees("#tiles", "Fast: openai/loop · Complex: openai/zwei")
+
+    def test_from_one_run_to_the_other(self):
+        ids, package = [], self.e.package(None)
+        self.e.files(package / "start")
+        for n in (1, 2):
+            self.e.model([sh(f"echo MARKE-{n}"), value(n + 1), submit()])
+            self.e.start(package)
+            ids.append(self.e.status()["id"])
+        for id_, mark in ((ids[0], "MARKE-1"), (ids[1], "MARKE-2"), (ids[0], "MARKE-1")):
+            self.page.locator("#runs").get_by_role("button", name=id_).click()
+            self.sees("#log", mark)
+            self.assertEqual(1, self.page.inner_text("#log").count("MARKE") // 2)
+        (self.e.root / "voll").mkdir()
+        (self.e.root / "voll/x").write_text("x")
+        self.page.fill("#to", str(self.e.root / "voll"))
+        self.click("Besten Stand übernehmen")
+        self.sees("#runerr", "voll")
+        self.expect(self.page.locator("#to")).to_have_value(str(self.e.root / "voll"))
+
+    def test_two_talks_and_a_lost_connection(self):
+        self.e.model([say("FRAGE-1")], [say("FRAGE-2")])
+        for name in ("eins", "zwei"):
+            self.page.fill("#nname", name)
+            self.click("Gespräch beginnen")
+            self.sees("#talkname", name)
+            self.expect(self.page.locator("#text")).to_be_visible()
+            self.page.locator("#text").fill(f"ZIEL-{name}")
+            self.click("Senden")
+            self.sees("#talkbox", "FRAGE-" + ("1" if name == "eins" else "2"))
+        self.page.locator("#talks").get_by_role("button", name="eins").click()
+        self.sees("#talkbox", "ZIEL-eins")
+        self.assertNotIn("ZIEL-zwei", self.page.inner_text("#talkbox"))
+        cut = [1, 1]
+        self.page.route("**/api/talks/*after=*", lambda r: r.abort() if cut and cut.pop() else r.continue_())
+        self.page.wait_for_timeout(4000)
+        self.assertEqual([], cut)
+        self.assertEqual(1, self.page.locator("#talkbox .say", has_text="FRAGE-1").count())
 
     def test_on_a_phone_one_part_at_a_time(self):
         self.page.set_viewport_size({"width": 375, "height": 740})

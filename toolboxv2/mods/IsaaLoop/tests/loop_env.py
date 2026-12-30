@@ -64,6 +64,8 @@ class Model:
         self.failed = False
 
     def __call__(self, prompt, body):
+        if not body.get("tools"):                       # a side call of isaa, not the work
+            return "ok"
         self.bodies.append(body)
         if not self.failed and not any(m["role"] == "assistant" for m in body["messages"]):
             self.at += 1

@@ -54,6 +54,14 @@ class Limits(LoopTest):
         self.assertEqual(("fertig", 1, 2), (s["state"], s["round"], s["rounds"]))
         self.assertEqual(2, self.copy().stop.rounds)
 
+    def test_a_refusal_changes_nothing(self):
+        self.e.model([value(3), submit()])
+        self.e.start(self.e.package(self.e.project(), stop={"score": 2}))
+        env = Path(self.e.status()["folder"]) / "package/env.yaml"
+        before = env.read_text()
+        self.e.loop("resume", "--rounds", 50, code=1)
+        self.assertEqual(before, env.read_text())
+
     def test_ended_by_hand_stays_ended(self):
         model = self.e.model([value(2), submit()], [lambda b: 401])
         self.e.start(self.e.package(self.e.project(), stop={"rounds": 3}), code=1)

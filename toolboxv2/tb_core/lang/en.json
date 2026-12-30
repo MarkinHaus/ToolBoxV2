@@ -711,7 +711,6 @@
   "Unerwarteter Fehler: {0}. Einzelheiten in {1}": "Unexpected error: {0}. Details in {1}",
   "Name eines Laufs oder sein Anfang; ohne: der letzte": "Name of a run or the start of it; without: the last one",
   "Ordner mit agenttask.md, eval.py und env.yaml": "Folder with agenttask.md, eval.py and env.yaml",
-  "Modell des Agents, anbieter/name": "Model of the agent, provider/name",
   "docker läuft nicht: {0}": "docker is not running: {0}",
   "Image {0} lässt sich nicht bereitstellen: {1}": "Image {0} cannot be provided: {1}",
   "docker ist nicht installiert": "docker is not installed",
@@ -800,7 +799,13 @@
   "positive Zahl": "positive number",
   "Runden": "Rounds",
   "Minuten je Runde": "Minutes per round",
-  "{0}: {1} ist keine positive Zahl": "{0}: {1} is not a positive number"
+  "{0}: {1} ist keine positive Zahl": "{0}: {1} is not a positive number",
+  "source.edit: {0} fehlt im Ausgangsstand. Git ignoriert es, oder es ist nicht committet": "source.edit: {0} is missing in the state at the start. Git ignores it, or it is not committed",
+  "Git-Filter wie LFS laufen nicht. In diesen {0} Dateien sehen Agents und Eval, was Git speichert, bei LFS nur Platzhalter: {1}": "Git filters like LFS do not run. In these {0} files agents and eval see what git stores, with LFS only pointers: {1}",
+  "Modell für alles, anbieter/name; ohne: $FASTMODEL und $COMPLEXMODEL": "Model for everything, provider/name; without: $FASTMODEL and $COMPLEXMODEL",
+  "nur das Fast-Modell des Agents": "only the fast model of the agent",
+  "nur das Complex-Modell des Agents": "only the complex model of the agent",
+  "{0} (Fast) und {1} (Complex)": "{0} (fast) and {1} (complex)"
  },
  "web": {
   "Quelltext": "Source code",

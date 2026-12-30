@@ -3,8 +3,11 @@ import json
 import re
 import sys
 import threading
+import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 from loop_env import LoopTest, Model, call, sh, submit, value            # noqa: E402
@@ -107,6 +110,33 @@ class TeamTest(LoopTest):
         self.assertIn("400", said)
         self.assertIn("ANTWORT-B", said)
         self.assertEqual((1, "keep"), self.e.decisions()[-1])
+
+    def test_two_calls_in_one_answer_share_the_limit(self):
+        import bench_betrieb                            # the played provider
+        names, now, most, lock, dumps = [f"T{i}T" for i in range(6)], [0], [0], threading.Lock(), json.dumps
+
+        def slow(body):
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            time.sleep(2)
+            with lock:
+                now[0] -= 1
+            return answer("ok")
+
+        def two(o, *a, **kw):
+            """team(tasks=[[first call], [second call]]) goes out as two calls"""
+            m = ((o.get("choices") or [{}])[0] if isinstance(o, dict) else {})
+            m = m.get("message") or m.get("delta") or {}
+            for c in m.get("tool_calls") or []:
+                tasks = json.loads(c["function"]["arguments"]).get("tasks") if c["function"]["name"] == "team" else None
+                if tasks:
+                    m["tool_calls"] = [{**c, "index": i, "id": f"c{i}", "function": {"name": "team", "arguments": dumps({"tasks": t})}}
+                                       for i, t in enumerate(tasks)]
+            return dumps(o, *a, **kw)
+        with mock.patch.object(bench_betrieb, "json", types.SimpleNamespace(dumps=two, loads=json.loads)):
+            self.play("shared", [call("team", tasks=[names[:3], names[3:]]), value(3), submit()], {n: [slow] for n in names})
+        self.assertEqual(4, most[0])
 
     def test_the_end_of_the_round_ends_the_helpers(self):
         self.play("shared", [call("team", tasks=["AAA"])],
