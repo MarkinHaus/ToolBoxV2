@@ -7,10 +7,9 @@ from typing import AsyncIterator, TYPE_CHECKING
 from ..adapter import ProviderAdapter
 from ..types import (
     CompletionResult, StreamChunk, EmbedResult,
-    ToolCallData, ToolCallDelta, UsageData, ProviderError,
+    ToolCallData, ToolCallDelta, UsageData,
 )
 from ..stream_metrics import StreamMetrics
-import codecs
 
 if TYPE_CHECKING:
     import aiohttp
@@ -303,13 +302,8 @@ class AnthropicAdapter(ProviderAdapter):
         payload = self.build_payload(model, messages, tools, **kwargs)
 
         async with session.post(url, json=payload, headers=headers) as resp:
-            if resp.status != 200:
-                body = await resp.text()
-                raise ProviderError(
-                    f"Anthropic HTTP {resp.status}: {body[:300]}",
-                    status_code=resp.status, body=body, model=model,
-                )
-            raw = await resp.json()
+            await self.check_status(resp, model, "Anthropic ")
+            raw = await self.read_json(resp, model)
 
         return self._parse_response(raw, model)
 
@@ -328,62 +322,37 @@ class AnthropicAdapter(ProviderAdapter):
             metrics.t_start = time.perf_counter()
 
         async with session.post(url, json=payload, headers=headers) as resp:
-            if resp.status != 200:
-                body = await resp.text()
-                raise ProviderError(
-                    f"Anthropic HTTP {resp.status}: {body[:300]}",
-                    status_code=resp.status, body=body, model=model,
-                )
+            await self.check_status(resp, model, "Anthropic ")
 
             # State for Anthropic SSE events
             current_block_index = -1
             current_block_type = ""
             tool_blocks: dict[int, dict] = {}  # index -> {id, name, args}
 
-            buffer = ""
-            decoder = codecs.getincrementaldecoder("utf-8")()
-            async for raw_bytes in resp.content.iter_any():
-                buffer += decoder.decode(raw_bytes)
-                while "\n" in buffer:
-                    line, buffer = buffer.split("\n", 1)
-                    line = line.strip()
+            async for event in self.read_events(resp, model):
+                sc = self._handle_sse_event(
+                    event, tool_blocks,
+                    current_block_index, current_block_type,
+                )
 
-                    if line.startswith("event: "):
-                        continue  # we parse data lines only
+                # Update block tracking from event
+                etype = event.get("type", "")
+                if etype == "content_block_start":
+                    current_block_index = event.get("index", current_block_index + 1)
+                    cb = event.get("content_block", {})
+                    current_block_type = cb.get("type", "")
 
-                    if not line.startswith("data: "):
-                        continue
-                    data_str = line[6:].strip()
-                    if not data_str:
-                        continue
-                    try:
-                        event = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
+                if sc is None:
+                    continue
 
-                    sc = self._handle_sse_event(
-                        event, tool_blocks,
-                        current_block_index, current_block_type,
-                    )
+                if metrics:
+                    metrics.chunk_count += 1
+                    if metrics.chunk_count == 1:
+                        metrics.t_first_token = time.perf_counter()
+                    if sc.usage and sc.usage.completion_tokens:
+                        metrics.token_count = sc.usage.completion_tokens
 
-                    # Update block tracking from event
-                    etype = event.get("type", "")
-                    if etype == "content_block_start":
-                        current_block_index = event.get("index", current_block_index + 1)
-                        cb = event.get("content_block", {})
-                        current_block_type = cb.get("type", "")
-
-                    if sc is None:
-                        continue
-
-                    if metrics:
-                        metrics.chunk_count += 1
-                        if metrics.chunk_count == 1:
-                            metrics.t_first_token = time.perf_counter()
-                        if sc.usage and sc.usage.completion_tokens:
-                            metrics.token_count = sc.usage.completion_tokens
-
-                    yield sc
+                yield sc
 
         if metrics:
             metrics.t_end = time.perf_counter()

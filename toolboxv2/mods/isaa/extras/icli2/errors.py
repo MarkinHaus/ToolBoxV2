@@ -180,7 +180,7 @@ def _hint(kind: str, provider: str, model: str, retry: str, iters: tuple[int, in
                  "und im Log der ToolBox ({log}).",
         "limit": ("Der Agent hat sein Limit" + (f" von {iters[1]} Schritten" if iters and iters[1] else "")
                   + " erreicht, ohne fertig zu werden. Eine neue Nachricht setzt fort; das Limit änderst "
-                    "du mit /set max_iterations 60."),
+                    "du mit /set max_iterations 200."),
         "stream_closed": "Die Verbindung wurde beim Schließen getrennt (bekannt unter Windows). Nachricht "
                          "erneut senden.",
         "unknown": "Genauer Grund in den Details.",

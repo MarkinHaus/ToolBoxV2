@@ -4,7 +4,7 @@ title: Mod mit API und eigener Seite
 title_en: Mod with an API and its own page
 start: 3d023a1af7a495df310150cd15aa194dd7605db0
 timeout: 2700
-steps: 90
+steps: 400
 web: true
 prompt: |
   Schreibe einen Mod `Merkliste` nach dem Muster der anderen Mods in `toolboxv2/mods`: Jeder Nutzer führt seine eigene

@@ -40,8 +40,9 @@ def print_event(job: dict, ev: dict) -> None:
 def multi_benchmark(models: dict[str, str], task_dir: str | Path = paths.PKG_TASKS, output_dir: str | Path = "reports",
                     only: list[str] | None = None, timeout: float | None = None, adapters: list[str] | None = None,
                     kind: str = "docker", max_workers: int = 3, skip_existing: bool = True,
-                    prompts: tuple[str, ...] | list[str] = ("good",)) -> list[Path]:
-    """Returns: Pfade der Berichte in `output_dir`. `skip_existing`: vorhandene Berichte nicht neu messen."""
+                    prompts: tuple[str, ...] | list[str] = ("good",), parallel: bool | None = None) -> list[Path]:
+    """Returns: Pfade der Berichte in `output_dir`. `skip_existing`: vorhandene Berichte nicht neu messen.
+    max_workers: Modelle gleichzeitig. parallel: Aufgaben eines Modells gleichzeitig, siehe runs.task_slots."""
     output_dir, adapters = Path(output_dir), adapters or ["stream"]
 
     def target(mid: str, adapter: str, prompt: str) -> Path:
@@ -59,7 +60,7 @@ def multi_benchmark(models: dict[str, str], task_dir: str | Path = paths.PKG_TAS
 
     manager = RunManager(max_workers=max_workers)
     run_id = manager.create(todo, adapters, task_dir, only, timeout, kind, prompts,
-                            lambda label: None if (p := output_dir / f"{safe_name(label)}.json") in done else p)
+                            lambda label: None if (p := output_dir / f"{safe_name(label)}.json") in done else p, parallel)
     print("  " + T("Lauf {0}: {1} Modelle × {2} Adapter", run_id, len(todo), len(adapters)))
     run = manager.wait(run_id, print_event)
     return done + deliver(manager, run)

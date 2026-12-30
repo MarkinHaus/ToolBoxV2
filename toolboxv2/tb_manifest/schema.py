@@ -687,7 +687,7 @@ Prefer specialists. Generalists (`vfs_shell`, etc.) are fallbacks only — use w
     stream: bool = Field(default=True)
     checkpoint: IsaaCheckpointConfig = Field(default_factory=IsaaCheckpointConfig)
     rate_limiter: IsaaRateLimiterConfig = Field(default_factory=IsaaRateLimiterConfig)
-    max_iteration: int = Field(default=30)
+    max_iteration: int = Field(default=100)
     coder_stream: bool = Field(default=True)
     with_google_tools: bool = Field(default=True)
     max_history: int = Field(default=100)

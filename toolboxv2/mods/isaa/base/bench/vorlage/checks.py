@@ -7,4 +7,4 @@ from bench_grade import check, equal
 @check("summe")
 def total():
     p = Path("summe.txt")
-    equal("42", p.read_text(encoding="utf-8").strip() if p.exists() else None)
+    equal("155", p.read_text(encoding="utf-8").strip() if p.exists() else None)

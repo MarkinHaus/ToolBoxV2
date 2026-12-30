@@ -59,7 +59,7 @@ class SelfOrchestratorMixin:
                 "agent": name, "paused": paused > 0, "run_ids": targets}
 
     async def self_agent_resume(self, name: str, run_id: str,
-                                max_iterations: int = 30) -> dict[str, Any] | None:
+                                max_iterations: int = 100) -> dict[str, Any] | None:
         """Setzt pausierten Run fort (nur solange die Engine des Agenten lebt)."""
         if not self._self_ok():
             return None

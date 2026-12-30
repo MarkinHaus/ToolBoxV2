@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import AsyncIterator
 
 from .types import CompletionResult, StreamChunk, EmbedResult, ProviderError, UsageData
@@ -10,14 +11,44 @@ from .budget import BudgetTracker
 from .stream_metrics import StreamMetrics
 
 
+LONGEST_WAIT = 600.0        # Sekunden. Eine laengere Sperre (Tageslimit) wird gemeldet statt abgewartet
+
+
+class WaitClock:
+    """Wie lange wurde insgesamt auf den Anbieter gewartet: Backoff, eigene Grenzen, verlorene Versuche.
+    Gleichzeitiges Warten zaehlt einmal, laufendes zaehlt mit."""
+
+    def __init__(self):
+        self._total = self._upto = 0.0
+        self._open: dict[object, float] = {}
+
+    def begin(self, key, since: float) -> None:
+        self._open[key] = since
+
+    def end(self, key) -> None:
+        since, now = self._open.pop(key), time.monotonic()
+        self._total += max(0.0, now - max(since, self._upto))
+        self._upto = now
+
+    @property
+    def seconds(self) -> float:
+        running = max(0.0, time.monotonic() - max(min(self._open.values()), self._upto)) if self._open else 0.0
+        return self._total + running
+
+
 class CompletionRouter:
 
-    # Fehler des Anbieters (Schluessel, Guthaben, Modell fehlt): Warten hilft nicht, ein Fallback schon
-    PROVIDER_DEAD = {401, 402, 403, 404}
+    # Fehler des Anbieters (Schluessel, Guthaben, Modell fehlt): Warten hilft nicht, ein Fallback schon.
+    # 429 landet hier nur ohne Guthaben, siehe classify_error
+    PROVIDER_DEAD = {401, 402, 403, 404, 429}
 
     def __init__(self, session=None, rate_limiter=None, strict_mode: bool = False,
-                 max_wait: float | None = None):
-        """max_wait: laenger als so viele Sekunden wird vor einer Wiederholung nicht gewartet."""
+                 max_wait: float | None = None, patience: float = 0.0):
+        """max_wait: laenger als so viele Sekunden wird vor einer Wiederholung nicht gewartet.
+        patience: so viele Sekunden wird ein Aufruf bei Ausfall und Rate-Limit mindestens weiter versucht, auch wenn
+        ISAA_LLM_RETRIES verbraucht ist. Wie oft jemand abgelehnt wird, haengt davon ab, wie viele gleichzeitig fragen."""
+        self.patience = patience
+        self._clock = WaitClock()
         self._session = session
         self._max_wait = max_wait
         self._rate_limiter = rate_limiter
@@ -45,6 +76,11 @@ class CompletionRouter:
             from toolboxv2.utils.system.session import Session
             self._session = Session()
         return self._session.session
+
+    @property
+    def waited(self) -> float:
+        """Sekunden, die alle Aufrufe bisher auf den Anbieter gewartet haben statt mit ihm zu arbeiten."""
+        return self._clock.seconds
 
     @property
     def budget(self) -> BudgetTracker:
@@ -89,6 +125,8 @@ class CompletionRouter:
         """
         if not self._rate_limiter:
             return None
+        if len(self._rate_limiter.candidates(used_model)) < 2:
+            return None                     # kein Ersatz da: das Modell auch nicht grundlos sperren
         s_err = str(error)
         # 400 = Content-/Request-Fehler (z.B. Bild-Parse 1210): Ein anderes Modell
         # bekommt dasselbe kaputte Payload — Modell-Hopping ist verschwendet.
@@ -127,6 +165,9 @@ class CompletionRouter:
         gesetzten Backoff ab und liefert ggf. das aktive Fallback-Modell und einen anderen Key."""
         if not self._rate_limiter:
             return model, api_key, adapter, actual_model
+        if (wait := self._rate_limiter.next_free_in(model)) > self._longest():
+            raise ProviderError(f"{model}: rate limit of the provider, free again in {wait / 60:.0f} min",
+                                status_code=429, body="", model=model, retry_after=wait)
         used_model, limiter_key = await self._rate_limiter.acquire(
             model=model, estimated_input_tokens=sum(len(str(m)) for m in messages) // 4)
         adapter, actual_model, used_prefix = self.resolve(used_model)
@@ -134,33 +175,38 @@ class CompletionRouter:
             api_key = self.quick_key(used_prefix, "")
         return used_model, limiter_key or api_key, adapter, actual_model
 
-    async def _retry(self, model: str, used_model: str, error: Exception, attempt: int) -> bool:
+    def _longest(self) -> float:
+        return max(LONGEST_WAIT, self.patience)
+
+    async def _retry(self, model: str, used_model: str, error: Exception, attempt: int, waited: float) -> float | None:
         """Wiederholen ueber den Rate-Limiter (IRL): Rate-Limit (429) und voruebergehende Fehler
         (Verbindungsabbruch, 5xx) meldet der Router an handle_rate_limit_error(); der IRL zaehlt sie,
         setzt den Backoff (Retry-After aus der Meldung bzw. exponentiell), sperrt ggf. den Key und
         loest den Fallback aus. Das naechste _pick() wartet dann und waehlt neu. PROVIDER_DEAD geht nur
         an ein freies Modell der Fallback-Kette weiter. Andere Fehler (400, Schema) werden nicht wiederholt.
-        Jedes Modell der Kette kommt zusaetzlich zu den Wiederholungen einmal dran."""
+        Jedes Modell der Kette kommt zusaetzlich zu den Wiederholungen einmal dran. Danach zaehlt die Geduld:
+        `waited` Sekunden hat dieser Aufruf schon gewartet.
+        Rueckgabe: Sekunden bis zum naechsten Versuch, None = aufgeben."""
         if not self._rate_limiter:
-            return False
+            return None
         fallbacks = len(self._rate_limiter.candidates(model)) - 1
         limit = self._max_retries() + fallbacks
-        if attempt >= limit:
-            return False
         from toolboxv2.mods.isaa.base.IntelligentRateLimiter.intelligent_rate_limiter import classify_error
         kind = classify_error(error)
         dead = kind is None and fallbacks and getattr(error, "status_code", None) in self.PROVIDER_DEAD
         if kind is None and not dead:
-            return False
+            return None
         await self._rate_limiter.handle_rate_limit_error(
             model=used_model, error=error, is_rate_limit=kind == "rate_limit")
+        if attempt >= limit and (dead or waited >= self.patience):
+            return None
         wait = self._rate_limiter.next_free_in(model)
-        if (dead and wait) or (self._max_wait is not None and wait > self._max_wait):
-            return False
+        if (dead and wait) or wait > (self._longest() if self._max_wait is None else self._max_wait):
+            return None
         self._get_logger().warning(
             f"[llm_router] {used_model}: {kind or 'Anbieterfehler'} ({type(error).__name__}: {str(error)[:200]}) "
-            f"- Versuch {attempt + 1}/{limit} ueber den Rate-Limiter")
-        return True
+            f"- Versuch {attempt + 1}, weiter in {wait:.1f}s")
+        return max(wait, 0.5)
 
     async def complete(self, model: str, messages: list,
                        tools: list | None = None, **kw) -> CompletionResult:
@@ -177,17 +223,22 @@ class CompletionRouter:
         est = sum(len(str(m)) for m in messages) // 4
         self._budget.check(model, est)
         base_key = self.quick_key(prefix, kw.pop("api_key", ""))
-        attempt = 0
+        attempt, waited, me, since = 0, 0.0, object(), time.monotonic()
         while True:
-            used_model, api_key, adapter, actual_model = await self._pick(
-                model, messages, base_key, adapter, actual_model, prefix)
+            self._clock.begin(me, since)
+            try:
+                used_model, api_key, adapter, actual_model = await self._pick(
+                    model, messages, base_key, adapter, actual_model, prefix)
+            finally:
+                self._clock.end(me)
+            since = time.monotonic()
             try:
                 result = await adapter.complete(self.session, api_key, actual_model,
                                                 messages, tools, **kw)
                 break
             except Exception as e:
-                if await self._retry(model, used_model, e, attempt):
-                    attempt += 1
+                if (wait := await self._retry(model, used_model, e, attempt, waited)) is not None:
+                    attempt, waited = attempt + 1, waited + wait
                     continue
                 if attempt:
                     raise                                # der Rate-Limiter hatte seine Versuche
@@ -222,24 +273,32 @@ class CompletionRouter:
         est = sum(len(str(m)) for m in messages) // 4
         self._budget.check(model, est)
         base_key = self.quick_key(prefix, kw.pop("api_key", ""))
-        attempt = 0
+        attempt, waited, me, since = 0, 0.0, object(), time.monotonic()
         while True:
-            used_model, api_key, adapter, actual_model = await self._pick(
-                model, messages, base_key, adapter, actual_model, prefix)
+            self._clock.begin(me, since)
+            try:
+                used_model, api_key, adapter, actual_model = await self._pick(
+                    model, messages, base_key, adapter, actual_model, prefix)
+            finally:
+                self._clock.end(me)
+            since = time.monotonic()
             started = False
             try:
                 async for chunk in adapter.stream(self.session, api_key, actual_model,
                                                   messages, tools, metrics=metrics, **kw):
-                    started = True
+                    # leere Stuecke (Rolle, stilles Denken) hat der Aufrufer nicht als Antwort gesehen
+                    started = started or bool(chunk.content or chunk.tool_call_delta or chunk.finish_reason)
                     yield chunk
                     if chunk.usage:
                         self._budget.track(model, chunk.usage)
                 break
             except Exception as e:
-                # Nur VOR dem ersten Chunk wiederholen (typisch: tote Keep-Alive-Verbindung, 429);
+                # Nur VOR dem ersten Text wiederholen (typisch: tote Keep-Alive-Verbindung, 429);
                 # danach hat der Aufrufer schon Teile der Antwort - doppelte Ausgabe waere schlimmer.
-                if not started and await self._retry(model, used_model, e, attempt):
-                    attempt += 1
+                if started:
+                    raise
+                if (wait := await self._retry(model, used_model, e, attempt, waited)) is not None:
+                    attempt, waited = attempt + 1, waited + wait
                     continue
                 if attempt:
                     raise
@@ -258,7 +317,6 @@ class CompletionRouter:
                 raise
         token_used = None
         if metrics:
-            import time
             metrics.t_end = time.perf_counter()
             if metrics.token_count == 0 and metrics.chunk_count > 0:
                 token_used = metrics.token_count = metrics.chunk_count

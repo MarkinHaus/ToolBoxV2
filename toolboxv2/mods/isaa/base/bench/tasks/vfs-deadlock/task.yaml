@@ -4,7 +4,7 @@ title: Deadlock beim Einhängen
 title_en: Deadlock while mounting
 start: da7ab8c395460af19d7d60e15fe2c89eace665d1
 timeout: 2700
-steps: 80
+steps: 400
 prompt: |
   Selten, etwa in einem von hundert Testläufen, bleibt der Prozess stehen, wenn ein Ordner ins VFS eingehängt wird. Ein
   Auszug aller Stacks aus so einem Lauf:

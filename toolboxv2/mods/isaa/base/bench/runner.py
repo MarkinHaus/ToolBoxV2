@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from toolboxv2.mods.isaa.base.bench import sandbox, start
@@ -15,6 +17,7 @@ from toolboxv2.tb_core.lang import T
 MAX_ERRORS = 5          # technische Fehler in Folge, dann bricht der Lauf ab
 DIFF_MAX = 400_000      # Zeichen im Bericht
 THOUGHTS_MAX = 200_000
+MAX_WAITED = 1800       # Sekunden, um die Warten auf den Anbieter das Zeitlimit hoechstens verlaengert
 
 
 class BenchError(RuntimeError):
@@ -26,11 +29,13 @@ class Trace:
     """Was der Agent bisher getan hat. Der Adapter schreibt laufend hinein, damit es ein Timeout ueberlebt."""
     response: str = ""
     stop: str = ""
+    waited: float = 0.0
     tokens_in: int = 0
     tokens_out: int = 0
     cost: float | None = None
     tool_calls: list[dict] = field(default_factory=list)
     on_tool: object = None
+    models: dict[str, int] = field(default_factory=dict)
     thinking: bool = False                  # das Modell liefert seine Gedanken mit
     _said: list[str] = field(default_factory=list)
     _kind: str = ""
@@ -55,9 +60,18 @@ class Trace:
 
 
 async def _work(adapter, task: Task, box, trace: Trace, timeout: float) -> str:
-    """Rueckgabe: technischer Fehler oder ''. Laesst sich der Agent nicht abbrechen, wird nicht auf ihn gewartet."""
+    """Rueckgabe: technischer Fehler oder ''. Laesst sich der Agent nicht abbrechen, wird nicht auf ihn gewartet.
+    Zeit, in der er auf den Anbieter wartet, zaehlt nicht: Sonst waere schlechter, wer neben anderen laeuft."""
+    waited = getattr(adapter, "waited", lambda: 0.0)
+    before, t0 = waited(), time.monotonic()
     job = asyncio.ensure_future(adapter.work(task, box, trace))
-    await asyncio.wait({job}, timeout=timeout)
+    while not job.done():
+        trace.waited = min(waited() - before, MAX_WAITED)
+        left = timeout + trace.waited - (time.monotonic() - t0)
+        if left <= 0:
+            break
+        await asyncio.wait({job}, timeout=max(left, 0.2))
+    trace.waited = min(waited() - before, MAX_WAITED)
     if not job.done():
         trace.stop = "timeout"
         job.cancel()
@@ -82,16 +96,17 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
     try:
         try:
             await asyncio.to_thread(start.checkout, task.origin, work)
-            box = await asyncio.to_thread(sandbox.open_box, kind, key, work, timeout)
+            box = await asyncio.to_thread(sandbox.open_box, kind, key, work, timeout + MAX_WAITED)
             t0 = time.perf_counter()
             res.error = await _work(adapter, task, box, trace, timeout)
         except (OSError, ValueError) as e:
             res.error = f"{type(e).__name__}: {e}"
         finally:
-            res.latency_ms = int((time.perf_counter() - t0) * 1000)
+            res.waited_ms = int(trace.waited * 1000)
+            res.latency_ms = max(0, int((time.perf_counter() - t0) * 1000) - res.waited_ms)
             if box:
                 await asyncio.to_thread(box.close)
-        for k in ("response", "stop", "tokens_in", "tokens_out", "cost", "tool_calls"):
+        for k in ("response", "stop", "tokens_in", "tokens_out", "cost", "tool_calls", "models"):
             setattr(res, k, getattr(trace, k))
         if work.exists():
             res.diff = start.diff(task.origin, work)[:DIFF_MAX]
@@ -110,17 +125,33 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
     return res
 
 
-def run_tasks(tasks: list[Task], model_id: str, one, on_task=None) -> Report:
-    """one(nummer) -> TaskResult"""
-    report, t0, errors = Report(model_id), time.perf_counter(), 0
-    for i in range(len(tasks)):
-        r = one(i)
-        report.results.append(r)
-        if on_task:
-            on_task(i + 1, len(tasks), r)
-        errors = errors + 1 if r.error else 0
-        if errors >= MAX_ERRORS and i + 1 < len(tasks):
-            report.metadata.update(aborted=True, abort_reason=T("{0} technische Fehler in Folge", errors))
-            break
-    report.total_time_s = time.perf_counter() - t0
+def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 1) -> Report:
+    """one(nummer) -> TaskResult, bis zu `slots` gleichzeitig. on_task(fertige, alle, ergebnis, nummer), nie zwei zugleich.
+    Der Bericht hat die Reihenfolge der Aufgaben, nicht die, in der sie fertig wurden."""
+    results: list[TaskResult | None] = [None] * len(tasks)
+    lock, t0, state = threading.Lock(), time.perf_counter(), {"errors": 0, "done": 0}
+
+    def work(i: int) -> None:
+        if state["errors"] >= MAX_ERRORS:
+            return
+        try:
+            r = one(i)
+        except Exception as e:                  # reisst die anderen nicht mit
+            r = tasks[i].result(error=f"{type(e).__name__}: {e}")
+        with lock:
+            results[i] = r
+            state["done"] += 1
+            if state["errors"] < MAX_ERRORS:
+                state["errors"] = state["errors"] + 1 if r.error else 0
+            if on_task:
+                on_task(state["done"], len(tasks), r, i)
+
+    with ThreadPoolExecutor(max(1, slots)) as pool:
+        for f in [pool.submit(work, i) for i in range(len(tasks))]:
+            f.result()
+    report = Report(model_id, results=[r for r in results if r])
+    if None in results:
+        report.metadata.update(aborted=True, abort_reason=T("{0} technische Fehler in Folge", state["errors"]))
+    report.total_time_s = sum(r.latency_ms for r in report.results) / 1000
+    report.metadata.update(parallel=max(1, slots), wall_s=round(time.perf_counter() - t0, 1))
     return report

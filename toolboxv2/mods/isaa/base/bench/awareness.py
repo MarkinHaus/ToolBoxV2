@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import re
 
 ASK_LIMIT = 300     # Sekunden
@@ -56,13 +57,21 @@ def read_answer(text: str) -> dict:
 
 
 class Tap:
-    """Hoert am Anbieter-Adapter mit. Nur dort kommt das Denken an: `StreamChunk` des Routers hat dafuer kein Feld."""
+    """Hoert am Anbieter-Adapter mit. Nur dort kommt das Denken an: `StreamChunk` des Routers hat dafuer kein Feld.
+    `model` ist das Modell, das zuletzt mit Werkzeugen gearbeitet hat: Fast oder Complex, das waehlt der Agent."""
 
-    def __init__(self, adapter):
+    def __init__(self, router, models):
         self.trace = self.messages = self.tools = None
-        self._wrap(adapter, "build_payload", before=self._request)
-        self._wrap(adapter, "_chunk_to_stream_chunk", before=self._reply)
-        self._wrap(adapter, "_parse_response", before=self._reply)
+        self.model = models[0]
+        names: dict[int, dict[str, str]] = {}       # je Anbieter: Name dort -> Name im Router
+        for full in dict.fromkeys(models):
+            adapter, name, _ = router.resolve(full)
+            if id(adapter) not in names:
+                known = names[id(adapter)] = {}
+                self._wrap(adapter, "build_payload", before=functools.partial(self._request, known))
+                self._wrap(adapter, "_chunk_to_stream_chunk", before=self._reply)
+                self._wrap(adapter, "_parse_response", before=self._reply)
+            names[id(adapter)][name] = full
 
     @staticmethod
     def _wrap(adapter, name: str, before) -> None:
@@ -75,9 +84,10 @@ class Tap:
             return original(*a, **kw)
         setattr(adapter, name, call)
 
-    def _request(self, model, messages, tools=None, *_) -> None:
+    def _request(self, known, model, messages, tools=None, *_) -> None:
         if self.trace is not None and tools:        # ohne Werkzeuge: Nebenaufrufe wie das Zusammenfassen
-            self.messages, self.tools = list(messages), tools
+            self.messages, self.tools, self.model = list(messages), tools, known.get(model, model)
+            self.trace.models[self.model] = self.trace.models.get(self.model, 0) + 1
 
     def _reply(self, raw, *_) -> None:
         if self.trace is None or not isinstance(raw, dict):
@@ -89,7 +99,7 @@ class Tap:
             self.trace.think(text, "reasoning")
 
 
-async def ask(router, model: str, tap: Tap, response: str) -> dict:
+async def ask(router, tap: Tap, response: str) -> dict:
     """Mit genau dem Verlauf, den der Agent zuletzt vor sich hatte. Keine Werkzeuge: Er kann nichts mehr aendern."""
     from toolboxv2.mods.isaa.base.llm_router.types import ProviderError
     if not tap.messages:
@@ -99,9 +109,9 @@ async def ask(router, model: str, tap: Tap, response: str) -> dict:
 
     async def go():
         try:
-            return await router.complete(model, messages, cache=False)
+            return await router.complete(tap.model, messages, cache=False)
         except ProviderError:       # manche Anbieter verlangen die Werkzeuge, wenn sie im Verlauf vorkommen
-            return await router.complete(model, messages, tools=tap.tools, cache=False)
+            return await router.complete(tap.model, messages, tools=tap.tools, cache=False)
     try:
         return read_answer((await asyncio.wait_for(go(), ASK_LIMIT)).content)
     except Exception as e:          # die Nachfrage ist Beiwerk und darf das Ergebnis nie verderben
