@@ -1,7 +1,7 @@
 # tray — Phase 3: Entscheidungen
 
 Stand: 2026-12-30 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md). Jede Antwort wird zu einer E-Nummer und geht in Phase 4 nach `specs.md`.
-**Abgeschlossen.** Q1–Q4 hat der Owner beantwortet (E8–E12). Q5–Q12 stehen mit der Empfehlung in [`specs.md`](specs.md) und gelten mit deren Freigabe.
+**Abgeschlossen.** Q1–Q4 hat der Owner beantwortet (E8–E12). Q5–Q12 stehen mit der Empfehlung in [`specs.md`](specs.md) und sind mit deren Freigabe entschieden. Nur Q5 ist durch E13 überholt.
 
 ## 1. Entschieden
 
@@ -13,12 +13,17 @@ Stand: 2026-12-30 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.m
 | E4 | Windows wird mit Wine getestet | Owner, 30.12. |
 | E5 | Auf Servern gibt es dieselbe Bedienung als Tray-CLI, über den cliAdapter in localCLI angebunden | Owner, 30.12. |
 | E6 | **Nur „Beenden“, kein „Alles stoppen“.** „Beenden“ stoppt alle TB-Prozesse und schließt dann das Tray | Owner, 30.12. |
-| E7 | Anpassung des Tauri-Trays kommt später; der Entwurf sieht sie vor | Owner, 29.12. |
+| E7 | ~~Anpassung des Tauri-Trays kommt später; der Entwurf sieht sie vor~~ → ersetzt durch E13, E15 | Owner, 29.12. |
 | E8 | „CLI-Oberfläche in der App“ = **localUI im Tauri-Fenster**. Das Terminal bleibt ein eigenes Fenster | Q1, 30.12. |
 | E9 | „Beenden“ stoppt auch laufende Aufträge und die Tauri-App. **Läuft ein Auftrag, fragt es vorher nach.** Eine offene CLI bleibt offen | Q2, 30.12. |
 | E10 | Linux: **eigenes D-Bus-Modul**, keine Systempakete. Die Probe ist bestanden (P2 §5) | Q3, 30.12. |
 | E11 | Start nach dem Systemstart **über die Dienste**; bei der Installation ist das vorausgewählt. Außerdem starten CLI und localUI das Tray | Q4, 30.12. |
 | E12 | **Ein Schalter im Manifest** für das ganze Tray, Vorgabe an. Start ist idempotent: Es gibt immer nur eines | Q4, 30.12. |
+| E13 | **Das Tray der Tauri-App wird entfernt.** Es gibt nur noch das hier gebaute. Ersetzt E7 | Owner, Freigabe 30.12. |
+| E14 | Icon ist das **Favicon** | Owner, Freigabe 30.12. |
+| E15 | Das Tray **redet mit der Tauri-App** und kann sie **starten**, wenn sie installiert ist | Owner, Freigabe 30.12. |
+| E16 | Das Tray ist ein **eigener Prozess**, das Icon läuft auf macOS und Windows im **Hauptthread** | Owner, 30.12. |
+| E17 | **Kaum RAM und CPU.** Umsetzung: dünne Hülle, jede Aktion ein kurzer eigener Prozess (specs §6). Grenze 35 MB; unter 5 MB bräuchte ein eigenes natives Programm je System, zu viel Aufwand | Owner, 30.12. |
 
 ## 2. Vorschlag für den Schnitt
 

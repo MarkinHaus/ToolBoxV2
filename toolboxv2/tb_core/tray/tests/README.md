@@ -1,0 +1,36 @@
+# Tests des Trays (Phase 5)
+
+Ausführen: `tb --test desktop` · mit Windows (Wine) und echter Leiste: `tb --test desktop --online`. Nach der Freigabe eingefroren.
+
+| Datei | Prüft | Stufe |
+|---|---|---|
+| `test_ensure` | wann das Icon startet, nur eines, Schalter im Manifest, kein Icon mit Grund: A4, A5, A6 | slow |
+| `test_menu` | das Menü, wie es eine Leiste sieht und anklickt, Favicon, Meldungen, Verbrauch: A1, A7, A15, A17 | slow |
+| `test_quit` | was „Beenden“ beendet und was nie: A2, A3, A7, A13 | slow |
+| `test_cli` | `tb tray`, Autostart, Seite im echten Terminal: A8, A9, A10 | slow |
+| `test_app` | Tray und Tauri-App, wer `/tray/*` benutzen darf: A11, A12 | slow |
+| `test_panel` | `xfce4-panel` mit echtem Mauszeiger: A1, A2 | online |
+| `test_windows` | Windows oder Wine, mit Maus und Tasten: A1, A2, A4, A10, A16 | online |
+
+A14 prüft der vorhandene Wächter `tests/test_localui/test_language.py`.
+
+## Doubles
+
+| Double | Warum |
+|---|---|
+| Tray-Leiste (`_env.Bar`) | ein Programm auf einem eigenen, echten D-Bus. Sie liest und klickt über dasselbe Protokoll wie KDE und Xfce. Die echte Leiste: `test_panel` |
+| Tauri-App (`test_app.APP`) | lässt sich hier nicht bauen. Ein Programm, das dieselbe Verbindung öffnet. Die echte App: von Hand, Phase 9 |
+| Browser, Terminalprogramm | schreiben nur auf, womit sie gestartet wurden |
+
+`tb`, Dienste, Aufträge, Daemon, localUI und Terminal sind echt.
+
+## Braucht
+
+| Für | |
+|---|---|
+| alle | `dbus-daemon` und `dbus-fast` (Linux) |
+| `test_panel` | `Xvfb xfce4-panel openbox xdotool` |
+| `test_windows` in Wine | `wine Xvfb`, dazu `WINEPREFIX`, `TB_WINE_PYTHON` (eine `python.exe`, z. B. aus dem NuGet-Paket `python`), `TB_WINE_SITE` |
+
+Den Ordner für `TB_WINE_SITE` füllt `uv pip install --python-platform x86_64-pc-windows-msvc --only-binary :all: --target <Ordner>` mit den Abhängigkeiten von `toolboxv2[tray]`.
+Fehlt etwas, wird der Test mit Grund übersprungen.

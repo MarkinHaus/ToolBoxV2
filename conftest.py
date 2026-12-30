@@ -77,7 +77,8 @@ AREAS = {
                   "toolboxv2/mods/videoFlow/tests/engine/generators/test_image_generator.py",
                   "toolboxv2/mods/videoFlow/tests/engine/generators/test_story_generator.py",
                   "toolboxv2/mods/videoFlow/tests/engine/generators/test_video_generator.py"),
-    "desktop": ("tests/gui_tray", "tests/test_tray_start_local_ui.py"),
+    # mit tb_core/tray (specs §9): das eine Tray, samt Wine und echter Leiste als Stufe online
+    "desktop": ("tests/gui_tray", "tests/test_tray_start_local_ui.py", "toolboxv2/tb_core/tray/tests"),
     "repo": ("tests/test_compose_consistency.py",),
     "kurse": ("toolboxv2/mods/Kurse/tests",),
     "registry": ("tb-registry/tests",),
@@ -118,6 +119,9 @@ EXCLUDED = {
 # Stufen: Nodeid-Praefixe (Ordner, Datei, Datei::Klasse, ganze Nodeid). Ohne Eintrag: fast.
 # Erstbefuellung aus der Messung in OODA 1 (Aufruf-Phase >= 2 s).
 ONLINE = frozenset({
+    # tb_core/tray: Windows-Python in Wine, echte Tray-Leiste
+    'toolboxv2/tb_core/tray/tests/test_windows.py',
+    'toolboxv2/tb_core/tray/tests/test_panel.py',
     'toolboxv2/tests/test_localui/test_all_functions.py',
     'toolboxv2/tests/test_localui/test_focus_flow.py',
     'toolboxv2/tests/test_localui/test_long_runs.py',
@@ -185,6 +189,11 @@ SLOW = frozenset({
     'toolboxv2/tb_core/localCLI/tests/test_run.py',
     'toolboxv2/tb_core/localCLI/tests/test_screen.py',
     'toolboxv2/tb_core/localCLI/tests/test_tray.py::NoTrayTest',
+    'toolboxv2/tb_core/tray/tests/test_ensure.py',
+    'toolboxv2/tb_core/tray/tests/test_menu.py',
+    'toolboxv2/tb_core/tray/tests/test_quit.py',
+    'toolboxv2/tb_core/tray/tests/test_cli.py',
+    'toolboxv2/tb_core/tray/tests/test_app.py',
     'toolboxv2/tb_core/cliAdapter/tests/test_com_tool.py',
     'toolboxv2/tb_core/cliAdapter/tests/test_contract.py::CostTest',
     'toolboxv2/tb_core/cliAdapter/tests/test_logs_tool.py::LargeLogTest',

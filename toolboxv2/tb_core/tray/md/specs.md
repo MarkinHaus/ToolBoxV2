@@ -1,11 +1,11 @@
 # Specs — tray (Phase 4)
 
-Stand: 2026-12-30 · **Entwurf, wartet auf Freigabe** · Lesezeit: 6 Minuten.
-Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), [`P3_entscheidungen.md`](P3_entscheidungen.md) (E1–E12). Diese Datei ist die **Source of Truth**. **[V]** = mein Vorschlag, gilt erst mit deiner Freigabe.
+Stand: 2026-12-30 · **freigegeben** mit den Änderungen E13–E17 · Lesezeit: 7 Minuten.
+Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), [`P3_entscheidungen.md`](P3_entscheidungen.md) (E1–E17). Diese Datei ist die **Source of Truth**.
 
 ## 1. Zielsatz
 
-> **Ein Tray je Nutzer, auf Windows, macOS und Linux. Es zeigt alle TB-Prozesse, startet und stoppt sie, öffnet App oder Terminal, und „Beenden“ räumt alles ab. Ohne Desktop kann `tb tray` dasselbe.**
+> **Es gibt genau ein Tray für alles, auch für die Tauri-App. Ein Tray je Nutzer, auf Windows, macOS und Linux. Es zeigt alle TB-Prozesse, startet und stoppt sie, öffnet App oder Terminal, und „Beenden“ räumt alles ab. Ohne Desktop kann `tb tray` dasselbe.**
 
 ## 2. Menü
 
@@ -13,6 +13,7 @@ Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), [
 ToolBox · 3 Prozesse laufen
 ──────────────
 ToolBox öffnen
+App ▸                     App-Modus · HUD-Modus · App schließen
 Terminal öffnen
 Prozesse ▸                ● workers ▸  Neu starten · Stoppen · Log
                           ○ mcp     ▸  Starten
@@ -24,20 +25,22 @@ Beenden
 | Eintrag | Verhalten |
 |---|---|
 | ToolBox öffnen | Tauri-App installiert: öffnet sie, darin localUI. Sonst localUI im Browser; läuft sie nicht, wird sie gestartet |
+| App | nur wenn die Tauri-App installiert ist. Steht sie: „App starten“. Läuft sie: App-Modus, HUD-Modus, App schließen (§7) |
 | Terminal öffnen | `tb` in einem eigenen Terminalfenster |
+| Icon | das Favicon der ToolBox (`localUI/static/favicon.ico`), dieselbe Datei wie im Browser, keine Kopie |
 | Prozesse | die laufenden und die mit Autostart, höchstens 15. „Log“ öffnet das Protokoll im Terminal |
 | Aufträge | die letzten fünf, wie in localCLI. Endet einer nach mehr als 10 s, kommt eine Meldung |
-| Beenden | §4. Läuft ein Auftrag, wird der Eintrag zum Untermenü mit **einer** Zeile: „1 Auftrag läuft: trotzdem beenden“ **[V]**. Das geht auf jedem System ohne eigenes Fenster |
-| Aktuell | Das Tray prüft alle 3 s und schickt das Menü neu, wenn sich etwas geändert hat |
+| Beenden | §4. Läuft ein Auftrag, wird der Eintrag zum Untermenü mit **einer** Zeile: „1 Auftrag läuft: trotzdem beenden“. Das geht auf jedem System ohne eigenes Fenster |
+| Aktuell | Das Tray prüft alle 2 s und schickt das Menü nur dann neu, wenn sich etwas geändert hat |
 | Sprache | `app.language`, jeder Text mit `T(…)` und englischer Zeile |
 
-„Workers Network“ entfällt als eigener Eintrag. `workers live` steht dafür im Untermenü von `workers` **[V]**.
+„Workers Network“ entfällt als eigener Eintrag. `workers live` steht dafür im Untermenü von `workers`.
 
 ## 3. Start: immer nur eines
 
 | Auslöser | Verhalten |
 |---|---|
-| CLI (`tb`), localUI, Daemon, `tb -init web` | rufen `tray.ensure()` auf. Es startet das Tray als eigenen Prozess oder tut nichts |
+| CLI (`tb`), localUI, Daemon, `tb -init web`, Tauri-App (über ihren Sidecar) | rufen `tray.ensure()` auf. Es startet das Tray als eigenen Prozess oder tut nichts |
 | Anmeldung am Rechner | Autostart-Eintrag des Nutzers ruft `tb --sm` auf, das startet den Dienst `tray` und alle anderen mit Autostart |
 | `tb tray start` | wie oben, meldet aber den Grund, wenn es nicht geht |
 
@@ -46,10 +49,9 @@ Beenden
 | Nur eines je Nutzer und `TB_HOME` | Dateisperre `.info/tray.lock`. Sie fällt beim Absturz von selbst weg. Ein zweiter Start endet mit Exit-Code 0 |
 | Manifest | neuer Abschnitt `tray: {enabled: true}`. Bei `false` startet nirgends ein Icon, ein laufendes schließt sich in höchstens 10 s. `tb tray status` und das Stoppen gehen weiter |
 | Kein Icon | über SSH, im Profil Server, ohne Desktop, ohne Tray-Leiste. `tb tray start` nennt den Grund |
-| Tauri-App läuft | kein Python-Icon. Startet die App später, schließt sich das Python-Tray in höchstens 10 s, ohne Prozesse zu stoppen **[V]** |
-| Eigener Prozess | nie mehr als Thread im Daemon: macOS verlangt den Hauptthread, und das Tray soll keinen Dienst mitreißen |
+| Eigener Prozess, Icon im **Hauptthread** | auf jedem System, nie mehr als Thread im Daemon. macOS verlangt es, Windows braucht Fenster und Nachrichtenschleife im selben Thread |
 
-**Autostart-Eintrag, je Nutzer und ohne Admin-Rechte [V]:** Windows `HKCU\…\Run`, macOS `~/Library/LaunchAgents`, Linux `~/.config/autostart/*.desktop`.
+**Autostart-Eintrag, je Nutzer und ohne Admin-Rechte:** Windows `HKCU\…\Run`, macOS `~/Library/LaunchAgents`, Linux `~/.config/autostart/*.desktop`.
 Der Installer schlägt ihn auf Desktops vor, **vorausgewählt an**. Danach schaltet `tb tray autostart on|off`. Bestandsnutzer bekommen nichts ungefragt.
 
 ## 4. „Beenden“
@@ -80,6 +82,7 @@ Werkzeug `cliAdapter/tools/tray.py`, Stufe 3. Damit steht es in `tb help`, in lo
 | `tb tray start` · `stop` | nur das Icon. `stop` stoppt keine Prozesse |
 | `tb tray proc start\|stop\|restart <name>` | ein Prozess |
 | `tb tray quit [--yes]` | wie „Beenden“. Fragt nach, wenn ein Auftrag läuft oder das Profil Server ist; ohne Terminal nur mit `--yes` |
+| `tb tray menu --json` · `do <id>` | das Menü aus §2 und ein Klick darauf. So arbeitet auch das Icon selbst (§6) |
 | `tb tray autostart on\|off` | Dienst `tray` und Eintrag aus §3 |
 
 | Taste auf der Seite | Aktion |
@@ -98,19 +101,19 @@ Exit-Codes: 0 erledigt, 1 ging nicht (Grund auf stderr), 2 falscher Aufruf. F2 �
 | `__init__.py` | `ensure()`, `status()` |
 | `processes.py` | `find() -> [Proc]`, `start`, `stop`, `restart`, `quit_all()`. Quellen: P1 §4 |
 | `menu.py` | `build(state) -> [Entry]`, `run(action)`. Reine Daten, keine Icon-Bibliothek |
-| `icon.py` | Schleife, Sperre, Auswahl des Systems |
+| `icon.py` | die dünne Hülle: Sperre, Schleife im Hauptthread, Auswahl des Systems |
 | `icon_pystray.py` | Windows, macOS |
 | `icon_dbus.py` | Linux: StatusNotifierItem und dbusmenu mit `dbus-fast` |
 | `autostart.py` | Eintrag je System |
 | `api.py` | `/tray/*` |
-| `icon.png`, `tests/` | |
+| `tests/` | |
 
 ```python
 @dataclass(frozen=True)
 class Proc:
-    id: str                 # "service:workers", "job:<id>", "localui", "daemon:main", "tauri", "cli:<name>"
+    id: str                 # "service:workers", "job:<id>", "localui", "daemon:main", "app", "cli:<name>"
     label: str
-    kind: str               # service | job | localui | daemon | tauri | cli
+    kind: str               # service | job | localui | daemon | app | cli
     state: str              # running | stopped | error
     pid: int | None = None
     since: float | None = None
@@ -118,26 +121,49 @@ class Proc:
 
 @dataclass(frozen=True)
 class Entry:
-    id: str                 # action: "open", "terminal", "proc:service:workers:stop", "quit", "quit:force"
+    id: str                 # action: "open", "app:mode_hud", "terminal", "proc:service:workers:stop", "quit", "quit:force"
     label: str              # "" = separator
     state: str = ""
     enabled: bool = True
     children: tuple["Entry", ...] = ()
 ```
 
+**Verbrauch (E17).** Das Icon läuft den ganzen Tag, darum ist sein Prozess nur eine Hülle:
+
+| Punkt | Regel |
+|---|---|
+| Was im Prozess geladen ist | nur Icon-Bibliothek, `psutil` und die Hülle. Nicht `toolboxv2` selbst: das kostet allein 44 MB |
+| Menü bauen, Klick ausführen | je ein kurzer eigener Prozess (`tb tray menu --json`, `tb tray do <id>`), der danach weg ist |
+| Prüfung alle 2 s | nur Änderungszeit der Zustandsdateien und ob die bekannten Nummern leben. Keine Suche über alle Prozesse |
+| Ohne Änderung | kein Kindprozess, kein Netz, kein Schreiben |
+| Grenze Speicher | höchstens **35 MB** (Linux; heute 54 MB und mehr). Probe: 27 MB. Unter 5 MB ginge nur ohne Python, das ist verworfen |
+| Grenze CPU im Leerlauf | höchstens **0,3 %** eines Kerns. Probe: 0,06 ms je Prüfung |
+| Windows, macOS | gleiche Bauart; die Grenze wird in Phase 7 gemessen und hier eingetragen |
+
 Fehler: `ProcessError` (geht nicht, mit Grund) und `NoDesktop` (kein Icon möglich, mit Grund). Beide stehen im Log, nichts wird verschluckt.
 
-**Abhängigkeiten [V]:** neues Extra `tray`: `Pillow`, dazu `pystray` (Windows, macOS) oder `dbus-fast` (Linux). Der Installer nimmt es auf Desktops mit. Fehlt es, nennt `tb tray start` den Befehl zum Nachinstallieren. Server bleiben schlank.
+**Abhängigkeiten:** neues Extra `tray`: `Pillow`, dazu `pystray` (Windows, macOS) oder `dbus-fast` (Linux). Der Installer nimmt es auf Desktops mit. Fehlt es, nennt `tb tray start` den Befehl zum Nachinstallieren. Server bleiben schlank.
 
-## 7. Schnittstelle für Tauri (vorbereitet, Umbau später)
+## 7. Tray und Tauri-App
+
+Das Rust-Tray wird entfernt (E13). Die App hat dann kein eigenes Icon und kein eigenes Menü mehr.
+
+| Richtung | Weg |
+|---|---|
+| App meldet sich an | `GET /tray/events` an der localUI mit den Kopfzeilen `X-ToolBox-App: <Version>` und `X-ToolBox-Exe: <Pfad>`. Kopfzeilen statt Adresse, damit keine Webseite einen Programmpfad unterschieben kann. Solange die Verbindung steht, gilt die App als „läuft“ |
+| Tray an App | Ereignis `{"type": "app", "do": "show" \| "mode_app" \| "mode_hud" \| "quit"}`, dazu wie heute `open_url` |
+| App starten | gestartet wird der Pfad, unter dem sich die App zuletzt gemeldet hat, sonst der von `tb gui install`. So wird auch eine App gefunden, die über ihren eigenen Installer kam |
+| App startet zuerst | Ihr Sidecar ruft `tray.ensure()` auf. Verpackt gibt es kein `python -m`, darum startet er sich selbst mit `tb-worker --tray` |
+| App ohne ToolBox | Vor der Installation gibt es kein Tray, nur das Fenster des Installers |
 
 | Route | Zweck |
 |---|---|
 | `GET /tray/menu` | das Menü aus §2 als JSON |
 | `POST /tray/command` `{"command": "menu", "args": {"id": …}}` | führt einen Eintrag aus |
-| `/tray/state`, `/tray/events` | bleiben, Rust liest sie heute |
+| `/tray/state` | wie heute, dazu `app: {installed, running, version}` |
 
-Alle schreibenden Routen gelten nur noch für diesen Rechner, neu auch `/tray/status` und `/tray/notify`. In v1 ändert sich an der Rust-Seite nichts. Bis dahin beendet „Quit“ in der App weiter nur die App.
+Alle schreibenden Routen gelten nur für diesen Rechner, neu auch `/tray/status` und `/tray/notify`, ebenso die Anmeldung der App. Eine Webseite im Browser dieses Rechners wird abgewiesen.
+Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
 
 ## 8. Umstellen (Phase 8)
 
@@ -145,7 +171,9 @@ Alle schreibenden Routen gelten nur noch für diesen Rechner, neu auch `/tray/st
 |---|---|
 | `utils/extras/fallback_tray.py`, `tray_icon.png` | **gelöscht** |
 | `localUI/tray_api.py` | Tray-Teil nach `tray/api.py`, Einhängen von Apps nach `localUI/mounts.py`; Datei **gelöscht** |
-| `localUI/desktop.py` | `start_worker`, `stop_worker` nutzen `processes.py` |
+| `localUI/desktop.py` | `start_worker`, `stop_worker` nutzen `processes.py`; neu `--tray` und `tray.ensure()` |
+| `src-tauri/src/lib.rs` | `setup_system_tray` und `update_tray_status` entfallen. `subscribe_tray_events` bleibt, meldet sich als `tauri` an und versteht `app`. Feature `tray-icon` in `Cargo.toml` entfällt |
+| `tbjs` `SystemTray` | entfällt, ruft nur `update_tray_status` auf |
 | `localCLI/menu.py`, `__main__.py`, `init_onboarding.py`, `daemon_util.py` | `tray.ensure()`; der Tray-Thread im Daemon entfällt |
 | `__main__.py` | alter Runner `tray` entfällt, das Werkzeug ersetzt ihn |
 | `tb_manifest/schema.py` | Abschnitt `tray` |
@@ -153,7 +181,8 @@ Alle schreibenden Routen gelten nur noch für diesen Rechner, neu auch `/tray/st
 | localUI, Einstellungen | Schalter für `tray.enabled` und Autostart |
 | `localCLI/specs.md` §5 | verweist hierher |
 | Importregel | `utils.extras.fallback_tray` fällt aus `CORE_DEBT`, nichts kommt dazu |
-| Bestehende Tests | nur Importpfad; die erfundene Antwort (F2) wird durch die echte ersetzt |
+| Bestehende Tests | Importpfad; die erfundene Antwort (F2) wird durch die echte ersetzt. In `gui_tray/test_rust_tray_source.py` entfallen die fünf Prüfungen des Rust-Menüs, das Verhalten beim Schließen bleibt geprüft. `test_cli_more.py::NoticeTest` greift in den alten Thread und wird durch die echte Meldung ersetzt (`tray/tests/test_menu.py`) |
+| Alte App-Version | hat noch ihr eigenes Icon, bis sie sich aktualisiert. So lange sind zwei möglich |
 
 ## 9. Abnahme
 
@@ -169,13 +198,16 @@ Alle schreibenden Routen gelten nur noch für diesen Rechner, neu auch `/tray/st
 | A8 | `tb tray status --json` ist eine gültige JSON-Zeile; `quit` ohne Terminal und ohne `--yes` ändert nichts | alle |
 | A9 | Seite in localCLI: `s`, `r`, `l`, `q` wirken im echten Terminal; `q` ohne Admin wird abgelehnt | Linux |
 | A10 | Autostart an und aus: Eintrag entsteht und verschwindet, fremde Einträge bleiben | alle |
-| A11 | Tauri-App läuft: kein zweites Icon | von Hand, Phase 9 |
+| A11 | App meldet sich an: „App“ zeigt die Modi, ein Klick kommt als Ereignis bei ihr an, „Beenden“ schließt sie. Nicht laufend: „App starten“ startet sie. Danach gibt es weiter genau ein Icon | Linux mit einer Schein-App; echte App von Hand, Phase 9 |
 | A12 | `/tray/status`, `/tray/notify`, `/tray/command` lehnen andere Rechner ab | Linux |
 | A13 | Ein Prozess, der sich nicht beenden lässt, wird genannt, und das Tray bleibt offen | Linux |
 | A14 | Jeder Text deutsch und englisch | Wächter |
+| A15 | Das Icon ist das Favicon | Linux |
+| A16 | Das Icon-Fenster gehört dem Hauptthread; der Prozess ist weder CLI noch Daemon | Wine; macOS: ohne Hauptthread kein Icon |
+| A17 | Leerlauf: höchstens 35 MB, höchstens 0,3 % CPU, kein Kindprozess | Linux |
 
-Jede Prüfung bekommt eine Gegenprobe. Eigener Bereich `tb --test tray`; Wine, Panel und macOS laufen als Stufe `online` und werden mit Grund übersprungen, wenn die Programme fehlen.
+Jede Prüfung bekommt eine Gegenprobe. Bereich `tb --test desktop`; Wine und Panel laufen als Stufe `online` und werden mit Grund übersprungen, wenn die Programme fehlen.
 
 ## 10. Nicht dabei
 
-Umbau des Rust-Menüs · Terminal im App-Fenster · Autostart als Systemdienst auf Servern · Zusammenlegen der zwei Autostart-Listen (B11) · Prozesse auf anderen Rechnern (dafür `tb @gerät tray`).
+Terminal im App-Fenster · Autostart als Systemdienst auf Servern · Zusammenlegen der zwei Autostart-Listen (B11) · Prozesse auf anderen Rechnern (dafür `tb @gerät tray`).
