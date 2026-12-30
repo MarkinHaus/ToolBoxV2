@@ -1177,8 +1177,10 @@ class VirtualFileSystemV2:
         max_window_lines: int = 3000,
         summarizer: Callable[[str], str] | None = None,
         lsp_manager: "LSPManager | None" = None,
+        private_global: bool = False,
     ):
         self._context_cache = None
+        self.private_global = private_global        # /global is this agent's own folder, not the shared store
         self.session_id = session_id
         self.agent_name = agent_name
         self.max_window_lines = max_window_lines
@@ -1502,6 +1504,11 @@ INFO
 INFO_END
 """)
 
+        if self.private_global:
+            guide = guide.replace("Host-weit geteilt für alle Agenten auf diesem System. Enthält globale "
+                                  "Anweisungen, geteilte Skills und systemrelevante Informationen.",
+                                  "Dein eigener Ordner. Kein anderer Agent sieht ihn.")
+
         if not has_sandbox:
             guide_tail_sandbox = ""
         else:
@@ -1602,7 +1609,13 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         if has_sandbox:
             mapping += "\nINFO\n!! vfs /global == sandbox /work/global !!\nINFO_END\n"
 
-        return head + guide + guide_tail_sandbox + guide_tail_shell + mapping
+        text = guide + guide_tail_sandbox + guide_tail_shell + mapping
+        if self.private_global:
+            text = "\n".join(line for line in text.split("\n") if "/work/global" not in line)
+            if has_sandbox:
+                text += ("\n`/global/` ist in der Sandbox unter `/work/global/` nur lesbar. "
+                         "Ergebnisse kommen mit `sandbox_export` dorthin.\n")
+        return head + text
 
     def set_persona_section(self, text: str) -> dict:
         """Persona des Agenten in /vfs_guide.md (die Systemdatei, die immer offen ist). Bleibt bei
@@ -2686,8 +2699,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         Returns:
             (mount_key, relative_path, local_base) — oder None wenn nicht shared.
         """
-        # Spezialfall /global/ — immer shared via GlobalVFSManager
-        if path.startswith("/global/"):
+        # Spezialfall /global/ — shared via GlobalVFSManager, ausser der Agent hat ein eigenes
+        if path.startswith("/global/") and not self.private_global:
             try:
                 from toolboxv2.mods.isaa.base.patch.power_vfs import (
                     GLOBAL_VFS_PATH,

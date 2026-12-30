@@ -408,6 +408,22 @@ def _is_code_truncated(text: str) -> bool:
             return True
     return False
 
+# reach the files or the memory of other agents
+_SHARED_TOOLS = frozenset({"index_global_memory", "vfs_share_create", "vfs_share_list", "vfs_share_mount"})
+
+def _choose_session_tools(amd: AgentModelData, tools: list[dict]) -> list[dict]:
+    """Only the session tools this agent may have (amd.default_tools, amd.private_global)."""
+    if amd.private_global is not None:
+        tools = [t for t in tools if t["name"] not in _SHARED_TOOLS]
+    if amd.default_tools is None:
+        return tools
+    wanted = set(amd.default_tools)
+    unknown = wanted - {t["name"] for t in tools}
+    if unknown:
+        raise ValueError(f"agent '{amd.name}': unknown default tools {sorted(unknown)}")
+    return [t for t in tools if t["name"] in wanted]
+
+
 class FlowAgent:
     """Production-ready autonomous agent with session isolation."""
 
@@ -523,6 +539,8 @@ class FlowAgent:
             web_headless=self.amd.web_config.web_headless,
             web_single_site=self.amd.web_config.web_single_site,
             web_trusted_sites=self.amd.web_config.web_trusted_sites,
+            private_global=self.amd.private_global,
+            sandbox=self.amd.sandbox,
         )
 
         self.tool_manager = ToolManager()
@@ -4252,6 +4270,8 @@ class FlowAgent:
             tools.extend(docker_tool_defs)
             _TOOL_HEALTH_EXTENSIONS.update(docker_health_flags)
             docker_tool_count = len(docker_tool_defs)
+
+        tools = _choose_session_tools(self.amd, tools)
 
         # Apply health extensions to all tools (including docker)
         for i, elm in enumerate(tools):

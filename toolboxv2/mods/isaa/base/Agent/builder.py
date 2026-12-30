@@ -509,6 +509,11 @@ class AgentConfig(BaseModel):
     # Knows the ToolBox and builds mods and flows. None = nobody chose: on for "self", off for all others
     system_knowledge: Optional[bool] = None
 
+    # Isolation, see with_default_tools / with_private_global / with_sandbox
+    default_tools: Optional[list[str]] = None
+    private_global: Optional[str] = None
+    sandbox: Optional[dict[str, Any]] = None
+
     # Rule config path
     rule_config_path: Optional[str] = None
 
@@ -742,6 +747,48 @@ class FlowAgentBuilder:
         ``agent.set_system_knowledge(...)``."""
         self.config.system_knowledge = enabled
         return self
+
+    # =========================================================================
+    # ISOLATION
+    # =========================================================================
+
+    def with_default_tools(self, *names: str) -> "FlowAgentBuilder":
+        """Which session tools the agent gets besides those of add_tool: only the named ones, no name = none.
+
+        Not called: all of them (vfs_shell, sandbox_*, web_shell, code on the host, ...)."""
+        self.config.default_tools = list(names)
+        return self
+
+    def with_private_global(self, folder: str | Path | None = None) -> "FlowAgentBuilder":
+        """/global is a folder of this agent alone; its sandbox sees it read-only at /work/global.
+
+        The agent then sees nothing of other agents: no shared files, shares or shared memory, no vault.
+        folder: host folder, created if missing; default <data_dir>/Agents/private/<agent>."""
+        if folder is None:
+            from toolboxv2 import get_app
+            from toolboxv2.mods.isaa.base.patch.sandbox_backend import safe_name
+            folder = Path(get_app().data_dir) / "Agents" / "private" / safe_name(self.config.name)
+        self.config.private_global = str(Path(folder).expanduser().resolve())
+        return self
+
+    def with_sandbox(self, *, import_dirs: list[str | Path] | None = None,
+                     export_dirs: list[str | Path] | None = None,
+                     memory: str | None = None, cpus: float | None = None) -> "FlowAgentBuilder":
+        """Host folders the agent may copy into / out of its sandbox, and what its container may use.
+
+        import_dirs, export_dirs: None = the default (TB_SANDBOX_*), [] = none at all.
+        memory: as for docker, e.g. "4g"; cpus: e.g. 2 or 0.5."""
+        def paths(dirs):
+            return None if dirs is None else [str(Path(d).expanduser().resolve()) for d in dirs]
+        self.config.sandbox = {"import_dirs": paths(import_dirs), "export_dirs": paths(export_dirs),
+                               "memory": memory, "cpus": cpus}
+        return self
+
+    def _sandbox_options(self):
+        if self.config.sandbox is None:
+            return None
+        from toolboxv2.mods.isaa.base.patch.sandbox_backend import SandboxOptions
+        return SandboxOptions(**self.config.sandbox)
 
     # =========================================================================
     # RATE LIMITER CONFIGURATION
@@ -1468,6 +1515,9 @@ class FlowAgentBuilder:
                     web_config=self.config.web_config,
                     enable_jobs=self.config.enable_jobs,
                     system_knowledge=self.config.system_knowledge,
+                    default_tools=self.config.default_tools,
+                    private_global=self.config.private_global,
+                    sandbox=self._sandbox_options(),
                 )
                 # Select the execution engine (v3 default | page drop-in).
                 amd.engine = getattr(self.config, "engine", "v3")

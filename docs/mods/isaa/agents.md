@@ -71,11 +71,24 @@ Fluent configuration; `build()` produces the agent. Persistable via `save_config
 | Tools | `add_tool(func, name, description, category, flags)` · `add_tools_from_module(module, prefix, exclude)` · `load_mcp_tools_from_config(path_or_dict)` |
 | World model | `with_world_model(dict)` · `add_world_fact(key, value)` |
 | ToolBox knowledge | `with_system_knowledge(True \| False \| None)`, see below |
+| Isolation | `with_default_tools(*names)` · `with_private_global(folder=None)` · `with_sandbox(import_dirs, export_dirs, memory, cpus)`, see below |
 | Sandboxing | `with_docker_vfs(config)` · `with_docker(True)` · `with_lsp(True)` · `with_vfs_window_lines(n)` |
 | Serving | `enable_mcp_server(host, port)` · `enable_a2a_server(host, port)` |
 | Durability | `with_checkpointing(enabled, interval_seconds=300, max_checkpoints=10, max_age_hours=24)` |
 
 <!-- verified: toolboxv2/mods/isaa/base/Agent/builder.py::FlowAgentBuilder @ 31a117e -->
+
+###### ISOLATION
+
+`build()` alone does not register an agent in isaa; only `isaa.register_agent(builder)` does.
+
+| Switch | Effect | Not called |
+|---|---|---|
+| `with_default_tools()` | none of the session tools, only those of `add_tool` | all of them, some act on the host (`exec_code`, `vfs_shell` with `exec`, `fs_copy_*`, `look_at`, `web_shell`) |
+| `with_default_tools("sandbox_shell", …)` | only the named ones; an unknown name is an error | |
+| `with_private_global()` | `/global` is a folder of this agent alone, read-only in its sandbox at `/work/global`. No vault, no shares, no shared memory | `/global` is shared by all agents |
+| `with_sandbox(import_dirs=[…], export_dirs=[…])` | host folders `sandbox_import` / `sandbox_export` may use, `[]` = none | the VFS folder plus `TB_SANDBOX_IMPORT_DIRS` / `TB_SANDBOX_EXPORT_DIRS` |
+| `with_sandbox(memory="4g", cpus=2)` | limits of the container | no limit |
 
 ###### TOOLBOX KNOWLEDGE
 
