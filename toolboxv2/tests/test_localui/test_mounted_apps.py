@@ -28,7 +28,7 @@ class Mounted(Browser):
             "http_to_ws_endpoint": http}}), encoding="utf-8")
         cls.home.extra.update(OPENAI_API_BASE=cls.llm.base, OPENAI_API_KEY="x", FASTMODEL="openai/fast",
                               BLITZMODEL="openai/speed", COMPLEXMODEL="openai/complex", SUMMARYMODEL="openai/fast",
-                              ISAA_AUTO_PACK="0", ISAA_LLM_RETRIES="1", TB_WS_PORT=str(cls.ws))
+                              ISAA_AUTO_PACK="0", ISAA_LLM_RETRIES="1", ISAA_LLM_PATIENCE="0", TB_WS_PORT=str(cls.ws))
 
     def app_page(self, name):
         """Seite der App; sammelt eigene Dateien, die nicht laden."""

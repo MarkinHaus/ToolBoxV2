@@ -4,7 +4,7 @@ title: Umlaute beim Streamen
 title_en: Umlauts while streaming
 start: 009967dd3595d89de456168b3e6411a5941920fd
 timeout: 600
-steps: 40
+steps: 150
 prompt: |
   Beim Streamen von Modellantworten bricht isaa manchmal mitten im Text ab, vor allem bei deutschen Antworten oder
   Emojis. Es trifft mal diesen, mal jenen Anbieter und lässt sich kaum gezielt auslösen. Im Log steht dann:

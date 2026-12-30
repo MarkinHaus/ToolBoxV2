@@ -1,12 +1,14 @@
 """ProviderAdapter ABC — base class for all LLM provider adapters."""
 from __future__ import annotations
+import codecs
 import json
+import time
 from abc import ABC, abstractmethod
 from typing import AsyncIterator, TYPE_CHECKING
 
 from .types import (
     CompletionResult, StreamChunk, EmbedResult,
-    ToolCallData, UsageData,
+    ToolCallData, UsageData, ProviderError,
 )
 from .stream_metrics import StreamMetrics
 
@@ -101,11 +103,94 @@ class ProviderAdapter(ABC):
 
     # --- Shared helpers (not abstract) ---
 
-    def parse_sse_line(self, line: str) -> dict | None:
-        """Parse 'data: {...}' → dict. Returns None for non-data/[DONE]."""
-        if not line.startswith("data: "):
+    async def check_status(self, resp, model: str, name: str = "") -> None:
+        """Alles ausser 200 -> ProviderError, mit der Wartezeit aus Retry-After."""
+        if resp.status == 200:
+            return
+        body = await resp.text()
+        raise ProviderError(f"{name}HTTP {resp.status}: {body[:300]}", status_code=resp.status, body=body, model=model,
+                            retry_after=self._retry_after(resp))
+
+    @staticmethod
+    def _retry_after(resp) -> float | None:
+        """Sekunden oder ein HTTP-Datum."""
+        value = resp.headers.get("Retry-After") if hasattr(resp.headers, "items") else None
+        try:
+            return max(0.0, float(value))
+        except (TypeError, ValueError):
+            pass
+        try:
+            from email.utils import parsedate_to_datetime
+            return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+        except Exception:
             return None
-        payload = line[6:].strip()
+
+    @staticmethod
+    def raise_on_error(raw, model: str) -> None:
+        """Manche Anbieter und Zwischenhaendler melden einen Ausfall mit HTTP 200 und {"error": ...}."""
+        error = raw.get("error") if isinstance(raw, dict) else "no JSON object"
+        if not error:
+            return
+        code = error.get("code") if isinstance(error, dict) else 0
+        code = int(code) if str(code).isdigit() and 400 <= int(code) < 600 else 0
+        body = json.dumps(raw, ensure_ascii=False, default=str)
+        raise ProviderError(f"HTTP 200 with an error inside: {body[:300]}", status_code=code, body=body, model=model)
+
+    async def read_json(self, resp, model: str) -> dict:
+        """Antwort mit HTTP 200. Kein JSON (z. B. die Fehlerseite eines Proxys) ist ein Ausfall, keine Antwort."""
+        try:
+            raw = await resp.json()
+        except ValueError as e:             # json.JSONDecodeError
+            broken = e
+        except Exception as e:
+            if type(e).__name__ != "ContentTypeError":
+                raise
+            broken = e
+        else:
+            self.raise_on_error(raw, model)
+            return raw
+        raise ProviderError(f"HTTP 200 without JSON: {broken}", status_code=502, body="", model=model) from broken
+
+    async def read_events(self, resp, model: str) -> AsyncIterator[dict]:
+        """Ereignisse eines SSE-Streams. Ein Fehler darin oder ein Stream ganz ohne Inhalt ist ein ProviderError."""
+        buffer, other, seen = "", "", False
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+        async def lines():
+            nonlocal buffer
+            async for raw_bytes in resp.content.iter_any():
+                buffer += decoder.decode(raw_bytes)
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    yield line.strip()
+            if buffer.strip():              # letzte Zeile ohne Zeilenende
+                yield buffer.strip()
+
+        async for line in lines():
+            event = self.parse_sse_line(line)
+            if event is None:
+                if not line.startswith(("data:", "event:", ":")) and len(other) < 2000:
+                    other += line
+                continue
+            self.raise_on_error(event, model)
+            seen = True
+            yield event
+        if seen:
+            return
+        try:                                # Fehler als gewoehnliches JSON statt als Ereignis
+            plain = json.loads(other)
+        except ValueError:
+            plain = None
+        if plain is not None:
+            self.raise_on_error(plain, model)
+        raise ProviderError(f"The stream ended without an answer. {other[:200]}".strip(), status_code=502, body=other,
+                            model=model)
+
+    def parse_sse_line(self, line: str) -> dict | None:
+        """Parse 'data: {...}' → dict. Returns None for non-data/[DONE]. The space is optional (SSE spec)."""
+        if not line.startswith("data:"):
+            return None
+        payload = line[5:].strip()
         if payload == "[DONE]" or not payload:
             return None
         try:
@@ -137,10 +222,10 @@ class ProviderAdapter(ABC):
         if not raw_usage:
             return UsageData()
         return UsageData(
-            prompt_tokens=raw_usage.get("prompt_tokens", 0),
-            completion_tokens=raw_usage.get("completion_tokens", 0),
-            total_tokens=raw_usage.get("total_tokens", 0),
-            cache_read_tokens=raw_usage.get("cache_read_tokens", 0)
-                              or raw_usage.get("prompt_tokens_details", {}).get("cached_tokens", 0),
-            cache_creation_tokens=raw_usage.get("cache_creation_tokens", 0),
+            prompt_tokens=raw_usage.get("prompt_tokens") or 0,          # null kommt vor
+            completion_tokens=raw_usage.get("completion_tokens") or 0,
+            total_tokens=raw_usage.get("total_tokens") or 0,
+            cache_read_tokens=raw_usage.get("cache_read_tokens")
+                              or (raw_usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0,
+            cache_creation_tokens=raw_usage.get("cache_creation_tokens") or 0,
         )

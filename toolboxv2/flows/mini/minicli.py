@@ -1056,7 +1056,7 @@ class BeastCLI:
                 query=command,
                 session_id="cli_admin",
                 human_online=True,
-                max_iterations=45,
+                max_iterations=100,
             ):
                 if chunk:
                     if len(chunk.split("\n")) > 3:

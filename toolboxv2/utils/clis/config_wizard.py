@@ -833,7 +833,7 @@ def wizard_advanced_agent(manifest_data: Dict[str, Any],
     print()
 
     # DEFAULT_MAX_ITERATIONS
-    cur_iter = os.getenv("DEFAULT_MAX_ITERATIONS") or updated_env.get("DEFAULT_MAX_ITERATIONS", "30")
+    cur_iter = os.getenv("DEFAULT_MAX_ITERATIONS") or updated_env.get("DEFAULT_MAX_ITERATIONS", "100")
     val = prompt_input("Max iterations per task", cur_iter)
     try:
         updated_env["DEFAULT_MAX_ITERATIONS"] = str(int(val))

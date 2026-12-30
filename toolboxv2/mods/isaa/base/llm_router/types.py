@@ -53,8 +53,10 @@ class EmbedResult:
 
 
 class ProviderError(Exception):
-    def __init__(self, message: str, status_code: int, body: str, model: str):
+    def __init__(self, message: str, status_code: int, body: str, model: str,
+                 retry_after: float | None = None):
         super().__init__(message)
+        self.retry_after = retry_after      # Sekunden, aus der Kopfzeile Retry-After
         self.status_code = status_code
         self.body = body
         self.model = model

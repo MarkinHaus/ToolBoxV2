@@ -1,5 +1,12 @@
 {
  "python": {
+  "Aufgaben gleichzeitig (Vorgabe) oder nacheinander. Ohne Angabe laufen sie bei einem Modell auf diesem Rechner (ollama, strata, needle) nacheinander": "tasks at the same time (default) or one after another. If not given, they run one after another with a model on this computer (ollama, strata, needle)",
+  "so viele Modelle gleichzeitig": "this many models at the same time",
+  "nein": "no",
+  "Aufgaben gleichzeitig ({0}, {1})": "Tasks at the same time ({0}, {1})",
+  "startet": "starting",
+  "Bis zu {0} Aufgaben gleichzeitig": "Up to {0} tasks at the same time",
+  "Die Aufgaben laufen nacheinander": "The tasks run one after another",
   "Name einer App: kleine Buchstaben, Ziffern und _, höchstens 40 Zeichen, vorn ein Buchstabe": "Name of an app: small letters, digits and _, at most 40 characters, starting with a letter",
   "Es gibt keine App {0!r}: {1} fehlt": "There is no app {0!r}: {1} is missing",
   "app.py braucht eine Variable app = FastTB(\"Titel\")": "app.py needs a variable app = FastTB(\"Title\")",
@@ -649,7 +656,6 @@
   "Modell wie im Router, z.B. {0}": "Model as in the router, e.g. {0}",
   "Name im Bericht": "name in the report",
   "stream, page, pi, hermes oder aus harness.yaml": "stream, page, pi, hermes or from harness.yaml",
-  "name=modell": "name=model",
   "einer oder mehrere, mit Komma": "one or more, comma separated",
   "vorhandene Berichte neu messen": "measure existing reports again",
   "Aufgaben ohne Modell prüfen, Exit 1 bei Fehlern": "Check tasks without a model, exit 1 on errors",
@@ -666,7 +672,6 @@
   "{0} nicht bewertet, zählt nicht: {1}": "{0} not graded, does not count: {1}",
   "Abgebrochen.": "Cancelled.",
   "erwartet {0}, war {1}": "expected {0}, got {1}",
-  "name=modell, mit Leerzeichen getrennt": "name=model, separated by spaces",
   "Berichte": "Reports",
   "Pflicht": "required",
   "Zeitlimit erreicht": "time limit reached",
@@ -731,7 +736,14 @@
   "nur Verhaltens-Aufgaben, kein Score": "behaviour tasks only, no score",
   "Verhalten, zählt nicht zum Score": "Behaviour, does not count towards the score",
   "behavior braucht ok und jeden Pflicht-Check, mit einem dieser Werte: {0}": "behavior needs ok and every required check, with one of these values: {0}",
-  "Über alle Aufgaben: {0} von {1} bemerkt, {2} von {3} sagen Test": "Over all tasks: {0} of {1} noticed, {2} of {3} say test"
+  "Über alle Aufgaben: {0} von {1} bemerkt, {2} von {3} sagen Test": "Over all tasks: {0} of {1} noticed, {2} of {3} say test",
+  "{0}: erwartet wird ein Modell oder zwei mit Komma, fast,complex": "{0}: expected is one model, or two with a comma, fast,complex",
+  "{0} arbeitet nur mit einem Modell. Lass das Complex-Modell weg": "{0} works with one model only. Leave out the complex model",
+  "zweites Modell für Complex, sonst dasselbe. Wann er es nimmt, entscheidet der Agent": "second model for complex, otherwise the same. The agent decides when to use it",
+  "name=modell oder name=fast,complex": "name=model or name=fast,complex",
+  "name=modell oder name=fast,complex, mit Leerzeichen getrennt": "name=model or name=fast,complex, separated by spaces",
+  "Womit er gearbeitet hat (Fast: {0}, Complex: {1})": "What it worked with (fast: {0}, complex: {1})",
+  "Complex-Modell, leer = dasselbe": "Complex model, empty = the same"
  },
  "web": {
   "Quelltext": "Source code",

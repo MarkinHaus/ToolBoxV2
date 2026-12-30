@@ -87,6 +87,7 @@ def build_app(manager: RunManager | None = None):
                 "tasks": {k: _describe_tasks(d) for k, d in _task_sets().items()},
                 "guide": own.guide(),
                 "docker": {"ok": not why, "why": why},
+                "agent": {"fast": os.getenv("FASTMODEL", ""), "complex": os.getenv("COMPLEXMODEL", "")},
                 "models": list(dict.fromkeys(filter(None, (os.getenv(k) for k in (
                     "FASTMODEL", "COMPLEXMODEL", "BLITZMODEL", "SUMMARYMODEL")))))}
 
@@ -112,13 +113,14 @@ def build_app(manager: RunManager | None = None):
             mid, model = (str(x.get(k) or "").strip() for k in ("id", "model"))
             if not mid or not model or mid in models:
                 raise ValueError(T("Modell ohne Namen oder doppelt: {0}", x))
-            models[mid] = model
+            models[mid] = llm.join_models(model, str(x.get("complex") or "").strip())
         task_dir = _task_sets().get(d.get("tasks") or "paket")
         if task_dir is None:
             raise ValueError(T("Aufgaben: mitgeliefert (paket) oder eigene"))
         rid = m.create(models, [str(a) for a in d.get("adapters") or []], task_dir,
                        [str(x) for x in d.get("only") or []], d.get("timeout") or None, d.get("sandbox") or "docker",
-                       PROMPTS if d.get("prompt") == "both" else [str(d.get("prompt") or "good")])
+                       PROMPTS if d.get("prompt") == "both" else [str(d.get("prompt") or "good")],
+                       parallel=False if d.get("parallel") is False else None)
         m.tick()
         return {"id": rid}
 

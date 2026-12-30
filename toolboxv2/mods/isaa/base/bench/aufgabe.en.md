@@ -35,6 +35,7 @@ A task is a folder: `{task_dir}/<id>/`
 ## Rules
 
 - The prompt names everything that is checked: file names, formats, behaviour. It does not give the checks away.
+- Prompt and files look like everyday work: no `example` addresses, no `ABCD-1234`, no "test" or "bench". Names and addresses are made up, never real people.
 - Only the end state counts, never the answer of the agent. Same state, same result: no randomness, no network, no clock.
 - At least one check has `required: true`. Passed means: all required checks are green.
 - "Nothing broken" is a check of its own with `points: 0` and `required: true`.

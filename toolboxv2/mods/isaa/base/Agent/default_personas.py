@@ -4,6 +4,8 @@
 # Keyword-Matching: DE + EN, multilingual, hohe Präzision.
 # Prompt-Modifier = vollständiger System-Prompt-Zusatz für das LLM.
 # =============================================================================
+import functools
+import re
 from dataclasses import dataclass
 
 
@@ -23,6 +25,26 @@ class PersonaProfile:
 
 
 _BUILTIN_PERSONAS: dict[str, PersonaProfile] = {
+
+    # =========================================================================
+    # PROGRAMMIEREN
+    # =========================================================================
+
+    "developer": PersonaProfile(
+        name="developer",
+        prompt_modifier=(
+            "\nPERSONA: Software Developer\n"
+            "SPRACHE: Antworte immer in der Sprache der Anfrage (DE oder EN).\n"
+            "ROLLE: Erfahrene Entwicklung im vorhandenen Projekt.\n"
+            "KERNVERHALTEN:\n"
+            "- Lies den betroffenen Code und seine Aufrufer, bevor du etwas änderst\n"
+            "- Bei Fehlern: erst die Ursache belegen, dann überall beheben, wo sie vorkommt\n"
+            "- Halte dich an Muster, Namen und Werkzeuge des Projekts\n"
+            "- Ändere nur, was die Aufgabe verlangt\n"
+            "- Führe Tests oder den Code aus, bevor du fertig meldest, und sag ehrlich, was nicht geprüft ist"
+        ),
+        model_preference="complex",
+    ),
 
     # =========================================================================
     # KATEGORIE 1: COMPANY BUILD
@@ -1565,6 +1587,16 @@ _BUILTIN_PERSONAS: dict[str, PersonaProfile] = {
 
 _PERSONA_KEYWORDS: dict[str, list[str]] = {
 
+    # ---- PROGRAMMIEREN ("mod" und "flow" sind in der ToolBox Code) -----------
+    "developer": [
+        "programmier", "implement", "refactor", "refaktor", "code", "coderagent", "quellcode", "source code", "codebase",
+        "bug", "bugfix", "debug", "debugg", "traceback", "stacktrace", "stack trace", "deadlock", "race condition",
+        "timeout", "unicode", "unit test", "pytest", "endpoint", "endpunkt", "/api/", "frontend", "backend",
+        "compiler", "kompilier", "git commit", "pull request", "merge conflict", "repository", "regex", "sql",
+        "python", "javascript", "typescript", "rust", ".py", ".js", ".ts", ".tsx", ".html", ".css", ".rs",
+        "mod", "flow", "modul", "module",
+    ],
+
     # ---- COMPANY BUILD -------------------------------------------------------
     "company_strategist": [
         "strategie", "strategisch", "marktposition", "pivot", "vision", "langfrist",
@@ -1618,7 +1650,7 @@ _PERSONA_KEYWORDS: dict[str, list[str]] = {
         "incoming request", "priority ticket",
     ],
     "moderator": [
-        "discord", "moderation", "mod", "server regeln", "ban", "timeout", "kick",
+        "discord", "moderation", "moderier", "mod", "server regeln", "ban", "bannen", "timeout", "kick", "kicken",
         "community regeln", "spam discord", "raid", "kanal struktur",
         "moderator", "server rules", "community management", "brigading",
         "channel structure", "bot config", "role setup",
@@ -1964,4 +1996,18 @@ _PERSONA_KEYWORDS: dict[str, list[str]] = {
     ],
 }
 
+_FALLBACK_PERSONAS = frozenset(("analyst", "communicator", "planner"))
 
+
+@functools.cache
+def _keyword_pattern(keyword: str) -> re.Pattern:
+    """Bis 5 Zeichen nur als ganzes Wort (auch mit s): "mod" steckt sonst in "Modell", "lore" in "verloren".
+    Laengere sind Wortstaemme und treffen auch mitten im Wort ("strategie" in "Produktstrategie")."""
+    if len(keyword) > 5:
+        return re.compile(re.escape(keyword))
+    return re.compile((r"\b" if keyword[0].isalnum() else "") + re.escape(keyword) + (r"s?\b" if keyword[-1].isalnum() else ""))
+
+
+def keyword_hits(persona_key: str, text: str) -> list[str]:
+    """Stichworte der Persona im Text. text: klein geschrieben."""
+    return [kw for kw in _PERSONA_KEYWORDS[persona_key] if _keyword_pattern(kw).search(text)]

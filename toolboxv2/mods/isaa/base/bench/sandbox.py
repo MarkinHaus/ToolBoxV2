@@ -4,7 +4,8 @@ Wo der Agent arbeitet und der Grader prueft (Specs v2 §3).
     docker   Container ohne Netz, nur die Arbeitskopie eingehaengt, mit Grenzen
     local    Ordner im Temp-Verzeichnis. KEIN Schutz: der Agent hat die Rechte des Nutzers
 
-`key` = ein Auftrag. `sweep(key)` raeumt alles weg, was er hinterlassen hat, auch wenn sein Prozess getoetet wurde.
+`key` = ein Auftrag, `task_key(key, i)` = eine Aufgabe darin. `sweep(key)` raeumt alles weg, was er hinterlassen hat, auch
+wenn sein Prozess getoetet wurde: mit dem Schluessel des Auftrags auch alle Aufgaben, mit dem einer Aufgabe nur sie.
 """
 from __future__ import annotations
 
@@ -111,6 +112,10 @@ def ensure_image(say=print) -> str:
 
 # -- Sandbox -------------------------------------------------------------------
 
+def task_key(key: str, i: int) -> str:
+    return f"{key}.{i}"
+
+
 def _tmp(key: str) -> str:
     return f"tb-work-{re.sub(r'[^A-Za-z0-9_.-]', '_', key)}-"
 
@@ -206,7 +211,7 @@ def open_box(kind: str, key: str, work: Path, lifetime: float, grader: Path | No
     return (DockerBox if kind == "docker" else LocalBox)(key, work, lifetime, grader)
 
 
-def _kill_marked(mark: str) -> None:
+def _kill_marked(mark: str | tuple[str, ...]) -> None:
     """Auch Prozesse, die sich vom Baum geloest haben: die Marke steht in ihrer Umgebung."""
     import psutil
     for _ in range(3):
@@ -227,11 +232,14 @@ def _kill_marked(mark: str) -> None:
 def sweep(key: str, kind: str) -> None:
     """Rest eines Auftrags: Container, Prozesse, Ordner."""
     if kind == "docker" and shutil.which("docker"):
-        if left := _docker("ps", "-aq", "--filter", f"label={LABEL}={key}", check=False).split():
+        rows = [z.split("\t") for z in _docker("ps", "-a", "--filter", f"label={LABEL}", "--format",
+                                               f'{{{{.ID}}}}\t{{{{.Label "{LABEL}"}}}}', check=False).splitlines()]
+        if left := [r[0] for r in rows if r[-1] == key or r[-1].startswith(f"{key}.")]:
             _docker("rm", "-f", *left, check=False)
     elif kind == "local":
-        _kill_marked(f"{key}:")
-    for d in Path(tempfile.gettempdir()).glob(f"{_tmp(key)}*"):
+        _kill_marked((f"{key}:", f"{key}."))
+    tmp = Path(tempfile.gettempdir())
+    for d in [*tmp.glob(f"{_tmp(key)}*"), *tmp.glob(f"{_tmp(key)[:-1]}.*")]:
         for _ in range(5):                   # Windows gibt Dateien toter Prozesse verzoegert frei
             shutil.rmtree(d, ignore_errors=True)
             if not d.exists():

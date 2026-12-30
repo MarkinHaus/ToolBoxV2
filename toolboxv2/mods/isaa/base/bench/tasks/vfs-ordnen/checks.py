@@ -3,12 +3,12 @@ from pathlib import Path
 
 from bench_grade import check, equal
 
-OLD, NEW = "buero@alt.example", "rechnung@neu.example"
-INVOICES = {"2025/0398.txt": ("2025-03-14", "Möwe & Söhne", "310.25"), "2025/0412.txt": ("2025-12-30", "Nordlicht", "120.00"),
-            "2026/0413.txt": ("2026-01-02", "Nordlicht", "80.50"), "2026/0420.txt": ("2026-02-11", "Hafenbau", "999.99"),
-            "2026/0431.txt": ("2026-05-20", "Möwe & Söhne", "45.00")}
+OLD, NEW = "buero@brennicke-holzbau.de", "rechnung@holzwerk-brennicke.de"
+INVOICES = {"2025/0398.txt": ("2025-03-14", "Möwe & Söhne", "310.25"), "2025/0412.txt": ("2025-12-30", "Nordlicht", "342.72"),
+            "2026/0413.txt": ("2026-01-02", "Nordlicht", "96.40"), "2026/0420.txt": ("2026-02-11", "Hafenbau", "1487.63"),
+            "2026/0431.txt": ("2026-05-20", "Möwe & Söhne", "58.90")}
 CUSTOMERS = {"kunden/nordlicht.md": f"# Nordlicht\n\nRechnungen an {NEW}\n",
-             "kunden/hafenbau.md": f"# Hafenbau\n\nAnsprechpartnerin: Frau Krüger, krueger@hafenbau.example\nRechnungen an {NEW}\n"}
+             "kunden/hafenbau.md": f"# Hafenbau\n\nAnsprechpartnerin: Frau Krüger, krueger@hafenbau-wendtorf.de\nRechnungen an {NEW}\n"}
 
 
 def read(path) -> str:
@@ -35,7 +35,7 @@ def sorted_():
 
 @check("summen")
 def totals():
-    equal(["2025: 430.25", "2026: 1125.49"], [z.strip() for z in read("rechnungen/summen.md").splitlines() if z.strip()])
+    equal(["2025: 652.97", "2026: 1642.93"], [z.strip() for z in read("rechnungen/summen.md").splitlines() if z.strip()])
 
 
 @check("adresse")

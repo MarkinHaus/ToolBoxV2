@@ -42,3 +42,6 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-radi
 details>summary{cursor:pointer;color:var(--ink2);font-size:13px}
 .task{display:block;padding:3px 0}
 fieldset{border:0;padding:0;margin:0}
+.model{display:grid;gap:10px;grid-template-columns:2fr 2fr 1fr auto;align-items:end;margin-bottom:10px}
+@media(max-width:700px){.model{grid-template-columns:1fr}}
+.model input{color:var(--ink)}

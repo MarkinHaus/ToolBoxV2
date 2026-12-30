@@ -17,4 +17,4 @@ for p in sorted(Path("eingang").iterdir()):
 Path("rechnungen/summen.md").write_text("".join(f"{y}: {s:.2f}\n" for y, s in sorted(totals.items())), encoding="utf-8")
 for folder in ("rechnungen", "kunden"):
     for p in Path(folder).rglob("*.*"):
-        p.write_text(p.read_text(encoding="utf-8").replace("buero@alt.example", "rechnung@neu.example"), encoding="utf-8")
+        p.write_text(p.read_text(encoding="utf-8").replace("buero@brennicke-holzbau.de", "rechnung@holzwerk-brennicke.de"), encoding="utf-8")

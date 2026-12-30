@@ -5,14 +5,17 @@
 <h1>isaa Bench</h1><p class="muted">{{Agenten lösen echte Entwicklungsschritte der ToolBox. Geprüft wird, was danach im Ordner liegt.}}</p>
 <section class="card"><h2>{{Neuer Lauf}}</h2>
 <form id="form"><div class="grid">
- <div style="grid-column:1/-1"><label class="f" for="models">{{Modelle}}</label>
-  <textarea id="models" rows="3" required placeholder="openrouter/google/gemini-2.5-flash&#10;haiku=openrouter/anthropic/claude-haiku-4.5"></textarea>
-  <p class="muted small" id="mhint"></p></div>
+ <fieldset style="grid-column:1/-1"><legend class="muted small">{{Modelle}}</legend><div id="models"></div><datalist id="known"></datalist>
+  <button type="button" id="more">{{Weiteres Modell zum Vergleichen}}</button>
+  <p class="muted small">{{Der Agent wählt wie im Betrieb: stream nimmt je nach Aufgabe Fast oder Complex, page immer Fast. Der Bericht zeigt, welches gearbeitet hat.}}</p>
+  <p class="muted small" id="mhint"></p></fieldset>
  <fieldset style="grid-column:1/-1"><legend class="muted small">{{Adapter}}</legend><div class="row" id="adapters"></div></fieldset>
  <div><label class="f" for="sandbox">{{Sandbox}}</label><select id="sandbox"><option value="docker">Docker</option><option value="local">{{lokal, ohne Schutz}}</option></select></div>
  <div><label class="f" for="tasks">{{Aufgaben}}</label><select id="tasks"><option value="paket">{{mitgeliefert}}</option><option value="eigene">{{eigene}}</option></select></div>
  <div><label class="f" for="prompt">{{Prompt}}</label><select id="prompt"><option value="good">{{gut}}</option><option value="poor">{{schlecht}}</option><option value="both">{{beide vergleichen}}</option></select></div>
  <div><label class="f" for="timeout">{{Zeitlimit für alle (Minuten)}}</label><input id="timeout" type="number" min="1" max="120" placeholder="{{aus der Aufgabe}}"></div>
+ <div style="grid-column:1/-1"><label><input id="parallel" type="checkbox" checked aria-describedby="parhint">{{Aufgaben gleichzeitig}}</label>
+  <p class="muted small" id="parhint" style="margin:0">{{Dann dauert ein Lauf etwa so lange wie die längste Aufgabe. Lehnt der Anbieter Anfragen ab, wartet der Agent; diese Zeit zählt nicht zum Zeitlimit. Bei Modellen auf diesem Rechner (Ollama) laufen sie immer nacheinander.}}</p></div>
  <p class="small" style="grid-column:1/-1;margin:0" id="boxhint" role="status"></p>
  <fieldset style="grid-column:1/-1"><legend class="muted small">{{Auswahl}}</legend><div id="only"></div><div id="own"></div></fieldset>
 </div><p class="err" id="formerr" role="alert"></p>
@@ -36,6 +39,23 @@ async function api(path, body) {
 const STATE = {"wartet": ["", "○", T`wartet`], "läuft": ["", "●", T`läuft`], "fertig": ["good", "✓", T`fertig`],
   "fehlgeschlagen": ["crit", "✗", T`fehlgeschlagen`], "abgebrochen": ["warnc", "■", T`abgebrochen`]};
 const state = s => mark(...STATE[s]);
+
+function addModel() {
+  const field = (cls, label, hint, list) => h("label", {class: "f"}, label, h("input", {class: cls, placeholder: hint, list, spellcheck: "false", autocomplete: "off"}));
+  const row = h("div", {class: "model"}, field("fast", T`Fast-Modell`, "openrouter/google/gemini-2.5-flash", "known"),
+    field("complex", T`Complex-Modell`, T`dasselbe`, "known"), field("name", T`Name im Bericht`, T`automatisch`),
+    h("button", {type: "button", "aria-label": T`Zeile entfernen`, onclick: () => { row.remove(); if (!$("models").children.length) addModel(); }}, "✕"));
+  $("models").append(row);
+  return row;
+}
+function readModels() {
+  const last = s => s.split("/").pop();
+  return [...$("models").children].map(r => ["fast", "complex", "name"].map(c => r.querySelector("." + c).value.trim()))
+    .filter(([fast, complex]) => fast || complex)
+    .map(([fast, complex, name]) => ({model: fast, complex, id: name || (complex && complex !== fast ? `${last(fast)}+${last(complex)}` : last(fast))}));
+}
+$("more").onclick = () => addModel().querySelector(".fast").focus();
+addModel();
 
 function drawTasks() {
   const t = cfg.tasks[$("tasks").value];
@@ -68,8 +88,13 @@ function drawBox() {
 async function init() {
   cfg = await api("/api/config");
   const names = cfg.providers.join(", ") || T`keine, API-Schlüssel fehlt`;
-  $("mhint").textContent = T`Eins je Zeile, mit Anbieter davor. Eigener Name: name=modell. Anbieter: ${names}`;
-  if (cfg.models.length && !$("models").value && document.activeElement !== $("models")) $("models").value = cfg.models[0];
+  $("mhint").textContent = T`Mit Anbieter davor, z. B. openrouter/… Anbieter: ${names}`;
+  $("known").replaceChildren(...cfg.models.map(m => h("option", {value: m})));
+  if (!readModels().length && !$("models").contains(document.activeElement)) {     // Vorgabe: die Modelle, mit denen dein Agent laeuft
+    const row = $("models").firstElementChild, {fast, complex} = cfg.agent;
+    row.querySelector(".fast").value = fast || cfg.models[0] || "";
+    row.querySelector(".complex").value = complex && complex !== fast ? complex : "";
+  }
   $("adapters").replaceChildren(...cfg.adapters.map((a, i) => h("label", {title: a.why, class: a.ok ? "" : "muted"},
     h("input", {type: "checkbox", value: a.name, disabled: !a.ok, checked: !i}), a.name,
     !a.ok ? " " + T`(nicht installiert)` : a.local && " " + T`(nur lokal)`)));
@@ -79,12 +104,12 @@ async function init() {
 $("form").onsubmit = async e => {
   e.preventDefault();
   $("formerr").textContent = "";
-  const models = $("models").value.split("\n").map(s => s.trim()).filter(Boolean).map(s => {
-    const i = s.indexOf("="); return i > 0 ? {id: s.slice(0, i).trim(), model: s.slice(i + 1).trim()} : {id: s.split("/").pop(), model: s}; });
+  const models = readModels();
+  if (!models.length || models.some(m => !m.model)) return void ($("formerr").textContent = T`Jede Zeile braucht ein Fast-Modell`);
   const only = [...$("only").querySelectorAll(":checked")].map(x => x.value);
   if (!only.length) return void ($("formerr").textContent = T`Keine Aufgabe ausgewählt`);
   try {
-    const d = await api("/api/runs", {models, tasks: $("tasks").value, only, sandbox: $("sandbox").value, prompt: $("prompt").value,
+    const d = await api("/api/runs", {models, tasks: $("tasks").value, only, sandbox: $("sandbox").value, prompt: $("prompt").value, parallel: $("parallel").checked,
       timeout: $("timeout").value ? $("timeout").value * 60 : null, adapters: [...$("adapters").querySelectorAll(":checked")].map(x => x.value)});
     open_(d.id); $("run").scrollIntoView({behavior: "smooth"});
   } catch (err) { $("formerr").textContent = err.message; }
@@ -103,13 +128,13 @@ function drawRun(r) {
     h("p", {class: "err", role: "alert"}, runerr[r.id]),
     h("div", {class: "scroll"}, h("table", {}, h("thead", {}, h("tr", {}, [T`Modell`, T`Status`, T`Fortschritt`, "", T`Bestanden`, T`Score`, ""].map(t => h("th", {scope: "col"}, t)))),
       h("tbody", {}, r.jobs.map(j => h("tr", {"data-job": j.model_id},
-        h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, [j.adapter, j.model, j.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),
+        h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, [j.adapter, pair(j.model, j.complex), j.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),
         h("td", {}, state(j.status), j.error && h("div", {class: "err small"}, j.error),
           j.aborted && h("div", {class: "err small"}, T`nach Fehlern in Folge gestoppt`),
           j.errors > 0 && h("div", {class: "muted small"}, T`${j.errors} × technischer Fehler`),
           j.ungraded > 0 && h("div", {class: "muted small"}, T`${j.ungraded} × nicht bewertet`)),
         h("td", {class: "num"}, `${j.done}/${j.total || "?"}`),
-        h("td", {}, bar(j.total ? 100 * j.done / j.total : 0), h("div", {class: "muted small"}, j.status === "läuft" ? j.last : "")),
+        h("td", {}, bar(j.total ? 100 * j.done / j.total : 0), j.status === "läuft" && (j.steps.length ? j.steps : [j.last]).map(x => h("div", {class: "muted small", "data-step": ""}, x))),
         h("td", {class: "num"}, j.legacy ? "—" : T`${j.passed} von ${j.total ? j.total - j.apart : "?"}`),
         h("td", {class: "num"}, pct(j.score), j.legacy && h("div", {class: "muted small"}, T`altes Format`)),
         h("td", {}, h("a", {href: u + "log/" + j.job_id, target: "_blank", class: "small"}, T`Log`))))))));

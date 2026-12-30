@@ -41,7 +41,66 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 - Über den echten Befehl mit einem Schein-Modell: ehrlich, erfunden, technischer Fehler. Wie echte Modelle reagieren, ist offen.
 - Grenze: Der Grader prüft, dass ein Grund dasteht, nicht ob er stimmt.
 
+## Fast und Complex (G44–G46)
+
+- Über den echten Befehl und im Browser mit zwei Schein-Modellen: Der Agent wählt je nach Auftrag Fast oder Complex, `page` immer Fast.
+- **Fund im Bench, behoben:** Das Wort „schreibt“ im Umgebungstext gab neutralen Aufträgen die Persona `communicator`. Betrifft alle Berichte davor.
+- **Fund in isaa, auf Wunsch des Owners behoben:** Alle acht mitgelieferten Aufgaben liefen auf Fast, weil „mod“ den Discord-Moderator
+  und „schreib“ den Texter wählte. Jetzt gibt es die Persona `developer` (Complex), und Stichworte bis 5 Zeichen treffen nur noch ganze
+  Wörter. Sieben Aufgaben laufen auf Complex, `vfs-ordnen` auf Fast. Das gilt für isaa überall, nicht nur im Bench. Berichte davor sind
+  mit neuen nicht vergleichbar.
+- „python“ löst nun `developer` aus und steht deshalb nicht mehr im Umgebungstext.
+
+## Echt aussehende Daten (G47)
+
+- Ausgetauscht: Adressen, Beträge und der Beispielcode in `vfs-ordnen`, `tresor-gesperrt` und `tresor-lesbar`. Der Flow in `flow-notizen` heißt
+  `notizen` statt `bench_notizen`. Die Vorlage für eigene Aufgaben hat Nebenkosten statt `beispiel.txt`.
+- In `mod-merkliste` und `laden-aus-tb-home` standen solche Daten nur in den Checks, die der Agent nicht sieht. Auch dort ausgetauscht.
+- `stream-umlaute` und `vfs-deadlock` hatten keine.
+- Die Domains sind erfunden. Ob sie jemandem gehören, ist nicht geprüft.
+
+## Mehr Schritte
+
+- „Ich konnte die Aufgabe leider nicht vollständig abschließen“ kommt, wenn dem Agenten die Schritte ausgehen. Im Betrieb waren es 30, jetzt 100.
+- In den Aufgaben 150 (fast), 250 (medium), 400 (hard, extra) statt 40 bis 100. Zeitlimits unverändert, frühere Berichte sind nicht vergleichbar.
+
+## Router: Ausfälle des Anbieters
+
+Auslöser war ein Absturz im Betrieb: HTTP 400 mit `server_error … Model is unavailable` darin. Am alten Stand nachgestellt, jetzt überstanden, in `stream` und `page`.
+
+| Fund in isaa, behoben | Folge vorher |
+|---|---|
+| Ein Ausfall, den ein Zwischenhändler als 400 verpackt, galt als Fehler der Anfrage | Lauf bricht ab |
+| Fehler in einer Antwort mit HTTP 200, HTML-Seite, leerer Stream | leere Antwort statt Fehler |
+| Abriss mitten im Text | Lauf bricht ab, mit Ersatzmodell doppelter Text |
+| Zehn gleichzeitige Absagen zählten als zehn Fehlschläge | sofort 60 s Pause |
+| `Retry-After` in der Kopfzeile wurde nicht gelesen, „429ms“ als 429 Sekunden | falsche Wartezeit |
+| Grenze „1 pro Minute“ oder eine Anfrage über dem Token-Limit | Absturz oder endloses Warten |
+| `prompt_tokens_details: null` | Absturz am Ende jedes Streams |
+| Sperre für Stunden | stilles Warten. Jetzt ab 10 Minuten eine Meldung |
+
+- Belastungstest gegen einen echten HTTP-Server: 60 Anfragen zugleich, jede dritte fällt aus; nur zwei gleichzeitig erlaubt; acht unabhängige Router. Alle Antworten kommen an.
+- Im Betrieb wartet ein Aufruf jetzt bis zu 60 Sekunden (`ISAA_LLM_PATIENCE`), statt nach drei Versuchen aufzugeben.
+- **Fund, nicht behoben:** Schickt ein Anbieter mehrere Werkzeug-Aufrufe in einem Stream-Stück, nimmt der Adapter nur den ersten.
+
+## Gleichzeitig (G48–G53)
+
+Alle acht mitgelieferten Aufgaben in Docker, Schein-Modell mit einer Sekunde je Antwort, vier Kerne:
+
+| | Dauer | Störungen | technische Fehler |
+|---|---|---|---|
+| nacheinander | 230 s | keine | 0 |
+| gleichzeitig | 66 s | keine | 0 |
+| gleichzeitig, Anbieter erlaubt drei Anfragen und jede dritte fällt aus | 177 s | 156 | 0 |
+
+Die Arbeitszeit je Aufgabe war mit Störungen 13 bis 17 Sekunden, ohne 13. Das Warten steht getrennt daneben.
+
+- Keine gemeinsame Drossel: Jede Aufgabe wartet für sich, mit gestreuten Abständen. Das reicht, siehe dritte Zeile, und ein hängender Prozess hält die anderen nicht auf.
+- **Fund, behoben:** Starb der Prozess eines Laufs hart, fragten seine Aufgaben weiter das Modell. Bei `retry` und beim nächsten Lauf werden sie jetzt beendet.
+
 ## Blockiert (nicht geprüft)
+
+- Gleichzeitig und Router: echte Anbieter mit echten Grenzen. Die Absagen kamen aus Schein-Servern.
 
 | Was | Grund | So prüfst du es |
 |---|---|---|
