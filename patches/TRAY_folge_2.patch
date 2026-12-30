@@ -1,0 +1,356 @@
+diff --git a/toolboxv2/tb_core/lang/en.json b/toolboxv2/tb_core/lang/en.json
+index cdfd6c691449f621516b77637a40d65fde9625f9..8889009cd2f982530ee4caecd920b7a9317bfc76 100644
+--- a/toolboxv2/tb_core/lang/en.json
++++ b/toolboxv2/tb_core/lang/en.json
+@@ -970,6 +970,7 @@
+   "Icon in der Leiste": "Icon in the tray bar",
+   "Zeigt, was läuft, und beendet alles auf einmal.": "Shows what is running and ends everything at once.",
+   "Icon zeigen": "Show the icon",
++  "Meldungen zeigen": "Show messages",
+   "Nach der Anmeldung am Rechner starten": "Start after logging in to this computer",
+   "Konto und Passkeys": "Account and passkeys",
+   "Angemeldet als {0}": "Signed in as {0}",
+diff --git a/toolboxv2/tb_core/localUI/app.py b/toolboxv2/tb_core/localUI/app.py
+index 3b21bb70cd080454c75853b08885590f70d26fca..0efc7aae9bda8dcebbe90290b690254a94773b46 100644
+--- a/toolboxv2/tb_core/localUI/app.py
++++ b/toolboxv2/tb_core/localUI/app.py
+@@ -318,7 +318,7 @@ def create_app(prefix="main", tb_app=None):
+ 
+     @route("POST", "tray")
+     async def set_tray(d):
+-        return {"tray": await later(hub.set_tray, d.get("enabled"), d.get("autostart"))}
++        return {"tray": await later(hub.set_tray, d.get("enabled"), d.get("autostart"), d.get("notifications"))}
+ 
+     @route("POST", "profile")
+     async def profile(d):
+diff --git a/toolboxv2/tb_core/localUI/hub.py b/toolboxv2/tb_core/localUI/hub.py
+index 91bc432a3fc20f72e7a36b9741febf5dd9c907f1..f33a8b218ac198a9e29edf159a1f20426494ffec 100644
+--- a/toolboxv2/tb_core/localUI/hub.py
++++ b/toolboxv2/tb_core/localUI/hub.py
+@@ -222,11 +222,12 @@ def tray_settings():
+     from toolboxv2.tb_manifest import get_manifest
+ 
+     from ..tray import autostart, why_not
+-    return {"enabled": get_manifest(reload=True).tray.enabled, "autostart": autostart.is_on(), "reason": why_not()}
++    m = get_manifest(reload=True)
++    return {"enabled": m.tray.enabled, "autostart": autostart.is_on(), "notifications": m.app.notifications, "reason": why_not()}
+ 
+ 
+-def set_tray(enabled=None, on=None):
+-    """enabled: the icon at all, on this machine. on: after the login of this person."""
++def set_tray(enabled=None, on=None, notifications=None):
++    """enabled: the icon at all, on this machine. on: after the login of this person. notifications: its messages."""
+     from toolboxv2.tb_manifest import ManifestError, set_values
+ 
+     from .. import tray
+@@ -235,6 +236,8 @@ def set_tray(enabled=None, on=None):
+         if enabled is not None:
+             set_values({"tray.enabled": enabled})
+             tray.ensure()                           # switched off, the icon closes itself
++        if notifications is not None:
++            set_values({"app.notifications": notifications})
+         if on is not None:
+             autostart.switch(bool(on))
+     except (ManifestError, OSError, processes.ProcessError) as e:
+diff --git a/toolboxv2/tb_core/localUI/static/settings.js b/toolboxv2/tb_core/localUI/static/settings.js
+index 29530b90c903a1c20191403c17780b0919e5401f..81a2b2c07c984dc6e3ce6ebbd794bec2d37ae70d 100644
+--- a/toolboxv2/tb_core/localUI/static/settings.js
++++ b/toolboxv2/tb_core/localUI/static/settings.js
+@@ -45,6 +45,7 @@ export function view({ go, reload }) {
+       part(T`Icon in der Leiste`, h('p', { className: 'soft' }, T`Zeigt, was läuft, und beendet alles auf einmal.`),
+         check('tray-enabled', T`Icon zeigen`, s.tray.enabled, enabled => ({ enabled })),
+         check('tray-autostart', T`Nach der Anmeldung am Rechner starten`, s.tray.autostart, autostart => ({ autostart })),
++        check('tray-notifications', T`Meldungen zeigen`, s.tray.notifications, notifications => ({ notifications })),
+         s.tray.enabled && s.tray.reason && h('p', { className: 'soft' }, s.tray.reason)),
+       part(T`Konto und Passkeys`, h('div', { className: 'row' }, h('span', { className: 'grow' }, s.person.signed_in ? T`Angemeldet als ${s.person.name}` : T`Nicht angemeldet`, s.person.account.linked && T`, Gerät verknüpft mit ${s.person.account.username}`), button(T`Konto öffnen`, account)),
+         s.person.admin && h('p', {}, h('a', { href: '/api/CloudM.AdminDashboard/main' }, T`CloudM-Admin`), h('small', {}, T` für Servereinstellungen und Benutzer`))),
+diff --git a/toolboxv2/tb_core/tray/icon.py b/toolboxv2/tb_core/tray/icon.py
+index f19766daf37aa0da6d0d4f45cd0f0fbb311c70ae..c87e76e67a3b278221e77a9bcc6837b22de5f3aa 100644
+--- a/toolboxv2/tb_core/tray/icon.py
++++ b/toolboxv2/tb_core/tray/icon.py
+@@ -66,6 +66,13 @@ class Shell:
+         changed, self.seen = now != self.seen, now
+         return changed
+ 
++    def quiet(self, text):
++        """Switched off in the manifest (app.notifications): the message goes to tray.log only."""
++        off = not self.menu.get("notifications", True)
++        if off:
++            print(text, file=sys.stderr, flush=True)
++        return off
++
+     def note(self):
+         """A message somebody left for the person; '' if none."""
+         path = self.info / "tray.note"
+diff --git a/toolboxv2/tb_core/tray/icon_dbus.py b/toolboxv2/tb_core/tray/icon_dbus.py
+index c135a83b73940795ead63358c8b794ba3c08e310..d01677437e294f7d1bed6802a6bb79a6f7028523 100644
+--- a/toolboxv2/tb_core/tray/icon_dbus.py
++++ b/toolboxv2/tb_core/tray/icon_dbus.py
+@@ -188,6 +188,8 @@ class Icon:
+         return await self.call(BAR, "/StatusNotifierWatcher", BAR, "RegisterStatusNotifierItem", "s", (self.name,)) is not None
+ 
+     async def note(self, text):
++        if self.shell.quiet(text):
++            return
+         await self.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                         "org.freedesktop.Notifications", "Notify", "susssasa{sv}i",
+                         ("ToolBox", 0, "", "ToolBox", text[-600:], [], {}, 8000))
+diff --git a/toolboxv2/tb_core/tray/icon_pystray.py b/toolboxv2/tb_core/tray/icon_pystray.py
+index 5ee4cc0ed3acdee60108e08bb788303e1bb657c5..4428221d44281bdd2a4476b6d3026743eccfe418 100644
+--- a/toolboxv2/tb_core/tray/icon_pystray.py
++++ b/toolboxv2/tb_core/tray/icon_pystray.py
+@@ -63,6 +63,8 @@ class Icon:
+         return lambda icon, item: threading.Thread(target=run, daemon=True).start()
+ 
+     def note(self, text):
++        if self.shell.quiet(text):
++            return
+         try:
+             self.icon.notify(text[-250:], "ToolBox")
+         except Exception as e:          # a message that cannot be shown is no reason to lose the icon
+diff --git a/toolboxv2/tb_core/tray/md/P9_bericht.md b/toolboxv2/tb_core/tray/md/P9_bericht.md
+index f2bdaf4179d0303f3b9f219dcf0c1fcd50168e0a..0c12e030c23988d4976682cec1e52dde6f366e78 100644
+--- a/toolboxv2/tb_core/tray/md/P9_bericht.md
++++ b/toolboxv2/tb_core/tray/md/P9_bericht.md
+@@ -56,7 +56,8 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
+ 
+ | Prüfung | Ergebnis |
+ |---|---|
+-| `tb --test desktop` | 93 von 93 grün, auf dem letzten Stand des Codes |
++| `tb --test desktop` | 95 von 95 grün, auf dem letzten Stand des Codes |
++| Meldungen | Linux: kommen über D-Bus an · Windows Server 2025: Windows meldet zurück, dass die Meldung erscheint. Mit `app.notifications: off` erscheint auf beiden keine · macOS: `test_macos_shows_a_message`, noch ohne Ergebnis |
+ | Speicher im Leerlauf | Linux 18,0 MB · Windows 19,5 MB · macOS 34 bis 56 MB, je nach Lauf. Grenze: 150 MB (von dir gelockert, vorher 35 MB) |
+ | Speicher über die Zeit | Wächst nicht: gleich nach 16 Menüwechseln auf Windows (16,5 MB) und macOS (34,0 MB), unter Linux nach 30 (19 bis 21 MB, von Hand) |
+ | CPU im Leerlauf | Linux 0,025 % · Windows 0,052 % · macOS 0,039 %. Grenze: 0,3 % |
+@@ -83,4 +84,5 @@ Zwei Fehler auf macOS lagen an den Tests, nicht am Tray, und sind dort berichtig
+ | Punkt | Stand |
+ |---|---|
+ | `tb services start daemon` | Der Daemon beendet sich ohne Terminal sofort, auf `master` genauso. Darum hier nur gemeldet |
++| `POST /tray/notify`, `TrayClient.notify()` | Niemand zeigt das an: Das Icon liest es nicht, die App übergeht es. Es ruft auch niemand auf |
+ | `mcp`, `p2p`, `llm-gateway` | Enden als Dienst sofort: `mcp` und `p2p` brauchen jemanden am anderen Ende, `llm-gateway` einen Unterbefehl. Das Tray meldet, was sie zuletzt geschrieben haben |
+diff --git a/toolboxv2/tb_core/tray/md/specs.md b/toolboxv2/tb_core/tray/md/specs.md
+index 8432cc4b1919013da9627e09ab530d5d4514a97c..d1a3cab0e05d0b354d5cc5348d720aa22c380650 100644
+--- a/toolboxv2/tb_core/tray/md/specs.md
++++ b/toolboxv2/tb_core/tray/md/specs.md
+@@ -30,6 +30,7 @@ Beenden
+ | Icon | das Favicon der ToolBox (`localUI/static/favicon.ico`), dieselbe Datei wie im Browser, keine Kopie |
+ | Prozesse | die laufenden und die mit Autostart, höchstens 15. „Log“ öffnet das Protokoll im Terminal |
+ | Aufträge | die letzten fünf, wie in localCLI. Endet einer nach mehr als 10 s, kommt eine Meldung |
++| Meldungen | zeigt das System selbst an, auf jedem Desktop: Auftrag zu Ende, Klick fehlgeschlagen. `app.notifications` im Manifest (`on`/`off`, vorgegeben `on`) schaltet sie aus, ohne Neustart; dann stehen sie nur in `.info/tray.log`. Meldungen der Web-Oberfläche (`tbjs`) betrifft das nicht |
+ | Beenden | §4. Läuft ein Auftrag, wird der Eintrag zum Untermenü mit **einer** Zeile: „1 Auftrag läuft: trotzdem beenden“. Das geht auf jedem System ohne eigenes Fenster |
+ | Aktuell | Das Tray prüft alle 2 s und schickt das Menü nur dann neu, wenn sich etwas geändert hat. Nach einem Klick sofort |
+ | Öffnen | mit links und mit rechts. Das Menü steht, bevor die Leiste das Icon kennt: GNOME liest ein leeres nie wieder |
+@@ -173,7 +174,7 @@ Das Rust-Tray wird entfernt (E13). Die App hat dann kein eigenes Icon und kein e
+ | `GET /tray/menu` | das Menü aus §2 als JSON |
+ | `POST /tray/command` `{"command": "menu", "args": {"id": …}}` | führt einen Eintrag aus |
+ | `/tray/state` | wie heute, dazu `app: {installed, running, version}` und `icon`: gibt es ein Icon, oder kommt noch eines |
+-| `POST /api/local/tray` | Schalter der Einstellungen: `{"enabled": …}` (Manifest), `{"autostart": …}` |
++| `POST /api/local/tray` | Schalter der Einstellungen: `{"enabled": …}` und `{"notifications": …}` (Manifest), `{"autostart": …}` |
+ 
+ Alle schreibenden Routen gelten nur für diesen Rechner, neu auch `/tray/status` und `/tray/notify`, ebenso die Anmeldung der App. Eine Webseite im Browser dieses Rechners wird abgewiesen.
+ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
+@@ -191,7 +192,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
+ | `__main__.py` | alter Runner `tray` entfällt, das Werkzeug ersetzt ihn |
+ | `tb_manifest/schema.py` | Abschnitt `tray` |
+ | `installer.sh`, `installer.ps1`, Fenster-Installer, Einrichtung im Browser | Auswahl „Nach der Anmeldung starten“, vorausgewählt, nur auf Desktops und nie im Profil Server. Eine genaue Modulliste ohne Tray in der Konfigurationsdatei bleibt, wie sie ist |
+-| localUI, Einstellungen | Schalter für `tray.enabled` und Autostart |
++| localUI, Einstellungen | Schalter für `tray.enabled`, `app.notifications` und Autostart |
+ | `localCLI/specs.md` §5 | verweist hierher |
+ | Importregel | `utils.extras.fallback_tray` fällt aus `CORE_DEBT`, nichts kommt dazu |
+ | Bestehende Tests | Importpfad; die erfundene Antwort (F2) wird durch die echte ersetzt. In `gui_tray/test_rust_tray_source.py` entfallen die fünf Prüfungen des Rust-Menüs, das Verhalten beim Schließen bleibt geprüft. `test_cli_more.py::NoticeTest` greift in den alten Thread und wird durch die echte Meldung ersetzt (`tray/tests/test_menu.py`) |
+@@ -217,6 +218,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
+ | A14 | Jeder Text deutsch und englisch | Wächter |
+ | A15 | Das Icon ist das Favicon | Linux |
+ | A16 | Das Icon-Fenster gehört dem Hauptthread; der Prozess ist weder CLI noch Daemon | Wine, Windows; macOS: ohne Hauptthread kein Icon |
++| A18 | Eine Meldung erscheint wirklich auf dem Bildschirm; ausgeschaltet erscheint keine | Linux: D-Bus; Windows, macOS: Runner |
+ | A17 | Leerlauf: höchstens 150 MB (Linux 35 MB) ohne Wachstum, höchstens 0,3 % CPU, kein Kindprozess | alle |
+ 
+ Jede Prüfung bekommt eine Gegenprobe. Bereich `tb --test desktop`; Wine und Panel laufen als Stufe `online` und werden mit Grund übersprungen, wenn die Programme fehlen. Windows und macOS prüft `.github/workflows/tray.yml` bei jeder Änderung am Tray, dort auch Installieren, Aktualisieren und Deinstallieren mit dem echten Installer.
+diff --git a/toolboxv2/tb_core/tray/menu.py b/toolboxv2/tb_core/tray/menu.py
+index a9ea320e105389d1b2689adcd623ef8830de7279..18fb1e129eb2639188f0c8cac982ac605ab453cf 100644
+--- a/toolboxv2/tb_core/tray/menu.py
++++ b/toolboxv2/tb_core/tray/menu.py
+@@ -74,7 +74,7 @@ def build(procs, app):
+ 
+ def data(was_running=()):
+     """For the icon: the menu, what to watch cheaply, and what to tell the person."""
+-    from toolboxv2.tb_manifest import info_dir, manifest_file
++    from toolboxv2.tb_manifest import get_manifest, info_dir, manifest_file
+     from toolboxv2.tb_web.endpoint import endpoint_file
+ 
+     from ..localCLI import jobs
+@@ -88,6 +88,7 @@ def data(was_running=()):
+             "pids": [p.pid for p in procs if p.pid],
+             "paths": paths, "times": times,
+             "enabled": not why_not(),
++            "notifications": get_manifest(reload=True).app.notifications,
+             "running": [p.id[4:] for p in procs if p.kind == "job" and p.state == "running"],
+             "notes": [f"{j['line']}: {jobs.state(j)}" for j in ended]}
+ 
+diff --git a/toolboxv2/tb_core/tray/tests/_mac_menu.py b/toolboxv2/tb_core/tray/tests/_mac_menu.py
+index e2716e28ed847677bc8aa365cce2e98c9d14353f..8d2f1c8e2526b32db47e68068485cc47488e244f 100644
+--- a/toolboxv2/tb_core/tray/tests/_mac_menu.py
++++ b/toolboxv2/tb_core/tray/tests/_mac_menu.py
+@@ -41,3 +41,16 @@ def in_the_dock(pid):
+ 
+ def windows(pid):
+     return _in(pid, "name of windows").split(", ")
++
++
++def messages():
++    """What stands in the messages on the screen."""
++    try:
++        return script('tell application "System Events" to tell process "NotificationCenter" to get '
++                      '{value of static texts, description} of entire contents of windows')
++    except AssertionError as e:
++        return str(e)
++
++
++def shown(text):
++    return text in messages()
+diff --git a/toolboxv2/tb_core/tray/tests/test_live.py b/toolboxv2/tb_core/tray/tests/test_live.py
+index 694b93510b7e87b985cf94efd30ad4d106e62585..68541922ed2c735fefebcec8cce645bba0b82d37 100644
+--- a/toolboxv2/tb_core/tray/tests/test_live.py
++++ b/toolboxv2/tb_core/tray/tests/test_live.py
+@@ -3,6 +3,8 @@
+ Only with TB_LIVE=1: it operates the menu bar of the machine it runs on and enters a start after login for a moment.
+ .github/workflows/tray.yml runs it.
+ """
++import contextlib
++import io
+ import json
+ import os
+ import plistlib
+@@ -10,9 +12,11 @@ import re
+ import shutil
+ import subprocess
+ import sys
++import threading
+ import time
+ import unittest
+ from pathlib import Path
++from unittest import mock
+ 
+ import psutil
+ 
+@@ -142,6 +146,53 @@ class IconTest(LiveCase):
+         self.assertLessEqual(last - first, 5)
+         self.icon_log_is_empty()
+ 
++    @unittest.skipIf(WINDOWS, "Windows tells it only to the process of the icon: test_windows_shows_a_message")
++    def test_macos_shows_a_message(self):
++        """For a job that ended (specs.md §2)."""
++        self.start()
++        self.job("short")
++        try:
++            wait_for(lambda: M.shown("Nap short"), 60, "the message on the screen")
++        finally:
++            self.picture("message")
++            print("messages:", M.messages(), flush=True)
++
++    @unittest.skipUnless(WINDOWS, "needs Windows")
++    def test_windows_shows_a_message(self):
++        """Windows calls the icon back when a message is on the screen. So the icon runs in here, with a real job."""
++        from pystray._util import win32
++
++        from toolboxv2.tb_core.tray import icon_pystray
++        from toolboxv2.tb_core.tray.icon import Shell
++        shown, info, said = [], self.home.path / ".info", io.StringIO()
++        info.mkdir(parents=True, exist_ok=True)
++        with mock.patch.dict(os.environ, self.home.env()), contextlib.redirect_stderr(said):
++            icon = icon_pystray.Icon(Shell(info, self.home.cmd("tray")))
++            old = icon.icon._message_handlers[win32.WM_NOTIFY]
++
++            def spy(w, code):
++                if code & 0xFFFF == 0x402:                              # NIN_BALLOONSHOW
++                    shown.append(time.monotonic())
++                return old(w, code)
++            icon.icon._message_handlers[win32.WM_NOTIFY] = spy
++            runs = threading.Thread(target=icon.run)
++            runs.start()
++            try:
++                wait_for(lambda: icon.icon.visible, 30, "the icon")
++                self.job("short")
++                wait_for(lambda: shown, 60, "Windows shows the message")
++                self.manifest(app={"profile": "developer", "notifications": False})
++                wait_for(lambda: icon.shell.menu["notifications"] is False, 15, "switched off")
++                n = len(shown)
++                (info / "tray.note").write_text("stumm", encoding="utf-8")
++                wait_for(lambda: "stumm" in said.getvalue(), 10, "in the log")
++                time.sleep(5)
++                self.assertEqual(n, len(shown))
++            finally:
++                (info / "tray.stop").touch()
++                runs.join(20)
++        self.assertFalse(runs.is_alive())
++
+     def test_switched_off_and_on(self):
+         icon = self.start()
+         self.manifest(tray={"enabled": False})
+diff --git a/toolboxv2/tb_core/tray/tests/test_ways.py b/toolboxv2/tb_core/tray/tests/test_ways.py
+index 9a87d71962759d1093d8a8a2db21bfbce1e2769a..358c601d26e91f63bd0a6fc3812a7057a9817b3d 100644
+--- a/toolboxv2/tb_core/tray/tests/test_ways.py
++++ b/toolboxv2/tb_core/tray/tests/test_ways.py
+@@ -369,6 +369,41 @@ class ReviewTest(BarCase):
+                 self.assertEqual(there, processes.app()["running"], shift)
+ 
+ 
++@BAR
++class NotificationsTest(BarCase):
++    """`app.notifications` in the manifest (specs.md §2)."""
++
++    def test_the_switch_works_without_a_new_start(self):
++        self.manifest(app={"profile": "developer", "notifications": False})
++        self.start()
++        log = self.home.path / ".info" / "tray.log"
++        self.job("short")
++        note = self.home.path / ".info" / "tray.note"
++        note.write_text("stumm", encoding="utf-8")
++        for text in ("stumm", "Nap short"):
++            self.bar.until(lambda t=text: t in log.read_text(errors="replace"), 40, f"{text} in the log")
++        self.assertEqual([], self.bar.notes)
++
++        self.manifest(app={"profile": "developer"})                     # on is the default
++        time.sleep(5)
++        note.write_text("laut", encoding="utf-8")
++        self.bar.until(lambda: any("laut" in n for n in self.bar.notes), 5, "a message")
++        self.assertEqual(1, len(self.bar.notes))
++
++
++class NotificationsSwitchTest(TrayCase):
++
++    def test_localui_switches_it(self):
++        ui = UI(self.home)
++        self.addCleanup(ui.stop)
++        ui.ready()
++        self.assertIs(True, ui.http("GET", "/api/local/settings")[1]["tray"]["notifications"])
++        for on in (False, True):
++            code, got = ui.http("POST", "/api/local/tray", {"notifications": on})
++            self.assertEqual((200, on), (code, got["tray"]["notifications"]), got)
++            self.assertIs(on, json.loads(self.tray("menu", "--json").stdout)["notifications"])
++
++
+ class JobNameTest(unittest.TestCase):
+ 
+     def test_only_a_function_loses_its_dot(self):
+@@ -417,7 +452,7 @@ class SwitchTest(BarCase):
+         ui.ready()
+         self.bar.icon()
+         self.assertIs(True, ui.http("GET", "/tray/state")[1]["icon"])
+-        self.assertEqual({"enabled": True, "autostart": False, "reason": ""}, ui.get("settings")["tray"])
++        self.assertEqual({"enabled": True, "autostart": False, "notifications": True, "reason": ""}, ui.get("settings")["tray"])
+         entry = self.home.root / "xdg" / "c" / "autostart" / "toolboxv2.desktop"
+         for on in (True, False):
+             self.assertIs(on, ui.http("POST", "/api/local/tray", {"autostart": on})[1]["tray"]["autostart"])
+diff --git a/toolboxv2/tb_manifest/schema.py b/toolboxv2/tb_manifest/schema.py
+index b2547ef31bce7eb919ea7de62c84c5f11f1f616a..783ac283c9cb5ee55af105cbbb3731853ce7e3e6 100644
+--- a/toolboxv2/tb_manifest/schema.py
++++ b/toolboxv2/tb_manifest/schema.py
+@@ -115,6 +115,7 @@ class AppConfig(BaseModel):
+         default="de",
+         description="Language of the local web interface and the CLI: de or en"
+     )
++    notifications: bool = Field(default=True, description="Messages of the tray icon on the desktop: on or off")
+ 
+ 
+ class TrayConfig(BaseModel):
