@@ -1,0 +1,37 @@
+# OODA 5: Betrieb (isaa bench v2)
+
+Umgebung: Linux-Container, Python 3.12, Docker. Kein Zugang zu LLM-Anbietern, deshalb ein Schein-Modell.
+
+## Echt ausgeführt
+
+| Was | Ergebnis |
+|---|---|
+| Image bauen | 1,9 GB; 24 s mit schon geladener Basis |
+| `validate`, sechs Aufgaben, Docker und lokal | alle in Ordnung: Start 0, Musterlösung 100, kein Fehler besteht |
+| Web-UI in Chromium: fünf Aufgaben × zwei Schein-Modelle × beide Prompts, Docker | 212 s, keine technischen Fehler, kein Container übrig |
+| … spielt über die isaa-Shell die Musterlösung ein | 5 von 5, mit beiden Prompts |
+| … braucht den guten Prompt | gut 5 von 5, schlecht 0 von 5 (Score 45) |
+| Oberfläche und Vergleich angesehen | Deutsch und Englisch; keine JavaScript-Fehler |
+| `new` mit allen drei Startarten, danach `validate` | sofort in Ordnung |
+
+Der erste Lauf mit allen Aufgaben zeigte den Gedächtnis-Fehler (G33): Die Musterlösung kam nur auf 4 von 5.
+
+**Aufgabe `vfs-deadlock`:** Ohne die Reparatur blieb ein Testlauf wirklich im beschriebenen Deadlock stehen. Der Fehler ist also echt.
+
+## Blockiert (nicht geprüft)
+
+| Was | Grund | So prüfst du es |
+|---|---|---|
+| Echte Modelle: Dauer, Schwierigkeit, Zeitlimits | Anbieter gesperrt, keine Schlüssel | `bench run --model <modell> --task stream-umlaute`, dann alle |
+| Ob der schlechte Prompt Modelle wirklich trennt | dito | `bench multirun name=<modell> --prompt both` |
+| Echtes `pi` und `hermes` | nicht installiert | `bench run --adapter pi --sandbox local --model <modell>` |
+| Windows, auch Docker Desktop | kein Windows hier | `bench validate`, dann einen Lauf abbrechen |
+| Wheel und Installer | nicht gebaut | nächster Release-Lauf; im Feature-Zip müssen `tasks/`, `vorlage/` und `image/` liegen |
+
+(`bench` = `python -m toolboxv2.mods.isaa.base.bench`)
+
+## Grenzen
+
+- Ein Lauf je Aufgabe streut. Kleine Unterschiede zwischen Modellen sagen wenig.
+- `local` ist kein Schutz: Der Agent hat deine Rechte und kann Lösungen auf GitHub nachschlagen.
+- Die Container verhindern Abschreiben. Gegen bösartige Agenten sind sie nicht gebaut.
