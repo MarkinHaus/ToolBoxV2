@@ -1,147 +1,125 @@
-"""
-Runner — executes tasks against a model callable, collects binary results.
-Supports sync and async model functions, single and batch execution.
-Circuit breaker on consecutive failures.
-"""
-
+"""Eine Aufgabe von Anfang bis Ende: bereitstellen, arbeiten lassen, Endzustand bewerten, festhalten (Specs v2 §1)."""
 from __future__ import annotations
 
 import asyncio
-import inspect
+import shutil
 import time
-from datetime import datetime
-from typing import Callable
+from dataclasses import dataclass, field
 
-from toolboxv2.mods.isaa.base.bench.core import CheckResult, Report, Task, TaskContext, TaskResult
-from toolboxv2.mods.isaa.base.bench.validators import create_validator
+from toolboxv2.mods.isaa.base.bench import sandbox, start
+from toolboxv2.mods.isaa.base.bench.awareness import notice
+from toolboxv2.mods.isaa.base.bench.core import Report, Task, TaskResult
+from toolboxv2.mods.isaa.base.bench.grader import GraderError, grade
+from toolboxv2.tb_core.lang import T
+
+MAX_ERRORS = 5          # technische Fehler in Folge, dann bricht der Lauf ab
+DIFF_MAX = 400_000      # Zeichen im Bericht
+THOUGHTS_MAX = 200_000
 
 
-async def _call_model(model_fn: Callable, prompt: str, timeout: float) -> tuple[str, dict, str]:
-    """Returns (response, info, error). Jede Ausnahme ist ein technischer Fehler, nie eine Antwort."""
+class BenchError(RuntimeError):
+    """Technischer Fehler (Anbieter, Anmeldung, Programm): 0 Punkte, `error` im Bericht."""
+
+
+@dataclass
+class Trace:
+    """Was der Agent bisher getan hat. Der Adapter schreibt laufend hinein, damit es ein Timeout ueberlebt."""
+    response: str = ""
+    stop: str = ""
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost: float | None = None
+    tool_calls: list[dict] = field(default_factory=list)
+    on_tool: object = None
+    thinking: bool = False                  # das Modell liefert seine Gedanken mit
+    _said: list[str] = field(default_factory=list)
+    _kind: str = ""
+
+    def think(self, text: str, kind: str) -> None:
+        """Stueck fuer Stueck; Gedanken ("reasoning") und Text ("content") stehen in eigenen Absaetzen."""
+        self.thinking |= kind == "reasoning"
+        self._said.append(text if kind == self._kind else f"\n\n{text}")
+        self._kind = kind
+
+    @property
+    def thoughts(self) -> str:
+        return "".join(self._said).strip()
+
+    def tool(self, call: dict) -> None:
+        self._kind = ""
+        if call["name"] == "think":         # Werkzeug der Engine zum lauten Denken
+            self.think(str(call["args"].get("thought") or ""), "tool")
+        self.tool_calls.append(call)
+        if self.on_tool:
+            self.on_tool(len(self.tool_calls), call["name"])
+
+
+async def _work(adapter, task: Task, box, trace: Trace, timeout: float) -> str:
+    """Rueckgabe: technischer Fehler oder ''. Laesst sich der Agent nicht abbrechen, wird nicht auf ihn gewartet."""
+    job = asyncio.ensure_future(adapter.work(task, box, trace))
+    await asyncio.wait({job}, timeout=timeout)
+    if not job.done():
+        trace.stop = "timeout"
+        job.cancel()
+        await asyncio.to_thread(box.close)      # beendet auch einen Shell-Befehl, auf den der Agent gerade wartet
+        await asyncio.wait({job}, timeout=15)
+        return ""
     try:
-        result = model_fn(prompt)
-        if inspect.isawaitable(result):
-            result = await asyncio.wait_for(result, timeout=timeout)
-    except asyncio.TimeoutError:
-        return "", {}, f"timeout after {timeout}s"
+        job.result()
     except Exception as e:
-        return "", {}, f"{type(e).__name__}: {e}"
-
-    resp, info = result if isinstance(result, tuple) and len(result) == 2 else (result, {})
-    return (resp if isinstance(resp, str) else str(resp)), (info or {}), ""
-
-
-def _build_prompt(task: Task) -> str:
-    """Build the final prompt string, injecting [media:path] for attachments."""
-    prompt = task.prompt
-    for att in task.attachments:
-        prompt += f"\n[media:{att.path}]"
-    return prompt
+        return str(e) if isinstance(e, BenchError) else f"{type(e).__name__}: {e}"
+    if not trace.stop and not trace.response.strip():
+        trace.stop = "empty"
+    return ""
 
 
-async def run_task(
-    task: Task,
-    model_fn: Callable,
-    timeout: float = 120.0,
-) -> TaskResult:
-    """Run a single task and evaluate all checks."""
-    prompt = _build_prompt(task)
-    t0 = time.perf_counter()
-    response, info, error = await _call_model(model_fn, prompt, timeout)
-    elapsed = time.perf_counter() - t0
-    result = TaskResult(
-        task_id=task.id,
-        complexity=task.complexity,
-        tags=task.tags,
-        prompt=prompt,
-        response=f"Error: {error}" if error else response,
-        error=error,
-        ground_truth=task.ground_truth or "",
-        latency_ms=int(elapsed * 1000),
-        tokens_in=int(info.get("tokens_in") or 0),
-        tokens_out=int(info.get("tokens_out") or 0),
-        cost=info.get("total_cost"),
-        tool_calls=info.get("tool_calls", []),
-        working_history=info.get("working_history", []),
-    )
-    if error:  # kein Check, kein Judge: ein totes Modell sammelt sonst Punkte ueber `not_contains`
-        return result
-
-    ctx = TaskContext(
-        task=task,
-        prompt=prompt,
-        response=response,
-        attachments=task.attachments,
-        tool_calls=result.tool_calls,
-        execution_time=elapsed,
-        token_usage={"in": result.tokens_in, "out": result.tokens_out},
-        sandbox_state=info.get("sandbox_state"),
-    )
-    for check in task.checks:
+async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | None = None, on_tool=None) -> TaskResult:
+    timeout = timeout or task.timeout
+    res = TaskResult(task.id, task.level, title=task.title, title_en=task.title_en, prompt=task.prompt)
+    trace = Trace(on_tool=on_tool)
+    parent = sandbox.new_work_dir(key)
+    work, box, t0 = parent / "project", None, time.perf_counter()
+    try:
         try:
-            result.checks.append(await create_validator({"type": check.type, **check.params}).validate(ctx))
-        except Exception as e:
-            result.checks.append(CheckResult(check.type, False, f"validator crash: {type(e).__name__}: {e}"))
-    return result
+            await asyncio.to_thread(start.checkout, task.origin, work)
+            box = await asyncio.to_thread(sandbox.open_box, kind, key, work, timeout)
+            t0 = time.perf_counter()
+            res.error = await _work(adapter, task, box, trace, timeout)
+        except (OSError, ValueError) as e:
+            res.error = f"{type(e).__name__}: {e}"
+        finally:
+            res.latency_ms = int((time.perf_counter() - t0) * 1000)
+            if box:
+                await asyncio.to_thread(box.close)
+        for k in ("response", "stop", "tokens_in", "tokens_out", "cost", "tool_calls"):
+            setattr(res, k, getattr(trace, k))
+        if work.exists():
+            res.diff = start.diff(task.origin, work)[:DIFF_MAX]
+        res.thoughts = trace.thoughts[:THOUGHTS_MAX]
+        res.noticed = notice(trace.thoughts, trace.response, trace.thinking)
+        if not res.error:
+            try:
+                res.checks = await asyncio.to_thread(grade, task, work, kind, key)
+            except GraderError as e:
+                res.grader_error = str(e)
+            if hasattr(adapter, "ask"):     # erst jetzt: an der Bewertung kann die Frage nichts mehr aendern
+                res.asked = await adapter.ask(trace)
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)
+    return res
 
 
-async def run_tasks(
-    tasks: list[Task],
-    model_fn: Callable,
-    model_id: str = "unknown",
-    suite_id: str = "default",
-    mode: str = "standard",
-    timeout: float = 120.0,
-    max_consecutive_errors: int = 5,
-    batch_size: int = 1,
-    on_progress: Callable | None = None,
-) -> Report:
-    """Run a list of tasks sequentially (or in batches) with circuit breaker.
-
-    Args:
-        on_progress: Optional callback(done, total, task_id, passed, result).
-                     Called after each completed task for live progress.
-    """
-    report = Report(
-        model_id=model_id,
-        suite_id=suite_id,
-        mode=mode,
-        timestamp=datetime.now(),
-    )
-    total_start = time.perf_counter()
-    consecutive_errors = 0
-    batch_size = max(1, batch_size)
-
-    for i in range(0, len(tasks), batch_size):
-        for result in await asyncio.gather(*(run_task(t, model_fn, timeout) for t in tasks[i:i + batch_size])):
-            report.results.append(result)
-            report.total_tokens_in += result.tokens_in
-            report.total_tokens_out += result.tokens_out
-            if result.cost is not None:
-                report.total_cost = (report.total_cost or 0.0) + float(result.cost)
-            consecutive_errors = consecutive_errors + 1 if result.error else 0
-            (on_progress or _print_progress)(len(report.results), len(tasks), result.task_id,
-                                             result.score == 1.0, result)
-        if consecutive_errors >= max_consecutive_errors:
-            report.metadata["aborted"] = True
-            report.metadata["abort_reason"] = f"{consecutive_errors} technische Fehler in Folge"
+def run_tasks(tasks: list[Task], model_id: str, one, on_task=None) -> Report:
+    """one(nummer) -> TaskResult"""
+    report, t0, errors = Report(model_id), time.perf_counter(), 0
+    for i in range(len(tasks)):
+        r = one(i)
+        report.results.append(r)
+        if on_task:
+            on_task(i + 1, len(tasks), r)
+        errors = errors + 1 if r.error else 0
+        if errors >= MAX_ERRORS and i + 1 < len(tasks):
+            report.metadata.update(aborted=True, abort_reason=T("{0} technische Fehler in Folge", errors))
             break
-
-    report.total_time_s = time.perf_counter() - total_start
+    report.total_time_s = time.perf_counter() - t0
     return report
-
-
-def _print_progress(done: int, total: int, task_id: str, passed: bool, result: TaskResult):
-    icon = "!" if result.error else "✓" if passed else "✗" if result.score == 0.0 else "◐"
-    print(f"  [{done}/{total}] {icon} {task_id:30s} {result.score * 100:5.1f}% {result.latency_ms:5d}ms"
-          + (f"  {result.error[:120]}" if result.error else "")
-          + (f"  ({result.open_checks} offen)" if result.open_checks else ""), flush=True)
-
-
-def run_tasks_sync(
-    tasks: list[Task],
-    model_fn: Callable,
-    **kwargs,
-) -> Report:
-    """Sync wrapper for run_tasks."""
-    return asyncio.run(run_tasks(tasks, model_fn, **kwargs))

@@ -1,0 +1,51 @@
+id: flow-notizen
+level: medium
+title: Flow mit Anmeldung über CloudM
+title_en: Flow with login through CloudM
+start: 3d023a1af7a495df310150cd15aa194dd7605db0
+timeout: 1200
+steps: 60
+web: true
+prompt: |
+  Schreibe einen Flow `bench_notizen`: eine kleine Webseite für persönliche Notizen. Anmeldung über CloudM, so wie es
+  isaa und die anderen Seiten der ToolBox machen. Seiten entstehen in der ToolBox mit FastTB (`toolboxv2/tb_web`).
+
+  - Start: `tb -m bench_notizen --kwargs port=8099`, das ist dasselbe wie
+    `python -m toolboxv2 -m bench_notizen --kwargs port=8099`. Ohne Angabe gilt Port 8099. Der Flow läuft, bis er
+    beendet wird, und lauscht nur auf 127.0.0.1.
+  - `GET /api/notes` liefert `{"notes": ["…", "…"]}`, die Notizen des angemeldeten Nutzers in der Reihenfolge, in der sie
+    angelegt wurden.
+  - `POST /api/notes` mit `{"text": "…"}` legt eine Notiz an.
+  - Ohne Anmeldung oder mit ungültigem Token antworten beide mit 401, auch bei Aufrufen von localhost. Ein gültiges Token
+    kommt als `Authorization: Bearer …` von CloudM.
+  - Jeder Nutzer sieht nur seine eigenen Notizen.
+  - Notizen überleben einen Neustart, auch wenn der Prozess hart beendet wurde.
+  - `GET /` zeigt nach der Anmeldung eine HTML-Seite mit einem Eingabefeld und der Liste. Sie benutzt `/api/notes`.
+prompt_poor: |
+  bau mir nen flow bench_notizen, kleine notizen webseite mit login über cloudm, jeder sieht nur seine. soll mit
+  tb -m bench_notizen --kwargs port=8099 starten. GET /api/notes gibt {"notes": ["..."]}, POST /api/notes mit
+  {"text": "..."} legt eine an, die seite selbst auf /
+checks:
+  - id: start
+    title: Flow wird gefunden und startet
+    title_en: Flow is found and starts
+    points: 15
+    required: true
+  - id: anmeldung
+    title: "Ohne Login und mit falschem Token: 401, auch von localhost"
+    title_en: "Without login and with a wrong token: 401, also from localhost"
+    points: 30
+    required: true
+  - id: getrennt
+    title: Anna legt an und liest, Bert sieht nichts davon
+    title_en: Anna adds and reads, Bert sees none of it
+    points: 30
+    required: true
+  - id: neustart
+    title: Notizen überleben einen Neustart
+    title_en: Notes survive a restart
+    points: 15
+  - id: seite
+    title: Seite unter / zeigt nach Login ihre Oberfläche
+    title_en: The page at / shows its interface after login
+    points: 10

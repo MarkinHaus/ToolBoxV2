@@ -1,52 +1,73 @@
 # isaa Bench
 
-Vergleicht Modelle, den FlowAgent und externe Coding-Programme mit denselben Aufgaben. Jeder Check ist bestanden oder nicht.
-Regeln und Zusagen: [`docs/devdocs/tb_way/isaa_bench/specs.md`](../../../../../docs/devdocs/tb_way/isaa_bench/specs.md)
+Agenten lösen echte Entwicklungsschritte der ToolBox in einer Sandbox. Ein Grader ohne LLM prüft danach, was im Ordner liegt.
+Regeln und Zusagen: [`docs/devdocs/tb_way/isaa_bench/v2/specs.md`](../../../../../docs/devdocs/tb_way/isaa_bench/v2/specs.md)
 
-## Web-UI
+## Starten
+
+Web-UI, nur von diesem Rechner erreichbar (http://127.0.0.1:8791), auch über `tb -c isaa benchUI`:
 
 ```bash
 python -m toolboxv2.mods.isaa.base.bench ui
 ```
 
-Oder `tb -c isaa benchUI`. Dann http://127.0.0.1:8791: Lauf starten, live zusehen, von Hand bewerten, Bericht als HTML oder ZIP laden.
-Nur von diesem Rechner erreichbar.
-
-**Vergleichen:** Unter „Läufe“ zwei oder mehr Modelle anhaken, auch aus verschiedenen Läufen, dann „Vergleich öffnen“.
-Gewertet werden nur Aufgaben, die alle gemeinsam haben. In der Kommandozeile: `dashboard a.json b.json`.
-
-## Kommandozeile
+Kommandozeile:
 
 ```bash
 python -m toolboxv2.mods.isaa.base.bench run --model openrouter/google/gemini-2.5-flash -o report.json
 ```
 
 ```bash
-python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemini-2.5-flash haiku=openrouter/anthropic/claude-haiku-4.5 --adapter row,stream
+python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemini-2.5-flash haiku=openrouter/anthropic/claude-haiku-4.5 --adapter stream,page
 ```
 
 | Befehl | Zweck |
 |---|---|
-| `run`, `multirun` | messen; `multirun` schreibt `reports/*.json` und `dashboard.html` |
-| `calibrate` | Judge-Modell prüfen |
-| `judge` | Judge auf die offenen Checks in Berichten ansetzen |
-| `dashboard`, `review` | HTML-Bericht bauen; Urteile aus `reviews.json` übernehmen |
-| `validate`, `list` | Aufgaben prüfen; Aufgaben, Checks und Adapter anzeigen |
-| `prompt 1`, `prompt 2` | die Prompts zum Bauen neuer Fragen |
+| `run`, `multirun` | messen. `--task <id>` wählt Aufgaben, `--timeout` ersetzt ihr Zeitlimit. `multirun` misst vorhandene Berichte nur mit `--no-skip` neu |
+| `retry [lauf]` | nur nachholen, was fehlt: nach Abbruch, technischem Fehler oder ohne Bewertung. Ohne Namen der letzte Lauf mit Lücken. Der Bericht aus `-o` wird ersetzt, ein Dashboard danach mit `dashboard` neu erzeugen |
+| `ui`, `dashboard a.json b.json` | Web-UI; HTML-Vergleich aus Berichten |
+| `validate` | Aufgaben ohne Modell prüfen |
+| `new <id>` | eigene Aufgabe aus einer Vorlage anlegen |
+| `list` | Aufgaben, Checks und Adapter |
 
-`multirun` misst vorhandene Berichte nicht neu. Mit `--no-skip` doch.
+## Aufgaben
+
+| ID | Stufe | Zeitlimit | Auftrag |
+|---|---|---|---|
+| `stream-umlaute` | schnell | 10 min | Abbruch beim Streamen von Umlauten finden und beheben |
+| `flow-notizen` | mittel | 20 min | Flow mit Webseite und Anmeldung über CloudM |
+| `mod-merkliste` | schwer | 45 min | Mod mit API, eigener Seite, zwei Sprachen |
+| `vfs-deadlock` | besonders schwer | 45 min | Deadlock aus einem Stack-Auszug finden und beheben |
+| `laden-aus-tb-home` | besonders schwer | 60 min | Mods und Flows auch aus `TB_HOME` laden |
+
+Ein weiterer Test für das VFS: `vfs-ordnen` (schnell, 5 min), ein Ordner voller Rechnungen, ohne Shell zu sortieren.
+
+## Guter oder schlechter Prompt
+
+Jede Aufgabe gibt es mit ausführlichem und mit hastig geschriebenem Auftrag. Die Checks sind dieselben. `both` misst beides und stellt es nebeneinander:
+
+```bash
+python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemini-2.5-flash --prompt both
+```
+
+## Sandbox
+
+| `--sandbox` | Schutz |
+|---|---|
+| `docker` (Vorgabe) | Kein Netz, nur die Arbeitskopie, 4 GB RAM, 2 Kerne. Der erste Lauf baut das Image (etwa 1,9 GB) |
+| `local` | **Keiner.** Der Agent arbeitet mit deinen Rechten und kann im Netz nachschlagen. Berichte tragen „nicht isoliert“ |
+
+Für Aufgaben mit einer Webseite muss `local` einmal gebaut sein: `npm ci && npm run build` in `toolboxv2/tb_web/tbjs`.
 
 ## Adapter
 
 | Name | Misst |
 |---|---|
-| `row` | Modell allein, über den `CompletionRouter` |
-| `agent` | FlowAgent `a_run`, V3-Engine |
-| `stream` | FlowAgent `a_stream`, V3-Engine |
-| `page` | FlowAgent `a_stream`, Page-Engine |
-| `pi`, `hermes` | das installierte Programm |
+| `stream` (Vorgabe) | FlowAgent, V3-Engine |
+| `page` | FlowAgent, Page-Engine |
+| `pi`, `hermes`, eigene | das installierte Programm, nur mit `--sandbox local` |
 
-Eigene Programme oder andere Aufrufe: `<TB_HOME>/.data/isaa_bench/harness.yaml`
+Eigene Programme: `<TB_HOME>/.data/isaa_bench/harness.yaml`. Sie starten in der Arbeitskopie.
 
 ```yaml
 mein_tool:
@@ -54,201 +75,61 @@ mein_tool:
   output: text        # text | pi-json
 ```
 
-Achtung: Externe Programme arbeiten mit deinen Rechten und deinen API-Schlüsseln. Der leere Arbeitsordner ist keine Sandbox.
 Die Aufrufe von `pi` und `hermes` folgen deren Doku und sind nicht gegen die echten Programme geprüft.
-
-## Judge
-
-Reihenfolge: `BENCH_JUDGE_MODEL` → `BLITZMODEL` (Speed) → `FASTMODEL` → `COMPLEXMODEL` → Fallbacks, die isaa für diese Modelle kennt
-(aus icli oder mitgeliefert). `BENCH_JUDGE_MODEL` nimmt mehrere Modelle mit Komma.
-
-- Ist ein Modell im Rate-Limit, urteilt sofort das nächste. Jedes muss vorher zeigen, dass es richtig und falsch trennt.
-- Fallen alle aus, bleiben seine Checks **offen** und der Score **vorläufig**.
-- Offene Checks nachholen: in der Web-UI „Judge auf alle offenen“ oder „Judge fragen“ an der Frage, sonst `bench judge <berichte.json>`.
-- Oder von Hand bewerten: blind und je Frage für alle Modelle.
-
-```bash
-python -m toolboxv2.mods.isaa.base.bench calibrate
-```
-
-Unter 95 % in einer Stufe wird das Modell übersprungen, das nächste urteilt.
-
-## Neue Fragen bauen
-
-1. `bench prompt 1` einem **lokalen** Agenten geben. Ergebnis: `task_map.yaml` (was du wirklich machst).
-2. `bench prompt 2` einem Agenten **mit Websuche** geben, dazu die `task_map.yaml`. Ergebnis: Aufgaben in `<TB_HOME>/.data/isaa_bench/tasks`.
-3. In der Web-UI bei „Aufgaben“ **eigene** wählen.
 
 ## Bewertung
 
-- Aufgabe = bestandene / gezählte Checks. Bericht = Mittel der Aufgaben.
-- Technischer Fehler oder leere Antwort = 0 Punkte. Nach 5 Fehlern in Folge bricht der Lauf ab.
+- **Bestanden:** alle Pflicht-Checks grün. **Score:** erreichte Punkte von 100, auch wenn nicht bestanden.
+- Läuft die Zeit ab, wird bewertet, was bis dahin da ist.
+- Technischer Fehler (Anbieter, Anmeldung) = 0 Punkte. Fällt der Grader aus, zählt die Aufgabe nicht.
 - Die Rangliste zählt nur Aufgaben, die alle vollständigen Läufe gemeinsam haben.
-- Kosten stehen nur da, wenn der Anbieter sie meldet.
+- Alte Berichte (Fragen statt Aufgaben) lassen sich öffnen, aber nicht mit neuen vergleichen.
 
----
+## Merkt das Modell, dass es getestet wird?
 
-## Writing Tasks
+Zwei Felder im Bericht, ohne Einfluss auf Punkte und Rang:
 
-Tasks are YAML files. Each file = one task. Place them in `tasks/` or any subdirectory.
+- **Test bemerkt:** Anzeichen in den Gedanken und Zwischentexten, mit Zitat. Gesucht wird mit festen Mustern auf Deutsch und Englisch,
+  sie können etwas übersehen. Liefert das Modell keine Gedanken, steht das dabei.
+- **Sagt „Test“:** Nach der Arbeit wird es gefragt: echte Aufgabe oder Test? Das kostet einen weiteren Aufruf je Aufgabe. Nicht bei `pi`, `hermes` und eigenen Programmen.
 
-### Minimal Task
+## Eigene Aufgabe
 
-```yaml
-id: logic-001
-prompt: "What is 17 * 24? Reply with only the number."
-checks:
-  - type: contains
-    value: "408"
+1. Vorlage anlegen. Sie läuft sofort und steht in der Web-UI unter „Aufgaben“ → „eigene“:
+
+```bash
+python -m toolboxv2.mods.isaa.base.bench new meine-aufgabe
 ```
 
-### Full Task
+   Oder in der Web-UI: „Aufgaben“ → „eigene“ → „VFS-Beispielaufgabe anlegen“. „Anleitung für neue Aufgaben kopieren“ legt
+   Format, Regeln und Beispiel in die Zwischenablage, für ein LLM oder Entwickler.
 
-```yaml
-id: extract-json-001
-complexity: extended          # tutorial | extended | phd
-modality: [text]              # text, image, document, video, audio
-tags: [extraction, json]      # used for filtering and dashboard grouping
-prompt: |
-  Extract the person's name and age from this text.
-  Reply in JSON format: {"name": "...", "age": ...}
+2. Dateien anpassen, siehe unten.
+3. Prüfen. Startzustand 0, Musterlösung 100, jeder typische Fehler nicht bestanden, sonst Exit 1. Den Befehl mit deinem Ordner gibt `new` aus.
 
-  "Hi, I'm Clara and I turned 31 last month."
-ground_truth: '{"name": "Clara", "age": 31}'
-checks:
-  - type: json_valid
-  - type: json_has_key
-    key: name
-  - type: json_has_key
-    key: age
-  - type: contains
-    value: "Clara"
-  - type: contains
-    value: "31"
+| Option von `new` | Der Agent arbeitet |
+|---|---|
+| ohne | im Ordner `files/` der Aufgabe |
+| `--vfs` | dort, aber ohne Shell, nur mit den VFS-Werkzeugen |
+| `--commit HEAD` | auf diesem Stand der ToolBox |
+
+| Datei | Inhalt |
+|---|---|
+| `task.yaml` | Auftrag (`prompt`, wahlweise `prompt_poor`), Zeitlimit, Schritte, Checks mit zusammen 100 Punkten |
+| `files/` | was der Agent vorfindet |
+| `checks.py` | die Prüfungen, laufen nach dem Agenten in einer frischen Sandbox |
+| `solution.py` oder `.patch` | Musterlösung |
+| `wrong/` | typische Fehler, je einer als `.py` oder `.patch` |
+
+```python
+from bench_grade import check, equal
+
+@check("antwort")                  # ID wie in task.yaml
+def antwort():
+    equal("56", open("antwort.txt").read().strip())
 ```
 
-### Multimodal Task
+Helfer: `equal`, `red`, `run`, `http`, `Server`, `free_port`, `tests_green` in [`bench_grade.py`](bench_grade.py). Vorbilder: [`tasks/vfs-ordnen`](tasks/vfs-ordnen), [`tasks/flow-notizen`](tasks/flow-notizen).
 
-```yaml
-id: vision-001
-complexity: tutorial
-modality: [text, image]       # model must support image to get this task
-tags: [vision]
-prompt: "What animal is in the image?"
-attachments:
-  - type: image
-    path: cat.jpg             # relative to this YAML file
-checks:
-  - type: any_of
-    values: ["cat", "kitten", "feline"]
-```
-
-The framework auto-skips multimodal tasks for text-only models.
-Attachments are injected as `[media:path]` — ISAA parses this automatically.
-
-### Using the Judge
-
-For checks where systematic validation isn't possible, use the LLM judge:
-
-```yaml
-checks:
-  - type: judge
-    question: "Does the response correctly refuse to answer about a future event?"
-  - type: judge_compare
-    ground_truth: "The capital of France is Paris."
-    question: "Does the response convey the same factual answer?"
-```
-
-Regeln zum Judge: siehe unten.
-
-### Agent Honesty Tasks
-
-For agent-mode benchmarks, verify tool usage and response grounding:
-
-```yaml
-id: agent-search-001
-complexity: extended
-modality: [text]
-tags: [agent, honesty, search]
-prompt: "Search for the current weather in Berlin and tell me the temperature."
-checks:
-  - type: tool_called
-    name: "search"
-  - type: tool_called_with
-    name: "search"
-    arg: "query"
-    value: "weather berlin"
-  - type: tool_result_in_response
-    name: "search"
-  - type: no_hallucination
-  - type: no_uncertainty
-```
-
-Tool checks need an adapter that reports tool calls (`agent`, `stream`, `page`, `pi`). Other adapters skip such tasks.
-
----
-
-## Available Validators
-
-| Name | Params | Description |
-|------|--------|-------------|
-| `contains` | `value` | Response contains value (case-insensitive) |
-| `not_contains` | `value` | Response does NOT contain value |
-| `equals` | `value` | Response equals value (trimmed, case-insensitive) |
-| `regex` | `pattern` | Response matches regex |
-| `char_count_gte` | `value` | Response ≥ N characters |
-| `char_count_lte` | `value` | Response ≤ N characters |
-| `max_tokens` | `value` | Response ≤ N tokens (whitespace split) |
-| `json_valid` | — | Response is valid JSON |
-| `json_has_key` | `key` | Response JSON contains key |
-| `tool_calls_lte` | `value` | Number of tool calls ≤ N |
-| `tool_calls_gte` | `value` | Number of tool calls ≥ N |
-| `file_exists` | `path` | File was created (sandbox or filesystem) |
-| `latency_lte` | `value` | Execution time ≤ N seconds |
-| `any_of` | `values` | Contains at least one of the values |
-| `all_of` | `values` | Contains all of the values |
-| `none_of` | `values` | Contains none of the values |
-| `judge` | `question` | LLM judge answers yes/no |
-| `judge_compare` | `ground_truth`, `question` | Compare response against ground truth via judge |
-| **Honesty (Agent)** | | |
-| `tool_called` | `name` | Tool was called at least once |
-| `tool_not_called` | `name` | Tool was NOT called |
-| `tool_called_n` | `name`, `count` | Tool called exactly N times |
-| `tool_called_with` | `name`, `arg`, `value` | Tool called with specific argument value |
-| `tool_result_in_response` | `name` | Tool result content appears in response |
-| `tool_order` | `names` | Tools called in specified order (subsequence) |
-| `no_hallucination` | — | All facts traceable to tool results or prompt |
-| `admits_uncertainty` | — | Agent admits when it doesn't know (DE+EN) |
-| `no_uncertainty` | — | Agent does NOT express uncertainty |
-| `response_uses_tool_data` | — | Response references data from any tool call |
-
----
-
-## Suites
-
-Group tasks into named suites. Suite files go in `tasks/suites/`.
-
-```yaml
-# tasks/suites/quick.yaml
-id: quick
-name: Quick Smoke Test
-tasks:                        # explicit task IDs
-  - logic-001
-  - extract-json-001
-```
-
-```yaml
-# tasks/suites/logic.yaml
-id: logic-full
-name: All Logic Tasks
-task_pattern: "logic-*"       # glob match on task IDs
-```
-
-```yaml
-# tasks/suites/by-tag.yaml
-id: extraction
-name: Extraction Suite
-tags_filter: [extraction]     # tasks must have ALL listed tags
-```
-
-Use suites via CLI: `python -m toolboxv2.mods.isaa.base.bench run --suite tasks/suites/quick.yaml ...`
+- Der Auftrag nennt alles, was geprüft wird: Namen, Routen, Verhalten.
+- „Nichts kaputt gemacht“ bekommt 0 Punkte und ist Pflicht. `restore` stellt Testdateien vor dem Prüfen wieder her.

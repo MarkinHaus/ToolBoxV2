@@ -1,0 +1,138 @@
+diff --git a/toolboxv2/mods/Merkliste/__init__.py b/toolboxv2/mods/Merkliste/__init__.py
+new file mode 100644
+index 0000000..58956b6
+--- /dev/null
++++ b/toolboxv2/mods/Merkliste/__init__.py
+@@ -0,0 +1,112 @@
++"""Merkliste: jeder Nutzer führt seine eigene Liste. API unter /api/Merkliste/…, Seite unter /api/Merkliste/open_app."""
++import html
++import uuid
++
++from toolboxv2 import Result, get_app
++from toolboxv2.mods.CloudM.UserDataAPI import get_mod_data, set_mod_data
++from toolboxv2.tb_core.lang import T, language
++
++Name = "Merkliste"
++version = "0.1.0"
++export = get_app(f"{Name}.Export").tb
++MAX = 500
++
++
++@export(mod_name=Name, name="init", initial=True)
++def init(app=None):
++    (app or get_app(f"{Name}.init")).run_any(
++        ("CloudM", "add_ui"), name=Name, title=Name, path=f"/api/{Name}/open_app",
++        description=T("Deine eigene Liste zum Abhaken"))
++
++
++async def _change(app, request, fn):
++    """fn ändert die Liste des Nutzers und gibt den Eintrag zurück, None = nicht gefunden."""
++    entries = await _load(app, request)
++    entry = fn(entries)
++    if entry is None:
++        return Result.default_user_error(info=T("Diesen Eintrag gibt es nicht"), exec_code=404)
++    await set_mod_data(app, request, source_mod=Name, key="liste", data={"eintraege": entries})
++    return Result.ok(data=entry)
++
++
++async def _load(app, request):
++    result = await get_mod_data(app, request, source_mod=Name, key="liste")
++    data = None if result.is_error() else result.get()
++    return data.get("eintraege", []) if isinstance(data, dict) else []
++
++
++@export(mod_name=Name, version=version, api=True, request_as_kwarg=True)
++async def auflisten(app, request):
++    return Result.ok(data={"eintraege": await _load(app, request)})
++
++
++@export(mod_name=Name, version=version, api=True, request_as_kwarg=True, api_methods=["POST"])
++async def anlegen(app, request, text: str = ""):
++    text = str(text).strip()
++    if not text:
++        return Result.default_user_error(info=T("Bitte einen Text eingeben"), exec_code=400)
++    if len(text) > MAX:
++        return Result.default_user_error(info=T("Der Text ist zu lang, höchstens {0} Zeichen", MAX), exec_code=400)
++    entry = {"id": uuid.uuid4().hex, "text": text, "erledigt": False}
++    return await _change(app, request, lambda entries: entries.append(entry) or entry)
++
++
++def _find(entries, id):
++    return next((e for e in entries if e["id"] == id), None)
++
++
++@export(mod_name=Name, version=version, api=True, request_as_kwarg=True, api_methods=["POST"])
++async def abhaken(app, request, id: str = ""):
++    def tick(entries):
++        if entry := _find(entries, id):
++            entry["erledigt"] = True
++        return entry
++    return await _change(app, request, tick)
++
++
++@export(mod_name=Name, version=version, api=True, request_as_kwarg=True, api_methods=["POST"])
++async def loeschen(app, request, id: str = ""):
++    def drop(entries):
++        if entry := _find(entries, id):
++            entries.remove(entry)
++        return entry
++    return await _change(app, request, drop)
++
++
++@export(mod_name=Name, version=version, api=True)
++async def open_app(app):
++    add, delete, done = T("Hinzufügen"), T("Entfernen"), T("Erledigt")
++    return Result.html(f"""<!DOCTYPE html>
++<html lang="{language()}"><head><meta charset="utf-8"><title>{Name}</title></head>
++<body data-delete="{html.escape(delete)}" data-done="{html.escape(done)}"><main>
++<h1>{Name}</h1>
++<p>{html.escape(T("Deine eigene Liste zum Abhaken"))}</p>
++<form id="new"><input id="text" maxlength="{MAX}" required placeholder="{html.escape(T("Was willst du dir merken?"))}">
++<button>{html.escape(add)}</button></form>
++<p id="error" role="alert"></p><ul id="list"></ul>
++</main>{SCRIPT}</body></html>""", row=True)
++
++
++SCRIPT = """<script>
++const $ = id => document.getElementById(id), label = document.body.dataset;
++async function api(name, body) {
++  const r = await fetch("/api/Merkliste/" + name, body && {method: "POST",
++    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
++  const d = await r.json();
++  $("error").textContent = d.error && d.error !== "none" ? d.message || d.info?.help_text || d.error : "";
++  return d.result?.data;
++}
++const button = (text, name, id) => Object.assign(document.createElement("button"),
++  {textContent: text, onclick: async () => { await api(name, {id}); load(); }});
++async function load() {
++  const d = await api("auflisten");
++  $("list").replaceChildren(...(d?.eintraege || []).map(e => {
++    const li = document.createElement("li"), text = document.createElement(e.erledigt ? "s" : "span");
++    text.textContent = e.text;
++    li.append(text, " ", ...(e.erledigt ? [] : [button(label.done, "abhaken", e.id), " "]), button(label.delete, "loeschen", e.id));
++    return li;
++  }));
++}
++$("new").onsubmit = async e => { e.preventDefault(); if (await api("anlegen", {text: $("text").value})) $("text").value = ""; load(); };
++load();
++</script>"""
+diff --git a/toolboxv2/tb_core/lang/en.json b/toolboxv2/tb_core/lang/en.json
+index dbe7fd3..dfea847 100644
+--- a/toolboxv2/tb_core/lang/en.json
++++ b/toolboxv2/tb_core/lang/en.json
+@@ -502,7 +502,14 @@
+   " {0} ist fertig · F6 zeigt es ": " {0} has ended · F6 shows it ",
+   "Beenden": "Quit",
+   "{0} läuft noch. Sicher beenden?": "{0} is still running. Really quit?",
+-  "{0} schließen und die CLI beenden": "close {0} and quit the CLI"
++  "{0} schließen und die CLI beenden": "close {0} and quit the CLI",
++  "Deine eigene Liste zum Abhaken": "Your own list to tick off",
++  "Bitte einen Text eingeben": "Please enter a text",
++  "Der Text ist zu lang, höchstens {0} Zeichen": "The text is too long, at most {0} characters",
++  "Hinzufügen": "Add",
++  "Entfernen": "Remove",
++  "Erledigt": "Done",
++  "Was willst du dir merken?": "What do you want to remember?"
+  },
+  "web": {
+   "Quelltext": "Source code",

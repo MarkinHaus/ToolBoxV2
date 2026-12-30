@@ -1,0 +1,19 @@
+# Eine Aufgabe = dieser Ordner. Nach jeder Änderung `bench validate`, siehe Readme des Bench.
+id: {id}
+level: fast                 # fast, medium, hard, extra
+title: {id}
+title_en: {id}
+timeout: 600                # Sekunden für den Agenten
+steps: 30
+{origin}
+prompt: |
+  Schreibe die Summe von 7, 15 und 20 in `summe.txt`, nur die Zahl.
+prompt_poor: |              # optional: derselbe Auftrag, hastig hingeschrieben
+  7+15+20 in summe.txt
+checks:                     # zusammen 100 Punkte, mindestens einer mit required
+  - id: summe
+    title: Summe stimmt
+    title_en: Sum is right
+    points: 100
+    required: true
+  # „Nichts kaputt gemacht“ bekommt 0 Punkte und required: true

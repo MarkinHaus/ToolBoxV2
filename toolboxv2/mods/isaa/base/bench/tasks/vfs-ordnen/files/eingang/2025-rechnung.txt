@@ -1,0 +1,5 @@
+Rechnung 0420
+Datum: 2026-02-11
+Kunde: Hafenbau
+Betrag: 999.99 EUR
+Kontakt: buero@alt.example

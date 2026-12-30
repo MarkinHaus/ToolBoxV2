@@ -126,8 +126,9 @@ ONLINE = frozenset({
     'toolboxv2/tests/test_localui/test_ui_more.py',
     'toolboxv2/tests/test_localui/test_webrequest.py',
     'toolboxv2/tests/test_localui/test_workshop.py',
-    # isaa bench: echter Browser
+    # isaa bench: echter Browser, Docker (baut beim ersten Lauf das Image)
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_docker.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py',
     'toolboxv2/mods/isaa/model_tool_test.py',
@@ -191,8 +192,7 @@ SLOW = frozenset({
     # isaa bench: Befehl und Web-UI als echte Unterprozesse
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_laeufe.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',
-    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::AufgabenPruefungTest::test_cli_meldet_mit_exit_code',
-    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::PromptBeispieleTest::test_cli_gibt_beide_prompts_aus',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::ValidateTest',
     # tb_data P5 (V4): seriell gemessen >= 1,5 s (Unterprozesse `tb data …`, Busy-Timeout, 3 Prozesse)
     'toolboxv2/tb_data/tests/test_cli.py',
     'toolboxv2/tb_data/tests/test_concurrency.py',
