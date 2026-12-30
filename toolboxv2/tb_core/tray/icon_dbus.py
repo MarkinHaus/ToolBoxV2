@@ -59,6 +59,8 @@ def pictures(ico):
 
 
 class Item(ServiceInterface):
+    """Without the method Activate: KDE opens the menu on a left click only if that call fails."""
+
     def __init__(self, ico):
         super().__init__("org.kde.StatusNotifierItem")
         self.pictures = pictures(ico)
@@ -94,10 +96,6 @@ class Item(ServiceInterface):
     @dbus_property(access=READ)
     def Menu(self) -> "o":
         return "/Menu"
-
-    @dbus_method()
-    def Activate(self, x: "i", y: "i"):
-        """A left click: the bar opens the menu itself (ItemIsMenu)."""
 
 
 class Menu(ServiceInterface):

@@ -31,7 +31,9 @@ Beenden
 | Prozesse | die laufenden und die mit Autostart, höchstens 15. „Log“ öffnet das Protokoll im Terminal |
 | Aufträge | die letzten fünf, wie in localCLI. Endet einer nach mehr als 10 s, kommt eine Meldung |
 | Beenden | §4. Läuft ein Auftrag, wird der Eintrag zum Untermenü mit **einer** Zeile: „1 Auftrag läuft: trotzdem beenden“. Das geht auf jedem System ohne eigenes Fenster |
-| Aktuell | Das Tray prüft alle 2 s und schickt das Menü nur dann neu, wenn sich etwas geändert hat |
+| Aktuell | Das Tray prüft alle 2 s und schickt das Menü nur dann neu, wenn sich etwas geändert hat. Nach einem Klick sofort |
+| Öffnen | mit links und mit rechts. Das Menü steht, bevor die Leiste das Icon kennt: GNOME liest ein leeres nie wieder |
+| Offenes Menü | Ändert sich dabei etwas, trifft ein Klick trotzdem den Eintrag, der dasteht, oder nichts |
 | Sprache | `app.language`, jeder Text mit `T(…)` und englischer Zeile |
 
 „Workers Network“ entfällt als eigener Eintrag. `workers live` steht dafür im Untermenü von `workers`.
@@ -53,7 +55,9 @@ Beenden
 | Eigener Prozess, Icon im **Hauptthread** | auf jedem System, nie mehr als Thread im Daemon. macOS verlangt es, Windows braucht Fenster und Nachrichtenschleife im selben Thread |
 
 **Autostart-Eintrag, je Nutzer und ohne Admin-Rechte:** Windows `HKCU\…\Run`, macOS `~/Library/LaunchAgents`, Linux `~/.config/autostart/*.desktop`.
+Windows: Der Eintrag startet `.info/login.py` ohne Konsolenfenster, denn die Zeile darf nur 260 Zeichen lang sein und kennt kein `TB_HOME`.
 Der Installer schlägt ihn auf Desktops vor, **vorausgewählt an**. Danach schaltet `tb tray autostart on|off`. Bestandsnutzer bekommen nichts ungefragt.
+**Update** beendet ein laufendes Icon und startet danach das neue. **Deinstallieren** nimmt den Eintrag weg und beendet alles.
 
 ## 4. „Beenden“
 
@@ -61,12 +65,14 @@ Der Installer schlägt ihn auf Desktops vor, **vorausgewählt an**. Danach schal
 |---|---|
 | 1 | Aufträge, `workers`, Daemon und Tauri-App gleichzeitig um das Ende bitten |
 | 2 | übrige Dienste und localUI |
-| 3 | nach 10 s je Schritt hart beenden, samt Kindprozessen |
+| 3 | nach 10 s je Schritt hart beenden, samt den Kindprozessen, die dazugehören |
 | 4 | noch einmal suchen. Ist nichts übrig, schließt sich das Tray. Sonst bleibt es offen und nennt, was noch läuft |
 
 | Punkt | Regel |
 |---|---|
 | Bleibt offen | eine CLI oder ein Befehl in einem Terminal des Nutzers. Beides wird angezeigt |
+| **Nur, was dazugehört** | Was ein Prozess bloß gestartet hat, läuft weiter: Dienste, Aufträge, App, Icon, Terminal und der Browser des Nutzers. Gilt auch, wenn nur localUI gestoppt wird |
+| `tb.exe`, `python.exe` eines venv | starten unter Windows nur das echte Python. Sie zählen als derselbe Prozess |
 | Autostart | bleibt eingeschaltet. Bei der nächsten Anmeldung ist alles wieder da |
 | Andere `TB_HOME`, Docker | werden nie angefasst |
 | **Nie ein fremder Prozess** | Vor jedem Stopp: Ist der Prozess **jünger** als seine PID-Datei (Toleranz 2 s), wurde die Nummer neu vergeben. Dann wird die Datei gelöscht und nichts beendet. Das Format der PID-Dateien bleibt gleich |
@@ -142,7 +148,7 @@ class Entry:
 | Ohne Änderung | kein Kindprozess, kein Netz, kein Schreiben |
 | Grenze Speicher | höchstens **35 MB** (Linux; heute 54 MB und mehr). Entwurf gemessen: 18,7 MB. Unter 5 MB ginge nur ohne Python, das ist verworfen |
 | Grenze CPU im Leerlauf | höchstens **0,3 %** eines Kerns. Entwurf gemessen: 0,025 % |
-| Windows, macOS | gleiche Bauart. In Wine lässt sich Speicher nicht messen, darum erst in Phase 9 auf echten Geräten |
+| Windows, macOS | gleiche Bauart. In Wine lässt sich Speicher nicht messen, darum in Phase 9 auf echten Geräten gemessen ([`P9_bericht.md`](P9_bericht.md)) |
 | Verpackte App | die ausgelieferte App enthält keinen Sidecar `tb-worker` mehr, sie startet das installierte `tb`. Dann gilt dieselbe Grenze. Nur ein alter, mit `tb gui build-worker` gepackter Worker lädt ganz `toolboxv2` (rund 55 MB) |
 
 Fehler: `ProcessError` (geht nicht, mit Grund) und `NoDesktop` (kein Icon möglich, mit Grund). Beide stehen im Log, nichts wird verschluckt.
@@ -195,8 +201,8 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
 
 | Nr. | Prüfung | Wo |
 |---|---|---|
-| A1 | Icon und Menü erscheinen, Klick auf „Stoppen“ beendet einen echten Dienst, das Menü zeigt es in höchstens 4 s | Windows: Wine · Linux: `xfce4-panel` unter Xvfb · macOS: Runner |
-| A2 | „Beenden“ mit Daemon, `workers`, localUI und Auftrag: danach lebt kein TB-Prozess dieses `TB_HOME`, die offene CLI lebt | Linux, Wine soweit möglich |
+| A1 | Icon und Menü erscheinen, Klick auf „Stoppen“ beendet einen echten Dienst, das Menü zeigt es in höchstens 4 s | Linux: `xfce4-panel` unter Xvfb, KDE und GNOME von Hand · Windows, macOS: Runner (`test_live`), Windows auch Wine |
+| A2 | „Beenden“ mit Daemon, `workers`, localUI und Auftrag: danach lebt kein TB-Prozess dieses `TB_HOME`, die offene CLI lebt | alle |
 | A3 | Fremder Prozess mit wiederverwendeter Nummer überlebt „Beenden“ **und** `tb services stop` | alle |
 | A4 | 10 gleichzeitige `ensure()` ergeben genau ein Tray; nach `kill -9` startet wieder eines | alle |
 | A5 | `tray.enabled: false`: CLI, localUI und `tb --sm` starten kein Icon, ein laufendes schließt sich | alle |
@@ -205,15 +211,15 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
 | A8 | `tb tray status --json` ist eine gültige JSON-Zeile; `quit` ohne Terminal und ohne `--yes` ändert nichts | alle |
 | A9 | Seite in localCLI: `s`, `r`, `l`, `q` wirken im echten Terminal; `q` ohne Admin wird abgelehnt | Linux |
 | A10 | Autostart an und aus: Eintrag entsteht und verschwindet, fremde Einträge bleiben | alle |
-| A11 | App meldet sich an: „App“ zeigt die Modi, ein Klick kommt als Ereignis bei ihr an, „Beenden“ schließt sie. Nicht laufend: „App starten“ startet sie. Danach gibt es weiter genau ein Icon | Linux: Schein-App, dazu die echte App (`test_real_app`); Windows, macOS: Phase 9 |
+| A11 | App meldet sich an: „App“ zeigt die Modi, ein Klick kommt als Ereignis bei ihr an, „Beenden“ schließt sie. Nicht laufend: „App starten“ startet sie. Danach gibt es weiter genau ein Icon | Linux: Schein-App, dazu die echte App (`test_real_app`); Windows, macOS: Runner |
 | A12 | `/tray/status`, `/tray/notify`, `/tray/command` lehnen andere Rechner ab | Linux |
 | A13 | Ein Prozess, der sich nicht beenden lässt, wird genannt, und das Tray bleibt offen | Linux |
 | A14 | Jeder Text deutsch und englisch | Wächter |
 | A15 | Das Icon ist das Favicon | Linux |
-| A16 | Das Icon-Fenster gehört dem Hauptthread; der Prozess ist weder CLI noch Daemon | Wine; macOS: ohne Hauptthread kein Icon |
-| A17 | Leerlauf: höchstens 35 MB, höchstens 0,3 % CPU, kein Kindprozess | Linux |
+| A16 | Das Icon-Fenster gehört dem Hauptthread; der Prozess ist weder CLI noch Daemon | Wine, Windows; macOS: ohne Hauptthread kein Icon |
+| A17 | Leerlauf: höchstens 35 MB, höchstens 0,3 % CPU, kein Kindprozess | alle |
 
-Jede Prüfung bekommt eine Gegenprobe. Bereich `tb --test desktop`; Wine und Panel laufen als Stufe `online` und werden mit Grund übersprungen, wenn die Programme fehlen.
+Jede Prüfung bekommt eine Gegenprobe. Bereich `tb --test desktop`; Wine und Panel laufen als Stufe `online` und werden mit Grund übersprungen, wenn die Programme fehlen. Windows und macOS prüft `.github/workflows/tray.yml` bei jeder Änderung am Tray, dort auch Installieren, Aktualisieren und Deinstallieren mit dem echten Installer.
 
 ## 10. Nicht dabei
 

@@ -1011,7 +1011,7 @@ action_update() {
         log "Updated via uv from wheel"
         jdone "$new_ver" "$INSTALL_PATH" ""
       else
-        "$UV_BIN" tool upgrade ToolBoxV2
+        UV_TOOL_DIR="${INSTALL_PATH}/uv-tools" UV_TOOL_BIN_DIR="${INSTALL_PATH}/bin" "$UV_BIN" tool upgrade ToolBoxV2
         log "Updated via uv"
       fi
       ;;
@@ -1068,7 +1068,9 @@ action_uninstall() {
       docker rmi ghcr.io/markinhaus/toolboxv2:latest 2>/dev/null || true
       ;;
     uv)
-      "$UV_BIN" tool uninstall ToolBoxV2 2>/dev/null || true
+      # the folders as at the installation, else uv looks at the tools of the person
+      UV_TOOL_DIR="${INSTALL_PATH}/uv-tools" UV_TOOL_BIN_DIR="${INSTALL_PATH}/bin" \
+        "$(yaml_get "$manifest" "uv_path")" tool uninstall ToolBoxV2 >&2 || true
       ;;
   esac
 

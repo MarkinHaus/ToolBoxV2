@@ -103,7 +103,7 @@ class IconTest(LiveCase):
         cpu = (after.user + after.system - before.user - before.system) / seconds * 100
         print(f"idle: {mb:.1f} MB, {cpu:.3f} % CPU", flush=True)
         self.assertLessEqual(cpu, 0.5)
-        self.assertEqual({}, built, "a menu is built only when something changed")
+        self.assertEqual([], [str(c) for c in built.values()], "a menu is built only when something changed")
         self.icon_log_is_empty()
 
         job = self.job()

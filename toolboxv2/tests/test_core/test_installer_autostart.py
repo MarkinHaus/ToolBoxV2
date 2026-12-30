@@ -17,10 +17,15 @@ echo "uv $*" >> "$CALLS"
 if [ "$1 $2" = "tool list" ]; then echo "toolboxv2 v9.9.9"; fi
 if [ "$1 $2 $3" = "tool dir --bin" ]; then echo "$UV_TOOL_BIN_DIR"; fi
 if [ "$1 $2" = "tool install" ]; then
-  printf '#!/usr/bin/env bash\\necho "tb $*" >> "$CALLS"\\necho "{\\\\"ok\\\\": true}"\\n' > "$UV_TOOL_BIN_DIR/tb"
+  printf '%s' "$TB" > "$UV_TOOL_BIN_DIR/tb"
   chmod +x "$UV_TOOL_BIN_DIR/tb"
 fi
+if [ "$1" = tool ]; then echo "folder ${UV_TOOL_DIR:-of the person}" >> "$CALLS.folders"; fi
 exit 0
+'''
+TB = '''#!/usr/bin/env bash
+echo "tb $*" >> "$CALLS"
+if [ "$1 $2" = "tray status" ]; then echo '{"icon": {"running": '"${ICON:-false}"'}}'; else echo '{"ok": true}'; fi
 '''
 
 
@@ -41,15 +46,22 @@ class ShellTest(unittest.TestCase):
         if config:
             (tmp / "c.yaml").write_text(config)
             more = ["--config", str(tmp / "c.yaml")]
+        self.tmp = tmp
+        return self.run_it("--mode=uv", "--ui=none", *more, *args, answers=answers, **env)
+
+    def run_it(self, *args, answers=None, **env):
+        """The installer with the folder of this test. -> the calls of this run"""
+        tmp = self.tmp
+        (tmp / "calls").unlink(missing_ok=True)
         clean = {k: v for k, v in _subenv().items()
                  if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "TB_HOME", "TB_WHEEL")}
-        p = subprocess.run([BASH, str(INSTALLER), "--mode=uv", f"--path={tmp / 'tb'}", "--ui=none", *more, *args],
+        p = subprocess.run([BASH, str(INSTALLER), f"--path={tmp / 'tb'}", *args],
                            cwd=tmp, capture_output=True, text=True, timeout=60, input=answers or "",
-                           env={**clean, "HOME": str(tmp / "home"), "CALLS": str(tmp / "calls"),
+                           env={**clean, "HOME": str(tmp / "home"), "CALLS": str(tmp / "calls"), "TB": TB,
                                 "TB_UV_BIN": str(tmp / "bin" / "uv"), "PATH": f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}", **env})
         self.assertEqual(0, p.returncode, (p.stdout + p.stderr)[-2500:])
         self.said = p.stdout + p.stderr
-        return (tmp / "calls").read_text().splitlines()
+        return (tmp / "calls").read_text().splitlines() if (tmp / "calls").exists() else []
 
     def switched_on(self, *args, **kw):
         calls = self.install(*args, **kw)
@@ -81,6 +93,32 @@ class ShellTest(unittest.TestCase):
     def test_an_exact_list_of_modules_stays(self):
         self.assertFalse(self.switched_on(config="profile: local\nassume: yes\ntb_features: cli,web\n", DISPLAY=":0"))
         self.assertIn("[cli,web]", self.package)
+
+    def had_an_icon(self):
+        self.install("--yes", "--profile=local", DISPLAY=":0")
+        (self.tmp / "tb" / ".info").mkdir(exist_ok=True)
+        (self.tmp / "tb" / ".info" / "tray.lock").touch()
+        (self.tmp / "calls.folders").unlink()
+
+    def test_an_update_starts_a_new_icon_only_if_one_ran(self):
+        self.had_an_icon()
+        self.assertEqual(["tb tray status --json", "tb tray stop", "uv tool upgrade ToolBoxV2", "tb tray start"],
+                         self.run_it("--update", ICON="true"))
+        self.assertEqual(["tb tray status --json", "uv tool upgrade ToolBoxV2"], self.run_it("--update"))
+        self.assertEqual({f"folder {self.tmp / 'tb' / 'uv-tools'}"}, set((self.tmp / "calls.folders").read_text().splitlines()))
+
+    def test_the_uninstaller_ends_the_icon_first(self):
+        self.had_an_icon()
+        self.assertEqual(["tb tray autostart off", "tb tray quit --yes", "uv tool uninstall ToolBoxV2"],
+                         self.run_it("--uninstall", answers="y\ny\n"))
+        self.assertEqual(f"folder {self.tmp / 'tb' / 'uv-tools'}\n", (self.tmp / "calls.folders").read_text())
+        self.assertFalse((self.tmp / "tb").exists())
+
+    def test_an_older_toolbox_is_not_asked_for_an_icon(self):
+        """It has no `tb tray` and would take the words for something else."""
+        self.install("--yes", "--profile=local", DISPLAY=":0")
+        self.assertEqual(["uv tool upgrade ToolBoxV2"], self.run_it("--update", ICON="true"))
+        self.assertEqual(["uv tool uninstall ToolBoxV2"], self.run_it("--uninstall", answers="y\ny\n"))
 
 
 @unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "needs PowerShell")

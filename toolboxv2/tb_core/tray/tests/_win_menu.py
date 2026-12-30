@@ -10,7 +10,7 @@ U.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes
 U.GetMenuItemCount.argtypes = [ctypes.c_void_p]
 U.GetMenuStringW.argtypes = [ctypes.c_void_p, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
 MN_GETHMENU, WM_RBUTTONUP, TRAY_MESSAGE, BY_POSITION = 0x01E1, 0x0205, 0x0400 + 11, 0x400      # pystray: WM_USER + 11
-ENTER, ESC, RIGHT, DOWN = 0x0D, 0x1B, 0x27, 0x28
+ENTER, ESC, RIGHT, DOWN, ALT = 0x0D, 0x1B, 0x27, 0x28, 0x12
 
 
 def icon_processes():
@@ -70,6 +70,8 @@ def _popups():
 def open_menu(pid):
     U.SetCursorPos(400, 400)
     before = set(_popups())
+    _key(ALT)                       # who had the last key may hand over the foreground; a real click on the icon does it too
+    U.AllowSetForegroundWindow(pid)
     for hwnd in icon_windows(pid):
         U.PostMessageW(hwnd, TRAY_MESSAGE, 0, WM_RBUTTONUP)
         try:
@@ -100,6 +102,9 @@ def click(pid, entries, *way):
     Not by the labels of the open menu: in Wine another process cannot read them.
     """
     open_menu(pid)
+    front = wintypes.DWORD()
+    U.GetWindowThreadProcessId(U.GetForegroundWindow(), ctypes.byref(front))
+    print("keys go to", front.value, "the icon is", pid, flush=True)
     first = True
     for n, part in enumerate(way, 1):
         rows = [e for e in entries if e["label"]]                       # the arrow keys pass over separators

@@ -120,7 +120,12 @@ def start():
 
 def ensure():
     """Starts the icon if it may and does not run yet. Never waits, never raises for "not here"."""
-    if not why_not() and running() is None:
+    if why_not() or running() is not None:
+        return
+    if sys.platform == "win32":         # not as our child: taskkill /T on a service would end the icon too
+        subprocess.Popen(command("start"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
+    else:
         _spawn()
 
 

@@ -5,15 +5,18 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import unittest
 from unittest import mock
 
-from toolboxv2.tb_core.localUI.tests._helpers import UI, alive, wait_for
+import psutil
 
-from ._env import BAR, BarCase, TrayCase, later
+from toolboxv2.tb_core.localUI.tests._helpers import UI, alive, free_port, wait_for
+
+from ._env import BAR, LINUX, BarCase, TrayCase, later
 
 
 class QuitThroughLocalUITest(TrayCase):
@@ -66,6 +69,46 @@ class IconTest(BarCase):
         while not self.bar.items and time.monotonic() < end:
             time.sleep(0.002)
         self.assertEqual("Beenden", self.bar.labels()[-1:] and self.bar.labels()[-1])
+
+    def test_a_left_click_opens_the_menu(self):
+        """KDE calls Activate and opens the menu only when that fails; GNOME waits for a double click if it exists."""
+        self.start()
+        with self.assertRaisesRegex(LookupError, "UnknownMethod"):
+            self.bar._do(self.bar._call(self.bar.icon(), "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "ii", (1, 1)))
+
+    def test_stopping_localui_ends_nothing_else(self):
+        """localUI starts the icon and every service that is started on its page: they are its children, not a part of it."""
+        self.service(running=False)
+        ui = UI(self.home)
+        self.addCleanup(ui.stop)
+        ui.ready()
+        self.bar.icon()
+        icon = self.status()["icon"]["pid"]
+        got = ui.http("POST", "/tray/command", {"command": "menu", "args": {"id": "proc:service:ruhe:start"}})
+        self.assertTrue(got[1].get("ok"), got)
+        service = wait_for(lambda: (self.proc("service:ruhe") or {}).get("pid"), 10, "the service")
+        self.assertEqual(ui.proc.pid, psutil.Process(service).ppid())
+        self.bar.until(lambda: self.bar.find("Prozesse", "localUI", "Stoppen"), 10, "localUI in the menu")
+        self.bar.click("Prozesse", "localUI", "Stoppen")
+        self.assertIsNotNone(ui.proc.wait(20))
+        self.assertTrue(later(4, lambda: alive(service)), "the service ended too")
+        self.assertTrue(alive(icon), "the icon ended too")
+
+    def test_the_browser_stays_open(self):
+        """`tb local-ui` opens the page itself. A browser that was not running yet is then its child, with all other tabs."""
+        self.program("mybrowser", f"#!/bin/sh\necho $$ > {shlex.quote(str(self.home.root))}/browser.pid\nexec sleep 100\n")
+        p = subprocess.Popen(self.home.cmd("local-ui", "--port", str(free_port())), cwd=self.home.root, stdin=subprocess.DEVNULL,
+                             env={**self.home.env(), "BROWSER": "mybrowser %s &"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        file = self.home.root / "browser.pid"
+        browser = int(wait_for(lambda: file.exists() and file.read_text().strip(), 30, "the browser"))
+        self.addCleanup(lambda: alive(browser) and os.kill(browser, signal.SIGKILL))
+        self.assertEqual(p.pid, psutil.Process(browser).ppid())
+        self.bar.until(lambda: self.bar.find("Prozesse", "localUI", "Stoppen"), 20, "localUI in the menu")
+        self.assertEqual(0, self.tray("quit", "--yes").returncode)
+        self.assertIsNotNone(p.wait(10))
+        self.assertTrue(alive(browser))
 
     def test_an_uninstalled_toolbox_leaves_no_icon(self):
         icon = self.start()
@@ -153,6 +196,17 @@ class AppStateTest(TrayCase):
         shell.take(built)
         self.assertTrue(shell.look())
 
+    def test_what_only_started_the_menu_is_not_in_it(self):
+        """tb.exe and the python.exe of a venv start the real Python and wait. Listed, they are gone at once: a new menu, forever."""
+        code = "import subprocess, sys; subprocess.run([sys.executable, '-m', 'toolboxv2', *sys.argv[2:]])"
+        p = subprocess.run([sys.executable, "-c", code, "toolboxv2", "tray", "menu", "--json"], cwd=self.home.root,
+                           env=self.home.env(), capture_output=True, text=True, timeout=60)
+        menu = json.loads(p.stdout.splitlines()[-1])
+        self.assertTrue(menu["pids"], "localUI")
+        self.assertEqual([], [x for x in menu["pids"] if not alive(x)])
+        self.assertNotIn("tb tray menu", json.dumps(menu["entries"]))
+
+    @LINUX
     def test_without_a_desktop_there_is_no_icon_to_hope_for(self):
         self.assertIs(False, self.state()["icon"])
 

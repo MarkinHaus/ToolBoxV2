@@ -833,6 +833,8 @@ function Action-Update {
                 Log "Updated via uv from wheel"
                 JDone $v $INSTALL_PATH ""
             } else {
+                $env:UV_TOOL_DIR     = "$INSTALL_PATH\uv-tools"
+                $env:UV_TOOL_BIN_DIR = "$INSTALL_PATH\bin"
                 & $UV_BIN tool upgrade ToolBoxV2; Log "Updated via uv"
             }
         }
@@ -870,7 +872,12 @@ function Action-Uninstall {
             docker rm -f toolboxv2 2>$null
             docker rmi ghcr.io/markinhaus/toolboxv2:latest 2>$null
         }
-        "uv"     { & $UV_BIN tool uninstall ToolBoxV2 2>$null }
+        "uv"     {
+            $uv = Get-YamlField $manifest "uv_path"
+            $env:UV_TOOL_DIR     = "$INSTALL_PATH\uv-tools"      # as at the installation, else uv looks at the tools of the person
+            $env:UV_TOOL_BIN_DIR = "$INSTALL_PATH\bin"
+            if ($uv) { & cmd /c "`"$uv`" tool uninstall ToolBoxV2 2>&1" | Out-String | Write-Host }
+        }
     }
 
     # Remove from PATH

@@ -42,7 +42,12 @@ jobs:
         run: $PY -m pytest toolboxv2/tb_core/tray/tests/test_live.py -v -s --tb=short --tb-tiers fast,slow,online
       - name: The other tests of the tray
         if: always()
-        run: $PY -m pytest toolboxv2/tb_core/tray/tests toolboxv2/tests/test_core/test_installer_autostart.py -v --tb=short -rs --tb-tiers fast,slow,online --deselect toolboxv2/tb_core/tray/tests/test_live.py --deselect toolboxv2/tb_core/tray/tests/test_ensure.py::NoIconTest::test_without_a_desktop  # they always have a desktop
+        # not: a machine without a desktop (they always have one); on Windows signal.SIGKILL, which the test itself needs
+        run: |
+          T=toolboxv2/tb_core/tray/tests
+          $PY -m pytest $T toolboxv2/tests/test_core/test_installer_autostart.py -v --tb=short -rfE --tb-tiers fast,slow,online \
+            --deselect $T/test_live.py --deselect $T/test_ensure.py::NoIconTest::test_without_a_desktop \
+            $([ "$RUNNER_OS" = Windows ] && echo --deselect $T/test_quit.py::LimitsTest::test_another_tb_home_goes_on)
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "tray-${{ matrix.os }}", path: pictures }

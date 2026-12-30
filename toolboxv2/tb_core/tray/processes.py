@@ -66,15 +66,63 @@ def _what(argv):
     return "cli", " ".join(["tb", *rest[:3]])
 
 
+def _with_launchers(pid):
+    """This process and those that only started it: tb.exe and the python.exe of a venv on Windows. They end together."""
+    import psutil
+    out = {pid}
+    try:
+        p = psutil.Process(pid)
+        what = _what(p.cmdline())
+        while what and (p := p.parent()) and _what(p.cmdline()) == what:
+            out.add(p.pid)
+    except psutil.Error:
+        pass
+    return out
+
+
+def _family(p):
+    """The children that are a part of a process and end with it.
+
+    Not what it only started: a service, a job, the app, the icon, this process, a terminal or the browser of the person.
+    """
+    import psutil
+
+    from ..localCLI import jobs
+    from . import running
+    own = {j["pid"] for j in jobs.all() if j["status"] == "running"}
+    own |= {s["pid"] for s in _manager().get_all_status().values() if s["running"]}
+    own.add(app()["pid"])
+    own |= _with_launchers(os.getpid()) | _with_launchers(running() or os.getpid())
+
+    def part(c):
+        try:
+            if c.pid in own:
+                return False
+            if os.name == "nt":         # it knows no sessions; what is ours is Python there
+                return c.name().lower().startswith(("python", "tb"))
+            return os.getsid(c.pid) == os.getsid(p.pid) or bool(_what(c.cmdline()))
+        except (psutil.Error, OSError):
+            return False
+    out, todo = [], [p]
+    while todo:
+        try:
+            kids = [c for c in todo.pop().children() if part(c)]
+        except psutil.Error:
+            continue
+        out += kids
+        todo += kids
+    return out
+
+
 def _scan(everything=False):
-    """[(pid, parent pids, kind, name, since)] of every `tb` with this TB_HOME, without this process."""
+    """[(pid, parent pids, kind, name, since)] of every `tb` with this TB_HOME, without this one."""
     import psutil
 
     from toolboxv2.tb_manifest.paths import default_home, home
-    here, out = os.path.realpath(home()), []
+    here, out, me = os.path.realpath(home()), [], set() if everything else _with_launchers(os.getpid())
     for p in psutil.process_iter(["pid", "cmdline"]):
         argv = p.info["cmdline"] or []
-        if p.pid == os.getpid() and not everything or not (what := _what(argv)) or what[0] == "own":
+        if p.pid in me or not (what := _what(argv)) or what[0] == "own":
             continue
         try:
             if p.status() == psutil.STATUS_ZOMBIE:
@@ -163,13 +211,13 @@ def start(id):
 
 
 def _end(pid, since=None):
-    """Asks, waits, ends hard; with all children. -> gone?"""
+    """Asks, waits, ends hard; with its _family. -> gone?"""
     import psutil
     try:
         p = psutil.Process(pid)
         if since and abs(p.create_time() - since) > 1:
             return True
-        family = [p, *(c for c in p.children(recursive=True) if c.pid != os.getpid())]
+        family = [p, *_family(p)]
         p.terminate()
     except psutil.NoSuchProcess:
         return True
@@ -207,7 +255,7 @@ def stop(id):
     elif p.kind == "service":
         import psutil
         try:
-            family = [c for c in psutil.Process(p.pid).children(recursive=True) if c.pid != os.getpid()]
+            family = _family(psutil.Process(p.pid))
         except psutil.Error:
             family = []
         ok = _manager().stop_service(p.label)
