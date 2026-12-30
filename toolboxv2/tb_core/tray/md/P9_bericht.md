@@ -56,7 +56,7 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
 
 | Prüfung | Ergebnis |
 |---|---|
-| `tb --test desktop` | 88 von 88 grün, auf dem letzten Stand des Codes |
+| `tb --test desktop` | 93 von 93 grün, auf dem letzten Stand des Codes |
 | Speicher im Leerlauf | Linux 18,0 MB · Windows 19,5 MB · macOS 34 bis 56 MB, je nach Lauf. Grenze: 150 MB (von dir gelockert, vorher 35 MB) |
 | Speicher über die Zeit | Wächst nicht: gleich nach 16 Menüwechseln auf Windows (16,5 MB) und macOS (34,0 MB), unter Linux nach 30 (19 bis 21 MB, von Hand) |
 | CPU im Leerlauf | Linux 0,025 % · Windows 0,052 % · macOS 0,039 %. Grenze: 0,3 % |

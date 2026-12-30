@@ -467,7 +467,8 @@ class ServiceManager:
                 asked = True
 
             # Wait for shutdown; not if Windows says that it could not even ask
-            for _ in range(50 if asked else 0):
+            end = time.monotonic() + (5 if asked else 0)
+            while time.monotonic() < end:
                 time.sleep(0.1)
                 running, _ = self.is_service_running(name)
                 if not running:
@@ -485,7 +486,8 @@ class ServiceManager:
                     except OSError:
                         pass
                 # Final wait after force-kill
-                for _ in range(30):
+                end = time.monotonic() + 3
+                while time.monotonic() < end:
                     time.sleep(0.1)
                     running, _ = self.is_service_running(name)
                     if not running:

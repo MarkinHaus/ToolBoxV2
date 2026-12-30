@@ -77,6 +77,12 @@ out(1)""")
 @unittest.skipIf(os.name == "nt", "Windows has no zombies")
 class QuickQuitTest(TrayCase):
 
+    def test_one_that_may_not_be_looked_at_has_not_ended(self):
+        from toolboxv2.tb_core.tray.processes import _wait
+        p = psutil.Process()
+        with mock.patch.object(p, "status", side_effect=psutil.AccessDenied(p.pid)):
+            self.assertEqual([p], _wait([p], 0))
+
     def test_an_ended_one_that_nobody_collected_is_not_waited_for(self):
         """localUI here is a child of the test, which does not ask for its end."""
         ui = UI(self.home)

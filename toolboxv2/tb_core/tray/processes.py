@@ -220,8 +220,17 @@ def start(id):
 
 def _wait(procs, seconds):
     """-> what still runs. One that ended counts as gone, also while its parent has not collected it (a zombie)."""
+    import psutil
+
+    def runs(p):
+        try:
+            return p.is_running() and p.status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return False
+        except psutil.Error:            # not allowed to look: that is no end
+            return True
     end = time.monotonic() + seconds
-    while (left := [p for p in procs if p.is_running() and _since(p.pid)]) and time.monotonic() < end:
+    while (left := [p for p in procs if runs(p)]) and time.monotonic() < end:
         time.sleep(0.05)
     return left
 
