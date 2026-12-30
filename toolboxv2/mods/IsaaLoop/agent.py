@@ -61,6 +61,7 @@ class Clock:
     def restart(self) -> None:
         self.start = self.ran = time.monotonic()        # ran: since then it runs again
         self.waited, self.since = 0.0, None
+        self.answers = 0                                # how often a model answered
 
     @property
     def used(self) -> float:
@@ -88,13 +89,16 @@ def choose_models(both: str = "", fast: str = "", complex_: str = "", now: str =
 def check_models(models: str) -> None:
     """ValueError: isaa does not know who offers one of them."""
     from toolboxv2.mods.isaa.base.bench.llm import check_model, split_models
-    for model in dict.fromkeys(split_models(models) if models else [""]):
+    if not models:
+        raise ValueError(T("Kein Modell angegeben. Nimm --model anbieter/name oder setze $FASTMODEL und $COMPLEXMODEL"))
+    for model in dict.fromkeys(split_models(models)):
         check_model(model)
 
 
 def with_models(builder, models: str):
     from toolboxv2.mods.isaa.base.bench.llm import split_models
-    return builder.with_models(*split_models(models))
+    # No other model instead: the user has chosen these two
+    return builder.with_models(*split_models(models)).with_rate_limiter(enable_model_fallback=False)
 
 
 def be_patient(agent, models: str, clock: Clock, broken: list) -> None:
@@ -108,6 +112,7 @@ def be_patient(agent, models: str, clock: Clock, broken: list) -> None:
             try:
                 out = await ask(*args, **kw)
                 clock.go()
+                clock.answers += 1
                 return out
             except asyncio.CancelledError:
                 raise
@@ -178,6 +183,7 @@ def instructions(package: Package, state: dict, rows: list[dict], number: int, p
            f"{package.score.min_delta:g} difference on.",
            f"- You have {package.time.round_min:g} minutes. Call submit(idea) when you are done; when the time is up, "
            "the state of your files counts as it is.",
+           "- Files that the .gitignore of the project covers do not count: they are not part of the result.",
            "- The evaluation runs afterwards in a fresh container without network. What is off limits is put back there "
            "after every program that it starts."]
     if package.mode.team != "off":
@@ -403,6 +409,8 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
             await self._end(running, *helpers)
             if broken and not done.is_set():
                 raise broken[0]
+            if late and not clock.answers:
+                raise ModelDead(T("Modell {0} hat in der ganzen Runde nicht geantwortet", self.model))
             if failed:
                 get_logger().error(f"IsaaLoop: round {number} broke off", exc_info=failed)
             target = self.folder / "result.tar"

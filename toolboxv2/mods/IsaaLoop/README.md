@@ -30,6 +30,8 @@ Modelle: isaa arbeitet mit zweien, **Fast** und **Complex**, und entscheidet sel
 | `--fast F` · `--complex C` | getrennt; auch einzeln, das andere bleibt |
 | nichts | `$FASTMODEL` und `$COMPLEXMODEL`; bei `resume` die Modelle des Laufs |
 
+Bei zwei verschiedenen Modellen kann auch Fast allein arbeiten, im Gespräch sogar `eval.py` schreiben. Soll sicher das starke Modell arbeiten, nimm `--model`. Ist ein Modell ausgelastet, wartet der Loop; er wechselt nicht auf ein anderes.
+
 Quelle (`source` in `env.yaml`):
 
 | Fall | `path` | `edit` | Ergebnis |
@@ -105,4 +107,4 @@ Projekt-Code immer über `run(…)` starten: Er läuft als anderer Nutzer und ka
 | Zeiten mit `run(…).seconds` messen | zählt nur das Programm, nicht das Aufräumen danach |
 | Der Agent liest `eval.py`, `holdout/` sieht er nicht | was er nicht wissen soll, gehört nach `holdout/`. Liegt das Paket im Projekt, muss `holdout/` von Git ignoriert sein |
 
-Submodule bleiben für Agents und Eval leer. Dateien mit Git-Filter (LFS) sehen sie so, wie Git sie speichert, bei LFS also nur den Platzhalter. `start` sagt beides.
+Submodule bleiben für Agents und Eval leer. Dateien mit Git-Filter (LFS) sehen sie so, wie Git sie speichert, bei LFS also nur den Platzhalter. `start` sagt beides. Was `.gitignore` abdeckt, zählt nicht zum Ergebnis; steht so etwas an, sagt es die Runde. In einem Ordner ohne Git hat `.gitignore` keine Wirkung.

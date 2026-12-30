@@ -6,6 +6,7 @@ import shutil
 import signal
 import sys
 import tarfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -252,6 +253,55 @@ class Files(LoopTest):
         self.space.to_folder(self.base, last)
         self.assertEqual(("6", False), ((project / "src/value.txt").read_text(), (project / "src/neu.txt").exists()))
 
+    def test_a_copy_that_broke_off_can_be_repeated(self):
+        project = self.e.project(with_git=False)
+        self.begin(project)
+        (self.box / "src/a.txt").write_text("a")
+        (self.box / "src/value.txt").write_text("5")
+        new, write = self.back(), Path.write_bytes
+
+        def full(path, data):
+            if path == project / "src/value.txt":
+                raise OSError(28, "No space left")
+            return write(path, data)
+        with mock.patch.object(Path, "write_bytes", full), self.assertRaisesRegex(SourceError, "No space left"):
+            self.space.to_folder(self.base, new)
+        self.assertTrue((project / "src/a.txt").exists())
+        self.space.to_folder(self.base, new)
+        self.assertEqual("5", (project / "src/value.txt").read_text())
+
+    def test_a_gitignore_counts_only_with_git(self):
+        project = self.e.project(with_git=False)
+        (project / ".gitignore").write_text("data/\n")
+        (project / "src/data").mkdir()
+        (project / "src/data/x").write_text("x")
+        self.begin(project)
+        self.assertTrue((self.box / "src/data/x").exists())
+        (self.box / "src/data/y").write_text("y")
+        self.assertEqual(["src/data/y"], self.space.changed(self.base, self.back()))
+        self.assertEqual([], self.space.left_out)
+
+    def test_a_changed_file_goes_through_the_filter_of_the_project(self):
+        project = self.e.project()
+        git(project, "config", "filter.gross.clean", "tr a-z A-Z")
+        git(project, "config", "filter.gross.smudge", "tr A-Z a-z")
+        self.commit(project, **{".gitattributes": "*.up filter=gross\n", "src__a.up": "eins\n"})
+        (project / "src/a.up").write_text("zwei\n")
+        self.begin(project, with_changes=True)
+        self.assertEqual("ZWEI\n", (self.box / "src/a.up").read_text())
+
+    def test_diffs_without_context_and_names_like_patterns(self):
+        project = self.e.project()
+        self.commit(project, src__lang="".join(f"{i}\n" for i in range(40)), src__i="i")
+        self.begin(project, forbid=["src/[id]"])
+        (self.box / "src/lang").write_text("".join(f"{i}\n" for i in range(40) if i not in (5, 25)))
+        (self.box / "src/i").write_text("neu")
+        config = self.e.root / "gitconfig"
+        config.write_text("[diff]\n\tcontext = 0\n")
+        with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config)):
+            self.space.to_branch(git(project, "rev-parse", "HEAD"), self.back(), "x")
+        self.assertEqual("neu", git(project, "show", "loop/tempo:src/i"))
+
     def test_packages_that_cannot_work(self):
         project = self.e.project()
         package = self.e.package(project)
@@ -384,6 +434,35 @@ result(first, 1, notes="VERSTELLT")
         git(project, "commit", "-qm", "lfs")
         self.e.model([submit()])
         self.assertRegex(self.e.start(self.e.package(project)), r"LFS.*src/gross\.bin")
+
+    def test_what_git_ignores_is_said(self):
+        project = self.e.project()
+        (project / ".gitignore").write_text("lib/\n")
+        git(project, "add", "-A")
+        git(project, "commit", "-qm", "ignore")
+        model = self.e.model([sh("mkdir src/lib; echo x > src/lib/n.txt"), submit()], [submit()])
+        self.e.start(self.e.package(project, stop={"rounds": 2}))
+        self.assertIn("src/lib/", self.e.results()[1]["notes"])
+        self.assertIn(".gitignore", model.prompt(1))
+        self.assertIn("src/lib/", model.prompt(2))
+
+    def test_a_killed_first_measurement_is_cleaned_up_later(self):
+        package = self.e.package(self.e.project(), "import time\ntime.sleep(60)")
+        p = self.e.spawn_start(package)
+        until(self.e.containers)
+        p.kill()
+        p.wait()
+        (left,) = self.e.root.rglob("isaa_loop/runs/*")
+        self.e.model([value(3), submit()])
+        self.e.start(self.e.package(self.e.root / "projekt"))
+        self.assertEqual((False, []), (left.exists(), self.e.containers()))
+        self.assertEqual("fertig", self.e.status()["state"])
+
+    def test_a_provider_that_never_answers_pauses(self):
+        self.e.model([lambda b: time.sleep(12) or 500])
+        out = self.e.start(self.e.package(self.e.project(), time={"round_min": 0.1, "eval_min": 1}), code=1)
+        self.assertIn("openai/loop", self.e.status()["reason"], out)
+        self.assertEqual(("pausiert", 0), (self.e.status()["state"], self.e.status()["round"]))
 
     def test_ctrl_c_while_the_container_starts(self):
         fake, slow = self.e.root / "bin/docker", self.e.root / "bin/docker-fast"

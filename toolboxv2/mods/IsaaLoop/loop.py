@@ -22,7 +22,7 @@ from toolboxv2.mods.isaa.base.bench.core import write_atomic
 from toolboxv2.tb_web import runs
 
 from .agent import Agent, ModelDead, SandboxDead, check_models
-from .evalrun import DockerError, Eval, Verdict, alive, image, processors, sandbox_image
+from .evalrun import DockerError, Eval, Verdict, alive, docker, image, processors, sandbox_image
 from .package import PackageError, Package, load
 from .source import SourceError, Workspace
 
@@ -50,6 +50,28 @@ def _alive(who: dict) -> bool:
         return p.status() != psutil.STATUS_ZOMBIE and abs(p.create_time() - who["created"]) < 2
     except (psutil.NoSuchProcess, KeyError):
         return False
+
+
+def mine(folder: Path, container: str = "") -> None:
+    """This process works in the folder. When it dies without cleaning up, sweep() does it."""
+    import psutil
+    write_atomic(folder / "owner.json", json.dumps({"pid": os.getpid(), "created": psutil.Process().create_time(),
+                                                    "container": container}))
+
+
+def sweep() -> None:
+    """Remove what killed processes left of first measurements and self tests. Runs that exist are never touched."""
+    for folder in [*root().glob("*/"), *(root().parent / "drafts").glob("*/")]:
+        if (folder / "run.json").exists():
+            continue
+        try:
+            owner = json.loads((folder / "owner.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not _alive(owner):
+            if owner["container"]:
+                docker("rm", "-f", owner["container"])
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def missing(package: Package, model: str) -> list[str]:
@@ -236,7 +258,9 @@ def create(folder, model: str, with_changes: bool | None = None, rounds: int | N
         raise LoopError("\n".join(problems))
     id_ = f"{package.name}-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
     target = root() / id_
+    sweep()
     target.mkdir(parents=True)
+    mine(target, f"tb-loop-{id_}-eval")
     try:
         own = target / "package"
         shutil.copytree(package.folder, own)
@@ -543,8 +567,11 @@ async def _judge(run: Run, package: Package, space: Workspace, test: Eval, mine:
         return row(mine["commit"], Verdict(False, None, notes=f"{type(e).__name__}: {e}"), "discard")
     if new is None and work.failed:                     # would fail the same way in every round
         raise Broken(T("Der Agent bricht ab: {0}", f"{type(work.failed).__name__}: {work.failed}"))
+    if space.left_out:
+        shown = ", ".join(space.left_out[:3]) + (" …" if len(space.left_out) > 3 else "")
+        work.notes = " ".join(x for x in (work.notes, T("Von Git ignoriert, zählt nicht: {0}.", shown)) if x)
     if new is None:
-        return row(mine["commit"], Verdict(False, None, notes=T("nichts geändert")), "discard")
+        return row(mine["commit"], Verdict(False, None, notes=" ".join(x for x in (T("nichts geändert"), work.notes) if x)), "discard")
     if other := known.get(space.same(new)):             # taken over as it is: already measured
         better = package.better(other["score"], mine["score"])
         return row(other["commit"], Verdict(True, other["score"], notes=work.notes), "adopted" if better else "discard")

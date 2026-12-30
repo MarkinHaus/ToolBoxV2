@@ -288,3 +288,15 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T71 | Kein Agent bleibt nach dem Nachmessen unter dem Anfang |
 | T72 | „Unterschied zum Stand davor“ zeigt bei einer Runde ohne Änderung nichts |
 | T73 | Mehrere offene Gespräche: Die UI listet sie, man wechselt per Knopf |
+
+## 20. Festlegungen aus der dritten Gegenprüfung
+
+| # | Festlegung |
+|---|---|
+| T74 | Kein stiller Modellwechsel: Bei 429 wartet der Loop auf das gewählte Modell |
+| T75 | Antwortet das Modell eine ganze Runde lang nicht, pausiert der Lauf und nennt es |
+| T76 | Was Git ignoriert, zählt nicht, und die Runde sagt das. Ohne Git wirkt `.gitignore` nicht |
+| T77 | Was ein hart beendeter Start oder Selbsttest zurücklässt (Ordner, Container), räumt der nächste Start auf |
+| T78 | Bricht das Kopieren in einen Ordner ohne Git ab, lässt es sich einfach wiederholen |
+| T79 | Geänderte Dateien mit Git-Filter übernimmt `--with-changes` so, wie Git sie speichern würde |
+| T80 | Getippte Runden und Modelle bleiben in der UI stehen, bis der Lauf weitergeht |

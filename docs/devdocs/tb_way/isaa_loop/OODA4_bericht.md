@@ -179,3 +179,15 @@ Ein neuer Prüfer ohne Vorwissen meldete **17 Fehler, keinen schweren, alle beho
 Beim Beheben selbst gefunden: `loop.py` fehlte der Import von `PackageError`.
 
 **Angepasst im Testhelfer** `loop_env.py`: Das Schein-Modell beantwortet Aufrufe ohne Werkzeuge mit „ok“. Seit `--model` für beide Modelle gilt, landen dort auch die Nebenaufrufe von isaa.
+
+## Dritte Gegenprüfung
+
+Wieder ein neuer Prüfer: **13 Fehler, keiner schwer (5 mittel, 8 klein), alle behoben**. Die mittleren:
+
+| Fund | Lösung |
+|---|---|
+| Nach einem 429 lief der Loop still mit einem anderen Modell weiter | wartet auf das gewählte |
+| UI: Abgelehntes „Weiter“ verwarf getippte Runden und Modelle | bleiben stehen |
+| Abgebrochenes `apply` ohne Git sperrte jedes weitere | wiederholbar |
+| Von Git ignorierte Dateien fielen ohne Hinweis weg | Runde und Agent erfahren es |
+| `kill -9` in der ersten Messung ließ Ordner und Container liegen | nächster Start räumt auf |

@@ -21,7 +21,7 @@ from toolboxv2.tb_core.lang import T
 
 from .agent import Clock, forget, open_session
 from .evalrun import DockerError, Eval, alive, image
-from .loop import LoopError, _measure, on_signals, root
+from .loop import LoopError, _measure, mine, on_signals, root, sweep
 from .package import DRAFT, Package, PackageError, git_root, load
 from .source import SourceError, Workspace, git
 
@@ -207,6 +207,7 @@ class Generator:
 
         from .agent import web_search, with_models
         self.tmp = Path(tempfile.mkdtemp(prefix="new-", dir=self._drafts()))
+        mine(self.tmp)
         builder = (with_models(FlowAgentBuilder(AgentConfig(name=self.name)), self.model)
                    .with_system_message(ROLE).with_checkpointing(False)
                    .with_only_custom_tools().with_sub_agents(False).with_docker(False).with_lsp(False)
@@ -319,6 +320,7 @@ class Generator:
         eval_min, package.time.eval_min = package.time.eval_min, max(package.time.eval_min, LONGEST_MIN)
         run_id = f"new-{uuid.uuid4().hex[:8]}"
         with tempfile.TemporaryDirectory(dir=self._drafts(), prefix="test-", ignore_cleanup_errors=True) as tmp:
+            mine(Path(tmp), f"tb-loop-{run_id}-eval")
             space = Workspace(Path(tmp), package)
             base = (await asyncio.to_thread(space.create, True))["base"]
             commits = {k: await asyncio.to_thread(space.variant, base, v, k) for k, v in variants.items()}
@@ -386,6 +388,7 @@ def talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
     except ValueError as e:
         raise LoopError(str(e)) from None
     alive()
+    sweep()
     if g.resumed:
         say(T("Entwurf {0}, es geht weiter.", g.folder))
         say(next((t["text"] for t in reversed(g.state["talk"]) if t["who"] == "you"), ""))

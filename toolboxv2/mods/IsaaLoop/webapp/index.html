@@ -22,7 +22,7 @@ input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tab
  main:not([data-tab=new]) [data-in~=new],main:not([data-tab=runs]) [data-in~=runs],main:not([data-tab=run]) [data-in=run],main:not([data-tab=rounds]) [data-in=rounds],
  main:not([data-tab=run]):not([data-tab=rounds]) #run,main:not([data-tab=detail]) #detail{display:none!important}
  #detail[data-part=log] .diff,#detail[data-part=diff] .log{display:none!important}
- main[data-tab=rounds] #head>:is(button,input,label){display:none}main[data-tab=runs]{display:flex;flex-direction:column}main[data-tab=runs]>*{flex:none}main[data-tab=runs] #runlist{order:1}main[data-tab=runs] #startbox{order:2}#rows .cell{min-width:40px}
+ main[data-tab=rounds] #head>:is(button,input,label,details){display:none}main[data-tab=runs]{display:flex;flex-direction:column}main[data-tab=runs]>*{flex:none}main[data-tab=runs] #runlist{order:1}main[data-tab=runs] #startbox{order:2}#rows .cell{min-width:40px}
  .phone{display:flex}.phone button{flex:1}
  button{min-height:44px}button.cell{min-height:0}input,textarea,select{font-size:16px}
  #head button,#head input.count,#startbuttons button,#saybuttons button{flex:1 1 40%}#head h2{flex-basis:100%;overflow-wrap:anywhere;font-size:17px}
@@ -45,7 +45,7 @@ input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tab
  <div><label class="f" for="nmodel">{{Fast-Modell}}</label><input id="nmodel" placeholder="openrouter/…"></div>
  <div><label class="f" for="ncomplex">{{Complex-Modell}}</label><input id="ncomplex" placeholder="{{dasselbe}}"></div></div>
 <p><button class="main" type="submit">{{Gespräch beginnen}}</button></p></form>
-<div class="row" id="talks" style="margin-bottom:10px"></div><div id="talk" hidden><h3 id="talkname"></h3><div id="talkbox" aria-live="polite"></div>
+<div class="row" id="talks" style="margin-bottom:10px"></div><div id="talk" hidden><h3 id="talkname" style="overflow-wrap:anywhere"></h3><div id="talkbox" aria-live="polite"></div>
  <form id="say"><label class="f" for="text" id="saylabel"></label><textarea id="text" rows="3"></textarea>
  <div class="row" style="margin-top:8px" id="saybuttons"></div></form></div></section>
 <section class="card" data-in="runs" id="startbox"><h2>{{Lauf starten}}</h2>
@@ -200,17 +200,19 @@ let busy = false;
 async function act(name, body) {
   const mine = current;
   busy = true; $("runerr").textContent = $("runsay").textContent = ""; shown = ""; drawHead();
-  try { const got = await api(`/api/runs/${mine}/${name}`, body || {}); if (mine === current) $("runsay").textContent = got.text; }
+  try { const got = await api(`/api/runs/${mine}/${name}`, body || {}); if (name === "resume" && typed.run === mine) typed = {}; if (mine === current) $("runsay").textContent = got.text; }
   catch (e) { if (mine === current) fail("runerr")(e); }
   busy = false; shown = ""; refresh();
 }
+let typed = {};                                           // what the user wrote into the fields of a run, until it goes on
+$("head").oninput = e => { if (typed.run !== run.id) typed = {run: run.id}; typed[e.target.id] = e.target.value; };
 function drawHead() {
-  const r = run, works = ["läuft", "wartet"].includes(r.state), over = ["fertig", "abgebrochen"].includes(r.state), same = $("head").dataset.run === r.id, old = $("more"), goes = !works && r.state !== "abgebrochen", better = r.best.commit !== r.base.commit;
-  const to = h("input", {id: "to", "aria-label": T`Zielordner`, placeholder: T`Zielordner`, style: "width:260px", value: same && $("to")?.value || ""});
+  const r = run, works = ["läuft", "wartet"].includes(r.state), over = ["fertig", "abgebrochen"].includes(r.state), same = $("head").dataset.run === r.id, wrote = typed.run === r.id ? typed : {}, goes = !works && r.state !== "abgebrochen", better = r.best.commit !== r.base.commit;
+  const to = h("input", {id: "to", "aria-label": T`Zielordner`, placeholder: T`Zielordner`, style: "width:260px", value: wrote.to || ""});
   const count = h("input", {id: "more", class: "count", type: "number", min: r.round + 1, step: 1, inputmode: "numeric", "aria-label": T`Runden insgesamt`, title: T`Runden insgesamt`,
-    value: same && old && old.value !== old.defaultValue && +old.value > r.round ? old.value : over ? r.round + (r.rounds || r.round || 1) : r.rounds || ""});
-  const [fast, complex] = r.model.split(","), kept = (id, now) => same && $(id) && $(id).value !== $(id).defaultValue ? $(id).value : now;
-  const field = (id, label, now, empty) => h("div", {}, h("label", {class: "f", for: id}, label), h("input", {id, value: kept(id, now), placeholder: empty}));
+    value: +wrote.more > r.round ? wrote.more : over ? r.round + (r.rounds || r.round || 1) : r.rounds || ""});
+  const [fast, complex] = r.model.split(",");
+  const field = (id, label, now, empty) => h("div", {}, h("label", {class: "f", for: id}, label), h("input", {id, value: wrote[id] ?? now, placeholder: empty}));
   const models = h("details", {id: "models", open: same && !!$("models")?.open}, h("summary", {}, T`Modelle ändern`), h("div", {class: "grid"}, field("rfast", T`Fast-Modell`, fast, ""), field("rcomplex", T`Complex-Modell`, complex || "", T`dasselbe`)));
   const on = () => { const m = $("rfast").value.trim() || fast, c = $("rcomplex").value.trim(), other = m !== fast || (c || m) !== (complex || fast);
     act("resume", {...count.value === String(r.rounds || "") ? {} : {rounds: count.value}, ...other && {model: m, complex: c}}); };

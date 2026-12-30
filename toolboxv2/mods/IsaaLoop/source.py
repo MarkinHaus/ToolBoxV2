@@ -33,9 +33,10 @@ class TooLarge(SourceError):
 
 def git(folder, *args, env=None, input=None, text=True):
     """No hooks, no signing, no lock files in a repository that is only read."""
-    r = subprocess.run(["git", "--no-optional-locks", "-c", f"core.hooksPath={os.devnull}", "-c", "commit.gpgsign=false",
+    r = subprocess.run(["git", "--no-optional-locks", "--literal-pathspecs", "-c", f"core.hooksPath={os.devnull}", "-c", "commit.gpgsign=false",
                         "-c", "core.autocrlf=false", "-c", "core.quotepath=false", "-c", "protocol.file.allow=always",
                         "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.relative=false",
+                        "-c", "diff.context=3", "-c", "diff.interHunkContext=0",
                         *map(str, args)],
                        cwd=folder, capture_output=True, input=input, env={**os.environ, **(env or {})})
     if r.returncode:
@@ -82,6 +83,8 @@ class Workspace:
     def __init__(self, folder: Path, package: Package):
         self.folder, self.package = Path(folder), package
         self.repo, self.tree = self.folder / "repo", self.folder / "tree"
+        self.whole = self.folder / "whole"              # there: the project has no git, a .gitignore in it means nothing
+        self.left_out: list[str] = []                   # what git ignores in the last result
 
     # -- take -----------------------------------------------------------------------
     def create(self, with_changes=None) -> dict:
@@ -104,6 +107,8 @@ class Workspace:
         git(self.repo, "config", "core.excludesFile", os.devnull)       # what the user ignores everywhere is their affair
         (self.repo / ".git/info").mkdir(exist_ok=True)
         (self.repo / ".git/info/attributes").write_text(ATTRIBUTES)
+        if not is_git:
+            self.whole.touch()
         if is_git:
             if head:
                 git(self.repo, "fetch", "-q", "--no-tags", "--depth", "1", root.as_uri(), "HEAD")
@@ -120,6 +125,11 @@ class Workspace:
                     if name not in folders and os.path.lexists(root / name):
                         (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(root / name, self.repo / name, follow_symlinks=False)
+                for name in self._filtered(root, changed):
+                    if (self.repo / name).is_file() and not (self.repo / name).is_symlink():    # as git would store it
+                        blob = git(root, "hash-object", "-w", "--path", name, "--", root / name,
+                                   env={"GIT_OBJECT_DIRECTORY": str(self.repo / ".git/objects")})
+                        (self.repo / name).write_bytes(git(self.repo, "cat-file", "blob", blob, text=False))
                 self._commit(self.repo, "changes that were not committed")
         else:
             if root.is_dir():                           # without a project, `start` may be missing: from nothing
@@ -139,7 +149,7 @@ class Workspace:
             raise TooLarge(T("Was die Agents ändern dürfen (edit), ist zusammen größer als {0} MB. Grenze es ein.",
                              MAX_BYTES // 1024 ** 2))
         return {"base": base, "head": head, "submodules": [n for mode, n in self._entries(base) if mode == "160000"],
-                "filtered": self._filtered(root) if head else []}
+                "filtered": self._filtered(root, git(root, "ls-files", "-z").split("\0")) if is_git else []}
 
     @staticmethod
     def _left_out(root: Path, name: str, is_git: bool) -> bool:
@@ -153,9 +163,10 @@ class Workspace:
             return False
 
     @staticmethod
-    def _filtered(root: Path) -> list[str]:
+    def _filtered(root: Path, names: list[str]) -> list[str]:
         """Files that git stores in another form than the user sees them, e.g. with LFS. The run sees what is stored."""
-        got = git(root, "check-attr", "-z", "--stdin", "filter", input=git(root, "ls-files", "-z", text=False), text=False)
+        got = git(root, "check-attr", "-z", "--stdin", "filter", text=False,
+                  input=b"".join(os.fsencode(n) + b"\0" for n in names if n))
         parts = got.decode(errors="surrogateescape").split("\0")
         return [name for name, value in zip(parts[::3], parts[2::3]) if value not in ("unspecified", "unset")]
 
@@ -169,9 +180,8 @@ class Workspace:
         for lock in (self.repo / ".git").rglob("*.lock"):
             lock.unlink()
 
-    @staticmethod
-    def _commit(tree: Path, message: str) -> str:
-        git(tree, "add", "-A")
+    def _commit(self, tree: Path, message: str) -> str:
+        git(tree, "add", "-A", *(["-f"] if self.whole.exists() else []))
         git(tree, *AUTHOR, "commit", "-q", "--allow-empty", "-m", message)
         return git(tree, "rev-parse", "HEAD")
 
@@ -244,6 +254,7 @@ class Workspace:
             if git(tree, "ls-tree", base, "--", name):
                 git(tree, "checkout", "-q", base, "--", name)
         new = self._commit(tree, message)
+        self.left_out = [x for x in git(tree, "ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory").split("\0") if x]
         return None if git(tree, "rev-parse", f"{new}^{{tree}}") == git(tree, "rev-parse", f"{commit}^{{tree}}") else new
 
     def _unpack(self, archive: Path, folder: Path) -> dict:
@@ -338,7 +349,8 @@ class Workspace:
     def to_folder(self, base: str, best: str) -> list[str]:
         """Copy the changes into a project without git. Files that changed since the start stop everything."""
         root, note = self.package.root, self.folder / "applied"
-        states = [base] + ([note.read_text()] if note.exists() else [])         # what was copied before is ours too
+        # What was copied before is ours too, also by a copy that broke off
+        states = [base, best] + ([note.read_text()] if note.exists() else [])
         names = sorted({n for s in states for n in self.changed(s, best)})
         new = {n: self._blob(best, n) for n in names}
         gone = {n for n in names if new[n] is None}
@@ -355,10 +367,19 @@ class Workspace:
             return old[1] != "120000" and now.is_file() and now.read_bytes() == old[0]
         if moved := [n for n in names if not any(untouched(n, s) for s in states)]:
             raise SourceError(T("Seit dem Start geändert, nichts wurde kopiert: {0}", ", ".join(moved)))
+        try:
+            self._copy(root, new, gone)
+        except OSError as e:
+            raise SourceError(T("Nicht alles ließ sich kopieren: {0}. Behebe das, dann noch einmal übernehmen", e)) from None
+        note.write_text(best)
+        return names
+
+    @staticmethod
+    def _copy(root: Path, new: dict, gone: set) -> None:
         for name in gone:
             if os.path.lexists(root / name):
                 (root / name).unlink()
-        for name in names:
+        for name in new:
             if new[name] is None:
                 continue
             content, mode = new[name]
@@ -374,8 +395,6 @@ class Workspace:
             target.write_bytes(content)
             rights = target.stat().st_mode & 0o777
             target.chmod(rights | 0o111 if mode == "100755" else rights & ~0o111)
-        note.write_text(best)
-        return names
 
     def to_new(self, best: str, folder: Path) -> None:
         if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):

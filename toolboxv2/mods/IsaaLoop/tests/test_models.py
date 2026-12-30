@@ -58,6 +58,14 @@ class Models(LoopTest):
         self.assertEqual(("openai/eins", "keep"), (self.e.status()["model"], self.e.results()[-1]["decision"]))
         self.assertEqual([], wrong)
 
+    def test_a_busy_model_is_not_replaced(self):
+        self.played("gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo")
+        work, busy = self.e.llm.models["gpt-4o"], [429]
+        self.e.llm.models["gpt-4o"] = lambda p, b: busy.pop() if busy and b.get("tools") else work(p, b)
+        self.e.loop("start", self.e.package(self.e.project()), "--model", "openai/gpt-4o")
+        self.assertEqual("keep", self.e.results()[-1]["decision"])
+        self.assertEqual({"gpt-4o"}, {n for n, asked in self.asked.items() if asked})
+
     def test_others_when_it_goes_on(self):
         self.played("eins", "zwei")
         self.e.loop("start", self.e.package(self.e.project()), "--model", "openai/eins")
@@ -72,6 +80,7 @@ class Models(LoopTest):
         package = self.e.package(self.e.project())
         for args in (["--model", "a,b,c"], ["--model", "openai/x", "--complex", "nix/da"], ["--model", "openai/x", "--fast", "nix/da"]):
             self.assertNotIn("Traceback", self.e.loop("check", package, *args, code=1))
+        self.assertIn("--model", self.e.loop("check", package, code=1, env={"FASTMODEL": "", "COMPLEXMODEL": ""}))
 
 
 if __name__ == "__main__":

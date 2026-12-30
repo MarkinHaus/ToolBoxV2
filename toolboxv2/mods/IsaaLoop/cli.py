@@ -281,7 +281,7 @@ def apply(a) -> int:
         branch = space.to_branch(info["head"], best["commit"], T("isaa loop {0}: Score {1} statt {2} nach {3} Runden", run.id,
                                                                  f"{best['score']:.8g}", f"{run.state['base']['score']:.8g}",
                                                                  best["round"]))
-        look = f"git diff HEAD {branch}" if info["head"] else f"git checkout {branch}"
+        look = f"git diff HEAD {branch}" if info["head"] else f"git log -p {branch}"
         say(T("Branch {0} in {1} angelegt. Ansehen: {2}", branch, package.root, look))
         return 0
     say(space.diff(info["base"], best["commit"]))
