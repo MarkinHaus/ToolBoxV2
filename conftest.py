@@ -212,6 +212,8 @@ SLOW = frozenset({
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_laeufe.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::ValidateTest',
+    # Code-Review: `tb -m review` als echter Befehl in einem Klon, dazu `tb --test` und Schein-Docker
+    *(f"toolboxv2/tests/test_isaa/test_review/test_review_{f}.py" for f in ("env", "run", "proof", "fix")),
     # isaa loop: Befehl, Agent, git und Schein-Docker als echte Prozesse
     *(f"toolboxv2/mods/IsaaLoop/tests/{f}.py" for f in ("test_control", "test_doubles", "test_empty_start", "test_generator",
                                                         "test_generator_breaks", "test_parallel", "test_real_docker", "test_real_parallel",

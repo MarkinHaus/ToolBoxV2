@@ -1,6 +1,6 @@
 # Specs: code_review (Phase 4)
 
-> Wird mit deiner Freigabe **Source of Truth**. Stand: 2026-12-30, **Entwurf, wartet auf Freigabe**. Lesezeit: 6 Minuten.
+> **Source of Truth**, freigegeben am 2026-12-30. Lesezeit: 6 Minuten.
 > Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), Entscheidungen E1–E16 in [`P3_entscheidungen.md`](P3_entscheidungen.md).
 
 ## 1. Grenzen
