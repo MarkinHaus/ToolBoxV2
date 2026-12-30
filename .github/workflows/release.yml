@@ -225,7 +225,7 @@ jobs:
         working-directory: toolboxv2
         run: |
           npm install
-          npm install --prefix ./tbjs
+          npm install --prefix ./tb_web/tbjs
           npm install --prefix ./web
           npm run build:tbjs && npm run build:web
 

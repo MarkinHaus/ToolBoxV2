@@ -1,241 +1,107 @@
-# Worker System
+# Web Runtime (`tb_web`)
 
-> **Location**: `toolboxv2/utils/workers/`
-> **Replaces**: Legacy Rust/Actix server for all web/server deployments
+> **Location**: `toolboxv2/tb_web/` · **Source of truth**: `toolboxv2/tb_web/specs.md`
 
-High-performance Python worker system using raw WSGI + asyncio + ZeroMQ. Rust (Actix/Tauri) is retained only for the desktop app binary.
-
-## Architecture
+`tb_web` brings the ToolBox into the browser: **one** worker answers HTTP, WebSocket and SSE on one port. [FastTB](fasttb.md) sits on top for your own apps. Everything that takes long runs in background workers.
 
 ```
-Nginx (port 80/443)
-│   Load balancing · Rate limiting · SSL termination
-│
-├── HTTP Workers × N    (WSGI, port 8000, 8001, ...)
-│   Raw WSGI via Waitress — ~5,000 req/s per worker
-│   Signed cookie sessions · Module function routing
-│
-├── WebSocket Workers × M    (asyncio, port 8010)
-│   ~10,000 concurrent connections per instance
-│   NO business logic — forwards via ZeroMQ
-│
-└── ZeroMQ Event Broker
-    PUB/SUB broadcasts · PUSH/PULL HTTP→WS forwarding · REQ/REP RPC
+             local                                server
+  python app.py / localUI            nginx (80/443, limits, headers)
+            │                          │            │
+      web + background            web worker 1 … web worker N     answer at once
+       in one process                  │            │
+            │                          └── tb_com ──┤             wake up, broadcast
+            │                                       │
+            │                          background worker 1 … M    long runs, services
+            └──────────────── tb_data ──────────────┘             sessions, runs
 ```
 
-## Quick Start
+| Where | Start | Who gets in |
+|---|---|---|
+| Local, one app | `app.serve(host="127.0.0.1", port=8000)` | localhost without login, the network only with login |
+| Local UI | `tb local-ui` or `tb gui` | localhost |
+| Server | `tb workers start` | login, except public routes |
 
-### Start All Workers
+## Server: `tb workers`
 
 ```bash
-# Via tb CLI
-tb workers start
-
-# Via Python CLI directly
-cd toolboxv2/utils/workers
-python cli_worker_manager.py start
+tb workers start                    # nginx config, web and background workers, localUI
+tb workers start --app my_mod:app   # serve your own FastTB app instead of the main site
+tb workers status
+tb workers update                   # new code, one worker after the other, no outage
+tb workers stop
+tb workers live                     # dashboard /live (localhost or admin)
+tb workers debug --app my_mod:app   # one app in the foreground, reloads on change
 ```
 
-[USAGE INFOS](workers_core.md)
+`restart` loads new code too, but the site is gone for a moment.
 
-### Development Mode (no Nginx)
+Start it in the folder of your app, or put that folder on `PYTHONPATH`.
 
-```bash
-# Terminal 1
-python event_manager.py
+For a public server: `app.environment: production` and `auth.session.cookie_secure: true` in the manifest, then `sudo certbot --nginx -d your.domain` for HTTPS. After `nginx-config --force` run certbot again.
 
-# Terminal 2
-python server_worker.py -v
+| Process | Command | How many |
+|---|---|---|
+| web | `python -m toolboxv2.tb_web web <module>:<app>` | `workers.http[0].workers`, one port each |
+| bg | `python -m toolboxv2.tb_web bg <module>:<app>` | between `workers.background.min` and `max`, by load |
+| ui | `python -m toolboxv2.tb_core.localUI.desktop` | one answers on 8467, the others stand by |
 
-# Terminal 3
-python ws_worker.py -v
-```
+Without nginx (`nginx.enabled: false`) there are no web workers for the main site: localUI answers and runs the background tasks itself. A crashed worker is replaced. All of them end with the manager.
 
-### Generate Config
+nginx: `tb workers nginx-init` adds the include once, `nginx-config --force` rewrites the site file, `nginx-check` shows every path, `nginx-reload` tests and reloads.
 
-```bash
-python config.py generate -o config.yaml
-```
-
-## CLI Reference
-
-```bash
-python cli_worker_manager.py start           # Start all workers
-python cli_worker_manager.py stop            # Stop all workers
-python cli_worker_manager.py update          # Zero-downtime rolling update
-python cli_worker_manager.py status          # Show worker status
-python cli_worker_manager.py nginx-config    # Generate nginx config
-python cli_worker_manager.py nginx-reload    # Reload nginx
-python cli_worker_manager.py worker-start -t http   # Start single HTTP worker
-python cli_worker_manager.py worker-start -t ws     # Start single WS worker
-python cli_worker_manager.py worker-stop -w <id>    # Stop specific worker
-```
-
-Web UI available at `http://localhost:9005` while workers are running.
-
-## Components
-
-### `server_worker.py` — HTTP Worker
-
-Raw WSGI application:
-
-- API requests via `GET/POST /api/{ModuleName}/{FunctionName}`
-- Maps to `app.a_run_any((ModuleName, FunctionName), **kwargs)`
-- Session management via signed cookies (HMAC-SHA256, stateless)
-- CloudM.Auth JWT validation on protected routes
-
-### `ws_worker.py` — WebSocket Worker
-
-Minimal processing handler:
-
-- Accepts connections, assigns `conn_id`
-- Forwards all messages to HTTP workers via ZeroMQ
-- Receives `WS_SEND` events from ZeroMQ → pushes to clients
-- No business logic in this layer
-
-### `event_manager.py` — ZeroMQ Event System
-
-```
-HTTP Worker  →  PUSH  →  Broker  →  PULL  →  App Instance
-App Instance →  PUB   →  Broker  →  SUB   →  All Workers
-HTTP Worker  →  REQ   →  Broker  →  REP   →  App Instance (RPC)
-```
-
-Throughput: ~100,000 msg/s.
-
-### `session.py` — Stateless Sessions
-
-HMAC-SHA256 signed cookies — no server-side session store needed, perfect for horizontal scaling.
-
-### `tauri_integration.py` — Desktop Support
-
-```python
-from tauri_integration import tauri_start_workers
-
-result = tauri_start_workers()
-# {"status": "ok", "http_url": "http://127.0.0.1:8000", "ws_url": "ws://127.0.0.1:8001"}
-```
-
-## Configuration
-
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `TB_ENV` | `development` | `development` / `production` / `tauri` |
-| `TB_COOKIE_SECRET` | — | **Required in production** (64+ chars) |
-| `TB_HTTP_PORT` | `8000` | HTTP worker base port |
-| `TB_WS_PORT` | `8010` | WebSocket worker port |
-
-### `tb-manifest.yaml`
+## Settings (`tb-manifest.yaml`)
 
 ```yaml
 workers:
+  app: toolboxv2.tb_web.default_app:app   # what the workers serve
   http:
-    enabled: true
-    instances: 2        # Scale to CPU core count in production
-    port: 8000
-  ws:
-    enabled: true
-    instances: 1
-    port: 8010
-
-environments:
-  production:
-    workers:
-      http:
-        instances: 4
+    - {host: 127.0.0.1, port: 8000, workers: 2, timeout: 30}
+  background: {min: 1, max: 4, keep_days: 7}
+nginx: {enabled: true, server_name: example.org, max_http_workers: 8}
+mods:
+  open_modules: []                        # public without login, never CloudM.*
+  admin_modules: [ToolBox]
+  level_requirements: {"MyMod.report": 2}
 ```
 
-## WebSocket Protocol
+There is no `config.yaml` any more. `workers.websocket`, `nginx.max_ws_workers` and `services.zmq` are ignored with a hint in the log.
 
-```json
-// Server → Client on connect
-{"type": "connected", "conn_id": "uuid"}
+## Paths of a web worker
 
-// Client → Server (any message)
-// Forwarded via ZeroMQ to HTTP workers
+| Path | What |
+|---|---|
+| routes of the app | see [FastTB](fasttb.md); they come first |
+| `/api/<Mod>/<function>` | function of a mod with `api=True` |
+| `/sse/<Mod>/<function>` | the same as event stream |
+| `/ws` | general connection, receives broadcasts |
+| `/ws/<Mod>/<handler>` | WebSocket handler of a mod |
+| `/auth/…`, `/health` | login, alive or not |
+| `/live`, `/metrics` | localhost or admin only |
 
-// Server → Client (response via ZMQ WS_SEND event)
-{"type": "response", "data": {...}}
-```
+## Who may do what
 
-## Nginx Configuration
+- A function whose name starts with `open` is public. Everything else needs a login, `admin_modules` an admin.
+- Behind nginx nobody counts as localhost.
+- A client without cookies offers its token as WebSocket subprotocol: `["tb", "tb.token.<token>"]`. Tokens in the address are ignored.
+- Requests that change something are refused when they come from a foreign page, over HTTP and WS.
+- `tb workers` creates the secret for logins on first start and keeps it in `<TB_HOME>/.env`.
 
-Generated automatically with `cli_worker_manager.py nginx-config`:
+## Moving from `utils/workers`
 
-```nginx
-upstream http_workers {
-    least_conn;
-    server 127.0.0.1:8000;
-    server 127.0.0.1:8001;
-}
-
-upstream ws_workers {
-    server 127.0.0.1:8010;
-}
-
-server {
-    listen 443 ssl;
-    server_name yourdomain.com;
-
-    # Rate limiting
-    limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
-
-    location /api/ {
-        limit_req zone=api burst=20;
-        proxy_pass http://http_workers;
-    }
-
-    location /ws/ {
-        proxy_pass http://ws_workers;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-    }
-}
-```
-
-## Performance
-
-| Component | Throughput |
-|-----------|-----------|
-| HTTP Worker (Waitress/WSGI) | ~5,000 req/s per worker |
-| WS Worker | ~10,000 concurrent connections |
-| ZeroMQ Broker | ~100,000 msg/s |
-
-## Production Checklist
-
-- [ ] Set `TB_COOKIE_SECRET` (64+ random chars)
-- [ ] Set `TB_ENV=production`
-- [ ] Configure SSL in nginx
-- [ ] Scale `http_worker.instances` to CPU core count
-- [ ] Adjust `ws_worker.max_connections` based on available RAM
-- [ ] Enable rate limiting in nginx config
-- [ ] Set up log rotation
-- [ ] Set `CLOUDM_JWT_SECRET` for auth (see [CloudM Auth](../mods/CloudM/auth.md))
-
-## File Structure
-
-```
-toolboxv2/utils/workers/
-├── __init__.py
-├── config.py               ← YAML configuration loader
-├── config.yaml             ← Default config
-├── event_manager.py        ← ZeroMQ event broker
-├── session.py              ← Signed cookie sessions
-├── server_worker.py        ← HTTP WSGI worker
-├── ws_worker.py            ← WebSocket worker
-├── cli_worker_manager.py   ← Orchestration CLI + Web UI
-├── toolbox_integration.py  ← ToolBoxV2 App instance bridge
-├── tauri_integration.py    ← Tauri desktop support
-└── requirements.txt
-```
+| Before | Now |
+|---|---|
+| `utils.workers.fast_tb.FastTB` | `toolboxv2.tb_web.FastTB` |
+| `FastTBHandler(app).as_wsgi_app(enable_ws=True)` + waitress | `app.serve(...)`; `as_wsgi_app()` stays, without WS |
+| `server_worker.ParsedRequest`, `session.SessionData` | `tb_web.request`, `tb_web.session` |
+| HTTP worker and WS worker, two ports | one worker, one port |
+| ZeroMQ broker, `event_manager`, `ws_bridge` | `toolboxv2.tb_com`, nothing to start |
+| `tb broker`, `tb session`, `tb ws_worker` | dropped; `tb http_worker` starts one web worker |
+| nginx site from before | sends `/ws` to a dead port. Once: `tb workers nginx-config --force`, then certbot again if it had changed the file |
+| `config.yaml` | `tb-manifest.yaml` |
 
 ## Related
 
-- Server Guide — Full production setup walkthrough
-- Manifest Reference — Worker configuration schema
-- System Stack — Where workers fit in the full architecture
-- Tauri App Architecture — Desktop app using `tauri_integration.py`
-- [Logs & Observability](../reference/logs.md) — LogSyncManager, OpenObserve, MinIO log sync
+- [FastTB](fasttb.md) — routes, WebSocket, SSE, background runs
+- [ServiceManager](service_manager.md) — autostart and restart
+- [tbjs](../frontend/tbjs.md) — the browser side

@@ -13,7 +13,7 @@ und meldet Erfolg.
 Run: python -m unittest toolboxv2.tests.test_core.test_mount_adoption -v
 """
 import unittest
-from toolboxv2.utils.workers.fast_tb import FastTB, Route
+from toolboxv2.tb_web.fasttb import FastTB, Route
 
 
 def _handler():

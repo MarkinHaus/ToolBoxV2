@@ -199,8 +199,12 @@ class Headers:
 
         return cls(**processed_headers, extra_headers=extra_headers)
 
-    def get(self, key):
-        return getattr(self, key)
+    def get(self, key, default=None):
+        name = key.replace("-", "_").lower()
+        value = vars(self).get("from_header" if name == "from" else name) if name != "extra_headers" else None
+        if value is None:
+            value = next((v for k, v in self.extra_headers.items() if k.lower() == key.lower()), None)
+        return default if value is None else value
 
     def to_dict(self) -> dict[str, str]:
         """Convert the Headers object back to a dictionary."""
@@ -2239,9 +2243,8 @@ class AppType:
 
     def start_server(self):
         from toolboxv2.utils.clis.cli_worker_manager import WorkerManager
-        from toolboxv2.utils.workers.config import load_config
+        from toolboxv2.tb_web.settings import load as load_config
         config = load_config()
-        print(config.nginx.static_root)
         if self.is_server:
             return
         WorkerManager(config).start_all()

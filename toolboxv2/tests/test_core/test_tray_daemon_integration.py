@@ -32,7 +32,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_report_sends_running_true(self, mock_urlopen):
         """TrayClient.report(running=True) sendet korrektes JSON."""
-        from toolboxv2.utils.workers.fast.tray_api import TrayClient
+        from toolboxv2.tb_core.localUI.tray_api import TrayClient
 
         client = TrayClient("test_daemon", label="Test Daemon")
         client.report(running=True, pid=12345, url="http://localhost:5000")
@@ -51,7 +51,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_shutdown_sends_running_false(self, mock_urlopen):
         """TrayClient.shutdown() sendet running=False."""
-        from toolboxv2.utils.workers.fast.tray_api import TrayClient
+        from toolboxv2.tb_core.localUI.tray_api import TrayClient
 
         client = TrayClient("test_worker")
         client.shutdown()
@@ -65,7 +65,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_notify_sends_message(self, mock_urlopen):
         """TrayClient.notify() sendet message an /tray/notify."""
-        from toolboxv2.utils.workers.fast.tray_api import TrayClient
+        from toolboxv2.tb_core.localUI.tray_api import TrayClient
 
         client = TrayClient("test_worker")
         client.notify("Test notification", level="warning")
@@ -81,7 +81,7 @@ class TestTrayClient(unittest.TestCase):
     def test_disabled_when_no_url(self):
         """TrayClient ohne TB_TRAY_URL ist disabled und crasht nicht."""
         os.environ.pop("TB_TRAY_URL", None)
-        from toolboxv2.utils.workers.fast.tray_api import TrayClient
+        from toolboxv2.tb_core.localUI.tray_api import TrayClient
 
         client = TrayClient("disabled_worker")
         self.assertFalse(client.enabled)
@@ -92,7 +92,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_network_error_silent(self, mock_urlopen):
         """Netzwerkfehler werden still geschluckt (best-effort)."""
-        from toolboxv2.utils.workers.fast.tray_api import TrayClient
+        from toolboxv2.tb_core.localUI.tray_api import TrayClient
 
         mock_urlopen.side_effect = ConnectionRefusedError("No server")
 
@@ -104,7 +104,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_heartbeat_thread_starts(self, mock_urlopen):
         """Heartbeat-Thread startet und published periodisch."""
-        from toolboxv2.utils.workers.fast.tray_api import TrayClient
+        from toolboxv2.tb_core.localUI.tray_api import TrayClient
 
         client = TrayClient("heartbeat_worker")
         client.report(running=True)
@@ -123,7 +123,7 @@ class TestTrayClient(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_report_stores_last_sent(self, mock_urlopen):
         """report() speichert last_sent für heartbeat."""
-        from toolboxv2.utils.workers.fast.tray_api import TrayClient
+        from toolboxv2.tb_core.localUI.tray_api import TrayClient
 
         client = TrayClient("store_worker")
         client.report(running=True, pid=99999, metric="42rps")
@@ -137,7 +137,7 @@ class TestHasActiveSubscribers(unittest.TestCase):
 
     def test_returns_bool(self):
         """has_active_subscribers gibt bool zurück und crasht nicht."""
-        from toolboxv2.utils.workers.fast.tray_api import has_active_subscribers
+        from toolboxv2.tb_core.localUI.tray_api import has_active_subscribers
 
         result = has_active_subscribers()
         self.assertIsInstance(result, bool)

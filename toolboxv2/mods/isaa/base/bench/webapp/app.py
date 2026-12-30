@@ -1,7 +1,6 @@
-"""Web-UI des Bench: Laeufe starten, live zusehen, von Hand bewerten, Berichte laden. Nur dieser Rechner."""
+"""Web-UI des Bench: Laeufe starten, live zusehen, Berichte vergleichen und laden. Nur dieser Rechner."""
 from __future__ import annotations
 
-import asyncio
 import io
 import json
 import os
@@ -9,13 +8,13 @@ import threading
 import zipfile
 from pathlib import Path
 
-from toolboxv2.mods.isaa.base.bench import llm, paths
+from toolboxv2.mods.isaa.base.bench import llm, own, paths, sandbox
 from toolboxv2.mods.isaa.base.bench.adapters import BUILTIN, adapter_names, check_target
+from toolboxv2.mods.isaa.base.bench.core import PROMPTS
 from toolboxv2.mods.isaa.base.bench.dashboard import Dashboard, render
-from toolboxv2.mods.isaa.base.bench.judge import Judge
-from toolboxv2.mods.isaa.base.bench.loader import _load_yaml, is_suite, load_tasks_checked, task_files
-from toolboxv2.mods.isaa.base.bench.review import apply_verdicts, judge_open, review_items
-from toolboxv2.mods.isaa.base.bench.runs import RUNNING, WAITING, RunManager, ctrl_c, safe_name
+from toolboxv2.mods.isaa.base.bench.loader import load_tasks
+from toolboxv2.mods.isaa.base.bench.runs import RunManager, ctrl_c, safe_name
+from toolboxv2.tb_core.lang import T
 
 PORT = 8791
 
@@ -24,22 +23,16 @@ def _task_sets() -> dict[str, Path]:
     return {"paket": paths.PKG_TASKS, "eigene": paths.own_tasks_dir()}
 
 
-def _suites(task_dir: Path) -> dict[str, Path]:
-    out = {}
-    for f in task_files(task_dir):
-        d = _load_yaml(f)
-        if is_suite(d):
-            out[d["id"]] = f
-    return out
-
-
 def _describe_tasks(d: Path) -> dict:
-    if not d.is_dir():
-        return {"count": 0, "suites": [], "path": str(d), "error": ""}
-    try:
-        return {"count": len(load_tasks_checked(d)), "suites": list(_suites(d)), "path": str(d), "error": ""}
-    except Exception as e:  # kaputte Aufgabe: im UI zeigen, UI bleibt bedienbar
-        return {"count": 0, "suites": [], "path": str(d), "error": str(e)}
+    out = {"tasks": [], "path": str(d), "error": ""}
+    if d.is_dir() and any(d.iterdir()):
+        try:
+            out["tasks"] = [{"id": t.id, "level": t.level, "title": t.title, "title_en": t.title_en, "timeout": t.timeout,
+                             "behavior": bool(t.behavior)}
+                            for t in load_tasks(d)]
+        except ValueError as e:     # kaputte Aufgabe: im UI zeigen, UI bleibt bedienbar
+            out["error"] = str(e)
+    return out
 
 
 def _adapters() -> list[dict]:
@@ -51,7 +44,7 @@ def _adapters() -> list[dict]:
                 check_target(name, "")
             except ValueError as e:
                 why = str(e)
-        out.append({"name": name, "ok": not why, "why": why})
+        out.append({"name": name, "ok": not why, "why": why, "local": name not in BUILTIN})
     return out
 
 
@@ -68,35 +61,18 @@ def _guarded(fn):
         try:
             return await fn(*a, **kw)
         except KeyError as e:
-            return 404, {"error": f"gibt es nicht: {e.args[0]}"}
+            return 404, {"error": T("{0} gibt es nicht", e.args[0])}
         except (ValueError, OSError) as e:
             return 400, {"error": str(e)}
     return wrapper
 
 
-def _background(work, state: dict) -> None:
-    """Laenger als eine Anfrage: eigener Thread. Ein Fehler steht mit Grund in `state`."""
-    def run():
-        try:
-            asyncio.run(work())
-        except Exception as e:
-            from toolboxv2 import get_logger
-            get_logger().exception("isaa bench: Arbeit im Hintergrund fehlgeschlagen")
-            state["error"] = f"{type(e).__name__}: {e}"
-        finally:
-            state["running"] = False
-    threading.Thread(target=run, daemon=True).start()
-
-
 def build_app(manager: RunManager | None = None):
-    from toolboxv2.utils.workers.fast_tb import FastTB
+    from toolboxv2.tb_web import FastTB
     app = FastTB(title="isaa bench")
     app.inject_style = False
     app.hot_reload = False
     m = app.bench = manager or RunManager()
-    review_lock = threading.Lock()
-    calib = {"running": False, "done": 0, "total": 0, "error": "", "profile": None}
-    judging: dict[str, dict] = {}  # Lauf -> Fortschritt des Judge beim Nachholen
 
     @app.get("/")
     async def index():
@@ -106,12 +82,19 @@ def build_app(manager: RunManager | None = None):
     @app.get("/api/config")
     @_guarded
     async def config():
-        profile = paths.load_judge_profile()
+        why = sandbox.docker_problem()
         return {"adapters": _adapters(), "providers": llm.known_providers(),
                 "tasks": {k: _describe_tasks(d) for k, d in _task_sets().items()},
-                "judge": {"chain": Judge().models, "profile": profile.to_dict() if profile else None},
+                "guide": own.guide(),
+                "docker": {"ok": not why, "why": why},
                 "models": list(dict.fromkeys(filter(None, (os.getenv(k) for k in (
                     "FASTMODEL", "COMPLEXMODEL", "BLITZMODEL", "SUMMARYMODEL")))))}
+
+    @app.post("/api/tasks")
+    @_guarded
+    async def example_task():
+        """Eine lauffaehige VFS-Aufgabe als Anfang."""
+        return {"path": str(own.new_task(own.EXAMPLE, vfs=True))}
 
     @app.get("/api/runs")
     @_guarded
@@ -123,23 +106,19 @@ def build_app(manager: RunManager | None = None):
     async def start(request):
         d = request.json_data
         if not isinstance(d, dict):
-            raise ValueError("JSON-Objekt erwartet")
+            raise ValueError(T("JSON-Objekt erwartet"))
         models = {}
         for x in d.get("models") or []:
             mid, model = (str(x.get(k) or "").strip() for k in ("id", "model"))
             if not mid or not model or mid in models:
-                raise ValueError(f"Modell ohne Namen oder doppelt: {x}")
+                raise ValueError(T("Modell ohne Namen oder doppelt: {0}", x))
             models[mid] = model
         task_dir = _task_sets().get(d.get("tasks") or "paket")
         if task_dir is None:
-            raise ValueError("Aufgaben: 'paket' oder 'eigene'")
-        suite = ""
-        if d.get("suite"):
-            suite = _suites(task_dir).get(d["suite"])
-            if suite is None:
-                raise ValueError(f"Suite '{d['suite']}' gibt es nicht")
-        rid = m.create(models, [str(a) for a in d.get("adapters") or []], task_dir, suite,
-                       [str(x) for x in d.get("modalities") or ["text"]], float(d.get("timeout") or 120))
+            raise ValueError(T("Aufgaben: mitgeliefert (paket) oder eigene"))
+        rid = m.create(models, [str(a) for a in d.get("adapters") or []], task_dir,
+                       [str(x) for x in d.get("only") or []], d.get("timeout") or None, d.get("sandbox") or "docker",
+                       PROMPTS if d.get("prompt") == "both" else [str(d.get("prompt") or "good")])
         m.tick()
         return {"id": rid}
 
@@ -154,42 +133,12 @@ def build_app(manager: RunManager | None = None):
         m.cancel(run_id)
         return m.status(run_id)
 
-    @app.get("/api/runs/{run_id}/review")
+    @app.post("/api/runs/{run_id}/retry")
     @_guarded
-    async def review(run_id: str, alle: str = ""):
-        return {"items": review_items(m.report_paths(run_id), alle=alle == "1"),
-                "judge": judging.get(run_id) or {"running": False, "done": 0, "total": 0, "error": "", "model": ""}}
-
-    @app.post("/api/runs/{run_id}/review")
-    @_guarded
-    async def verdict(run_id: str, request):
-        d = request.json_data or {}
-        if "passed" not in d:
-            raise ValueError("passed fehlt")
-        reports = m.report_paths(run_id)
-        with review_lock:
-            return {"saved": apply_verdicts(reports, {str(d.get("token")): d["passed"]})}
-
-    @app.post("/api/runs/{run_id}/judge")
-    @_guarded
-    async def judge(run_id: str, request):
-        """Judge auf offene Checks ansetzen: `tokens` oder alle. {"stop": true} beendet nach der laufenden Frage."""
-        d = request.json_data or {}
-        busy = (judging.get(run_id) or {}).get("running")
-        if d.get("stop"):
-            if busy:
-                judging[run_id]["stop"] = True
-            return {"ok": True}
-        if m.status(run_id)["status"] in (WAITING, RUNNING):
-            raise ValueError("Der Lauf ist noch nicht fertig")
-        reports, tokens = m.report_paths(run_id), d.get("tokens")
-        with review_lock:
-            if (judging.get(run_id) or {}).get("running"):
-                raise ValueError("Der Judge arbeitet schon an diesem Lauf")
-            state = judging[run_id] = {"running": True, "done": 0, "total": 0, "error": "", "model": ""}
-
-        _background(lambda: judge_open(reports, tokens, state, review_lock), state)
-        return {"ok": True}
+    async def retry(run_id: str):
+        m.retry(run_id)
+        m.tick()
+        return m.status(run_id)
 
     @app.get("/api/runs/{run_id}/log/{job_id}")
     @_guarded
@@ -202,7 +151,7 @@ def build_app(manager: RunManager | None = None):
     def _html(run_id: str) -> bytes:
         reports = m.report_paths(run_id)
         if not reports:
-            raise ValueError("Noch kein Bericht fertig")
+            raise ValueError(T("Noch kein Bericht fertig"))
         return Dashboard.generate([json.loads(p.read_text(encoding="utf-8")) for p in reports],
                                   f"Benchmark {run_id}").encode()
 
@@ -219,7 +168,7 @@ def build_app(manager: RunManager | None = None):
         """Auftraege aus beliebigen Laeufen in einem Bericht: jobs=<lauf>/<auftrag>,…"""
         wanted = list(dict.fromkeys(x for x in jobs.split(",") if x))
         if len(wanted) < 2:
-            raise ValueError("Zum Vergleichen mindestens zwei Berichte waehlen")
+            raise ValueError(T("Zum Vergleichen mindestens zwei Berichte wählen"))
         picked = []
         for x in wanted:
             run_id, _, job_id = x.partition("/")
@@ -231,7 +180,7 @@ def build_app(manager: RunManager | None = None):
         for run_id, r in picked:
             if names.count(r["model"]) > 1:  # dasselbe Modell aus zwei Laeufen
                 r["model"] += f" ({run_id})"
-        html = Dashboard.generate([r for _, r in picked], f"Vergleich: {len(picked)} Berichte").encode()
+        html = Dashboard.generate([r for _, r in picked], T("Vergleich: {0} Berichte", len(picked))).encode()
         if laden:
             return _download(html, "text/html; charset=utf-8", "bench-vergleich.html")
         return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, html
@@ -249,50 +198,7 @@ def build_app(manager: RunManager | None = None):
                 z.write(p, f"{safe_name(job['model_id'])}-{job['job_id'][:2]}.json")
         return _download(buf.getvalue(), "application/zip", f"bench-{run_id}.zip")
 
-    @app.get("/api/calibrate")
-    @_guarded
-    async def calibration():
-        return calib
-
-    @app.post("/api/calibrate")
-    @_guarded
-    async def calibrate_judge():
-        """Startet nur. FastTB beendet jede Anfrage nach 15 s, eine Kalibrierung darf laenger dauern."""
-        from toolboxv2.mods.isaa.base.bench.calibrator import calibrate
-        tasks = load_tasks_checked(paths.PKG_TASKS / "calibration")
-        with review_lock:
-            if calib["running"]:
-                raise ValueError("Die Kalibrierung laeuft schon")
-            calib.update(running=True, done=0, total=0, error="", profile=None)
-
-        async def work():
-            profile = await calibrate(tasks, on_progress=lambda done, total: calib.update(done=done, total=total))
-            if not profile.unreachable:
-                paths.save_judge_profile(profile)
-            calib["profile"] = profile.to_dict()
-        _background(work, calib)
-        return calib
-
     return app
-
-
-def local_only(handler, port: int):
-    """Nur eigene Seiten, nur eigene Routen. Host-Pruefung gegen DNS-Rebinding, Origin gegen fremde Seiten."""
-    wsgi = handler.as_wsgi_app(enable_ws=False)
-    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-
-    def guarded(environ, start_response):
-        origin = environ.get("HTTP_ORIGIN")
-        if environ.get("HTTP_HOST", "").lower() not in hosts or \
-                (origin and origin.lower() not in {f"http://{h}" for h in hosts}):
-            code, msg = "403 Forbidden", b"nur von diesem Rechner"
-        elif not handler.has_route(environ.get("PATH_INFO", "/"), environ.get("REQUEST_METHOD", "GET")):
-            code, msg = "404 Not Found", b"gibt es nicht"
-        else:
-            return wsgi(environ, start_response)
-        start_response(code, [("Content-Type", "text/plain; charset=utf-8"), ("Content-Length", str(len(msg)))])
-        return [msg]
-    return guarded
 
 
 def _scheduler(m: RunManager, stop: threading.Event):
@@ -301,22 +207,22 @@ def _scheduler(m: RunManager, stop: threading.Event):
         try:
             m.tick()
         except Exception:  # ein kaputter Lauf-Ordner darf die anderen Laeufe nicht anhalten
-            get_logger().exception("isaa bench: Starten von Auftraegen fehlgeschlagen")
+            get_logger().exception("isaa bench: could not start jobs")
             stop.wait(5)
 
 
 def serve(port: int = PORT) -> None:
-    from waitress import serve as waitress_serve
-
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
     app = build_app()
     stop = threading.Event()
     threading.Thread(target=_scheduler, args=(app.bench, stop), daemon=True).start()
-    print(f"  isaa bench: http://127.0.0.1:{port}  (Strg+C beendet die UI; laufende Aufträge laufen weiter)", flush=True)
+    print("  " + T("isaa bench: {0}  (Strg+C beendet die UI; laufende Aufträge laufen weiter)", f"http://127.0.0.1:{port}"),
+          flush=True)
     try:
-        wsgi = local_only(FastTBHandler(app), port)
-        with ctrl_c():
-            waitress_serve(wsgi, host="127.0.0.1", port=port, threads=8, _quiet=True)
-        print("  Beendet.", flush=True)
+        with ctrl_c():                  # before the port opens: Ctrl+C has to work from the first moment
+            # tb_web lets localhost in without login and checks host and origin itself
+            app.serve(host="127.0.0.1", port=port, blocking=False, allow_specialist=False).run()
+    except KeyboardInterrupt:
+        print("  " + T("Beendet."), flush=True)
     finally:
         stop.set()
+        app.close()

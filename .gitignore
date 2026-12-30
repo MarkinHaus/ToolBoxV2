@@ -140,6 +140,7 @@ ENV/
 # ToolBox runtime state (T2/F15)
 /.info/
 /logs/
+/toolboxv2/logs/
 /toolboxv2/.info/
 /toolboxv2/features_packed/
 /toolboxv2/features/*/.installed
@@ -156,3 +157,27 @@ client_secret.json
 google_credentials.json
 *.pem
 !toolboxv2/tb_logger/tests/certs/*.pem
+
+# --- 2026-12-29: repo-review Schritt 0 (review.md /global/sub/repo_review_2026-12-29) ---
+# Secrets + Runtime-State (nie committen)
+toolboxv2/config.yaml
+toolboxv2/services.json
+**/tbState.yaml
+toolboxv2/tb-manifest.yaml.lock
+cache.db.*
+test_cache.db.*
+# Autogenerierte Indizes / Artefakte
+.codegraph/
+toolboxv2/openobserve-data/
+toolboxv2/tbjs/node_modules/
+toolboxv2/tbjs/coverage/
+docs/.docs_index.json
+**/bench_out*/
+# IDE
+.idea/
+# Backup-Leichen
+*.bak
+*.bak_*
+*.wm-bak
+*.backup
+*.orig-backup

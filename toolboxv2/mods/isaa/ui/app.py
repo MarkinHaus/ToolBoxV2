@@ -16,17 +16,21 @@ import os
 from pathlib import Path
 from typing import Any
 
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.upload_manager import get_upload_manager
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.uploads import get_upload_manager
 
 from .chat_store import ChatStore
-from .stream_bridge import StreamBridge, BridgeBroadcaster
+from .stream_bridge import StreamBridge, BridgeBroadcaster, _load_agent_templates
 from .routes import chats as chats_routes
 from .routes import vfs as vfs_routes
 from .routes import agents as agents_routes
 from .routes import skills as skills_routes
 from .routes import running as running_routes
+from .routes import runs as runs_routes
 from .routes import tools as tools_routes
+from .routes import jobs as jobs_routes
+from .routes import live as live_routes
+from .routes import settings as settings_routes
 
 logger = logging.getLogger("isaa.ui")
 
@@ -96,6 +100,17 @@ class ChatWSHandler:
     async def on_connect(self, ctx) -> None:
         self._contexts[ctx.conn_id] = ctx
         logger.info("[ws] connect %s", ctx.conn_id)
+        self._later(self._start_jobs())
+
+    async def _start_jobs(self) -> None:
+        """Jobs run on the loop of the chats, because both use the same agents. Isaa itself is loaded
+        without a running loop here, so nothing else has started them."""
+        scheduler = getattr(getattr(self.bridge, "isaa", None), "job_scheduler", None)
+        if scheduler is None or scheduler._running:
+            return
+        await scheduler.start()
+        if self.bridge.isaa.config.get("catchup_missed_jobs", True):
+            await scheduler.fire_missed_jobs()
 
     async def on_disconnect(self, ctx) -> None:
         cid = self._connections.pop(ctx.conn_id, None)
@@ -172,6 +187,10 @@ class ChatWSHandler:
             if self._connections.get(ctx.conn_id) != chat_id:
                 return
             self._channels.setdefault(chat_id, set()).add(ctx.conn_id)
+            # Widgets of this chat may need templates the agent defined in another one.
+            meta = self.store.get_meta(chat_id)
+            for template in _load_agent_templates(self.store, meta.agent) if meta else ():
+                await ctx.send(template)
             await ctx.send({
                 "type": "resync_done",
                 "is_running": self.bridge.is_running(chat_id) if self.bridge else False,
@@ -184,21 +203,15 @@ class ChatWSHandler:
             await ctx.send({"type": "error", "error": "send hello first"})
             return
 
-        if op == "send":
+        if op in ("send", "steer"):
             text = (payload.get("text") or "").strip()
             atts = payload.get("attachments") or []
-            if not text and not atts:
-                return
-            meta = self.store.get_meta(chat_id) if self.store else None
-            agent = (meta.agent if meta else "") or "self"
-            if not self.bridge:
-                return
-            started = await self.bridge.start(chat_id, agent, text, atts)
-            if not started:
-                await ctx.send({"type": "warning", "message": "already running"})
-            # Auto-title from first user message if empty
-            if meta and (not meta.title or meta.title == "New Chat"):
-                self.store.update_meta(chat_id, title=text[:40])
+            if (text or atts) and self.bridge:
+                await self._say(ctx, chat_id, text, atts)
+
+        elif op == "resume":
+            if self.bridge:
+                await self.bridge.resume(chat_id)
 
         elif op == "pause":
             if self.bridge:
@@ -218,12 +231,14 @@ class ChatWSHandler:
             step_id = payload.get("step_id")
             if not step_id or not self.store:
                 return
-            self._later(self._rollback(chat_id, step_id))
+            if self.bridge:
+                self._later(self.bridge.rollback(chat_id, step_id))
 
         elif op == "widget_action":
             # Widget emitted an action back to us. Three sub-actions:
             #   - "set_var": persist + broadcast (no agent involvement needed)
-            #   - others: persist as event frame; the agent can pick it up next turn
+            #   - others: persist as event frame
+            #   - "submit" of a form also comes with its answers as `text`: a message of the user
             widget_id = payload.get("widget_id", "")
             action = payload.get("action", "")
             data = payload.get("payload", {})
@@ -243,7 +258,7 @@ class ChatWSHandler:
                     "type": "var_set", "scope": scope, "key": key, "value": value,
                 })
             else:
-                # Surface as an event frame so the agent (or later replay) sees it.
+                # An event frame, so a replay knows it too.
                 frame = {
                     "type": "widget_event",
                     "widget_id": widget_id,
@@ -253,16 +268,24 @@ class ChatWSHandler:
                 if self.store:
                     self.store.append(chat_id, frame)
                 await self.broadcast(chat_id, frame)
+                text = str(payload.get("text") or "").strip()
+                if action == "submit" and text and self.bridge:
+                    await self._say(ctx, chat_id, text, [])
 
-    async def _rollback(self, chat_id: str, step_id: str) -> None:
-        if self.bridge:
-            await self.bridge.cancel(chat_id, wait=True)  # else the run writes on behind the cut
-        new_last = self.store.truncate_after(chat_id, step_id)
-        self.store.update_meta(chat_id, run_id=None)
-        await self.broadcast(chat_id, {
-            "type": "rollback_done",
-            "new_last_seq": new_last,
-        })
+    async def _say(self, ctx, chat_id: str, text: str, atts: list[dict]) -> None:
+        """A message of the user: a hint while the agent runs, else the start of a run."""
+        if self.bridge.is_running(chat_id):
+            hint = text + "".join(f"\n\n[Attached: {a['vfs_path']}]" for a in atts if a.get("vfs_path"))
+            if await self.bridge.steer(chat_id, hint):
+                return
+        meta = self.store.get_meta(chat_id) if self.store else None
+        agent = (meta.agent if meta else "") or "self"
+        if not await self.bridge.start(chat_id, agent, text, atts):
+            await ctx.send({"type": "warning", "message": "already running"})
+            return
+        # Auto-title from first user message if empty
+        if meta and (not meta.title or meta.title == "New Chat"):
+            self.store.update_meta(chat_id, title=text[:40])
 
     async def broadcast(self, chat_id: str, frame: dict) -> None:
         """Send a frame to every WS connection subscribed to this chat."""
@@ -310,6 +333,8 @@ def build_app(tb_app=None) -> FastTB:
     # Static mount: relative to this file
     static_dir = Path(__file__).parent / "static"
     app.mount_static("/static", str(static_dir))
+    from toolboxv2.tb_core.localUI.app import STATIC as local_ui_static
+    app.mount_static("/plex", str(local_ui_static))     # IBM Plex for the widgets (widget.css)
 
     ctx = {
         "isaa": isaa,
@@ -324,7 +349,11 @@ def build_app(tb_app=None) -> FastTB:
     agents_routes.register(app, ctx)
     skills_routes.register(app, ctx)
     running_routes.register(app, ctx)
+    runs_routes.register(app, ctx)
     tools_routes.register(app, ctx)
+    jobs_routes.register(app, ctx)
+    settings_routes.register(app, ctx)
+    live_routes.register(app, ctx)
 
     @app.get("/api/omni")
     async def omni_modes():
@@ -350,11 +379,12 @@ def build_app(tb_app=None) -> FastTB:
     # Index
     @app.get("/")
     async def index():
+        from toolboxv2.tb_core.lang import language
         idx = static_dir / "index.html"
-        return idx.read_text(encoding="utf-8")
+        return idx.read_text(encoding="utf-8").replace('lang="de"', f'lang="{language()}"', 1)
 
     # WebSocket
-    @app.websocket("/ws/open_chat")
+    @app.websocket("/ws/chat")
     class _WS:
         async def on_connect(self, conn_id, session, ctx=None, **kw):
             # Accept either signature; build a WebSocketContext-like accessor.
@@ -421,18 +451,10 @@ def __getattr__(name: str):
 
 
 def main(host: str = "127.0.0.1", port: int = 8765) -> None:
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
+    from toolboxv2.tb_core.localUI import own_apps
     app = build_app()
-    wsgi_app = FastTBHandler(app).as_wsgi_app(enable_ws=True)
-
-    print(f"[ISAA UI] serving on http://{host}:{port}")
-    try:
-        from waitress import serve as _serve
-        _serve(wsgi_app, host=host, port=port, threads=int(os.getenv("ISAA_UI_THREADS", "32")))
-    except ImportError:
-        logger.warning("[ISAA UI] waitress not installed, falling back to wsgiref.simple_server")
-        from wsgiref.simple_server import make_server
-        make_server(host, port, wsgi_app).serve_forever()
+    own_apps.attach(app)
+    app.serve(host=host, port=port)
 
 
 if __name__ == "__main__":

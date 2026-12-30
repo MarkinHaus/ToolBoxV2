@@ -12,10 +12,7 @@
 
   function url() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    // One local WS port for worker manager, Tauri and FastTB (ws_worker.port 8468).
-    // Override via window.__TB_WS_PORT__.
-    const port = window.__TB_WS_PORT__ || '8468';
-    return `${proto}//${location.hostname}:${port}/ws/open_chat`;
+    return `${proto}//${location.host}/ws/chat`;      // tb_web: HTTP and WS on one port
   }
 
   class WS {

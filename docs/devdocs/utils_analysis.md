@@ -141,9 +141,9 @@ Docs die auf undokumentierte Module verweisen:
 | # | Datei | Doc-Datei | Status |
 |---|-------|-----------|--------|
 | 5 | `extras/registry_client.py` | [registry_client.md](registry_client.md) | ✅ Erstellt |
-| 6 | `clis/cli_worker_manager.py` | [cli_worker_manager.md](cli_worker_manager.md) | ✅ Erstellt |
-| 7 | `workers/ws_worker.py` | [ws_worker.md](ws_worker.md) | ✅ Erstellt |
-| 8 | `workers/toolbox_integration.py` | [toolbox_integration.md](toolbox_integration.md) | ✅ Erstellt |
+| 6 | `clis/cli_worker_manager.py` | cli_worker_manager.md (entfernt, siehe [Web Runtime](../runtime/index.md)) | ✅ Erstellt |
+| 7 | `workers/ws_worker.py` | ws_worker.md (entfernt, siehe [Web Runtime](../runtime/index.md)) | ✅ Erstellt |
+| 8 | `workers/toolbox_integration.py` | toolbox_integration.md (entfernt, siehe [Web Runtime](../runtime/index.md)) | ✅ Erstellt |
 | 9 | `manifest/service_manager.py` | [manifest_service_manager.md](manifest_service_manager.md) | ✅ Erstellt |
 
 ### P3 User-Facing — ABGESCHLOSSEN ✅ (2025-01-18)
@@ -200,11 +200,11 @@ Folgende Doc-Referenzen zeigen auf Module, die (vorher) keine eigene Doku hatten
 
 | Source Doc | Referenziert | Problem | Status |
 |------------|-------------|---------|--------|
-| `runtime/session.md` | `workers/toolbox_integration.py` (`AccessController`) | Keine Doku | ✅ → [toolbox_integration.md](toolbox_integration.md) |
+| `runtime/session.md` | `workers/toolbox_integration.py` (`AccessController`) | Keine Doku | ✅ → toolbox_integration.md (entfernt, siehe [Web Runtime](../runtime/index.md)) |
 | `mods/CloudM/index.md` | `extras/registry_client.py` | Registry-Client undokumentiert | ✅ → [registry_client.md](registry_client.md) |
 | `mods/CloudM/mod_manager.md` | `extras/registry_client.py` | Mod-Manager nutzt Registry-Client | ✅ → [registry_client.md](registry_client.md) |
-| `services/cli.md` | `clis/cli_worker_manager.py` | Worker/Nginx Management CLI undokumentiert | ✅ → [cli_worker_manager.md](cli_worker_manager.md) |
-| `runtime/event_manager.md` | `workers/ws_worker.py` | WSWorker undokumentiert | ✅ → [ws_worker.md](ws_worker.md) |
+| `services/cli.md` | `clis/cli_worker_manager.py` | Worker/Nginx Management CLI undokumentiert | ✅ → cli_worker_manager.md (entfernt, siehe [Web Runtime](../runtime/index.md)) |
+| `runtime/event_manager.md` | `workers/ws_worker.py` | WSWorker undokumentiert | ✅ → ws_worker.md (entfernt, siehe [Web Runtime](../runtime/index.md)) |
 
 ---
 

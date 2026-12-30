@@ -790,6 +790,8 @@ class AgentModelData(BaseModel):
     # Execution engine selector: "v3" (default ExecutionEngine) or "page"
     # (bounded page+tail PageExecutionEngine drop-in, see Agent/page/compat_v3.py).
     engine: str = "v3"
+    # Engine of the sub-agents: "v3" or "page"; None = isaa.engine.sub_agent_engine of the manifest; ISAA_SUB_AGENT_ENGINE wins
+    sub_agent_engine: str | None = None
     temperature: float = 0.7
     max_tokens: int = 2048
     max_input_tokens: int = 32768
@@ -805,6 +807,8 @@ class AgentModelData(BaseModel):
     enable_lsp: bool = True
     # job tools (spawn_sub_agent etc.); False = tools ausgeblendet
     enable_jobs: bool = True
+    # looks up and builds for the ToolBox; None = nobody chose, then only "self" (extras/system_knowledge)
+    system_knowledge: bool | None = None
     enable_docker: bool = True
     docker_config: DockerConfig | None = None
     obs_config: ObservabilityConfig = field(default_factory=ObservabilityConfig)

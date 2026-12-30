@@ -55,19 +55,17 @@ def register(app, ctx):
 
     @app.post("/api/vfs/upload")
     async def upload(request):
-        # Multipart parsing from request.form_data
         fd = request.form_data or {}
         session_id = _form_field(fd, "session_id")
         if not session_id:
             return (400, {"error": "session_id required"})
         target_dir = _form_field(fd, "path", "/uploads")
 
-        file_field = fd.get("file")
-        if not file_field:
+        sent = request.files.get("file")
+        if sent is None:
             return (400, {"error": "file required"})
-
-        # ParsedRequest exposes file as dict {filename, content_type, data: bytes} OR string content
-        filename, data, content_type = _extract_file(file_field)
+        filename = os.path.basename(sent.filename.replace("\\", "/")) or "upload.bin"
+        data, content_type = sent.read(), sent.content_type
         if not data:
             return (400, {"error": "empty file"})
 
@@ -92,7 +90,15 @@ def register(app, ctx):
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             text = f"[binary upload: {meta.filename} ({len(data)} bytes)]"
-        vfs.create(vfs_path, text)
+        # An earlier message still points to its own file: another content gets another name.
+        stem, _, ext = meta.filename.rpartition(".")
+        n = 1
+        while vfs.read(vfs_path).get("content", text) != text:
+            n += 1
+            vfs_path = _join(target_dir, f"{stem}_{n}.{ext}" if stem else f"{meta.filename}_{n}")
+        result = vfs.write(vfs_path, text)
+        if not result.get("success"):
+            return (400, {"error": result.get("error", "not written")})
 
         return {"ok": True, "upload_id": meta.upload_id, "vfs_path": vfs_path}
 
@@ -170,21 +176,6 @@ def _form_field(fd, key: str, default: str = "") -> str:
     if isinstance(v, dict):  # could be file dict; coerce to filename
         return v.get("filename") or default
     return str(v)
-
-
-def _extract_file(field):
-    """Return (filename, bytes, content_type) from a form-file field."""
-    if isinstance(field, dict):
-        data = field.get("data") or field.get("content") or b""
-        if isinstance(data, str):
-            data = data.encode("utf-8")
-        return field.get("filename", "upload.bin"), data, field.get("content_type")
-    # Worst case: just a string
-    if isinstance(field, str):
-        return "upload.txt", field.encode("utf-8"), "text/plain"
-    if isinstance(field, (bytes, bytearray)):
-        return "upload.bin", bytes(field), "application/octet-stream"
-    return "upload.bin", b"", None
 
 
 def _join(base: str, name: str) -> str:

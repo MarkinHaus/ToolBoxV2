@@ -63,17 +63,6 @@ class StartTest(unittest.TestCase):
         self.assertNotEqual(port, ui.port)
         ui.ready()
 
-    def test_without_waitress_one_clear_line(self):
-        block = self.home.root / "block"
-        block.mkdir()
-        (block / "waitress.py").write_text("raise ImportError('gesperrt')\n")
-        env = self.home.env()["PYTHONPATH"]
-        p = self.home.tb("local-ui", "--no-browser", "--port", free_port(), PYTHONPATH=f"{block}:{env}")
-        out = p.stdout + p.stderr
-        self.assertEqual(1, p.returncode, out[-1500:])
-        self.assertIn('pip install "toolboxv2[web]"', out)
-        self.assertNotIn("Traceback", out)
-
     def test_word_ui_in_other_commands_is_not_caught(self):
         """W1: `tb -c isaa ui` darf nicht die localUI starten."""
         p = self.home.tb("-c", "CloudM", "ui")
@@ -88,7 +77,11 @@ class SurfaceTest(unittest.TestCase):
         for start in ("from toolboxv2 import get_app\nfrom toolboxv2.init_onboarding import launch_ui\n"
                       "launch_ui(get_app('t'), prefer='web', port={port})",
                       "import sys\nsys.argv = ['x', '--http-port', '{port}', '--no-ws']\n"
-                      "from toolboxv2.utils.workers.tauri_integration import main\nmain()"):
+                      "from toolboxv2.tb_core.localUI.desktop import main\nmain()",
+                      # `tb gui build` packs the file as a script, not as a module
+                      "import runpy, sys\nsys.argv = ['x', '--http-port', '{port}']\n"
+                      "import toolboxv2.tb_core.localUI as m\n"
+                      "runpy.run_path(m.__path__[0] + '/desktop.py', run_name='__main__')"):
             with self.subTest(start.splitlines()[-1]):
                 home = Home(samples=False)
                 self.addCleanup(home.close)
@@ -99,6 +92,15 @@ class SurfaceTest(unittest.TestCase):
                 self.addCleanup(ui.stop)
                 ui.ready()
                 self.assertEqual(200, ui.raw("GET", "/tray/state")[0], "Tray braucht seine Schnittstelle weiter")
+
+    def test_installed_desktop_app_comes_first(self):
+        from unittest import mock
+        from toolboxv2.init_onboarding import launch_ui
+        from toolboxv2.utils.clis import tauri_cli
+        with mock.patch.object(tauri_cli, "get_installed_app_path", return_value="/app"), \
+                mock.patch.object(tauri_cli, "run_app", autospec=True) as run:
+            self.assertEqual(launch_ui(None, prefer="tauri", port=8467), "tauri")
+        self.assertEqual(run.call_args.kwargs["http_port"], 8467)
 
 
 if __name__ == "__main__":

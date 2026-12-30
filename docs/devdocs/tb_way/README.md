@@ -37,6 +37,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 13. **Ein Testeingang.** Getestet wird über `tb --test`: Bereiche als Namespace in `conftest.py`, Stufen fast (< 2 s) / slow / online (Live, Betrieb), Default fast + slow, parallel mit Live-Ausgabe. Details: [`testen/konvention.md`](testen/konvention.md) *(umgesetzt in OODA 4: [Specs](testen/specs.md), [OODA 4](testen/OODA4_bericht.md), [OODA 5](testen/OODA5_bericht.md), abgeschlossen)*.
 14. **Oberflächen ziehen mit.** Was in `tb_core` umzieht oder dort erweitert wird, ist erst fertig, wenn es in localUI, localCLI und (sobald gebaut) als MCP-Tool für Agenten benutzbar und dort getestet ist. Details und Checkliste: [`oberflaechen.md`](oberflaechen.md).
 15. **Zwei Sprachen, immer.** Jeder Text, den ein Mensch sieht, gibt es auf Deutsch und Englisch: Web, CLI, Einrichtung, Installer-Fenster, neue Mods. Er entsteht mit beiden Fassungen im selben Commit; `app.language` im Manifest entscheidet. Code-Kommentare und Logs bleiben englisch. Anleitung: [`lang/README.md`](../../../toolboxv2/tb_core/lang/README.md). Wächter: `test_language.py`.
+16. **Bausteine stehen unten.** Kein `tb_*` importiert aus `utils`, `toolbox`, `mods` oder `flows`, auch nicht lazy in einer Funktion und nicht über `from toolboxv2 import get_app`. Was ein Baustein von dort braucht, zieht in einen Baustein um. `tb_core` hat noch eine Restliste, sie darf nur kürzer werden. Wächter: `test_tb_import_rule.py`.
 
 ## 4. Rollen
 
@@ -52,13 +53,15 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
 |---|---|---|
 | `tb_manifest` | `TB_HOME`, alle Zustandspfade, Manifest laden/speichern, Instanzen, Converter | [Aufbau](tb_manifest/01_aufbau.md) · [Entwickeln & Testen](tb_manifest/02_entwickeln.md) · [Verwendung](tb_manifest/03_verwendung.md) |
 | `tb_logger` | System- und Audit-Log in `TB_HOME/logs`, Anonymisierung, Senden an OpenObserve, `tb logs` | [Aufbau](tb_logger/01_aufbau.md) · [Entwickeln & Testen](tb_logger/02_entwickeln.md) · [Verwendung](tb_logger/03_verwendung.md) |
-| `tb_com` | Nachrichten, große Daten und Aufgaben zwischen TB-Prozessen, auch auf anderen Rechnern; `tb com` | [Specs](../../../toolboxv2/tb_com/specs.md) · [Verwendung](../../../toolboxv2/tb_com/README.MD) |
-| `isaa bench` | Modelle, FlowAgent, pi und hermes mit denselben Aufgaben vergleichen; Judge mit Handbewertung, Web-UI | [Specs](isaa_bench/specs.md) · [Aufbau](isaa_bench/OODA4_bericht.md) · [Bedienung](../../../toolboxv2/mods/isaa/base/bench/Readme.md) |
+| `tb_com` | Nachrichten, große Daten und Aufgaben zwischen TB-Prozessen, auch auf anderen Rechnern; `tb com` | [Specs](../../../toolboxv2/tb_com/md/specs.md) · [Verwendung](../../../toolboxv2/tb_com/README.MD) |
+| `isaa bench` | Agenten lösen echte Entwicklungsschritte in einer Sandbox, ein Grader ohne LLM prüft den Endzustand; Web-UI | [Specs](isaa_bench/v2/specs.md) · [Aufbau](isaa_bench/v2/OODA4_bericht.md) · [Bedienung](../../../toolboxv2/mods/isaa/base/bench/Readme.md) |
 | `localUI` | Lokale Oberfläche: Übersicht, CLI-Studio, Werkstatt für Abläufe und Mods | [Specs](../../../toolboxv2/tb_core/localUI/specs.md) · [Aufbau](../../../toolboxv2/tb_core/localUI/OODA1c_shell.md) · [Oberflächen-Regel](oberflaechen.md) |
 
 **Neuer Baustein?** Lege `tb_way/<baustein>/` mit denselben drei Dateien an, trage ihn in diese Tabelle und in `AGENTS.md` ein und ergänze §3, wenn eine neue Regel entstanden ist.
 
-**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md) · [tb_data Phase 5 (Tests)](prompts/tb_data_phase5_tests.md) · [tb_data Phase 6 (Implementierung)](prompts/tb_data_phase6_impl.md) · [tb_data Phase 9 (Umstellung)](prompts/tb_data_phase9_umstellung.md). Sie werden in eine neue Session kopiert.
+**Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md) · [tb_com Phase 7 (Validierung mit isaa)](prompts/tb_com_phase7_validierung.md) · [tb_data Phase 5 (Tests)](prompts/tb_data_phase5_tests.md) · [tb_data Phase 6 (Implementierung)](prompts/tb_data_phase6_impl.md) · [tb_data Phase 9 (Umstellung)](prompts/tb_data_phase9_umstellung.md). Sie werden in eine neue Session kopiert.
+
+**tb_core:** [OODA 1 Analyse](../../../toolboxv2/tb_core/OODA1_analyse.md) (wartet auf Antworten) · [Bereitschaft und Vorschlag für den Schnitt](tb_core/00_bereitschaft.md)
 
 **CloudM-Umbau:** vorgemerkte Aufgaben aus tb_data (C1–C6, dazu Messwerte) in [`tb_data/specs.md` §19.3](../../../toolboxv2/tb_data/specs.md)
 

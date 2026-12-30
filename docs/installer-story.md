@@ -8,7 +8,7 @@
 |-------|-----------------|-------|-------------|
 | **USER (Desktop)** | Tauri-Installer (`SimpleCore_*_x64-setup.exe` / `.msi` / `.dmg` / `.AppImage` / `.deb` / `.rpm`) | `%LOCALAPPDATA%/ToolBoxV2` (Windows) · `/Applications/ToolBoxV2` (macOS) · `/opt/toolboxv2` (Linux) | Doppelklick → `simple-core.exe` / `simple-core` Binary |
 | **USER (CLI)** | `curl -fsSL https://get.simplecore.app | bash` (installer.sh) oder installer.ps1 | `$INSTALL_PATH` (default: `~/.local/share/toolboxv2` Linux, `%LOCALAPPDATA%/toolboxv2` Win) | `tb` im PATH (Wrapper `bin/tb.cmd` bzw. Kanon `%LOCALAPPDATA%/toolboxv2/bin/tb.exe`) |
-| **SERVER** | installer.sh, Mode `native` oder `uv` | `/opt/toolboxv2` (typisch) | `tb workers start` (Manager :9010, UI :8467, WS :8468) |
+| **SERVER** | installer.sh, Mode `native` oder `uv` | `/opt/toolboxv2` (typisch) | `tb workers start` (Manager :9010, UI :8467) |
 | **DEV / HOMELAB** | installer.sh, Mode `uv` (oder git clone + `pip install -e .`) | beliebig (typ. `~/ToolBoxV2`) | `tb -m icli` + `tb --test` (braucht tb-registry Sibling!) |
 
 ## Installer-Modi (installer.sh / installer.ps1)
@@ -36,10 +36,9 @@
 | Port | Was | Wer |
 |------|-----|-----|
 | **8467** | local-ui (HTTP, /health) | fast_tb server |
-| **8468** | WebSocket | worker ws_worker |
 | **9010** | Manager-API (Cluster-Secret-Gate; `/` und `/api/health` offen) | cli_worker_manager |
 | 9000/9001 | MinIO (Storage) | nur bei Storage-Mod |
-| 8000 | Worker-HTTP (intern) | http_worker |
+| 8000 | Web-Worker: HTTP, WS, SSE (intern) | tb_web |
 
 ## Kanon-Pfade (launch.rs tb_candidates — Reihenfolge!)
 

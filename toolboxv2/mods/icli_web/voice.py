@@ -1,9 +1,5 @@
 """
-Voice WebSocket handler for /icli/voice.
-
-Registers with the existing WSWorker on the configured WS port.
-In debug_runner, the debug_runner can optionally proxy /icli/voice to the
-same port (see patch below). In production, nginx already routes WS there.
+Voice session over one WebSocket: VoiceSession(ws).handle(). Not mounted anywhere yet.
 
 Protocol (client → server):
   {"type": "query", "agent": "self", "text": "..."}
@@ -146,24 +142,3 @@ class WebAudioSink:
             await self.ws.send(chunk)
         except Exception:
             pass
-
-
-# ─── Registration hook ────────────────────────────────────────────────────────
-# Called by WSWorker on startup to register /icli/voice as a path.
-
-def register(ws_worker) -> None:
-    """Wire /icli/voice to VoiceSession."""
-    async def _handler(ws, path):
-        if path != "/icli/voice":
-            await ws.close()
-            return
-        await VoiceSession(ws).handle()
-
-    # WSWorker exposes add_path or register_handler; shape TBD
-    if hasattr(ws_worker, "add_path"):
-        ws_worker.add_path("/icli/voice", _handler)
-    elif hasattr(ws_worker, "register_handler"):
-        ws_worker.register_handler("/icli/voice", _handler)
-    else:
-        log.warning("WSWorker has no known registration method — "
-                    "add manually in ws_worker.py")

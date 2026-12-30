@@ -33,7 +33,8 @@ AREAS = {
     "core": ("toolboxv2/tests/test_core", "toolboxv2/tests/test_gitignore.py",
              "toolboxv2/tests/test_testumgebung_isoliert.py"),
     "mini": ("toolboxv2/tests/test_mini",),
-    "web": ("toolboxv2/tests/test_web",),
+    # tb_web (specs §17): eigener Prozess, echte Ports und Kindprozesse
+    "web": ("toolboxv2/tests/test_web", "toolboxv2/tb_web/tests", "toolboxv2/mods/Minu/tests"),
     "isaa": ("toolboxv2/tests/test_isaa", "tests/test_isaa",
              "toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py",
              "toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py",
@@ -93,7 +94,12 @@ OWN_RUN = {
 # kurse ersetzt beim Import sys.modules["toolboxv2"] durch einen Stub (test_store.py);
 # data: tb_data (Store-Cache, Poll-Thread, Uhr-Double) wie tb_logger.
 # com: misst Umlaufzeiten zwischen echten Prozessen, vertraegt keine Nachbarn.
-OWN_PROCESS = ("tb_logger", "kurse", "data", "com")
+# web2: misst Antwortzeiten unter Last, vertraegt keine Nachbarn.
+OWN_PROCESS = ("tb_logger", "kurse", "data", "com", "web")
+
+# Bereiche ohne geteilten Zustand zwischen Tests (kein setUpClass, eigenes TB_HOME je Test): freie Worker
+# nehmen einzelne Tests statt ganzer Dateien, sonst haengt der Lauf am Ende an der laengsten Datei.
+SPREAD = ("com",)
 
 # Nicht gesammelt (E15, F8/F9). Pfad -> Grund.
 EXCLUDED = {
@@ -120,8 +126,9 @@ ONLINE = frozenset({
     'toolboxv2/tests/test_localui/test_ui_more.py',
     'toolboxv2/tests/test_localui/test_webrequest.py',
     'toolboxv2/tests/test_localui/test_workshop.py',
-    # isaa bench: echter Browser
+    # isaa bench: echter Browser, Docker (baut beim ersten Lauf das Image)
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_docker.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py',
     'toolboxv2/mods/isaa/model_tool_test.py',
@@ -185,8 +192,7 @@ SLOW = frozenset({
     # isaa bench: Befehl und Web-UI als echte Unterprozesse
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_laeufe.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',
-    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::AufgabenPruefungTest::test_cli_meldet_mit_exit_code',
-    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::PromptBeispieleTest::test_cli_gibt_beide_prompts_aus',
+    'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::ValidateTest',
     # tb_data P5 (V4): seriell gemessen >= 1,5 s (Unterprozesse `tb data …`, Busy-Timeout, 3 Prozesse)
     'toolboxv2/tb_data/tests/test_cli.py',
     'toolboxv2/tb_data/tests/test_concurrency.py',
@@ -194,8 +200,10 @@ SLOW = frozenset({
     # tb_com P5 (V4): >= 1,3 s gemessen (Kindprozesse, Ausfaelle, Wartezeiten nach Spec)
     'toolboxv2/tb_com/tests/test_link.py',
     'toolboxv2/tb_com/tests/test_p6.py::ManifestInUseTest::test_broken_manifest_does_not_stop_the_bus',
+    'toolboxv2/tb_com/tests/test_p6.py::HubLivesTest::test_hub_outlives_a_node_that_leaves_or_dies',
     'toolboxv2/tb_com/tests/test_cli.py',
     'toolboxv2/tb_com/tests/test_share.py',
+    'toolboxv2/tb_com/tests/test_share_large.py::LargeShareTest::test_large_file_does_not_fill_the_ram',
     'toolboxv2/tb_com/tests/test_hub.py::LoadTest',
     'toolboxv2/tb_com/tests/test_hub.py::FailoverTest',
     'toolboxv2/tb_com/tests/test_streams.py::StreamTest::test_one_gib_fast_and_small_memory',
@@ -210,6 +218,27 @@ SLOW = frozenset({
     'toolboxv2/tb_com/tests/test_tasks.py::StatusTest',
     'toolboxv2/tb_com/tests/test_tasks.py::FailTest',
     'toolboxv2/tb_com/tests/test_tasks.py::CancelTest::test_cancel_while_waiting_never_runs',
+    # tb_web P5 (V4): >= 1,3 s gemessen (Kindprozesse, Ausfaelle, Zeitlimits, echter nginx)
+    'toolboxv2/tb_web/tests/test_runs.py::ControlTest',
+    'toolboxv2/tb_web/tests/test_runs.py::KeepTest',
+    'toolboxv2/tb_web/tests/test_runs.py::LostWorkerTest',
+    'toolboxv2/tb_web/tests/test_runs.py::TriesTest',
+    'toolboxv2/tb_web/tests/test_runs.py::ApiTest::test_events_are_live',
+    'toolboxv2/tb_web/tests/test_runs.py::ApiTest::test_parallel_limits_one_worker',
+    'toolboxv2/tb_web/tests/test_bg.py',
+    'toolboxv2/tb_web/tests/test_sse.py::SseTest::test_no_time_limit',
+    'toolboxv2/tb_web/tests/test_sse.py::SseTest::test_events_arrive_one_by_one',
+    'toolboxv2/tb_web/tests/test_server.py::TimeoutTest',
+    'toolboxv2/tb_web/tests/test_server.py::CloseTest',
+    'toolboxv2/tb_web/tests/test_server.py::PortRoleTest',
+    'toolboxv2/tb_web/tests/test_server.py::HttpTest::test_blocking_handlers_do_not_stop_websockets',
+    'toolboxv2/tb_web/tests/test_ws.py::LoadTest',
+    'toolboxv2/tb_web/tests/test_access.py::DeviceTrustTest',
+    'toolboxv2/tb_web/tests/test_access.py::ClientIpTest',
+    'toolboxv2/tb_web/tests/test_settings.py::SettingsTest::test_wrong_values_are_loud',
+    'toolboxv2/tb_web/tests/test_fasttb.py::FastTbTest::test_cpu_processes_recover_and_end_with_the_worker',
+    'toolboxv2/tb_web/tests/test_isolation.py::IsolationTest::test_full_use_loads_only_tb_modules',
+    'toolboxv2/tb_web/tests/test_nginx.py',
     # OODA 5: Waechter B1/B2 (echte Unterprozesse)
     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestAbbruchOhneWaisen',
     'toolboxv2/tests/test_core/test_testeingang_waechter.py::TestEigeneVenvSammeltEigenenBaum',
@@ -368,7 +397,22 @@ from pathlib import Path as _Path  # noqa: E402
 
 # Das Checkout dieses Laufs ist der Ordner dieser conftest.py (bei einem Lauf in einem
 # fremden Baum, z. B. dem Fake-Baum der Testeingang-Tests, also nicht das echte Repo).
-_SCHREIBSCHUTZ = Schreibschutz(repo=_Path(__file__).resolve().parent)
+def _hat_worker(argv) -> bool:
+    n = "0"
+    for i, a in enumerate(argv):
+        if a in ("-n", "--numprocesses"):
+            n = argv[i + 1] if i + 1 < len(argv) else n
+        elif a.startswith("--numprocesses="):
+            n = a.partition("=")[2]
+        elif a.startswith("-n"):
+            n = a[2:]
+    return n != "0"
+
+
+# Nur der Controller vergleicht: vor dem Start und nach dem Ende aller Worker, also ueber alles, was sie tun.
+# In den Workern waere es derselbe Vergleich noch einmal, und xdist wertet deren Ergebnis nicht aus.
+_SCHREIBSCHUTZ = None if os.environ.get("PYTEST_XDIST_WORKER") else Schreibschutz(
+    repo=_Path(__file__).resolve().parent, genau=not _hat_worker(sys.argv))
 _isolate_tb_home()
 
 # Kein lokales Embedding-Modell im Testlauf (Config-Schalter, kein Mock). Echt: TB_EMBED_LOCAL=1.
@@ -506,11 +550,18 @@ SHOULD_MOCK = IS_CI or FORCE_MOCK
 # ---------------------------------------------------------------------------
 
 
+@pytest.hookimpl(trylast=True)                         # erst beendet xdist die Worker
 def pytest_sessionfinish(session, exitstatus):
     """Hat ein Test echte Zustandsordner veraendert, scheitert der Lauf (Regel 6.3)."""
+    if _SCHREIBSCHUTZ is None:
+        return
     text = _SCHREIBSCHUTZ.unterschiede()
+    tw = session.config.get_terminal_writer()
+    if _SCHREIBSCHUTZ.dauer > 5:                       # sonst sieht es aus, als waeren die Tests langsam
+        tw.line()
+        tw.line(f"Schreibschutz: {len(_SCHREIBSCHUTZ.vorher)} Eintraege in echten Zustandsordnern, "
+                f"{_SCHREIBSCHUTZ.dauer:.0f} s fuer zwei Durchgaenge")
     if text:
-        tw = session.config.get_terminal_writer()
         tw.line()                                  # eigene Zeile, nicht hinter der Fortschrittsanzeige
         tw.line(f"SCHREIBSCHUTZ: {text}", red=True)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED

@@ -246,8 +246,8 @@ class TestLevel0_MiniAlone:
         import toolboxv2 as tbv2
         assert_guarded_import_safe(
             tbv2,
-            "toolboxv2.utils.workers",
-            "cli_http_worker",
+            "toolboxv2.tb_web.__main__",
+            "main",
             "web",
         )
 
@@ -327,8 +327,8 @@ class TestLevel2_MiniPlusOne:
         for name in ("cli", "web", "isaa", "desktop"):
             if name != extra:
                 result = tbv2._guarded_import(
-                    "toolboxv2.utils.workers",  # stellvertretend
-                    "cli_http_worker",
+                    "toolboxv2.tb_web.__main__",  # stellvertretend
+                    "main",
                     feature=name,
                 )
                 assert result is None, \
@@ -350,7 +350,7 @@ class TestLevel3_CoreCli:
         assert tbv2._feature_enabled("cli") is True
         assert tbv2._feature_enabled("web") is False
         result = tbv2._guarded_import(
-            "toolboxv2.utils.workers", "cli_http_worker", feature="web"
+            "toolboxv2.tb_web.__main__", "main", feature="web"
         )
         assert result is None
 
@@ -362,7 +362,7 @@ class TestLevel3_CoreCli:
         assert tbv2._feature_enabled("web") is True
         # Nur smoke: kein crash
         tbv2._guarded_import(
-            "toolboxv2.utils.workers", "cli_http_worker", feature="web"
+            "toolboxv2.tb_web.__main__", "main", feature="web"
         )
 
     @skip_no_litellm
@@ -392,7 +392,7 @@ class TestLevel3_CoreCli:
         active_features("core", "cli")
         import toolboxv2 as tbv2
         for feat, mod, attr in [
-            ("web",  "toolboxv2.utils.workers",                "cli_http_worker"),
+            ("web",  "toolboxv2.tb_web.__main__",               "main"),
             ("isaa", "toolboxv2.mcp_server.__main__",          "main"),
         ]:
             r = tbv2._guarded_import(mod, attr, feature=feat)

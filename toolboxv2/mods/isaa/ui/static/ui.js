@@ -39,7 +39,7 @@
   }
 
   // ---------- Confirm ----------
-  function confirm(message, { okLabel = 'OK', cancelLabel = 'Abbrechen', danger = false } = {}) {
+  function confirm(message, { okLabel = 'OK', cancelLabel = window.T(['Abbrechen']), danger = false } = {}) {
     return new Promise((resolve) => {
       const backdrop = document.createElement('div');
       backdrop.className = 'dlg-backdrop';
@@ -85,7 +85,7 @@
           <div class="dlg-msg">${escape(message)}</div>
           ${field}
           <div class="dlg-actions">
-            <button class="btn-secondary" data-act="cancel">Abbrechen</button>
+            <button class="btn-secondary" data-act="cancel">${window.T(['Abbrechen'])}</button>
             <button class="btn-primary" data-act="ok">${escape(okLabel)}</button>
           </div>
         </div>`;

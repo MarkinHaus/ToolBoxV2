@@ -115,7 +115,7 @@ class Store:
         self._deks: dict = {}
         self.closed, self._cleaned = False, time.monotonic()
         self.notify = Notifier(self.path, self.s.notify_poll_ms / 1000)
-        self._con().execute("PRAGMA journal_mode=WAL")
+        self._to_wal()
         with self._tx() as tx:
             for stmt in SCHEMA:
                 tx.con.execute(stmt)
@@ -135,6 +135,19 @@ class Store:
             with self._mu:
                 self._cons.add(own)
         return own.con
+
+    def _to_wal(self) -> None:
+        """The first switch needs the file alone, and sqlite does not wait for it: several processes
+        that start together on a new TB_HOME would fail with "database is locked"."""
+        end = time.monotonic() + self.s.busy_timeout_s
+        while True:
+            try:
+                self._con().execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e) or time.monotonic() > end:
+                    raise
+                time.sleep(0.02)
 
     def connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=self.s.busy_timeout_s, isolation_level=None,

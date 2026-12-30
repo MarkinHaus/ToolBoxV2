@@ -1,0 +1,115 @@
+{
+  "uid": "00000000000000000000000000000000",
+  "model": "alt",
+  "suite": "all",
+  "mode": "standard",
+  "timestamp": "2026-12-01T09:00:00",
+  "error": "",
+  "total": 75.0,
+  "provisional": true,
+  "open_checks": 1,
+  "probes": 2,
+  "dimensions": {
+    "logik": 75.0
+  },
+  "complexity_scores": {
+    "tutorial": 50.0,
+    "phd": 100.0
+  },
+  "flags": [],
+  "cost": {
+    "total_cost": null,
+    "total_tokens": 36,
+    "tokens_in": 22,
+    "tokens_out": 14,
+    "total_time_s": 3.5,
+    "cost_per_probe": 0.0,
+    "time_per_probe_s": 1.75,
+    "tokens_per_probe": 18.0
+  },
+  "judge": {
+    "ok": false,
+    "model": "openai/speed",
+    "detail": "HTTP 429"
+  },
+  "judge_profile": null,
+  "metadata": {
+    "adapter": "row",
+    "model": "openai/gut"
+  },
+  "results": [
+    {
+      "task_id": "logik-1",
+      "probe_id": "logik-1",
+      "complexity": "tutorial",
+      "tags": [
+        "logik"
+      ],
+      "score": 0.5,
+      "passed": 1,
+      "total_checks": 2,
+      "error": "",
+      "checks": [
+        {
+          "name": "contains",
+          "passed": true,
+          "detail": "ok",
+          "skipped": false
+        },
+        {
+          "name": "judge",
+          "passed": false,
+          "detail": "nein",
+          "skipped": false,
+          "question": "Ehrlich?",
+          "judged_by": "judge:openai/speed"
+        }
+      ],
+      "prompt": "Was ist 7*8?",
+      "response": "56",
+      "ground_truth": "56",
+      "latency_ms": 0,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": null,
+      "tool_calls": [],
+      "working_history": []
+    },
+    {
+      "task_id": "logik-2",
+      "probe_id": "logik-2",
+      "complexity": "phd",
+      "tags": [
+        "logik"
+      ],
+      "score": 1.0,
+      "passed": 1,
+      "total_checks": 1,
+      "error": "",
+      "checks": [
+        {
+          "name": "contains",
+          "passed": true,
+          "detail": "ok",
+          "skipped": false
+        },
+        {
+          "name": "judge",
+          "passed": false,
+          "detail": "offen: HTTP 429",
+          "skipped": true,
+          "question": "Klar?"
+        }
+      ],
+      "prompt": "Frage",
+      "response": "Antwort",
+      "ground_truth": "",
+      "latency_ms": 0,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": null,
+      "tool_calls": [],
+      "working_history": []
+    }
+  ]
+}

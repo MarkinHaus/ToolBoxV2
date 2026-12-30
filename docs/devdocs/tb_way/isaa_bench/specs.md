@@ -1,5 +1,7 @@
 # Specs: isaa bench (OODA 2)
 
+> **v2:** §1–§4, §7 und S24 sind durch die [Specs v2](v2/specs.md) ersetzt: kein Judge, Aufgaben in einer Sandbox.
+
 > **Source of Truth.** Entscheidungen E1–E3: [`OODA1_analyse.md`](OODA1_analyse.md) §4. Stand: freigegeben (E1).
 
 ## 1. Ziele (Adapter)

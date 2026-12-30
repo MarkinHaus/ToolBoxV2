@@ -22,12 +22,14 @@ class TbHomeLayoutCleanTest(unittest.TestCase):
             home.mkdir()
             cwd.mkdir()
             env = dict(os.environ, TB_HOME=str(home))
-            p = subprocess.run([sys.executable, "-m", "toolboxv2", "manifest", "validate"],
-                               cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
-            self.assertEqual(0, p.returncode, p.stdout[-2000:] + p.stderr[-2000:])
-            entries = [str(x.relative_to(home)) for x in home.rglob("*")]
+            for argv in (["manifest", "validate"], ["-v"]):     # a tool without an App; the App itself
+                p = subprocess.run([sys.executable, "-m", "toolboxv2", *argv], cwd=cwd, env=env,
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+                self.assertEqual(0, p.returncode, p.stdout[-2000:] + p.stderr[-2000:])
+            entries = [x.relative_to(home).as_posix() for x in home.rglob("*")]
             self.assertTrue((home / ".info" / "pids").is_dir(), entries)
-            self.assertEqual([], [e for e in entries if "\\" in e])
+            # Names, not paths: on Windows every path has a backslash, a name never can.
+            self.assertEqual([], [x.name for x in home.rglob("*") if "\\" in x.name])
             self.assertEqual([], list(cwd.iterdir()))
 
 

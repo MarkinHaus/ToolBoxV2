@@ -50,6 +50,9 @@ ui/app.py (FastTB)
         ├─ routes/agents.py    — list + GET/PUT config
         ├─ routes/skills.py    — per-agent skills CRUD
         ├─ routes/running.py   — every run that is active now
+        ├─ routes/live.py      — live state, notes and sub-agents of one chat
+        ├─ routes/jobs.py      — scheduled jobs: list, create, pause, resume, fire, delete
+        ├─ routes/settings.py  — isaa.engine of the manifest
         ├─ chat_store.py       — JSONL persistence per chat
         ├─ voice.py            — Omni session of one browser (microphone in, sound out)
         └─ stream_bridge.py    — a_stream → WS frames + persist
@@ -70,12 +73,21 @@ ui/app.py (FastTB)
 Fixed path `/ws/chat`. Client sends `hello` with `chat_id` and `last_seq`,
 server replays all frames > last_seq, then streams live ones.
 
-Client ops: `hello`, `send`, `pause`, `cancel`, `ping`, `rollback`,
+Client ops: `hello`, `send`, `steer`, `pause`, `resume`, `cancel`, `ping`, `rollback`,
 `omni_start`, `omni_audio`, `omni_stop`, `omni_interrupt`.
 Server frame types: see `chat.js` and `stream_bridge.py`.
 
 Every run ends with exactly one `done`, `cancelled` or `paused` frame, also when
 the agent crashes or ends without one. An `error` frame alone does not end a run.
+
+### Activity, pause, steering, jobs
+
+The panel on the right (`static/activity.js`) shows tasks, notes, sub-agents and
+jobs; the bar above the prompt (`static/app.js`) shows phase, thought, step and
+context. Both read `GET /api/chats/{id}/live`. A message sent during a run is a
+hint: the next step of the agent reads it. Texts are German and English
+(`static/i18n.js`). Interface and decisions:
+`docs/devdocs/tb_way/isaa_ui/specs.md`.
 
 ### Several runs at once
 

@@ -12,7 +12,6 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import yaml
 
 from unittest import mock
 
@@ -40,7 +39,6 @@ class TestConfigConverter:
             database={"mode": "LC"},
             workers={
                 "http": [{"name": "http_main", "port": 8000, "workers": 4}],
-                "websocket": [{"name": "ws_main", "port": 8100}],
             },
             autostart={
                 "enabled": True,
@@ -55,40 +53,25 @@ class TestConfigConverter:
             converter = ConfigConverter(manifest)
             generated = converter.apply_all()
 
-            assert len(generated) >= 2
+            assert len(generated) >= 1
 
-            # Check config.yaml exists (TB_HOME/config.yaml)
-            config_yaml = Path(tmpdir) / "config.yaml"
-            assert config_yaml.exists()
-
-            # # Check bin/config.toml exists
-            # config_toml = Path(tmpdir) / "bin" / "config.toml"
-            # assert config_toml.exists()
+            # No config.yaml: tb_web reads the manifest itself
+            assert not (Path(tmpdir) / "config.yaml").exists()
 
             # Check services.json exists (TB_HOME/.info/services.json)
             services_json = Path(tmpdir) / ".info" / "services.json"
             assert services_json.exists()
 
-    def test_worker_config_content(self, manifest):
-        """Test .config.yaml content is correct."""
+    def test_worker_settings_come_from_the_manifest(self, manifest):
+        """What config.yaml used to carry: tb_web takes it from the manifest."""
+        from toolboxv2.tb_manifest import get_manifest
+        from toolboxv2.tb_web.settings import load
         with tempfile.TemporaryDirectory() as tmpdir, _home(tmpdir):
-            converter = ConfigConverter(manifest)
-            converter.apply_all()
-
-            config_path = Path(tmpdir) / "config.yaml"
-            with open(config_path) as f:
-                content = f.read()
-                # Skip header comments
-                yaml_content = "\n".join(
-                    line for line in content.split("\n")
-                    if not line.startswith("#")
-                )
-                config = yaml.safe_load(yaml_content)
-
-            assert config["toolbox"]["instance_id"] == "test_instance"
-            assert config["toolbox"]["modules_preload"] == ["CloudM"]
-            assert config["http_worker"]["port"] == 8000
-            assert config["ws_worker"]["port"] == 8100
+            (Path(tmpdir) / "tb-manifest.yaml").write_text(
+                "workers: {http: [{name: http_main, port: 8123, workers: 3}]}\n", encoding="utf-8")
+            get_manifest(reload=True)
+            http = load().http_worker
+            assert (http.port, http.workers) == (8123, 3)
 
     def test_services_json_content(self, manifest):
         """Test services.json content is correct."""

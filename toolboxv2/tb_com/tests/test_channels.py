@@ -78,7 +78,7 @@ class ChannelTest(ComCase):
             p("com.openchannel('x', rec)")
         self.assertEqual(self.a("com.send('x', 'innen', reach='prozess')"), 1)
         self.assertEqual(self.a("com.send('x', 'alle')"), 2)
-        self.until(lambda: self.b("len(got)"))
+        self.until(lambda: self.b("len(got)") and self.a("len(got)") > 1)
         self.assertEqual([g[1] for g in self.b("got")], ["alle"])
         self.assertEqual([g[1] for g in self.a("got")], ["innen", "alle"])
 

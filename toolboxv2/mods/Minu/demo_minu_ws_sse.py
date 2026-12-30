@@ -13,7 +13,7 @@ to /ws/Minu/ui — the standard Minu WS path. State changes from
 button clicks are sent over WS and patched live in the browser.
 
 Run standalone:
-    uvicorn demo_minu_ws_sse:wsgi_app --port 8000
+    python -m toolboxv2.mods.Minu.demo_minu_ws_sse
 
 Run inside HTTPWorker:
     worker.run(fast_tb_app=app)
@@ -23,10 +23,9 @@ import asyncio
 import time
 
 from toolboxv2 import Result, get_app
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-from toolboxv2.utils.workers.server_worker import ParsedRequest
-from toolboxv2.utils.workers.session import SessionData
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.request import ParsedRequest
+from toolboxv2.tb_web.session import SessionData
 from toolboxv2.mods.Minu.minu_bridge import MinuBridge
 from toolboxv2.mods.Minu.core import (
     MinuView, State, Column, Row, Heading, Text,
@@ -205,15 +204,8 @@ def routes():
 # Standalone entry
 # =============================================================================
 
-handler = FastTBHandler(app)
-wsgi_app = handler.as_wsgi_app(enable_ws=True)
-
 if __name__ == "__main__":
     print("\nRoutes:")
     for r in app.list_routes():
         print(f"  {r['method'].ljust(6)} {r['path']}")
-    print("\nRun: uvicorn demo_minu_ws_sse:wsgi_app --port 8000\n")
-
-    from waitress import serve
-
-    serve(wsgi_app, host="127.0.0.1", port=8000)
+    app.serve(host="127.0.0.1", port=8000)

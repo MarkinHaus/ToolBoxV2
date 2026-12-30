@@ -4,7 +4,7 @@
 Quellen der statischen Tokens (nur bewiesene Dispatcher-Argumente):
 - /plugin  install|confirm|discard|remove|market|markets  (app.py plugin-Dispatch,
            Backend plugin_* + markets)
-- /set     Schluessel aus backend.save_setting (T1: max_iterations,
+- /set     Schluessel aus backend.save_setting (T1: max_iterations, system_knowledge,
            voice_input_device, voice_output_device, tts_provider, tts_voice)
 - /model   target fast|complex|both an 2. Position (backend._do_model,
            Name an 1. Position ist frei)
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 SETTINGS_KEYS: tuple[str, ...] = (
     "max_iterations",
+    "system_knowledge",
     "voice_input_device",
     "voice_output_device",
     "tts_provider",

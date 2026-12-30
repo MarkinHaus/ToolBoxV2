@@ -7,7 +7,7 @@ Connects MinuView classes to FastTB routing with zero boilerplate.
 Generates HTTP + WebSocket endpoints from a single decorator.
 
 Usage:
-    from toolboxv2.utils.workers.fast_tb import FastTB
+    from toolboxv2.tb_web import FastTB
     from toolboxv2.mods.Minu.minu_bridge import MinuBridge
 
     app = FastTB(title="MyApp")
@@ -38,12 +38,24 @@ Generated endpoints:
 
 import asyncio
 import json
+import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Type
 
 from toolboxv2 import get_logger, get_app
 
+from . import saved
+from .core import MinuSession
+
 logger = get_logger()
+
+
+STRANGER = "Something went wrong, see the log of the server"
+
+
+def _may_see_errors(local, level) -> bool:
+    """The text names files and code: only for this machine and admins (tb_web specs.md §20)."""
+    return bool(local) or level == -1
 
 
 class MinuBridge:
@@ -56,8 +68,9 @@ class MinuBridge:
     with_3d = False
     style_toggle = True   # Show Glass ↔ Paper toggle button in nav
     default_style = "paper"  # "glass" or "paper" — initial style when no user preference saved
-    public = True  # Default: views are public (no auth). False = all views require auth
+    public: Optional[bool] = None   # True: everybody. False: login. None: localhost or login, as in FastTB
     ws_public = True  # Default: WS connections allowed without auth. False = WS requires auth
+    MAX_SESSIONS = 5000
 
     def __init__(self, fast_tb_app, app_instance=None,
                  registration_name:str|None = None,
@@ -70,12 +83,13 @@ class MinuBridge:
             app_instance: Optional ToolBoxV2 App instance
         """
         import os
-        from toolboxv2.utils.workers.fast_tb import FastTB
+        from toolboxv2.tb_web import FastTB
         from toolboxv2 import get_app
 
         self._ftb: FastTB = fast_tb_app
         self._app = app_instance or fast_tb_app.app_instance or get_app()
-        self._sessions: Dict[str, Any] = {}  # session_id -> MinuSession
+        self._sessions: Dict[str, Any] = {}  # session_id -> MinuSession, the last MAX_SESSIONS used
+        self._sessions_lock = threading.Lock()
         self._view_registry: Dict[str, Dict[str, Any]] = {}  # path -> {class, icon, label, ...}
         self._nav_items: List[Dict[str, str]] = []  # extra static nav items [{path, icon, label}]
         self._nav_items_bottom: List[Dict[str, str]] = []  # items after views (Terms etc.)
@@ -97,7 +111,7 @@ class MinuBridge:
         self._ftb._minu_bridge = self
 
         # Register Minu starter page + /docs if no user routes
-        from toolboxv2.utils.workers.fast_tb_defaults import register_minu_defaults, register_defaults
+        from toolboxv2.tb_web.fasttb_pages import register_minu_defaults, register_defaults
         register_defaults(self._ftb)
         register_minu_defaults(self._ftb, self)
 
@@ -105,19 +119,6 @@ class MinuBridge:
         self.registration_title = registration_title or "My FastTB Minu App"
         self.registration_description = registration_description
         self.index_view_path = index_view_path
-
-    def get_wsgi(self, link=True, enable_ws=True):
-        if link:
-            self._app.run_any(
-                ("CloudM", "add_ui"),
-                name=self.registration_name,
-                title=self.registration_title,
-                path=self.index_view_path,
-                description=self.registration_description,
-                auth=not self.public  # Kein Auth für Demo
-            )
-        from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-        return FastTBHandler(self).as_wsgi_app(enable_ws=enable_ws)
 
     def view(
         self,
@@ -134,7 +135,7 @@ class MinuBridge:
         Args:
             path: URL path (e.g. "/dashboard")
             require_auth: If True, returns 401 for anonymous users.
-                           None = use bridge default (inverse of self.public)
+                           None = use bridge default (self.public)
             ws_public: If True, WS connection allowed without auth.
                         None = use bridge default (self.ws_public)
             icon: Material Symbols icon name for NavMenu (e.g. "home", "group")
@@ -145,7 +146,7 @@ class MinuBridge:
             Decorator that accepts a MinuView subclass
         """
         # Resolve defaults from bridge-level settings
-        _require_auth = require_auth if require_auth is not None else (not self.public)
+        _require_auth = require_auth if require_auth is not None else None if self.public is None else not self.public
         _ws_public = ws_public if ws_public is not None else self.ws_public
         if _ws_public and not 'open' in path.lower():
             path = "/open" + path[1].upper() + path[2:]
@@ -191,22 +192,23 @@ class MinuBridge:
     # HTTP Route Generation
     # =========================================================================
 
-    def _register_http_routes(self, path: str, view_class: Type, require_auth: bool):
+    def _register_http_routes(self, path: str, view_class: Type, require_auth: Optional[bool]):
         """Register GET (render) and POST (event) routes."""
-        from toolboxv2.utils.workers.server_worker import ParsedRequest
-        from toolboxv2.utils.workers.session import SessionData
+        from toolboxv2.tb_web.access import is_localhost
+        from toolboxv2.tb_web.request import ParsedRequest
+        from toolboxv2.tb_web.session import SessionData
 
         bridge = self
 
         # --- GET: Render view ---
-        @self._ftb.get(path, name=f"minu_{view_class.__name__}_render")
+        @self._ftb.get(path, name=f"minu_{view_class.__name__}_render", auth=require_auth)
         async def render_view(request: ParsedRequest, session: SessionData,
                               format: str = "auto", **kwargs):
             # Auth gate
             if require_auth and (not session or not session.is_authenticated):
                 return (401, {"error": "Authentication required"})
 
-            view, minu_session, is_new = bridge._get_or_create_view(
+            view, minu_session, is_new = await bridge._get_or_create_view(
                 path, view_class, session, request
             )
 
@@ -221,6 +223,7 @@ class MinuBridge:
                     await view.on_mount()
                 except Exception as e:
                     logger.error(f"[MinuBridge] on_mount error: {e}")
+            await bridge._save(minu_session, path, view)
 
             # Determine output format
             if format == "auto":
@@ -239,17 +242,10 @@ class MinuBridge:
             # Return HTML fragment (not full page).
             # TBJS Router loads this into #MainContent — TBJS is already running.
             # For direct browser access, TBJS Router redirects to / first, then navigates here.
-            # Detect WS port from config
-            _ws_port = 0
-            try:
-                from toolboxv2.utils.workers.config import load_config
-                _ws_port = load_config().ws_worker.port
-            except Exception:
-                pass
-            return bridge._render_html(view_class.__name__, view_dict, minu_session, ws_port=_ws_port)
+            return bridge._render_html(view_class.__name__, view_dict, minu_session)
 
         # --- POST: Event dispatch ---
-        @self._ftb.post(f"{path}/event", name=f"minu_{view_class.__name__}_event")
+        @self._ftb.post(f"{path}/event", name=f"minu_{view_class.__name__}_event", auth=require_auth)
         async def handle_event(request: ParsedRequest, session: SessionData, **kwargs):
             if require_auth and (not session or not session.is_authenticated):
                 return (401, {"error": "Authentication required"})
@@ -262,45 +258,15 @@ class MinuBridge:
             if not handler_name:
                 return (400, {"error": "Missing handler name"})
 
-            minu_session = bridge._get_session(session)
-
-            # Fallback 1: find session that owns this view by viewId
-            if not minu_session:
-                for sid, ms in bridge._sessions.items():
-                    if ms.get_view(view_id) is not None:
-                        minu_session = ms
-                        break
-
-            # Fallback 2: find session that has a view for this path
-            if not minu_session:
-                lookup_key = f"_path:{path}"
-                for sid, ms in bridge._sessions.items():
-                    if ms.get_view_by_key(lookup_key) is not None:
-                        minu_session = ms
-                        break
-
-            view = minu_session.get_view(view_id) if minu_session else None
-
-            # Fallback 3: view_id mismatch (page reload created new view) — find by path
-            if not view and minu_session:
-                lookup_key = f"_path:{path}"
-                view = minu_session.get_view_by_key(lookup_key)
-                if view:
-                    logger.info(f"[MinuBridge] View found via path fallback: {view._view_id} (client sent {view_id})")
-            # Fallback: search all sessions by viewId (session cookie may differ between GET and POST)
+            # the page names its session: a frame or a desktop app may not send the cookie
+            sid = body.get("sessionId") or getattr(session, "session_id", "")
+            minu_session = bridge._session(sid)
+            view, _ = await bridge._fetch(minu_session, view_id, session, request)
+            if not view:                # another tab or a reload made a new one for this page
+                newest = await asyncio.to_thread(saved.find, minu_session.session_id, path)
+                view, _ = await bridge._fetch(minu_session, newest, session, request)
             if not view:
-                view = bridge._find_view_by_id(view_id)
-
-            if not view:
-                # Debug dump for troubleshooting
-                session_dump = {}
-                for sid, ms in bridge._sessions.items():
-                    session_dump[sid] = list(ms._views.keys()) if hasattr(ms, '_views') else "no _views"
-                logger.error(
-                    f"[MinuBridge] View {view_id} not found. "
-                    f"Session from cookie: {getattr(session, 'session_id', 'N/A')}. "
-                    f"Sessions in bridge: {session_dump}"
-                )
+                logger.warning(f"[MinuBridge] View {view_id} not found in session {minu_session.session_id}")
                 return (404, {"error": f"View {view_id} not found in session"})
 
             # Handle state_update from client-side bindings
@@ -313,6 +279,7 @@ class MinuBridge:
                     attr = getattr(view, state_name)
                     if hasattr(attr, "value"):
                         attr.value = state_value
+                await bridge._save(minu_session, path, view)
                 return {"ok": True, "patches": view.get_patches()}
 
             handler = getattr(view, handler_name, None)
@@ -335,6 +302,7 @@ class MinuBridge:
 
                 # Re-render view so client can do a full update if needed
                 view_dict = view.to_dict()
+                await bridge._save(minu_session, path, view)
 
                 return {
                     "ok": True,
@@ -377,6 +345,8 @@ class MinuBridge:
                     f"  Hint: {hint}\n{tb_str}"
                 )
 
+                if not _may_see_errors(is_localhost(request.environ or {}), session.level if session else 0):
+                    return {"ok": False, "error": STRANGER, "handler": handler_name}
                 return {
                     "ok": False,
                     "error": f"{err_type}: {err_msg}",
@@ -398,13 +368,10 @@ class MinuBridge:
         # Track conn_id -> session_id mapping for cleanup
         _conn_sessions: Dict[str, str] = {}
 
-        # AccessController checks function name: 'open*' prefix = public, else auth required.
-        # ws_public=True  → openMinuWSHandler → anonymous WS allowed
-        # ws_public=False → MinuWSHandler      → auth required for WS
         ws_is_public = self._view_registry.get(path, {}).get("ws_public", self.ws_public)
         handler_cls_name = "openMinuWSHandler" if ws_is_public else "MinuWSHandler"
 
-        @self._ftb.websocket(ws_path)
+        @self._ftb.websocket(ws_path, auth=not ws_is_public)
         class openMinuWSHandler:
             async def on_connect(self_, conn_id, session):
                 logger.info(f"[MinuBridge WS] {conn_id} connected to {ws_path}")
@@ -413,35 +380,11 @@ class MinuBridge:
                 msg_type = payload.get("type", "")
 
                 if msg_type == "init":
-                    session_id = payload.get("sessionId", conn_id)
-                    logger.info(
-                        f"[MinuBridge WS] init: client sessionId={session_id}, "
-                        f"conn_id={conn_id}, bridge sessions={list(bridge._sessions.keys())}"
-                    )
-
-                    minu_session = bridge._sessions.get(session_id)
-
-                    # Fallback: try conn_id as session key
-                    if not minu_session:
-                        minu_session = bridge._sessions.get(conn_id)
-
-                    # Fallback: search for session with a view on this path
-                    if not minu_session:
-                        lookup_key = f"_path:{path}"
-                        for sid, ms in bridge._sessions.items():
-                            if ms.get_view_by_key(lookup_key) is not None:
-                                minu_session = ms
-                                session_id = sid
-                                logger.info(f"[MinuBridge WS] init: found session via path lookup: {sid}")
-                                break
-
-                    if not minu_session:
-                        logger.warning(
-                            f"[MinuBridge WS] init: NO session found! "
-                            f"tried={session_id}, conn={conn_id}, "
-                            f"available={list(bridge._sessions.keys())}"
-                        )
+                    session_id = payload.get("sessionId") or ""
+                    if not await asyncio.to_thread(saved.find, session_id, path):
+                        logger.warning(f"[MinuBridge WS] init: session {session_id!r} has no view on {path}")
                         return {"type": "error", "message": f"Session not found (tried: {session_id})"}
+                    minu_session = bridge._session(session_id)
 
                     _conn_sessions[conn_id] = session_id
 
@@ -461,12 +404,12 @@ class MinuBridge:
                     # Enrich payload with session_id from our mapping
                     if "sessionId" not in payload or not payload["sessionId"]:
                         payload["sessionId"] = _conn_sessions.get(conn_id, "")
-                    return await bridge._handle_ws_event(payload, conn_id)
+                    return await bridge._handle_ws_event(payload, conn_id, session)
 
                 elif msg_type == "state_update":
                     if "sessionId" not in payload or not payload["sessionId"]:
                         payload["sessionId"] = _conn_sessions.get(conn_id, "")
-                    return await bridge._handle_ws_state_update(payload, conn_id)
+                    return await bridge._handle_ws_state_update(payload, conn_id, session)
 
             async def on_disconnect(self_, conn_id, session):
                 logger.info(f"[MinuBridge WS] {conn_id} disconnected from {ws_path}")
@@ -475,7 +418,7 @@ class MinuBridge:
         # Rename class so FastTB registers it with the right name
         openMinuWSHandler.__name__ = handler_cls_name
         openMinuWSHandler.__qualname__ = handler_cls_name
-    async def _handle_ws_event(self, payload: dict, conn_id: str) -> dict:
+    async def _handle_ws_event(self, payload: dict, conn_id: str, session=None) -> dict:
         """Handle event message over WebSocket."""
         session_id = payload.get("sessionId", "")
         view_id = payload.get("viewId", "")
@@ -486,12 +429,9 @@ class MinuBridge:
         if not minu_session:
             return {"type": "error", "message": "Session not found"}
 
-        view = minu_session.get_view(view_id)
+        view, name = await self._fetch(minu_session, view_id, session)
         if not view:
-            # Fallback: search all sessions
-            view = self._find_view_by_id(view_id)
-            if not view:
-                return {"type": "error", "message": f"View {view_id} not found"}
+            return {"type": "error", "message": f"View {view_id} not found"}
 
         handler = getattr(view, handler_name, None)
         if not handler:
@@ -511,6 +451,7 @@ class MinuBridge:
 
             # Re-render view for full sync
             view_dict = view.to_dict()
+            await self._save(minu_session, name, view)
 
             return {
                 "type": "event_result",
@@ -563,6 +504,9 @@ class MinuBridge:
                 f"  Traceback:\n{tb_str}"
             )
 
+            info = session or {}
+            if not _may_see_errors(info.get("local"), info.get("level")):
+                return {"type": "error", "message": STRANGER}
             return {
                 "type": "error",
                 "message": f"{err_type}: {err_msg}",
@@ -572,7 +516,7 @@ class MinuBridge:
                 "traceback": tb_str,
             }
 
-    async def _handle_ws_state_update(self, payload: dict, conn_id: str) -> dict:
+    async def _handle_ws_state_update(self, payload: dict, conn_id: str, session=None) -> dict:
         """Handle client-side state update."""
         session_id = payload.get("sessionId", "")
         view_id = payload.get("viewId", "")
@@ -583,7 +527,7 @@ class MinuBridge:
         if not minu_session:
             return {"type": "error", "message": "Session not found"}
 
-        view = minu_session.get_view(view_id)
+        view, name = await self._fetch(minu_session, view_id, session)
         if not view:
             return {"type": "error", "message": f"View {view_id} not found"}
 
@@ -598,81 +542,62 @@ class MinuBridge:
 
         # Flush patches
         await minu_session.force_flush()
+        await self._save(minu_session, name, view)
         return {"type": "state_ok"}
 
     # =========================================================================
     # Session & View Factory
     # =========================================================================
 
-    def _get_or_create_view(self, path, view_class, session, request=None):
-        """Get existing view for this session+path, or create a new one.
-
-        Searches the current session first, then falls back to all sessions
-        (handles standalone mode where session_id may change between requests).
+    async def _get_or_create_view(self, path, view_class, session, request=None):
+        """The view of this session on this path, at its newest state, or a new one.
 
         Returns:
             (view, minu_session, is_new) — is_new=True if freshly created
         """
-        from toolboxv2.mods.Minu.core import MinuSession
-
         minu_session = self._get_or_create_session(session)
-        lookup_key = f"_path:{path}"
+        view_id = await asyncio.to_thread(saved.find, minu_session.session_id, path)
+        view, _ = await self._fetch(minu_session, view_id, session, request)
+        if view is not None:
+            return view, minu_session, False
 
-        # 1. Check current session
-        existing_view = minu_session.get_view_by_key(lookup_key)
-        if existing_view is not None:
-            if request:
-                existing_view.request_data = self._build_request_data(session, request)
-            return existing_view, minu_session, False
-
-        # 2. Fallback: search ALL sessions (handles unstable session IDs)
-        for other_session in self._sessions.values():
-            if other_session is minu_session:
-                continue
-            existing_view = other_session.get_view_by_key(lookup_key)
-            if existing_view is not None:
-                # Move view to current session
-                other_session.unregister_view(existing_view._view_id)
-                if request:
-                    existing_view.request_data = self._build_request_data(session, request)
-                minu_session.register_view(existing_view, app=self._app, key=lookup_key)
-                return existing_view, minu_session, False
-
-        # 3. Create new view
+        if session is not None and not session.is_authenticated:
+            session.mark_dirty()            # writes the cookie: a visitor without login keeps this session
         view = view_class()
         if self._app:
             view.set_app(self._app)
-        if request:
-            view.request_data = self._build_request_data(session, request)
-
-        minu_session.register_view(view, app=self._app, key=lookup_key)
+        view.request_data = self._build_request_data(session, request)
+        minu_session.register_view(view, app=self._app, key=f"_path:{path}")
         return view, minu_session, True
 
-    def _get_or_create_session(self, session) -> "MinuSession":
-        from toolboxv2.mods.Minu.core import MinuSession
+    async def _fetch(self, minu_session, view_id, session, request=None):
+        def create(name):
+            meta = self._view_registry.get(name)
+            if meta is None:
+                return None
+            view = meta["class"]()
+            view.request_data = self._build_request_data(session, request)
+            return view
+        view, name = await saved.fetch(minu_session, view_id, create, self._app)
+        if view is not None and request:
+            view.request_data = self._build_request_data(session, request)
+        return view, name
 
+    @staticmethod
+    async def _save(minu_session, name, view):
+        await asyncio.to_thread(saved.save, minu_session.session_id, name, view)
+
+    def _session(self, sid: str) -> MinuSession:
+        """The page names its id, so the number is limited. A dropped one loads its views again from `saved`."""
+        with self._sessions_lock:
+            session = self._sessions[sid] = self._sessions.pop(sid, None) or MinuSession(sid)
+            while len(self._sessions) > self.MAX_SESSIONS:
+                del self._sessions[next(iter(self._sessions))]
+        return session
+
+    def _get_or_create_session(self, session) -> MinuSession:
         sid = getattr(session, "session_id", "") or f"anon-{uuid.uuid4().hex[:12]}"
-
-        if sid not in self._sessions:
-            self._sessions[sid] = MinuSession(sid)
-        return self._sessions[sid]
-
-    def _get_session(self, session) -> Optional["MinuSession"]:
-        sid = getattr(session, "session_id", "")
-        return self._sessions.get(sid)
-
-    def _find_view_by_id(self, view_id: str):
-        """Search all sessions for a view by its viewId.
-
-        Needed because in standalone mode (no persistent cookies),
-        the session_id may differ between the GET that created the view
-        and the POST that dispatches events.
-        """
-        for minu_session in self._sessions.values():
-            view = minu_session.get_view(view_id)
-            if view is not None:
-                return view
-        return None
+        return self._session(sid)
 
     @staticmethod
     def _build_request_data(session, request=None):
@@ -734,7 +659,7 @@ class MinuBridge:
 
         return "\n".join(items)
 
-    def _render_html(self, view_name: str, view_dict: dict, minu_session, ws_port: int = 0) -> str:
+    def _render_html(self, view_name: str, view_dict: dict, minu_session) -> str:
         """Render HTML fragment for TBJS Router to inject into #MainContent.
 
         NOT a full page — no <!DOCTYPE>, no <html>, no web_context().
@@ -891,8 +816,7 @@ window.__MINU_BRIDGE__ = {{
     // --- WebSocket event dispatch (live mode) ---
     var eventUrl = window.location.pathname.replace(/\\/$/, '') + '/event';
     var wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    var wsPort = window.__TB_WS_PORT__ || '{ws_port}' || window.location.port;
-    var wsUrl = wsProto + '//' + window.location.hostname + ':' + wsPort + '/ws' + window.location.pathname.replace(/\\/$/, '');
+    var wsUrl = wsProto + '//' + window.location.host + '/ws' + window.location.pathname.replace(/\\/$/, '');
     var _ws = null;
     var _wsReady = false;
     var _wsQueue = [];
@@ -1060,6 +984,7 @@ window.__MINU_BRIDGE__ = {{
                 method: 'POST',
                 headers: {{'Content-Type': 'application/json'}},
                 body: JSON.stringify({{
+                    sessionId: bridge.sessionId,
                     viewId: data.viewId,
                     handler: data.handler,
                     data: data.payload || {{}}
@@ -1077,6 +1002,7 @@ window.__MINU_BRIDGE__ = {{
                 method: 'POST',
                 headers: {{'Content-Type': 'application/json'}},
                 body: JSON.stringify({{
+                    sessionId: bridge.sessionId,
                     viewId: data.viewId,
                     handler: '__state_update__',
                     data: {{ path: data.path, value: data.value }}

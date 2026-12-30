@@ -30,7 +30,7 @@ import re
 import requests
 from prompt_toolkit.document import Document
 
-from toolboxv2.utils.workers import get_registry
+from toolboxv2.utils.system.interface_registry import get_registry
 from toolboxv2.utils.extras.Style import Spinner
 from toolboxv2.utils.extras.pt_spinner_patch import apply_prompt_toolkit_patch_safe, get_spinner_toolbar_fragment, register_app
 
@@ -3883,6 +3883,7 @@ _help_text = {
 /agent stop <name>         - Stop agent tasks
 /agent model <fast|complex> <name> - Change LLM model on the fly
 /agent engine <v3|page>    - Switch the execution engine at runtime
+/agent knowledge [on|off|default] [name] - ToolBox knowledge: look up docs, build mods and flows
 /agent checkpoint <save|load> [name] - Manage state persistence
 /agent checkpoint help     - List information about additional args like path
 /agent load-all            - Initialize all agents from disk
@@ -6091,6 +6092,8 @@ class ISAA_Host:
                 builder.with_models(model, model)
 
             if name == "icli_admin":
+                if builder.config.system_knowledge is None:  # an admin needs it; a choice of the user stays
+                    builder.with_system_knowledge(True)
                 try:
                     # Import and register toolbox_admin tools
                     from toolboxv2.flows.mini.toolbox_admin import (
@@ -6827,6 +6830,7 @@ class ISAA_Host:
                     "complex": model_options
                 },
                 "engine": {"v3": None, "page": None},
+                "knowledge": {w: {a: None for a in agents} for w in ("on", "off", "default")},
                 "checkpoint": checkpoint_structure,
                 "load-all": None,
                 "save-all": None,
@@ -8234,6 +8238,14 @@ class ISAA_Host:
                 print_code_block(json_to_md(data_dict), "md")
             else:
                 print_status("Config not found on disk", "error")
+
+        elif action == "knowledge":
+            from toolboxv2.mods.isaa.extras.system_knowledge.commands import switch
+            try:
+                print_status(switch(self.isaa_tools, args[2] if len(args) > 2 else self.active_agent_name,
+                                    args[1] if len(args) > 1 else ""), "success")
+            except ValueError as e:
+                print_status(str(e), "error")
 
         elif action == "engine":
             # Switch the execution engine at runtime between the valid values.
@@ -15503,7 +15515,7 @@ async def main_cli():
 
     # ── GUI Mode ───────────────────────────────────────────────────
     if args.gui:
-        from toolboxv2.utils.workers.interface_registry import get_registry
+        from toolboxv2.utils.system.interface_registry import get_registry
 
         gui_session = args.gui_session or args.session
         reg = get_registry()

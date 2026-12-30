@@ -6,6 +6,73 @@
 
   const Store = window.ISAA.Store;
 
+  window.ISAA.texts({
+    'laden…': 'loading…',
+    'Eigene Web-Apps. Der Agent baut sie, hier laufen sie ohne eigenen Port und nur auf diesem Rechner.':
+      'Own web apps. The agent builds them, they run here without a port of their own and only on this machine.',
+    'Noch keine Apps. Frag den Agenten zum Beispiel: „Bau mir eine App für meine Notizen.“':
+      'No apps yet. Ask the agent, for example: "Build me an app for my notes."',
+    'Dieser Server bietet keine eigenen Apps an. Starte die Oberfläche neu.':
+      'This server does not offer own apps. Restart the UI.',
+    'läuft': 'running',
+    'wird geprüft…': 'being checked…',
+    'Fehler': 'error',
+    'nicht veröffentlicht': 'not published',
+    'Öffnen': 'Open',
+    'Neu laden': 'Reload',
+    'Veröffentlichen': 'Publish',
+    'Entfernen': 'Remove',
+    '„{0}“ aus der Oberfläche entfernen? Die Dateien bleiben erhalten.': 'Remove "{0}" from the UI? Its files stay.',
+    'Die laufende Fassung ist die alte.': 'The running version is the old one.',
+    'Systemwissen der ToolBox': 'ToolBox system knowledge',
+    'Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.':
+      'The agent knows docs, mods and flows and can build new ones. Switched off, this costs no tokens.',
+    'Standard ({0})': 'Default ({0})',
+    'An': 'On',
+    'Aus': 'Off',
+    'Fehler: {0}': 'Error: {0}',
+    'Engine der Sub-Agents': 'Engine of the sub-agents',
+    'Womit neue Sub-Agents arbeiten. Eine Einstellung am Agenten selbst geht vor.':
+      'What new sub-agents run on. A setting on the agent itself takes precedence.',
+    '{0} (Standard)': '{0} (default)',
+    'Länge des VFS-Leitfadens': 'Length of the VFS guide',
+    'So viele Zeichen von /vfs_guide.md kommen höchstens in den Systemprompt. 0 = gar nicht.':
+      'At most this many characters of /vfs_guide.md go into the system prompt. 0 = none.',
+    'Länge des Datei-Kontexts': 'Length of the file context',
+    'Höchstens so viele Zeichen für Dateibaum, aktive Regeln und offene Dateien im Prompt. 0 = gar nicht.':
+      'At most this many characters for file tree, active rules and open files in the prompt. 0 = none.',
+    'Notizen vor dem Abschluss prüfen': 'Check notes before finishing',
+    'Der Agent darf einmal nicht abschließen, solange in seiner Checkliste Punkte offen sind.':
+      'The agent is stopped once from finishing while its checklist has open items.',
+    'Notiz-Prüfung ab Schritten': 'Notes check from steps',
+    'Die Prüfung greift bei Läufen ab so vielen Schritten.': 'The check applies to runs with at least this many steps.',
+    'Notiz-Prüfung ab Tool-Aufrufen': 'Notes check from tool calls',
+    'Die Prüfung greift auch, wenn so viele Tools benutzt wurden.': 'The check also applies once this many tools were used.',
+    'Aufgabenkarte beim Start': 'Task map at start',
+    'Gibt dem Agenten zu Beginn eines Laufs Vorwissen aus der Task-Map mit.':
+      'Gives the agent prior knowledge from the task map when a run starts.',
+    'Dynamische Tool-Plätze': 'Dynamic tool slots',
+    'So viele Tools kann ein Lauf zusätzlich nachladen.': 'A run can load this many tools on demand.',
+    'Berater-Modus': 'Adviser mode',
+    'Zurzeit ohne Wirkung: Keine Stelle im Code liest diesen Wert.': 'No effect at present: nothing in the code reads this value.',
+    'Überschrieben durch {0}={1}': 'Overridden by {0}={1}',
+    'Auf Standard zurücksetzen ({0})': 'Reset to default ({0})',
+    'an': 'on',
+    'aus': 'off',
+    'Speichern': 'Save',
+    'Gespeichert.': 'Saved.',
+    'Gilt ab sofort: {0}': 'Applies now: {0}',
+    'Gilt erst nach einem Neustart: {0}': 'Applies only after a restart: {0}',
+    'Ohne Wirkung, solange die Umgebungsvariable gesetzt ist: {0}': 'No effect while the environment variable is set: {0}',
+    'Nicht gespeichert: {0}': 'Not saved: {0}',
+    'Einstellungen nicht ladbar: {0}': 'Could not load the settings: {0}',
+    'Unbekanntes Feld: {0}': 'Unknown field: {0}',
+    'Ungültiger Wert: {0}': 'Invalid value: {0}',
+    'Das Manifest kommt von einem Server und kann hier nicht geändert werden.':
+      'The manifest comes from a server and cannot be changed here.',
+    'Die Manifest-Datei ist fehlerhaft.': 'The manifest file is invalid.',
+  });
+
   // ============================================================================
   // FETCH HELPERS
   // ============================================================================
@@ -401,6 +468,14 @@ const src = modal.querySelector('#m-text').value;
           <select id="f-persona-sel">${pOpts.join('')}</select>
           <input id="f-persona" value="${escape(curPersona)}" placeholder="custom persona…" style="margin-top:4px">
         </div>
+        <div><label for="f-know">${escape(T`Systemwissen der ToolBox`)}</label>
+          <p class="es-help">${escape(T`Der Agent kennt Doku, Mods und Flows und kann neue bauen. Ausgeschaltet kostet das keine Tokens.`)}</p>
+          <select id="f-know">
+            <option value="">${escape(T`Standard (${cfg.system_knowledge_default ? T`an` : T`aus`})`)}</option>
+            <option value="on" ${cfg.system_knowledge === true ? 'selected' : ''}>${escape(T`An`)}</option>
+            <option value="off" ${cfg.system_knowledge === false ? 'selected' : ''}>${escape(T`Aus`)}</option>
+          </select>
+        </div>
         <details class="cfg-advanced">
           <summary>Advanced</summary>
           <div><label>Max Tokens Output</label><input id="f-mto" type="number" value="${cfg.max_tokens_output ?? 2048}"></div>
@@ -452,6 +527,7 @@ const src = modal.querySelector('#m-text').value;
           vfs_max_window_lines: int('#f-vfs', 250),
           use_fast_response: chk('#f-fast-resp'),
           stream: chk('#f-stream'),
+          system_knowledge: { on: true, off: false }[fieldsHost.querySelector('#f-know').value] ?? null,
           verbose_logging: chk('#f-verbose'),
           obs: {
             enabled: chk('#f-obs-en'),
@@ -667,6 +743,58 @@ const src = modal.querySelector('#m-text').value;
     load();
   }
 
+  // ============================================================================
+  // APPS: own FastTB apps in this UI (tb_core/localUI/own_apps.py)
+  // ============================================================================
+
+  let _appsTimer = null;
+
+  async function renderApps(panel) {
+    clearTimeout(_appsTimer);
+    panel.innerHTML = `<h3 class="sb-panel-title">Apps</h3>
+      <p class="app-hint">${escape(T`Eigene Web-Apps. Der Agent baut sie, hier laufen sie ohne eigenen Port und nur auf diesem Rechner.`)}</p>
+      <div id="app-list"><em>${escape(T`laden…`)}</em></div>`;
+    const list = panel.querySelector('#app-list');
+    const STATES = { running: T`läuft`, checking: T`wird geprüft…`, failed: T`Fehler`, off: T`nicht veröffentlicht` };
+
+    const load = async () => {
+      let apps;
+      try { ({ apps } = await get('/api/apps')); }
+      catch (e) {
+        list.innerHTML = `<em>${escape(e.message.startsWith('404')
+          ? T`Dieser Server bietet keine eigenen Apps an. Starte die Oberfläche neu.` : T`Fehler: ${e.message}`)}</em>`;
+        return;
+      }
+      if (!list.isConnected) return;
+      list.innerHTML = apps.length ? apps.map(a => `
+        <div class="app-row" data-name="${escape(a.name)}">
+          <div class="app-head"><span class="app-title">${escape(a.title)}</span>
+            <span class="app-state" data-state="${escape(a.state)}">${escape(STATES[a.state] || a.state)}</span></div>
+          <code class="app-path">${escape(a.path)}</code>
+          ${a.error ? `<pre class="app-error">${a.state === 'running' ? escape(T`Die laufende Fassung ist die alte.`) + '\n' : ''}${escape(a.error)}</pre>` : ''}
+          <div class="app-buttons">
+            ${a.state === 'running' ? `<a class="btn-secondary" href="${escape(a.path)}" target="_blank" rel="noopener">${escape(T`Öffnen`)}</a>` : ''}
+            <button class="btn-secondary" data-do="publish" ${a.state === 'checking' ? 'disabled' : ''}>${escape(a.published ? T`Neu laden` : T`Veröffentlichen`)}</button>
+            ${a.published ? `<button class="btn-secondary" data-do="unpublish">${escape(T`Entfernen`)}</button>` : ''}
+          </div>
+        </div>`).join('')
+        : `<em>${escape(T`Noch keine Apps. Frag den Agenten zum Beispiel: „Bau mir eine App für meine Notizen.“`)}</em>`;
+      list.querySelectorAll('[data-do]').forEach(b => b.addEventListener('click', async () => {
+        const a = apps.find(x => x.name === b.closest('.app-row').dataset.name);
+        if (b.dataset.do === 'unpublish' && !await window.ISAA.UI.confirm(
+          T`„${a.title}“ aus der Oberfläche entfernen? Die Dateien bleiben erhalten.`, { danger: true, okLabel: T`Entfernen` })) return;
+        b.disabled = true;
+        try { await post(`/api/apps/${encodeURIComponent(a.name)}/${b.dataset.do}`); }
+        catch (e) { window.ISAA.UI.toast(T`Fehler: ${e.message}`, 'error'); }
+        load();
+      }));
+      clearTimeout(_appsTimer);
+      // a check runs, or the agent publishes something while the list is open
+      _appsTimer = setTimeout(() => { if (list.isConnected) load(); }, apps.some(a => a.state === 'checking') ? 700 : 5000);
+    };
+    await load();
+  }
+
   // delete helper (del is shadowed inside renderTools scope by param name)
   async function del2(path) {
     const r = await fetch(path, { method: 'DELETE', credentials: 'same-origin' });
@@ -719,6 +847,152 @@ const src = modal.querySelector('#m-text').value;
   }
 
   // ============================================================================
+  // SETTINGS PANEL — engine settings of the manifest
+  // ============================================================================
+
+  function fieldTexts(name) {
+    const all = {
+      sub_agent_engine: () => [T`Engine der Sub-Agents`, T`Womit neue Sub-Agents arbeiten. Eine Einstellung am Agenten selbst geht vor.`],
+      vfs_guide_max_chars: () => [T`Länge des VFS-Leitfadens`, T`So viele Zeichen von /vfs_guide.md kommen höchstens in den Systemprompt. 0 = gar nicht.`],
+      vfs_context_max_chars: () => [T`Länge des Datei-Kontexts`, T`Höchstens so viele Zeichen für Dateibaum, aktive Regeln und offene Dateien im Prompt. 0 = gar nicht.`],
+      notes_gate: () => [T`Notizen vor dem Abschluss prüfen`, T`Der Agent darf einmal nicht abschließen, solange in seiner Checkliste Punkte offen sind.`],
+      notes_gate_min_iterations: () => [T`Notiz-Prüfung ab Schritten`, T`Die Prüfung greift bei Läufen ab so vielen Schritten.`],
+      notes_gate_min_tool_calls: () => [T`Notiz-Prüfung ab Tool-Aufrufen`, T`Die Prüfung greift auch, wenn so viele Tools benutzt wurden.`],
+      taskmap_preinject: () => [T`Aufgabenkarte beim Start`, T`Gibt dem Agenten zu Beginn eines Laufs Vorwissen aus der Task-Map mit.`],
+      max_dynamic_tools: () => [T`Dynamische Tool-Plätze`, T`So viele Tools kann ein Lauf zusätzlich nachladen.`],
+      adviser_mode: () => [T`Berater-Modus`, T`Zurzeit ohne Wirkung: Keine Stelle im Code liest diesen Wert.`],
+    };
+    return all[name] ? all[name]() : [name, ''];
+  }
+
+  function valueLabel(field, v) {
+    if (field.type === 'bool') return v ? T`an` : T`aus`;
+    return field.name === 'sub_agent_engine' && v === 'v3' ? 'V3' : String(v);
+  }
+
+  function controlHtml(f) {
+    const id = `es-${escape(f.name)}`;
+    if (f.type === 'bool') return `<input type="checkbox" id="${id}" ${f.value ? 'checked' : ''}>`;
+    if (f.choices) {
+      const choices = f.choices.includes(f.value) ? f.choices : [f.value, ...f.choices];
+      return `<select id="${id}">${choices.map(c => `<option value="${escape(c)}" ${c === f.value ? 'selected' : ''}>${escape(c === f.default && f.name === 'sub_agent_engine' ? T`${valueLabel(f, c)} (Standard)` : valueLabel(f, c))}</option>`).join('')}</select>`;
+    }
+    const type = f.type === 'int' ? 'type="number" step="1" required' : 'type="text"';
+    return `<input ${type} id="${id}" value="${escape(f.value)}">`;
+  }
+
+  /** Value of the control in the type of the field; null when it is not a valid one. */
+  function readControl(f, el) {
+    if (f.type === 'bool') return el.checked;
+    if (f.type !== 'int') return el.value;
+    const n = Number(el.value);
+    return el.value.trim() !== '' && Number.isInteger(n) ? n : null;
+  }
+
+  function settingsError(data, status) {
+    const field = data.field ? fieldTexts(data.field)[0] : '';
+    const known = {
+      unknown_field: () => T`Unbekanntes Feld: ${data.field}`,
+      invalid_value: () => T`Ungültiger Wert: ${field}`,
+      remote_manifest: () => T`Das Manifest kommt von einem Server und kann hier nicht geändert werden.`,
+      manifest_invalid: () => T`Die Manifest-Datei ist fehlerhaft.`,
+    };
+    return known[data.error] ? known[data.error]() : String(data.error || status);
+  }
+
+  function drawSettings(host, fields, status) {
+    const ordered = [...fields].sort((a, b) => (b.name === 'sub_agent_engine') - (a.name === 'sub_agent_engine'));
+    host.innerHTML = `<form class="cfg-form" novalidate>
+      ${ordered.map(f => {
+        const [label, help] = fieldTexts(f.name);
+        return `<div class="es-field" data-field="${escape(f.name)}">
+          <label for="es-${escape(f.name)}">${escape(label)}</label>
+          ${help ? `<p class="es-help">${escape(help)}</p>` : ''}
+          ${controlHtml(f)}
+          ${f.env_value != null ? `<div class="es-env">${escape(T`Überschrieben durch ${f.env}=${f.env_value}`)}</div>` : ''}
+          <button type="button" class="es-reset">${escape(T`Auf Standard zurücksetzen (${valueLabel(f, f.default)})`)}</button>
+        </div>`;
+      }).join('')}
+      <div class="es-status" role="status">${status || ''}</div>
+      <div class="btn-row"><button type="submit" class="btn-primary es-save" disabled>${escape(T`Speichern`)}</button></div>
+    </form>`;
+    const form = host.querySelector('form');
+    const save = form.querySelector('.es-save');
+    const control = (f) => form.querySelector(`#es-${CSS.escape(f.name)}`);
+    const changes = () => {
+      const body = {};
+      let valid = true;
+      for (const f of ordered) {
+        const v = readControl(f, control(f));
+        if (v === null) valid = false;
+        else if (v !== f.value) body[f.name] = v;
+        control(f).closest('.es-field').querySelector('.es-reset').disabled = v === f.default;
+      }
+      return { body, valid };
+    };
+    const sync = () => {
+      const { body, valid } = changes();
+      save.disabled = !valid || !Object.keys(body).length;
+    };
+    form.addEventListener('input', sync);
+    form.addEventListener('change', sync);
+    form.querySelectorAll('.es-reset').forEach(btn => btn.addEventListener('click', () => {
+      const f = ordered.find(x => x.name === btn.closest('.es-field').dataset.field);
+      const el = control(f);
+      if (f.type === 'bool') el.checked = !!f.default;
+      else el.value = f.default;
+      sync();
+    }));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { body, valid } = changes();
+      if (!valid || !Object.keys(body).length) return;
+      save.disabled = true;
+      let data;
+      try {
+        const r = await fetch('/api/settings/engine', {
+          method: 'PUT', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(settingsError(data, r.status));
+      } catch (err) {
+        form.querySelector('.es-status').textContent = T`Nicht gespeichert: ${err.message}`;
+        sync();
+        return;
+      }
+      drawSettings(host, data.fields, savedText(data.fields, Object.keys(body)));
+    });
+    sync();
+  }
+
+  function savedText(fields, names) {
+    const changed = fields.filter(f => names.includes(f.name));
+    const labels = (list) => list.map(f => fieldTexts(f.name)[0]).join(', ');
+    const free = changed.filter(f => f.env_value == null);
+    const now = free.filter(f => f.takes_effect === 'now');
+    const restart = free.filter(f => f.takes_effect !== 'now');
+    const overridden = changed.filter(f => f.env_value != null);
+    const lines = [T`Gespeichert.`];
+    if (now.length) lines.push(T`Gilt ab sofort: ${labels(now)}`);
+    if (restart.length) lines.push(T`Gilt erst nach einem Neustart: ${labels(restart)}`);
+    if (overridden.length) lines.push(T`Ohne Wirkung, solange die Umgebungsvariable gesetzt ist: ${labels(overridden)}`);
+    return lines.map(l => `<p>${escape(l)}</p>`).join('');
+  }
+
+  async function renderSettings(panel) {
+    panel.innerHTML = `<h3 class="sb-panel-title">${escape(T`Einstellungen`)}</h3><div class="es-host"><em>${escape(T`laden…`)}</em></div>`;
+    const host = panel.querySelector('.es-host');
+    let data;
+    try {
+      const r = await fetch('/api/settings/engine', { credentials: 'same-origin' });
+      data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(settingsError(data, r.status));
+    } catch (e) { host.innerHTML = `<em>${escape(T`Einstellungen nicht ladbar: ${e.message}`)}</em>`; return; }
+    drawSettings(host, data.fields || []);
+  }
+
+  // ============================================================================
   // PANEL DISPATCH
   // ============================================================================
 
@@ -744,6 +1018,8 @@ const src = modal.querySelector('#m-text').value;
     else if (name === 'agent') renderAgent(panel);
     else if (name === 'skills') renderSkills(panel);
     else if (name === 'tools') renderTools(panel);
+    else if (name === 'apps') renderApps(panel);
+    else if (name === 'settings') renderSettings(panel);
   }
 
   function bind() {
@@ -844,6 +1120,8 @@ const src = modal.querySelector('#m-text').value;
     else if (name === 'agent') renderAgent(panel);
     else if (name === 'skills') renderSkills(panel);
     else if (name === 'tools') renderTools(panel);
+    else if (name === 'apps') renderApps(panel);
+    else if (name === 'settings') renderSettings(panel);
   }
 
   Store.on('chat:changed', () => {
@@ -855,5 +1133,5 @@ const src = modal.querySelector('#m-text').value;
   });
 
   window.ISAA = window.ISAA || {};
-  window.ISAA.Sidebar = { openPanel, bind };
+  window.ISAA.Sidebar = { openPanel, bind, openVfsFile };
 })();

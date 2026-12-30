@@ -67,7 +67,7 @@ def tray_base_url() -> str:
     url = (os.getenv("TB_TRAY_URL") or "").strip()
     if not url:
         try:
-            from toolboxv2.utils.workers.fast.endpoint import local_ui_url
+            from toolboxv2.tb_web.endpoint import local_ui_url
             url = local_ui_url()
         except Exception as exc:  # noqa: BLE001 - endpoint file may not exist yet
             log.debug("local ui endpoint unavailable: %s", exc)
@@ -193,7 +193,7 @@ def open_dashboard(icon=None, item=None) -> None:
     """Top tray action: Tauri app if installed, else start local UI + browser."""
     import time as _time
     import webbrowser
-    from toolboxv2.utils.workers.fast.endpoint import local_ui_url
+    from toolboxv2.tb_web.endpoint import local_ui_url
 
     if _tauri_app_available():
         _launch_tauri_app()

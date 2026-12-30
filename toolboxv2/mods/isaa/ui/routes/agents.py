@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 
+from toolboxv2.mods.isaa.extras.system_knowledge import effective, valid
+
 # Fields that can be hot-applied to an existing built agent.
 HOT_FIELDS = {
     "system_message",
@@ -23,6 +25,7 @@ HOT_FIELDS = {
     "obs",
     "web_config",
     "context_config",
+    "system_knowledge",
 }
 
 # Fields that force a rebuild.
@@ -63,7 +66,7 @@ def register(app, ctx):
         cfg = isaa.agent_data.get(name) #TODO fix dosnot foud self agent
         if cfg is None:
             return (404, {"error": "Agent not found"})
-        return cfg
+        return {**cfg, "system_knowledge_default": effective(name, None)}
 
     @app.put("/api/agents/{name}/config")
     async def update_config(name: str, request):
@@ -71,6 +74,11 @@ def register(app, ctx):
         cfg = dict(isaa.agent_data.get(name) or {})
         if not cfg:
             return (404, {"error": "Agent not found"})
+        body.pop("system_knowledge_default", None)
+        try:
+            valid(body.get("system_knowledge"))
+        except ValueError as e:
+            return (400, {"error": str(e)})
 
         changed_hot = []
         changed_rebuild = []
@@ -85,6 +93,9 @@ def register(app, ctx):
                 changed_rebuild.append(k)
 
         isaa.agent_data[name] = cfg
+
+        if "system_knowledge" in changed_hot:
+            isaa.set_system_knowledge(name, cfg["system_knowledge"])
 
         # Hot-apply where possible.
         instance = isaa.config.get(f"agent-instance-{name}")

@@ -14,6 +14,18 @@
 (function () {
   'use strict';
 
+  window.ISAA.texts({
+    'Hinweis': 'Hint',
+    'Fortgesetzt': 'Resumed',
+    'Pausiert': 'Paused',
+    'Schrittlimit erreicht': 'Step limit reached',
+    'Antwort zurückgehalten: diese Punkte sind noch offen': 'Answer held back: these items are still open',
+    'Zu diesem Schritt zurück? Alles danach wird verworfen, auch die Dateiänderungen und das Gedächtnis des Agenten.':
+      'Go back to this step? Everything after it is discarded, including the file changes and the agent’s memory.',
+    'Zurücksetzen': 'Roll back',
+    'Abbrechen': 'Cancel',
+  });
+
   const HUMAN_TOOL_NAMES = {
     vfs_read: 'Datei lesen',
     vfs_write: 'Datei schreiben',
@@ -143,7 +155,7 @@
     let currentStep = null;
 
     const startTurn = () => {
-      currentTurn = { user: null, steps: [], terminal: null };
+      currentTurn = { user: null, steps: [], stop: null };
       groups.push(currentTurn);
     };
     const startStep = (stepId, iter) => {
@@ -155,6 +167,8 @@
         tools: [], // {id, name, args, result, status, raw}
         narrator: [],
         warnings: [],
+        gate: null,  // answer held back because of open notes
+        after: [],   // hint / "resumed" separator shown below this card
         error: null,
         finalAnswer: null,
         rawFrames: [],
@@ -172,18 +186,35 @@
       }
       if (f.type === 'voice') {
         // Spoken words stand on their own; a run in progress keeps filling its own turn.
-        groups.push({ voice: f, user: null, steps: [], terminal: null });
+        groups.push({ voice: f, user: null, steps: [], stop: null });
         continue;
       }
       if (!currentStep) {
         startTurn();
         startStep(f.step_id, f.iter);
       }
+      // A step opened by `resumed` takes the id of its first frame (rollback anchor).
+      if (currentStep.pendingId && f.step_id) {
+        currentStep.step_id = f.step_id;
+        currentStep.pendingId = false;
+      }
+      if (f.type === 'steering') {
+        // Belongs to the running turn. The current step stays open: its tool results still come.
+        currentStep.after.push(f);
+        continue;
+      }
+      if (f.type === 'resumed') {
+        currentStep.after.push(f);
+        currentTurn.stop = null;
+        startStep(null, currentStep.iter);
+        currentStep.pendingId = true;
+        continue;
+      }
       currentStep.rawFrames.push(f);
 
       switch (f.type) {
         case 'iteration_start':
-          if (currentStep.body || currentStep.tools.length) {
+          if (currentStep.body || currentStep.tools.length || currentStep.after.length || currentStep.gate) {
             startStep(f.step_id, f.iter);
             currentStep.rawFrames.push(f);
           } else {
@@ -227,16 +258,15 @@
           if (f.narrator_msg) currentStep.narrator.push(f.narrator_msg);
           break;
         case 'warning':
-          if (f.message) currentStep.warnings.push(f.message);
+          if (f.reason === 'notes_gate') currentStep.gate = f;
+          else if (f.message) currentStep.warnings.push(f.message);
           break;
         case 'error':
           currentStep.error = f.error || 'Unknown error';
           break;
         case 'max_iterations':
         case 'paused':
-        case 'cancelled':
-        case 'done':
-          currentTurn.terminal = f;
+          currentTurn.stop = f;
           break;
         case 'rollback_done':
           // handled at higher level
@@ -255,10 +285,41 @@
   // ============================================================================
 
   function renderUserMsg(f) {
-    const attHtml = (f.attachments || []).map(a =>
-      `<div class="msg-att">📎 ${escape(a.vfs_path || a.name || '')}</div>`
-    ).join('');
+    const attHtml = (f.attachments || []).map(a => renderAttachment(a.vfs_path || a.name || '')).join('');
     return `<div class="msg msg-user">${escape(f.text || '')}${attHtml}</div>`;
+  }
+
+  const renderAttachment = (path) => `<div class="msg-att">📎 ${escape(path)}</div>`;
+
+  function renderMarker(f) {
+    if (f.type === 'steering') {
+      const files = [];  // a hint is one text for the agent; its files stand at the end
+      const text = (f.text || '').replace(/\n\n\[Attached: (.+?)\]/g, (_, path) => { files.push(path); return ''; });
+      return `<div class="msg msg-user msg-steer"><span class="msg-label">${escape(T`Hinweis`)}</span>${escape(text)}${files.map(renderAttachment).join('')}</div>`;
+    }
+    const text = f.type === 'resumed' ? T`Fortgesetzt`
+      : f.type === 'paused' ? T`Pausiert` : T`Schrittlimit erreicht`;
+    return `<div class="run-mark" data-kind="${escape(f.type)}"><span>${escape(text)}</span></div>`;
+  }
+
+  /** A hint that was too late comes back as the next message: it is on screen already. */
+  function shownAsHint(user, previous) {
+    if (user.source !== 'steering' || !previous) return false;
+    let rest = user.text || '';
+    let hints = 0;
+    for (const step of previous.steps) {
+      for (const f of step.after) {
+        if (f.type !== 'steering' || !f.text || !rest.includes(f.text)) continue;
+        rest = rest.replace(f.text, '');
+        hints++;
+      }
+    }
+    return hints > 0 && !rest.trim();
+  }
+
+  function renderGate(gate) {
+    const items = (gate.open_items || []).map(i => `<li>${escape(typeof i === 'string' ? i : (i.text || ''))}</li>`).join('');
+    return `<div class="step-gate"><div class="step-gate-title">${escape(T`Antwort zurückgehalten: diese Punkte sind noch offen`)}</div>${items ? `<ul>${items}</ul>` : ''}</div>`;
   }
 
   function renderToolPill(t, stepId, stepExpanded) {
@@ -430,6 +491,7 @@ function extractStepMeta(step) {
         </div>
         ${body ? `<div class="step-body">${escape(body)}</div>` : ''}
         ${errorHtml}
+        ${step.gate ? renderGate(step.gate) : ''}
         <div class="step-l1">
           ${warningHtml}
           ${reasoningHtml}
@@ -461,20 +523,32 @@ function extractStepMeta(step) {
         blocks.push({ key: `voice:${g.voice.seq}`, html: `<div class="msg msg-voice" data-role="${escape(g.voice.role)}">${escape(g.voice.text || '')}</div>` });
         continue;
       }
-      if (g.user) {
+      if (g.user && !shownAsHint(g.user, groups.slice(0, gi).reverse().find(x => !x.voice))) {
         const k = g.user.seq != null ? `msg:${g.user.seq}` : `msg:opt${gi}`;
         blocks.push({ key: k, html: renderUserMsg(g.user) });
       }
       for (let si = 0; si < g.steps.length; si++) {
         const step = g.steps[si];
         const isLastOverall = (gi === lastTurn) && (si === g.steps.length - 1);
-        const hasContent = step.body || step.tools.length || step.reasoning || step.error || step.finalAnswer;
+        const hasContent = step.body || step.tools.length || step.reasoning || step.error || step.finalAnswer || step.gate;
         // Keep the trailing empty step visible while running → immediate thinking feedback.
-        if (!hasContent && !(isLastOverall && store.isRunning)) continue;
-        const expanded = store.expandedSteps.has(step.step_id);
-        const l2 = store.l2Steps.has(step.step_id);
-        blocks.push({ key: `g${gi}:${step.step_id}`, html: renderStep(step, isLastOverall, expanded, l2) });
+        if (hasContent || (isLastOverall && store.isRunning)) {
+          const expanded = store.expandedSteps.has(step.step_id);
+          const l2 = store.l2Steps.has(step.step_id);
+          blocks.push({ key: `g${gi}:${step.step_id}`, html: renderStep(step, isLastOverall, expanded, l2) });
+        }
+        step.after.forEach((f, i) => {
+          blocks.push({ key: `g${gi}:s${si}:after${i}`, html: renderMarker(f) });
+        });
       }
+      if (g.stop) blocks.push({ key: `g${gi}:stop`, html: renderMarker(g.stop) });
+    }
+    // A resumed run repeats step ids; two blocks with one key would swallow each other.
+    const used = new Map();
+    for (const b of blocks) {
+      const n = used.get(b.key) || 0;
+      used.set(b.key, n + 1);
+      if (n) b.key += `#${n}`;
     }
     return blocks;
   }
@@ -597,7 +671,8 @@ function extractStepMeta(step) {
       } else if (action === 'rollback' && stepId) {
         e.preventDefault();
         e.stopPropagation();
-        if (await window.ISAA.UI.confirm('Zu diesem Schritt zurück? Alles danach wird verworfen.', { danger: true, okLabel: 'Zurücksetzen' })) {
+        const question = T`Zu diesem Schritt zurück? Alles danach wird verworfen, auch die Dateiänderungen und das Gedächtnis des Agenten.`;
+        if (await window.ISAA.UI.confirm(question, { danger: true, okLabel: T`Zurücksetzen`, cancelLabel: T`Abbrechen` })) {
           window.ISAA.WS.send({ op: 'rollback', step_id: stepId });
         }
       }

@@ -55,7 +55,7 @@ Du hast VOLLEN Zugriff auf das ToolBoxV2-System.
 - Python workers verbinden sich DIREKT zu nginx (kein Zwischenlayer)
 - `cli_worker_manager.py` verwaltet nginx-Config (upstream ports, health checks)
 - Workers werden ueber `tb workers` CLI gestartet/verwaltet
-- Typen: `http_worker`, `ws_worker`, `broker`, `event`
+- Typen: `web` (HTTP, WS und SSE auf einem Port), `bg` (lange Aufgaben), `ui` (localUI, 8467)
 - Jeder Worker bekommt einen pre-allocated upstream Port in nginx
 
 ### GUI / Server
@@ -73,7 +73,7 @@ Du hast VOLLEN Zugriff auf das ToolBoxV2-System.
 
 ### TB CLI - Vollstaendige Runner-Liste
 Core:     user, run, db, workers, services, registry, build, mods, flow
-Network:  http_worker, ws_worker, broker, event, p2p, LiveSync
+Network:  workers, http_worker, p2p, LiveSync
 Utility:  login, logout, status, session, manifest, access, obs
 Dev:      venv, mcp, gui, browser, docksh, docker-image
 Special:  llm-gateway, fl, jsx, ytss
@@ -469,7 +469,6 @@ def _build_manifest_tools(app):
             converter = tm.ConfigConverter(manifest)
             if dry_run:
                 return "Dry run - would generate:\n" + "\n".join([
-                    f"  - {tm.home() / 'config.yaml'}",
                     f"  - {tm.info_dir() / 'services.json'}",
                 ] + ([f"  - {app.data_dir}/Agents/<name>/agent.json"] if manifest.isaa and manifest.isaa.enabled else []))
             generated = converter.apply_all(app_data_dir=app.data_dir)
@@ -1036,6 +1035,8 @@ async def run(app: App, args=None):
         add_base_tools=True,
         with_dangerous_shell=True,
     ).with_stream(True).with_code(True)# .with_engine("page")
+    if builder.config.system_knowledge is None:  # an admin needs it; a choice of the user stays
+        builder.with_system_knowledge(True)
 
     # --- Register all tool groups ---
     for func, name, desc, cats in _build_toolbox_tools(isaa, app):

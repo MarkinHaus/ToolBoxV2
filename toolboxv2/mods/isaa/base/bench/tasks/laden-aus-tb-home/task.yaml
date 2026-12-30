@@ -1,0 +1,71 @@
+id: laden-aus-tb-home
+level: extra
+title: Mods und Flows aus TB_HOME
+title_en: Mods and flows from TB_HOME
+start: 58667b8ac08e351bf9d3e3c78eae66e4dfc6196f
+timeout: 3600
+steps: 100
+prompt: |
+  Wer die ToolBox als Paket installiert, kann eigene Mods und Flows heute nur in den Paketordner legen, das nächste
+  Update löscht sie. Eigenes soll auch im Datenordner liegen dürfen.
+
+  Ziel: Mods und Flows werden an drei Orten gesucht, überall in dieser Reihenfolge:
+
+  1. Paket: `toolboxv2/mods` und `toolboxv2/flows`
+  2. Datenordner: die Ordner `paths.mods_dir` und `paths.flows_dir` aus dem Manifest, relative Pfade gelten ab
+     `TB_HOME`. `flows_dir` gibt es noch nicht, Vorgabe ist `./flows`. `mods_dir` gibt es schon.
+  3. Jeder Ordner aus `EXTERNAL_PATH_RUNNABLE` (mit Komma getrennt), für Mods und Flows
+
+  Was gelten muss:
+
+  - `app.get_mod("Name")` lädt einen Mod von jedem dieser Orte. Danach geht auch `import toolboxv2.mods.Name`.
+  - `App.load_external_mods()` lädt alle Mods aus den Orten 2 und 3.
+  - `flows_dict(...)` findet Flows an allen drei Orten.
+  - Gibt es einen Namen mehrfach, gewinnt der erste Ort, bei Mods und bei Flows. Dann steht eine Warnung mit dem Namen
+    im Log (`toolboxv2.tb_logger.get_logger()`).
+  - Fehlt ein Ordner, ist er eine Datei oder liegt ein kaputter Mod oder Flow darin, funktioniert alles andere weiter.
+
+  Stellen, an denen heute geladen wird: `toolboxv2/utils/toolbox.py`, `toolboxv2/flows/__init__.py`,
+  `toolboxv2/tb_manifest`. Lege die Reihenfolge an genau einer Stelle fest. Bestehende Tests bleiben grün.
+prompt_poor: |
+  mods und flows sollen auch aus TB_HOME laden und nicht nur aus dem paket, sonst sind sie nach nem update weg. erst paket
+  dann tb home dann EXTERNAL_PATH_RUNNABLE, für beides. mods_dir gibts im manifest schon, für flows dann flows_dir
+restore:
+  - toolboxv2/tests/test_mini/test_toolboxv2.py
+  - toolboxv2/tests/test_mini/test_manifest
+  - toolboxv2/tests/test_core/test_data_root.py
+  - toolboxv2/tests/test_core/test_user_apps.py
+  - toolboxv2/tests/test_core/test_tb_home_layout_clean.py
+checks:
+  - id: mod
+    title: Mod aus TB_HOME lädt, auch als `toolboxv2.mods.<Name>`
+    title_en: Mod from TB_HOME loads, also as `toolboxv2.mods.<Name>`
+    points: 25
+    required: true
+  - id: flow
+    title: Flow aus TB_HOME wird gefunden
+    title_en: Flow from TB_HOME is found
+    points: 20
+    required: true
+  - id: reihenfolge
+    title: "Reihenfolge stimmt für Mods und Flows: Paket, TB_HOME, EXTERNAL_PATH_RUNNABLE"
+    title_en: "Order is right for mods and flows: package, TB_HOME, EXTERNAL_PATH_RUNNABLE"
+    points: 25
+    required: true
+  - id: warnung
+    title: "Doppelter Name: Warnung im Log"
+    title_en: "Duplicate name: warning in the log"
+    points: 10
+  - id: manifest
+    title: Andere Ordner aus dem Manifest gelten
+    title_en: Other folders from the manifest are used
+    points: 10
+  - id: kaputt
+    title: Kaputter oder fehlender Ordner stört nicht
+    title_en: A broken or missing folder does no harm
+    points: 10
+  - id: tests
+    title: Bestehende Tests bleiben grün
+    title_en: Existing tests stay green
+    points: 0
+    required: true

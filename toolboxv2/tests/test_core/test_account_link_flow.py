@@ -136,7 +136,7 @@ class AccountFlowTest(unittest.TestCase):
         self.assertTrue(state["first_run"])
 
     def test_wizard_state_endpoint_reports_account(self):
-        from toolboxv2.utils.workers.fast import wizard_api
+        from toolboxv2.tb_core.localUI import wizard_api
         with mock.patch("toolboxv2.utils.system.profile.onboarding_state", self.fr.onboarding_state):
             routes = {}
             class _App:
@@ -157,7 +157,7 @@ class AccountFlowTest(unittest.TestCase):
         self.assertEqual(res["account"], "markin")
 
     def test_start_endpoint_rejects_unknown_method(self):
-        from toolboxv2.utils.workers.fast import wizard_api
+        from toolboxv2.tb_core.localUI import wizard_api
         with mock.patch("toolboxv2.utils.system.profile.onboarding_state", self.fr.onboarding_state):
             routes = {}
             class _App:

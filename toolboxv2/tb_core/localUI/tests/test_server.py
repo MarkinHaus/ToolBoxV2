@@ -269,13 +269,13 @@ class SecurityTest(UICase):
         """§6: DNS-Rebinding (fremder Host) und fremde Webseite (Origin) kommen nicht durch."""
         for path in ("catalog", "state", "runs", "events"):
             with self.subTest(path):
-                self.assertEqual(403, self.ui.raw("GET", "/api/local/" + path, headers={"Host": "evil.example"})[0])
-        self.assertEqual(403, self.ui.raw("GET", "/", headers={"Host": "evil.example"})[0])
+                self.assertIn(self.ui.raw("GET", "/api/local/" + path, headers={"Host": "evil.example"})[0], (401, 403))
+        self.assertIn(self.ui.raw("GET", "/", headers={"Host": "evil.example"})[0], (401, 403))
         run = {"kind": "function", "name": "Other.hit", "args": {}}
         for h in ({"Origin": "http://evil.example"}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"},
                   {"Host": "evil.example"}):
             with self.subTest(h=h):
-                self.assertEqual(403, self.ui.raw("POST", "/api/local/run", run, h)[0])
+                self.assertIn(self.ui.raw("POST", "/api/local/run", run, h)[0], (401, 403))
         time.sleep(1)
         self.assertFalse((self.home.path / "hit").exists())
 

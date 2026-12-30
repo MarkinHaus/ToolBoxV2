@@ -261,7 +261,6 @@ def translate_manifest_for_container(
     - Service URLs (redis, minio, openobserve) → docker network names or host.docker.internal
     - nginx disabled (host nginx proxies for the container)
     - Worker hosts → 0.0.0.0 (container port mapping)
-    - ZMQ endpoints → host broker via host.docker.internal (for cross-container events)
     - Instance ID unique per container
 
     service_overrides format:
@@ -269,7 +268,6 @@ def translate_manifest_for_container(
         "redis":       {"source": "docker", "container_name": "my-redis"},
         "minio":       {"source": "host"},
         "openobserve": {"source": "external", "endpoint": "http://1.2.3.4:5080"},
-        "zmq_broker":  {"source": "host"},  # connect to host ZMQ broker
     }
     source values: "docker" | "host" | "external" | "none"
     """
@@ -280,44 +278,12 @@ def translate_manifest_for_container(
     # --- Workers: bind to 0.0.0.0 so container port mapping works ---
     for http_w in data.get("workers", {}).get("http", []):
         http_w["host"] = "0.0.0.0"
-    for ws_w in data.get("workers", {}).get("websocket", []):
-        ws_w["host"] = "0.0.0.0"
 
     # --- nginx: disabled in container (host nginx proxies) ---
     data["nginx"]["enabled"] = False
 
     # --- Manager web UI: bind 0.0.0.0 ---
     data["services"]["manager"]["web_ui_host"] = "0.0.0.0"
-
-    # --- ZMQ broker translation ---
-    # For cross-container events (Minu Shared, etc.), containers must connect
-    # to the same ZMQ broker. Default: host broker via host.docker.internal.
-    zmq_ov = service_overrides.get("zmq_broker", {})
-    zmq_src = zmq_ov.get("source", "host")  # default: host broker
-    zmq_data = data.get("services", {}).get("zmq", {})
-
-    if zmq_src == "host":
-        # Replace 127.0.0.1 with host.docker.internal in all ZMQ endpoints
-        broker_host = "host.docker.internal"
-        for key in ("pub_endpoint", "sub_endpoint", "req_endpoint", "http_to_ws_endpoint"):
-            if key in zmq_data:
-                zmq_data[key] = zmq_data[key].replace("127.0.0.1", broker_host)
-    elif zmq_src == "docker":
-        # Connect to a broker running in another container
-        broker_name = zmq_ov.get("container_name", "zmq-broker")
-        for key in ("pub_endpoint", "sub_endpoint", "req_endpoint", "http_to_ws_endpoint"):
-            if key in zmq_data:
-                zmq_data[key] = zmq_data[key].replace("127.0.0.1", broker_name)
-    elif zmq_src == "external":
-        # Custom broker endpoints
-        broker_host = zmq_ov.get("endpoint", "").replace("tcp://", "").split(":")[0]
-        if broker_host:
-            for key in ("pub_endpoint", "sub_endpoint", "req_endpoint", "http_to_ws_endpoint"):
-                if key in zmq_data:
-                    zmq_data[key] = zmq_data[key].replace("127.0.0.1", broker_host)
-    elif zmq_src == "none":
-        # Container runs its own isolated broker — no cross-container events
-        pass  # keep 127.0.0.1
 
     # --- Redis URL translation ---
     redis_ov = service_overrides.get("redis", {})
@@ -551,12 +517,7 @@ async def db_release_ssh_port(app, port: int) -> Result:
 @export(mod_name=Name, version=version)
 async def start_ui(port=8123, host="localhost", **_):
     from toolboxv2.mods.ContainerManager.web_ui import container_ui_app
-    from toolboxv2.utils.workers.fast_tb_handler import FastTBHandler
-
-    # With waitress:
-    from waitress import serve
-    print(f"Starting UI at http://{host}:{port}")
-    serve(FastTBHandler(container_ui_app).as_wsgi_app(enable_ws=True), host=host, port=port)
+    await container_ui_app.serve_async(host=host, port=port)
 
 # ============================================================================
 # CONTAINER MANAGEMENT API
@@ -778,7 +739,6 @@ async def create_container(
                 "port": str(port),
                 **({"ssh-port": str(ssh_port)} if ssh_port else {}),
                 **({"ext-source": ext_source} if ext_source else {}),
-                "zmq-broker": svc_overrides.get("zmq_broker", {}).get("source", "host") if is_tb_container else "none",
             },
         )
         if working_dir:

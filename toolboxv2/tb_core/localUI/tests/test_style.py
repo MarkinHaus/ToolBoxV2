@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
-SOURCE = HERE.parents[1] / "tbjs" / "src" / "styles" / "tbjs-main.css"
+SOURCE = HERE.parents[1] / "tb_web" / "tbjs" / "src" / "styles" / "tbjs-main.css"
 STATIC = HERE / "static"
 TOKENS = ("bg-base", "text-main", "success", "warning", "error", "radius-md", "radius-lg", "border-width",
           "glass-bg", "glass-border", "glass-blur", "highlight-inset", "shadow-micro", "border-subtle",

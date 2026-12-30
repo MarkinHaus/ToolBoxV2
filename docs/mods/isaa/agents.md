@@ -70,11 +70,29 @@ Fluent configuration; `build()` produces the agent. Persistable via `save_config
 | Context budget | `set_context_max_context_ratio(0.85)` · `set_context_immediate_offload_ratio(0.7)` · `set_context_displacement_threshold(0.4)` · `set_context_safety_margin_tokens(500)` · `set_context_heavy_hitter_min_tokens(1000)` |
 | Tools | `add_tool(func, name, description, category, flags)` · `add_tools_from_module(module, prefix, exclude)` · `load_mcp_tools_from_config(path_or_dict)` |
 | World model | `with_world_model(dict)` · `add_world_fact(key, value)` |
+| ToolBox knowledge | `with_system_knowledge(True \| False \| None)`, see below |
 | Sandboxing | `with_docker_vfs(config)` · `with_docker(True)` · `with_lsp(True)` · `with_vfs_window_lines(n)` |
 | Serving | `enable_mcp_server(host, port)` · `enable_a2a_server(host, port)` |
 | Durability | `with_checkpointing(enabled, interval_seconds=300, max_checkpoints=10, max_age_hours=24)` |
 
 <!-- verified: toolboxv2/mods/isaa/base/Agent/builder.py::FlowAgentBuilder @ 31a117e -->
+
+###### TOOLBOX KNOWLEDGE
+
+An agent with the switch on looks up docs, mods, flows and functions (`tb_guide`, `tb_search`, `tb_read`) and builds new
+ones (`create_mod`, `check_mod`, `create_flow`, `edit_flow`). Each request carries one line of it; everything else is
+loaded for matching tasks only. Off, nothing of it is sent. Without a choice only `self` has it; the tb-admin flows switch
+it on for their agent.
+
+| Where | How |
+|---|---|
+| Builder | `builder.with_system_knowledge(True)` |
+| Built agent | `agent.set_system_knowledge(True)`; `agent.system_knowledge` tells the state |
+| Any agent, built or not | `isaa.set_system_knowledge("name", True)` |
+| isaa UI | Agent Config → ToolBox system knowledge |
+| icli / icli2 | `/agent knowledge on [name]` / `/set system_knowledge on` |
+
+`None` (`default` in the terminals) goes back to the default. A choice counts from the next run on and survives a restart.
 
 ---
 

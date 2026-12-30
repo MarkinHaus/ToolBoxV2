@@ -136,7 +136,7 @@ flowchart TD
 | Baustein | Beschreibung | Docs |
 |---|---|---|
 | **Python Core** | 4-Layer-Architektur: `App`, `MainTool`, `Result` | [Core Types](devdocs/types.md), [Core Internals](devdocs/index.md) |
-| **Worker System** | WSGI/async Worker über ZeroMQ IPC | [Runtime](runtime/index.md) |
+| **Worker System** | Web- und Hintergrund-Worker (tb_web) | [Runtime](runtime/index.md) |
 | **DB Mod** | 4 Backend-Modi: Local JSON, Redis, MinIO Blob | [DB](mods/DB/index.md) |
 | **Minu** | Mini web UI: Server-Side Rendering + WebSocket Live-Updates | [Minu](mods/Minu/index.md) |
 | **CloudM** | Auth, User-Daten, Mod-Management, Folder-Sync | [CloudM](mods/CloudM/index.md) |

@@ -149,6 +149,8 @@ class AgentSessionV2:
         web_trusted_sites: list[str] | None = None,
         web_ocr_default_tier: str = "fast",
         web_searxng_url: str = "",
+        vfs: Any = None,
+        parent: "AgentSessionV2 | None" = None,
     ):
         """
         Initialize AgentSessionV2.
@@ -166,7 +168,12 @@ class AgentSessionV2:
             docker_config: Docker configuration
             toolboxv2_wheel_path: Path to ToolboxV2 wheel for Docker
             skills_manager: SkillsManager instance
+            vfs, parent: Session of a sub-agent: works on this view of the parent session's VFS and
+                uses its mounts, container and language servers instead of starting its own
         """
+        self.parent_session = parent
+        if parent is not None:
+            enable_lsp = enable_docker = False
         self.session_id = session_id
         self.agent_name = agent_name
         self._memory = memory_instance
@@ -193,7 +200,7 @@ class AgentSessionV2:
             self._lsp_manager = LSPManager(auto_install=True)
 
         # VFS V2 - session specific with directories and file types
-        self.vfs = VirtualFileSystemV2(
+        self.vfs = vfs if vfs is not None else VirtualFileSystemV2(
             session_id=session_id,
             agent_name=agent_name,
             max_window_lines=vfs_max_window_lines,
@@ -281,6 +288,11 @@ class AgentSessionV2:
             self._memory, max_length=self._max_history, space_name=space_name
         )
 
+        if self.parent_session is not None:      # mounts, vault and memory index are the parent's
+            self.tools_initialized = False
+            self._initialized = True
+            return
+
         # Initialize VFS Features - Mount /global/ automatically
         try:
             global_vfs = get_global_vfs()
@@ -291,6 +303,7 @@ class AgentSessionV2:
                 vfs_path="/global",
                 readonly=False,
                 auto_sync=True,
+                shared=True,
             )
 
             if mount_result.get("success", True):
@@ -330,6 +343,8 @@ class AgentSessionV2:
     def sync_vault(self) -> None:
         """Mount the notes folder chosen in the local UI (manifest `paths.vault_dir`) at /vault.
         Called before every run, so a changed choice also reaches sessions that already exist."""
+        if self.parent_session is not None:
+            return
         from toolboxv2.tb_core.localUI.vault import current
         try:
             chosen = current()
@@ -490,13 +505,14 @@ class AgentSessionV2:
         """Get LSP diagnostics for a file"""
         return await self.vfs.get_diagnostics(path)
 
-    def build_vfs_context(self, exclude: set | None = None) -> str:
+    def build_vfs_context(self, exclude: set | None = None, max_chars: int | None = None) -> str:
         """Build VFS context for LLM.
 
         exclude: Pfade auslassen, die anderswo schon in der Prompt stehen.
+        max_chars: ab hier schneidet der Aufrufer ab (siehe build_context_string).
         """
         self._sync_ruleset_to_vfs()
-        return self.vfs.build_context_string(exclude=exclude)
+        return self.vfs.build_context_string(exclude=exclude, max_chars=max_chars)
 
     # =========================================================================
     # DOCKER METHODS
@@ -904,7 +920,7 @@ class AgentSessionV2:
 
         # Close all open VFS files (ein geliehenes VFS gehoert der Eltern-Session - nicht anfassen)
         own_vfs = getattr(self, "_own_vfs", None) or self.vfs
-        for path, f in list(own_vfs.files.items()):
+        for path, f in list(own_vfs.files.items()) if self.parent_session is None else ():
             if f.state == "open" and not f.readonly:
                 await own_vfs.close(path, do_summary=False)
 

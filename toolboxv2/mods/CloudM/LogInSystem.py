@@ -277,7 +277,7 @@ def _apply_session_to_app(app: App, session_data: dict):
 
     if hasattr(s, 'level'):
         try:
-            from toolboxv2.utils.workers.session import AccessLevel
+            from toolboxv2.tb_web.access import AccessLevel
             s.level = AccessLevel.LOGGED_IN
         except ImportError:
             s.level = 1

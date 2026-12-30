@@ -52,4 +52,4 @@ creds = mgr.create_user_credentials("alice")
 
 - [Storage Overview](../storage/index.md) — DB modes
 - [BlobDB Reference](../storage/ref_blobdb.md) — MobileDB layer
-- [WorkerManager](cli_worker_manager.md) — similar CLI pattern
+- [Web Runtime](../runtime/index.md)

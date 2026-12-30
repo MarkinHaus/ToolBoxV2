@@ -48,7 +48,7 @@ cli_worker_manager = None
 DaemonApp = None
 ProxyApp = None
 a_get_proxy_app = None
-cli_event = cli_http_worker = cli_session = cli_ws_worker = None
+cli_http_worker = None
 
 if _feature_enabled("web"):
     try:
@@ -56,9 +56,16 @@ if _feature_enabled("web"):
         from toolboxv2.utils.daemon import DaemonApp
         from toolboxv2.utils.proxy import ProxyApp
         from toolboxv2.utils.system.getting_and_closing_app import a_get_proxy_app
-        from toolboxv2.utils.workers import (
-            cli_event, cli_http_worker, cli_session, cli_ws_worker,
-        )
+
+        def cli_http_worker():
+            """One web worker without the manager: tb http_worker [--app mod:app] [--host H] [--port N]"""
+            import argparse as _ap
+            from toolboxv2.tb_web.__main__ import main as _web
+            from toolboxv2.tb_web.settings import load as _load
+            p = _ap.ArgumentParser(prog="tb http_worker")
+            p.add_argument("--app", default="")
+            a, rest = p.parse_known_args()
+            sys.exit(_web(["web", a.app or _load().app, *rest]))
         _WEB_AVAILABLE = True
     except ImportError as _e:
         import sys
@@ -69,10 +76,12 @@ if _feature_enabled("web"):
 # ── ISAA-Feature: MCP server ──────────────────────────────────────────────────
 cli_mcp_server = None
 if _feature_enabled("isaa"):
-    try:
-        from .mcp_server.__main__ import main as cli_mcp_server
-    except ImportError:
-        cli_mcp_server = lambda: None
+    def cli_mcp_server():
+        try:                            # only for `tb mcp`: loading it took half of every other tb start
+            from .mcp_server.__main__ import main
+        except ImportError:
+            return None
+        return main()
 else:
     cli_mcp_server = lambda: None
 
@@ -392,7 +401,7 @@ def setup_service_linux():
 # Commands of `tb` that start a runner of runner_setup(). Tools of tb_core/cliAdapter add themselves.
 RUNNER_KEYS = sorted({
     "help", "!", "version", "venv", "db", "gui", "p2p", "status", "browser", "mcp", "login", "logout", "run", "mods",
-    "flow", "user", "workers", "session", "broker", "build", "http_worker", "ws_worker", "access", "services",
+    "flow", "user", "workers", "build", "http_worker", "access", "services",
     "registry", "llm-gateway", "mkdocs", "analyze", "docksh", "depsy", "docker-image", "fl", "jsx", "ytss",
     "LiveSync", "tray", "local-cli", "local-ui",
 } | set(tool_names()))
@@ -546,7 +555,7 @@ def show_interactive_guide():
     │                                                                            │
     │  Some runners require optional feature groups to be enabled:               │
     │                                                                            │
-    │    web     — workers, http_worker, ws_worker                               │
+    │    web     — workers, http_worker                                          │
     │              pip install toolboxv2[web]                                    │
     │    isaa    — mcp (MCP server for AI agents)                                │
     │              pip install toolboxv2[isaa]                                   │
@@ -593,13 +602,8 @@ def show_interactive_guide():
     │    $ tb workers start             # Start all workers                      │
     │    $ tb workers stop              # Stop all workers                       │
     │    $ tb workers status            # Show worker status                     │
-    │    $ tb http_worker               # Start a single HTTP worker             │
-    │    $ tb ws_worker                 # Start a single WebSocket worker        │
-    │                                                                            │
-    │  Infrastructure:                                                           │
-    │    $ tb broker                    # Start ZMQ event broker                 │
-    │    $ tb session generate-secret   # Generate session secret                │
-    │    $ tb session test              # Test session configuration             │
+    │    $ tb workers start --app m:app # Your own FastTB app                    │
+    │    $ tb http_worker               # One web worker (HTTP, WS, SSE)         │
     │                                                                            │
     │  Service manager:                                                          │
     │    $ tb services                  # Interactive service management         │
@@ -798,7 +802,6 @@ def show_interactive_guide():
     │                                                                            │
     │    access        Global CLI access management                              │
     │    analyze       Anylse python & JS type code static and runtime           │
-    │    broker        ZMQ event broker                                          │
     │    browser       Browser extension build / install                         │
     │    build         Build ToolBoxV2 + features + upload                       │
     │    depsy         ToolBoxV2 all in on dependency manager cros platform      │
@@ -809,7 +812,7 @@ def show_interactive_guide():
     │    fl            Feature loader                                            │
     │    flow          Execute flows from file / directory                       │
     │    gui           Desktop GUI (feature: desktop)                            │
-    │    http_worker   Single HTTP worker (feature: web)                         │
+    │    http_worker   Single web worker: HTTP, WS, SSE (feature: web)           │
     │    jsx           JSX dev server                                            │
     │    local-cli     Terminal menu (same as `tb` without arguments)            │
     │    local-ui      Local UI in the browser (--port N, --no-browser)          │
@@ -828,13 +831,11 @@ def show_interactive_guide():
     │    registry      Package registry management                               │
     │    run           Execute .tbx files (TBX Lang)                             │
     │    services      Service manager                                           │
-    │    session       Session management                                        │
     │    status        System health check                                       │
     │    user          User management                                           │
     │    version       TB Version Manager                                        │
     │    venv          Virtual environment management                            │
     │    workers       Worker system management (feature: web)                   │
-    │    ws_worker     Single WebSocket worker (feature: web)                    │
     │    ytss          YouTube streaming service                                 │
     │                                                                            │
     └────────────────────────────────────────────────────────────────────────────┘
@@ -1037,20 +1038,6 @@ def parse_args():
         default=False,
     )
     extensions.add_argument(
-        "session",
-        help="Session management for workers (use: tb session -h)",
-        nargs="?",
-        const=True,
-        default=False,
-    )
-    extensions.add_argument(
-        "broker",
-        help="ZMQ event broker (use: tb broker -h)",
-        nargs="?",
-        const=True,
-        default=False,
-    )
-    extensions.add_argument(
         "build",
         help="Build tb and features + uploader (use: tb build -h)",
         nargs="?",
@@ -1058,10 +1045,7 @@ def parse_args():
         default=False,
     )
     extensions.add_argument(
-        "http_worker", help="HTTP worker", nargs="?", const=True, default=False
-    )
-    extensions.add_argument(
-        "ws_worker", help="WebSocket worker", nargs="?", const=True, default=False
+        "http_worker", help="One web worker", nargs="?", const=True, default=False
     )
     extensions.add_argument(
         "docksh", help="Start docker cli", nargs="?", const=True, default=False
@@ -1453,7 +1437,8 @@ def build_test_runs(request, repo_root, ns, python=sys.executable):
         cmd = [python, "-m", "pytest", *paths,
                f"--tb-areas={','.join(areas)}", f"--tb-tiers={','.join(tiers)}"]
         if parallel:
-            cmd += ["-n", "auto", "--dist", "loadfile"]
+            spread = set(areas) <= set(getattr(ns, "SPREAD", ()) or ())
+            cmd += ["-n", "auto", "--dist", "worksteal" if spread else "loadfile"]
         # Sammelfehler bleiben rot (pytest 1), aber die uebrigen Tests laufen weiter,
         # seriell wie parallel gleich (E23).
         return cmd + ["-ra", "--color=yes", "-o", "console_output_style=count",
@@ -1751,7 +1736,7 @@ async def setup_app(ov_name=None, App=TbApp):
         os.environ["TB_TRAY_URL"] = _tray_url
         _tray_client = None
         try:
-            from toolboxv2.utils.workers.fast.tray_api import TrayClient
+            from toolboxv2.tb_core.localUI.tray_api import TrayClient
             _tray_client = TrayClient("daemon", label="Daemon App")
             _tray_client.report(running=True, pid=os.getpid(), url=_tray_url)
         except Exception:
@@ -1759,7 +1744,7 @@ async def setup_app(ov_name=None, App=TbApp):
 
         async def check_and_start_fallback():
             await asyncio.sleep(2.0)  # Dem Tauri-Client Zeit zum Verbinden geben
-            from toolboxv2.utils.workers.fast.tray_api import has_active_subscribers
+            from toolboxv2.tb_core.localUI.tray_api import has_active_subscribers
             _subs = has_active_subscribers()
             import logging as _lg
             _lg.basicConfig(level=_lg.DEBUG)
@@ -2103,11 +2088,8 @@ async def main(App=TbApp, do_exit=True):
             print("You must first run the mode")
         else:
             try:
-                from toolboxv2.utils.clis.cli_worker_manager import WorkerManager
-                from toolboxv2.utils.workers.config import load_config
-
-                config = load_config(None)
-                WorkerManager(config).stop_all()
+                from toolboxv2.utils.clis.cli_worker_manager import stop_running
+                stop_running()
             except Exception as e:
                 print(Style.YELLOW(f"Error stopping workers manager: {e}"))
 
@@ -2364,8 +2346,6 @@ def runner_setup():
             "toolboxv2.utils.clis.tb_lang_cli", fromlist=["cli_tbx_main"]).cli_tbx_main(),
         "user": user_manager_main,
         "workers": cli_worker_manager,
-        "session": cli_session,
-        "broker": cli_event,
         "mkdocs": lambda: __import__(
             "toolboxv2.utils.clis.cli_mkdocs", fromlist=["run"]
         ).run(get_app("app.mkdocs"), sys.argv),
@@ -2373,7 +2353,6 @@ def runner_setup():
         "access": lambda: __import__(
             "toolboxv2.__genv__", fromlist=["main"]
         ).main(),
-        "ws_worker": cli_ws_worker,
         "services": lambda: __import__(
             "toolboxv2.utils.clis.service_manager", fromlist=["cli_services"]
         ).cli_services(),
@@ -2426,7 +2405,7 @@ def _build_guarded_runners(runner: dict) -> dict:
 
     # web-abhängige Runner
     if not _WEB_AVAILABLE:
-        for key in ("workers", "http_worker", "ws_worker"):
+        for key in ("workers", "http_worker"):
             runner[key] = _missing_feature("web")
 
     # isaa-abhängige Runner
@@ -2451,7 +2430,7 @@ from toolboxv2.utils.extras.code_analyzer.profiler import profile_code
 def main_runner():
     # The fuck is uv not PyO3 compatible
     sys.excepthook = sys.__excepthook__
-    # Windows: Use SelectorEventLoop for ZMQ compatibility
+    # Windows: Use SelectorEventLoop for pyzmq compatibility
     if sys.platform == "win32":
         # asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
         asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())

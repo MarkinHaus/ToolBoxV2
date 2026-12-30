@@ -12,14 +12,21 @@ Author: FlowAgent V2
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import sys
-from dataclasses import asdict, dataclass, field
+import tempfile
+import threading
+import time
+import weakref
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from enum import Enum, auto
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterator
+
+from toolboxv2.tb_logger import get_logger
 
 if TYPE_CHECKING:
     from toolboxv2.mods.isaa.base.Agent.lsp_manager import Diagnostic, LSPManager
@@ -497,6 +504,7 @@ class ShadowMount:
     readonly: bool = False
     auto_sync: bool = True  # Änderungen sofort schreiben
     brief: bool = False  # large folder: the prompt names only its top folders
+    shared: bool = False  # list of files held once per process, see SharedMount
 
 
 @dataclass(slots=True)
@@ -615,6 +623,39 @@ class VFSDelta:
             edit_range=tuple(er) if er else None,
             before_meta=d.get("before_meta"),
         )
+
+
+class StoredDelta(VFSDelta):
+    """VFSDelta whose contents lie in the change log's temp file; read back on access."""
+
+    _lock = threading.Lock()             # tools run in threads and share the file position
+
+    def __init__(self, delta: VFSDelta, file):
+        spans = []
+        for text in (delta.before_content, delta.after_content):
+            raw = None if text is None else text.encode("utf-8", "surrogatepass")
+            if raw is None:
+                spans.append(None)
+                continue
+            with self._lock:
+                spans.append((file.seek(0, 2), len(raw)))
+                file.write(raw)
+        self.__dict__.update({k: v for k, v in delta.__dict__.items()
+                              if k not in ("before_content", "after_content")}, _file=file, _spans=spans)
+
+    def _load(self, i: int) -> str | None:
+        span = self._spans[i]
+        if span is None:
+            return None
+        with self._lock:
+            self._file.seek(span[0])
+            raw = self._file.read(span[1])
+        return raw.decode("utf-8", "surrogatepass")
+
+    before_content = property(lambda self: self._load(0))
+    after_content = property(lambda self: self._load(1))
+
+
 # =============================================================================
 # VIRTUAL FILE SYSTEM V2
 # =============================================================================
@@ -628,6 +669,9 @@ def unescape_string(text: str) -> str:
     )
 
     return _decode_content(_strip_quotes(text))
+
+
+_STAMP = itertools.count(1)
 
 
 class PathIndexDict(dict):
@@ -655,6 +699,11 @@ class PathIndexDict(dict):
     def basename(path: str) -> str:
         return path[path.rfind("/") + 1:]
 
+    @staticmethod
+    def is_below(path: str, folder: str) -> bool:
+        """path is folder itself or lies in it"""
+        return path == folder or path.startswith(folder.rstrip("/") + "/")
+
     def _kids(self) -> dict[str, set[str]]:
         kids = self.__dict__.get("_children")
         if kids is None:                                 # z. B. beim Entpickeln vor dem Zustand
@@ -663,10 +712,25 @@ class PathIndexDict(dict):
                 self._link(kids, key)
         return kids
 
+    def _touch(self, folder: str) -> None:
+        """Something was added or removed in folder: new stamp for it and every folder above."""
+        self.__dict__.setdefault("_sorted", {}).pop(folder, None)
+        stamps, now = self.__dict__.setdefault("_stamps", {}), next(_STAMP)
+        while True:
+            stamps[folder] = now
+            if folder == "/" or "/" not in folder:
+                return
+            folder = self.parent(folder)
+
+    def stamp(self, folder: str) -> int:
+        """Changes with every path added or removed anywhere below folder, never repeats."""
+        return self.__dict__.get("_stamps", {}).get(folder, 0)
+
     def _link(self, kids: dict[str, set[str]], key: str) -> None:
         parent = self.parent(key) if isinstance(key, str) else None
         if parent is not None:
             kids.setdefault(parent, set()).add(key)
+            self._touch(parent)
 
     def _unlink(self, key: str) -> None:
         parent = self.parent(key) if isinstance(key, str) else None
@@ -676,12 +740,22 @@ class PathIndexDict(dict):
         group = kids.get(parent)
         if group is not None:
             group.discard(key)
+            self._touch(parent)
             if not group:
                 del kids[parent]
 
     def children(self, path: str) -> list[str]:
         """Direkte Kinder von path (Kopie: darf waehrend des Durchlaufs veraendert werden)."""
         return list(self._kids().get(path, ()))
+
+    def sorted_children(self, path: str) -> list[str]:
+        """children() nach Namen sortiert; die Liste bleibt bis zur naechsten Aenderung im Ordner gueltig."""
+        cache = self.__dict__.setdefault("_sorted", {})
+        found = cache.get(path)
+        if found is None or len(found) != len(self._kids().get(path, ())):    # zweites: Aenderung aus einem Thread
+            found = sorted(self.children(path), key=self.basename)
+            cache[path] = found
+        return found
 
     def __setitem__(self, key, value) -> None:
         if key not in self:
@@ -712,6 +786,9 @@ class PathIndexDict(dict):
     def clear(self) -> None:
         super().clear()
         self._kids().clear()
+        self.__dict__["_sorted"] = {}
+        for folder in list(self.__dict__.setdefault("_stamps", {})):
+            self._stamps[folder] = next(_STAMP)
 
     def update(self, *args, **kwargs) -> None:
         for key, value in dict(*args, **kwargs).items():
@@ -723,6 +800,359 @@ class PathIndexDict(dict):
 
     def copy(self) -> "PathIndexDict":
         return PathIndexDict(self)
+
+    def only_shared(self, folder: str) -> "SharedMount | None":
+        """The SharedMount, if everything below folder comes from it unchanged."""
+        return None
+
+    def own_items(self, state: str | None = None) -> list[tuple[str, Any]]:
+        """Entries this VFS holds itself (all of them, except in a SharedPathIndex); state: only these files."""
+        return [(k, v) for k, v in list(dict.items(self)) if state is None or v.state == state]
+
+
+# =============================================================================
+# SHARED MOUNT: the list of a mounted folder once per process, not once per agent
+# =============================================================================
+
+class SharedMount:
+    """Files and folders below one mounted local folder, for every VFS that mounts it with shared=True.
+
+    Kept current by the poll watcher (apply) and by scan(). An agent's own state (loaded content, open,
+    dirty) is not here but in its SharedPathIndex."""
+
+    _known: "weakref.WeakValueDictionary[tuple, SharedMount]" = weakref.WeakValueDictionary()
+    _known_lock = threading.Lock()
+
+    def __init__(self, mount: ShadowMount):
+        self.mount = mount
+        self.files = PathIndexDict()
+        self.directories = PathIndexDict()
+        self._shadow_index: dict[str, str] = {}           # filled by _scan_mount, not needed here
+        self._dirty = False
+        self.tree_cache: dict[tuple, tuple] = {}          # see VirtualFileSystemV2._subtree
+        self._lock = threading.RLock()
+        self._scanned: float | None = None
+
+    @classmethod
+    def of(cls, mount: ShadowMount) -> "SharedMount":
+        key = (mount.local_path, mount.vfs_path, tuple(mount.exclude_patterns),
+               tuple(mount.allowed_extensions or ()), mount.max_file_size, mount.readonly)
+        with cls._known_lock:
+            found = cls._known.get(key)
+            if found is None:
+                found = cls._known[key] = cls(mount)
+            return found
+
+    @classmethod
+    def for_folder(cls, local_path: str) -> "list[SharedMount]":
+        with cls._known_lock:
+            return [m for m in cls._known.values() if m.mount.local_path == local_path]
+
+    def scan(self, max_age: float = 0.0) -> dict:
+        """Compare with the disk, unless that was done less than max_age seconds ago."""
+        start = time.perf_counter()
+        with self._lock:
+            if self._scanned is None or start - self._scanned >= max_age:
+                VirtualFileSystemV2._scan_mount(self, self.mount)
+                self._shadow_index.clear()
+                self._scanned = time.perf_counter()
+            return {"files": len(self.files), "dirs": len(self.directories), "skipped": 0, "removed": 0,
+                    "seen": len(self.files), "total_size": sum(f.size_bytes for f in list(self.files.values())),
+                    "scan_time_ms": (time.perf_counter() - start) * 1000}
+
+    def local(self, path: str) -> str:
+        return os.path.join(self.mount.local_path, *path[len(self.mount.vfs_path):].strip("/").split("/"))
+
+    def update(self, path: str) -> None:
+        """Take over what the disk says about one file."""
+        local = self.local(path)
+        with self._lock:
+            try:
+                st = os.stat(local)
+            except OSError:
+                self.files.pop(path, None)
+                return
+            known = self.files.get(path)
+            if known is not None:
+                known.local_mtime, known.size_bytes = st.st_mtime, st.st_size
+                return
+            if st.st_size > self.mount.max_file_size:
+                return
+            parent, missing = PathIndexDict.parent(path), []
+            while parent != "/" and parent not in self.directories:
+                missing.append(parent)
+                parent = PathIndexDict.parent(parent)
+            for folder in reversed(missing):
+                self.directories[folder] = VFSDirectory(name=PathIndexDict.basename(folder),
+                                                        readonly=self.mount.readonly)
+            name = PathIndexDict.basename(path)
+            self.files[path] = VFSFile(filename=name, backing_type=FileBackingType.SHADOW, local_path=local,
+                                       local_mtime=st.st_mtime, size_bytes=st.st_size, line_count=-1,
+                                       file_type=get_file_type(name), readonly=self.mount.readonly)
+
+
+class _LazyFile(VFSFile):
+    """File of a SharedMount as one VFS sees it. The first change makes it an entry of that VFS."""
+
+    __slots__ = ("_index", "_path", "_entry", "__weakref__")
+
+    def __init__(self, entry: VFSFile, index: "SharedPathIndex", path: str):
+        put = object.__setattr__
+        put(self, "_index", index)
+        put(self, "_path", path)
+        put(self, "_entry", entry)
+        for name in _VFS_FILE_FIELDS:
+            put(self, name, getattr(entry, name))
+        put(self, "diagnostics", [])
+
+    def follow(self) -> None:
+        """The file may have changed on disk since this object was handed out."""
+        for name in ("local_mtime", "size_bytes"):
+            object.__setattr__(self, name, getattr(self._entry, name))
+
+    def __setattr__(self, name, value):
+        index = self._index
+        if index is not None:
+            object.__setattr__(self, "_index", None)
+            index.adopt(self._path, self)
+        object.__setattr__(self, name, value)
+
+    def __reduce__(self):
+        return _plain_file, ({name: getattr(self, name) for name in _VFS_FILE_FIELDS},)
+
+
+_VFS_FILE_FIELDS = tuple(f.name for f in fields(VFSFile))
+
+
+def _plain_file(values: dict) -> VFSFile:
+    return VFSFile(**values)
+
+
+class SharedPathIndex(PathIndexDict):
+    """PathIndexDict of one VFS: its own entries over those of a SharedMount (if one is attached).
+
+    Looks like a dict with all paths. Itself it holds only what this VFS created, loaded, opened or
+    changed, plus `_gone`: files it removed that are still on disk."""
+
+    def __init__(self, *args, **kwargs):
+        self._base: PathIndexDict | None = None
+        self._shared: SharedMount | None = None
+        self._first: frozenset[str] = frozenset()          # own paths from before the mount: listed first
+        self._adopted: set[str] = set()                    # own paths that came from the shared index
+        self._gone: dict[str, tuple] = {}
+        self._live: weakref.WeakValueDictionary[str, _LazyFile] = weakref.WeakValueDictionary()
+        self._merged: dict[str, tuple[int, list[str]]] = {}
+        super().__init__(*args, **kwargs)
+
+    def attach(self, shared: SharedMount, base: PathIndexDict) -> None:
+        if self._shared is not shared:
+            self.detach()
+            self._first = frozenset(dict.keys(self))
+            self._adopted = {p for p in self._first if p in base}
+        gone, self._gone = self._gone, {}
+        self._shared, self._base = shared, base
+        for path in gone:                                  # visible again
+            self._touch(self.parent(path))
+        self._touch(shared.mount.vfs_path)
+
+    def detach(self) -> None:
+        """Forget the shared entries; own ones stay."""
+        if self._shared is not None:
+            folder = self._shared.mount.vfs_path
+            for f in list(self._live.values()):
+                object.__setattr__(f, "_index", None)
+            self._live.clear()
+            self._shared = self._base = None
+            self._gone, self._adopted, self._merged = {}, set(), {}
+            self._touch(folder)
+
+    @staticmethod
+    def _sign(entry) -> tuple:
+        return entry, getattr(entry, "local_mtime", None), getattr(entry, "size_bytes", None)
+
+    def _below(self, key):
+        """Entry of the shared index, None if there is none or this VFS removed it."""
+        entry = None if self._base is None else self._base.get(key)
+        if entry is not None and self._gone:
+            sign = self._gone.get(key)
+            if sign is not None:
+                if sign[0] is entry and sign[1:] == self._sign(entry)[1:]:
+                    return None
+                del self._gone[key]                        # changed on disk since: it is back
+        return entry
+
+    def _view(self, key, entry):
+        if not isinstance(entry, VFSFile):
+            return replace(entry)
+        f = self._live.get(key)
+        if f is None or f._entry is not entry:
+            f = self._live[key] = _LazyFile(entry, self, key)
+        elif f.local_mtime != entry.local_mtime or f.size_bytes != entry.size_bytes:
+            f.follow()
+        return f
+
+    def adopt(self, key: str, f: _LazyFile) -> None:
+        """First change of a shared file: from now on an own entry. No path was added, so no new stamp."""
+        self._live.pop(key, None)
+        dict.__setitem__(self, key, f)
+        self._adopted.add(key)
+        self._kids().setdefault(self.parent(key), set()).add(key)
+
+    def own(self, key):
+        return dict.get(self, key)
+
+    def own_items(self, state: str | None = None) -> list[tuple[str, Any]]:
+        """In the order of items()."""
+        own = dict(super().own_items(state))
+        if self._base is None:
+            return list(own.items())
+        first, shared, last = [], [], []
+        for k in own:
+            (shared if self._in_shared_order(k) else first if k in self._first else last).append(k)
+        if len(shared) > 1:
+            wanted = set(shared)
+            shared = [k for k in list(self._base) if k in wanted]
+        return [(k, own[k]) for k in first + shared + last]
+
+    def _in_shared_order(self, key) -> bool:
+        return key in self._adopted and key in self._base
+
+    def __contains__(self, key):
+        return dict.__contains__(self, key) or self._below(key) is not None
+
+    def __getitem__(self, key):
+        try:
+            return dict.__getitem__(self, key)
+        except KeyError:
+            entry = self._below(key)
+            if entry is None:
+                raise
+            return self._view(key, entry)
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def __setitem__(self, key, value):
+        if isinstance(value, _LazyFile):                   # e.g. moved here: an entry like any other
+            object.__setattr__(value, "_index", None)
+        old = self._live.pop(key, None)
+        if old is not None:                                # replaced: a late change to it must not come back
+            object.__setattr__(old, "_index", None)
+        self._gone.pop(key, None)
+        if self._base is not None and key in self._base:
+            self._adopted.add(key)
+        if not dict.__contains__(self, key):
+            self._link(self._kids(), key)
+        dict.__setitem__(self, key, value)
+
+    def __delitem__(self, key):
+        entry = self._below(key)
+        if dict.__contains__(self, key):
+            super().__delitem__(key)
+            self._adopted.discard(key)
+        elif entry is None:
+            raise KeyError(key)
+        if entry is None:
+            return
+        f = self._live.pop(key, None)
+        if f is not None:
+            object.__setattr__(f, "_index", None)
+        if os.path.lexists(self._shared.local(key)):
+            self._gone[key] = self._sign(entry)            # removed for this VFS only
+        else:
+            self._base.pop(key, None)
+        self._touch(self.parent(key))
+
+    def pop(self, key, *default):
+        if key not in self and default:
+            return default[0]
+        value = self[key]
+        del self[key]
+        return value
+
+    def popitem(self):
+        keys = self.keys()
+        if not keys:
+            raise KeyError("popitem(): dictionary is empty")
+        return keys[-1], self.pop(keys[-1])
+
+    def clear(self) -> None:
+        self.detach()
+        super().clear()
+
+    def keys(self):
+        own = list(dict.keys(self))
+        if self._base is None:
+            return own
+        first, last = [], []
+        for k in own:
+            if not self._in_shared_order(k):
+                (first if k in self._first else last).append(k)
+        elsewhere = set(first + last)
+        gone = self._gone
+        return first + [k for k in list(self._base)
+                        if k not in elsewhere and (k not in gone or self._below(k) is not None)] + last
+
+    def __iter__(self):
+        return iter(self.keys())
+
+    def __reversed__(self):
+        return reversed(self.keys())
+
+    def __len__(self):
+        own = dict.__len__(self)
+        if self._base is None:
+            return own
+        both = sum(1 for k in list(dict.keys(self)) if k in self._base)
+        hidden = sum(1 for k in list(self._gone) if k in self._base and self._below(k) is None)
+        return own + len(self._base) - both - hidden
+
+    def __bool__(self):
+        return len(self) > 0
+
+    def values(self):
+        return [v for _, v in self.items()]
+
+    def items(self):
+        return [(k, self[k]) for k in self.keys() if k in self]
+
+    def __eq__(self, other):
+        return dict(self.items()) == other
+
+    __hash__ = None
+
+    def __reduce__(self):
+        return PathIndexDict, (dict(self.items()),)
+
+    def children(self, path: str) -> list[str]:
+        own = super().children(path)
+        if self._base is None:
+            return own
+        have = set(own)
+        return own + [k for k in self._base.children(path) if k not in have and self._below(k) is not None]
+
+    def sorted_children(self, path: str) -> list[str]:
+        if self._base is None:
+            return super().sorted_children(path)
+        if path not in self._kids() and not self._gone:
+            return self._base.sorted_children(path)
+        now = self.stamp(path)
+        known = self._merged.get(path)
+        if known is None or known[0] != now:
+            known = self._merged[path] = (now, sorted(self.children(path), key=self.basename))
+        return known[1]
+
+    def only_shared(self, folder: str) -> SharedMount | None:
+        # own stamp 0: this VFS never added or removed a path below folder (adopt() does not count)
+        return self._shared if self._base is not None and folder in self._shared.directories \
+            and super().stamp(folder) == 0 else None
+
+    def stamp(self, folder: str) -> int:
+        own = super().stamp(folder)
+        return own if self._base is None else max(own, self._base.stamp(folder))
 
 
 class VirtualFileSystemV2:
@@ -737,6 +1167,8 @@ class VirtualFileSystemV2:
     - File type detection with LSP support
     - Auto-summary on close
     """
+
+    _DELTAS_IN_RAM = 20
 
     def __init__(
         self,
@@ -754,8 +1186,8 @@ class VirtualFileSystemV2:
         self._lsp_manager = lsp_manager
 
         # Storage: path -> VFSFile or VFSDirectory
-        self.files: dict[str, VFSFile] = PathIndexDict()        # mit Kinder-Index, siehe PathIndexDict
-        self.directories: dict[str, VFSDirectory] = PathIndexDict()
+        self.files: dict[str, VFSFile] = SharedPathIndex()      # mit Kinder-Index, siehe PathIndexDict
+        self.directories: dict[str, VFSDirectory] = SharedPathIndex()
 
         self.mounts: dict[str, ShadowMount] = {}
         self._shadow_index: dict[str, str] = {}
@@ -764,10 +1196,13 @@ class VirtualFileSystemV2:
 
         # ── Delta tracking ─────────────────────────────────────────
         self._change_log: list[VFSDelta] = []
+        self._delta_file: Any = None         # contents of old deltas, see _store_old_delta
         self._delta_counter: int = 0
         self._current_step_id: int = 0
         self._suppress_deltas: bool = False
         self.on_change: Callable[[VFSDelta], None] | None = None
+
+        self._tree_cache: dict[tuple, tuple] = {}           # see _subtree
 
         # Initialize root and system files
         self._init_root()
@@ -828,12 +1263,25 @@ class VirtualFileSystemV2:
         )
         self._delta_counter += 1
         self._change_log.append(delta)
+        self._store_old_delta()
         if self.on_change is not None:
             try:
                 self.on_change(delta)
             except Exception:
                 pass
         return delta
+
+    def _store_old_delta(self) -> None:
+        """Contents of all but the last _DELTAS_IN_RAM deltas go to a temp file (revert reads them back)."""
+        i = len(self._change_log) - self._DELTAS_IN_RAM - 1
+        if i < 0 or isinstance(self._change_log[i], StoredDelta):
+            return
+        try:
+            if self._delta_file is None:
+                self._delta_file = tempfile.TemporaryFile(prefix="vfs_deltas_")
+            self._change_log[i] = StoredDelta(self._change_log[i], self._delta_file)
+        except OSError as e:                         # no temp space: keep it in RAM
+            get_logger().warning(f"[VFS] change log stays in RAM: {e}")
 
     def _apply_revert(self, delta: VFSDelta) -> dict:
         """Apply the inverse of a single delta. Auto-syncs to disk."""
@@ -969,6 +1417,7 @@ class VirtualFileSystemV2:
             delta.index = self._delta_counter
             self._delta_counter += 1
             self._change_log.append(delta)
+            self._store_old_delta()
             count += 1
         return count
 
@@ -1645,39 +2094,38 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
     def _path_index(self) -> tuple["PathIndexDict", "PathIndexDict"]:
         """files/directories als PathIndexDict (aeltere Zustaende kamen als dict: einmal umstellen)."""
         if not isinstance(self.files, PathIndexDict):
-            self.files = PathIndexDict(self.files)
+            self.files = SharedPathIndex(self.files)
         if not isinstance(self.directories, PathIndexDict):
-            self.directories = PathIndexDict(self.directories)
+            self.directories = SharedPathIndex(self.directories)
         return self.files, self.directories
 
     def _list_directory_contents(self, path: str) -> list[dict]:
-        """List contents of a directory.
+        """List contents of a directory (see _iter_directory)."""
+        return list(self._iter_directory(path))
+
+    def _iter_directory(self, path: str) -> Iterator[dict]:
+        """Contents of a directory: directories first, each sorted by name.
 
         Liest nur die direkten Kinder aus dem Kinder-Index (PathIndexDict) statt alle Pfade des
         VFS zu durchlaufen. Der Index wird bei jeder Aenderung von files/directories mitgefuehrt,
         das Ergebnis ist deshalb immer aktuell - und gleich dem frueheren Durchlauf."""
         path = self._normalize_path(path)
         files, directories = self._path_index()
-        contents = []
-        for dir_path in directories.children(path):
+        for dir_path in directories.sorted_children(path):
             if dir_path != path:
-                contents.append({"name": PathIndexDict.basename(dir_path), "type": "directory",
-                                 "path": dir_path})
-        for file_path in files.children(path):
-            f = files[file_path]
-            contents.append(
-                {
-                    "name": PathIndexDict.basename(file_path),
-                    "type": "file",
-                    "path": file_path,
-                    "size": f.size,
-                    "state": f.state,
-                    "file_type": f.file_type.description
-                    if f.file_type
-                    else "Unknown",
-                }
-            )
-        return sorted(contents, key=lambda x: (x["type"] != "directory", x["name"]))
+                yield {"name": PathIndexDict.basename(dir_path), "type": "directory", "path": dir_path}
+        for file_path in files.sorted_children(path):
+            f = files.get(file_path)
+            if f is None:                                 # deleted while iterating
+                continue
+            yield {
+                "name": PathIndexDict.basename(file_path),
+                "type": "file",
+                "path": file_path,
+                "size": f.size,
+                "state": f.state,
+                "file_type": f.file_type.description if f.file_type else "Unknown",
+            }
 
     def ls(
         self, path: str = "/", recursive: bool = False, show_hidden: bool = False
@@ -2282,7 +2730,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         synced = []
         errors = []
 
-        for path, f in self.files.items():
+        for path, f in self._path_index()[0].own_items():
             if isinstance(f, VFSFile) and f.is_dirty and f.local_path:
                 result = self._sync_to_local(path)
                 if result["success"]:
@@ -2992,7 +3440,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
     # CONTEXT BUILDING
     # =========================================================================
 
-    def file_tree_string(self, as_list=False, max_depth=4):
+    def file_tree_string(self, as_list=False, max_depth=4, max_chars: int | None = None):
 
         parts = ["=== VFS (Virtual File System) ==="]
 
@@ -3001,14 +3449,21 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
             for vfs_path, mount in self.mounts.items():
                 parts.append(f"  {vfs_path} → {mount.local_path}")
         # Build directory tree summary
-        dir_tree = self._build_tree_string(max_depth=max_depth, brief=True)
+        dir_tree = self._build_tree_string(max_depth=max_depth, brief=True, max_chars=max_chars,
+                                           special=self._special_paths())
         if dir_tree:
             parts.append("\n📁 Structure:")
             parts.append(dir_tree)
 
         return "\n".join(parts) if not as_list else parts
 
-    def build_context_string(self, exclude: set | None = None) -> str:
+    def _open_files(self) -> tuple[list[tuple[str, "VFSFile"]], int]:
+        """(open files in VFS order, number of closed files)"""
+        files = self._path_index()[0]                         # what lies only in a SharedMount is closed
+        open_ = files.own_items("open")
+        return open_, len(files) - len(open_)
+
+    def build_context_string(self, exclude: set | None = None, max_chars: int | None = None) -> str:
         """Build VFS context string for LLM.
 
         Args:
@@ -3018,27 +3473,28 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                 wuerde. Der Cache greift nur im Default-Fall (exclude=None),
                 damit gefilterte Ergebnisse nie den ungefilterten Cache
                 ueberschreiben.
+            max_chars: Der Aufrufer schneidet ohnehin nach so vielen Zeichen ab -
+                was dahinter kaeme, wird nicht mehr erzeugt. Die ersten
+                max_chars Zeichen sind dieselben wie ohne Angabe.
         """
-        if exclude is None and not self._dirty and hasattr(self, '_context_cache'):
+        cacheable = exclude is None and max_chars is None
+        if cacheable and not self._dirty and hasattr(self, '_context_cache'):
             return self._context_cache
-        if exclude is None:
+        if cacheable:
             self._dirty = False
         exclude = exclude or set()
-        parts = self.file_tree_string(as_list=True)
+        parts = self.file_tree_string(as_list=True, max_chars=max_chars)
+        if max_chars is not None and sum(len(p) + 1 for p in parts) > max_chars + 1:
+            return "\n".join(parts)
 
         # Order: active_rules, then others
-        ordered = []
-        if "/active_rules.md" in self.files:
-            ordered.append(("/active_rules.md", self.files["/active_rules.md"]))
-
-        for path, f in self.files.items():
-            if path != "/active_rules.md":                # steht schon oben
-                ordered.append((path, f))
+        ordered, closed_count = self._open_files()
+        ordered.sort(key=lambda item: item[0] != "/active_rules.md")
 
         for path, f in ordered:
             if path in exclude:
                 continue
-            if f.state == "open" and (not isinstance(f, VFSFile) or f.is_loaded):
+            if not isinstance(f, VFSFile) or f.is_loaded:
                 lines = f.content.split("\n")
                 end = f.view_end if f.view_end > 0 else len(lines)
                 visible = lines[f.view_start : end]
@@ -3065,27 +3521,73 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                             f"\n{icon} [{path}]{dirty} (lines {f.view_start + 1}-{end}, {total=}):"
                         )
                     parts.append("\n".join(visible))
-        closed_count = sum(1 for f in self.files.values() if f.state == "closed")
         if closed_count > 0:
             parts.append(f"\n📋 {closed_count} closed files available")
         result = "\n".join(parts)
-        if not exclude:
+        if not exclude and max_chars is None:
             self._context_cache = result
         return result
 
+    def _special_paths(self) -> list[str]:
+        """Paths this VFS shows differently from the plain folder tree (open files)."""
+        return [p for p, _ in self._open_files()[0]]
+
+    def _brief_line(self, path: str) -> str:
+        """Number of files and top folders of a mount marked `brief`, reused like _subtree."""
+        files, directories = self._path_index()
+        key, now = (path, "brief"), (files.stamp(path), directories.stamp(path))
+        known = self._tree_cache.get(key)
+        if known is None or known[0] != now:
+            inside = self._list_directory_contents(path)
+            folders = [c["name"] + "/" for c in inside if c["type"] == "directory"]
+            count = sum(1 for p in list(files) if p.startswith(path + "/"))
+            shown = ", ".join(folders[:40]) + (" …" if len(folders) > 40 else "")
+            known = (now, None, f"{count} files; folders: {shown or '-'} (use ls/grep/find)")
+            self._tree_cache[key] = known
+        return known[2]
+
+    def _subtree(self, path: str, prefix: str, max_depth: int, brief: bool,
+                 max_chars: int | None, special: list[str]) -> str:
+        """_build_tree_string, reusing the text of folders in which no path was added or removed."""
+        files, directories = self._path_index()
+        below = path + "/"
+        if any(p.startswith(below) for p in special):
+            return self._build_tree_string(path, prefix, max_depth, brief, max_chars, special)
+        shared = files.only_shared(path) and directories.only_shared(path)
+        cache = shared.tree_cache if shared else self._tree_cache      # the same text for every agent
+        key = (path, prefix, max_depth, brief)
+        now = (files.stamp(path), directories.stamp(path))
+        limit = float("inf") if max_chars is None else max_chars
+        known = cache.get(key)
+        if known is None or known[0] != now or known[1] < limit:
+            text = self._build_tree_string(path, prefix, max_depth, brief, max_chars, [])
+            # not cut off -> the text is right for every limit
+            known = (now, float("inf") if len(text) < limit else limit, text)
+            if len(cache) >= 20_000:                      # folders that no longer exist
+                cache.clear()
+            cache[key] = known
+        return known[2]
+
     def _build_tree_string(
-        self, path: str = "/", prefix: str = "", max_depth: int = 3, brief: bool = False
+        self, path: str = "/", prefix: str = "", max_depth: int = 3, brief: bool = False,
+        max_chars: int | None = None, special: list[str] | None = None,
     ) -> str:
         """Build a tree representation of the directory structure.
-        brief=True shortens mounts marked `brief` to their top folders."""
+        brief=True shortens mounts marked `brief` to their top folders.
+        max_chars stops after the line that exceeds it (the rest would be cut off anyway).
+        special: see _special_paths; given, the text of unchanged folders is reused."""
         if max_depth <= 0:
             return ""
 
         lines = []
-        contents = self._list_directory_contents(path)
+        used = 0
+        contents = self._iter_directory(path)
+        item = next(contents, None)
 
-        for i, item in enumerate(contents):
-            is_last = i == len(contents) - 1
+        while item is not None and (max_chars is None or used <= max_chars):
+            following = next(contents, None)
+            is_last = following is None
+            written = len(lines)
             current_prefix = "└── " if is_last else "├── "
 
             if item["type"] == "directory":
@@ -3095,17 +3597,15 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                 child_prefix = prefix + ("    " if is_last else "│   ")
                 mount = self.mounts.get(item["path"]) if brief else None
                 if mount is not None and mount.brief:
-                    inside = self._list_directory_contents(item["path"])
-                    folders = [c["name"] + "/" for c in inside if c["type"] == "directory"]
-                    count = sum(1 for p in self.files if p.startswith(item["path"] + "/"))
-                    shown = ", ".join(folders[:40]) + (" …" if len(folders) > 40 else "")
-                    lines.append(f"{child_prefix}{count} files; folders: {shown or '-'} (use ls/grep/find)")
-                    continue
-                subtree = self._build_tree_string(
-                    item["path"], child_prefix, max_depth - 1, brief
-                )
-                if subtree:
-                    lines.append(subtree)
+                    lines.append(child_prefix + self._brief_line(item["path"]))
+                else:
+                    build = self._build_tree_string if special is None else self._subtree
+                    subtree = build(
+                        item["path"], child_prefix, max_depth - 1, brief,
+                        None if max_chars is None else max_chars - used, special,
+                    )
+                    if subtree:
+                        lines.append(subtree)
             else:
                 f = self.files.get(item["path"])
                 icon = f.file_type.icon if f and f.file_type else "📄"
@@ -3113,6 +3613,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                 lines.append(
                     f"{prefix}{current_prefix}{icon} {item['name']} {state}".rstrip()
                 )
+            used += sum(len(line) + 1 for line in lines[written:])
+            item = following
 
         return "\n".join(lines)
 
@@ -3125,7 +3627,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         from toolboxv2.mods.isaa.base.patch.power_vfs import GLOBAL_VFS_PATH
 
         files_to_save = {}
-        for path, f in self.files.items():
+        for path, f in self._path_index()[0].own_items():
             if f.readonly:
                 continue
             # Fix 2: Skip unmodified shadow files -> Saves ~99% of memory and disk space
@@ -3262,6 +3764,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         readonly: bool = False,
         auto_sync: bool = True,
         brief: bool = False,
+        poll: bool = True,
+        shared: bool = False,
     ) -> dict:
         """
         Mount einen lokalen Ordner als Shadow ins VFS.
@@ -3276,6 +3780,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
             readonly: Keine Schreiboperationen erlauben
             auto_sync: Änderungen sofort auf Disk schreiben
             brief: Im Prompt nur die obersten Ordner nennen (große Ordner)
+            poll: Auf Änderungen von außen achten (ein Hintergrund-Thread je Ordner)
+            shared: Dateiliste einmal je Prozess halten statt je VFS (siehe SharedMount); ein Ordner je VFS
 
         Returns:
             Result mit Statistiken
@@ -3299,13 +3805,26 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
             readonly=readonly,
             auto_sync=auto_sync,
             brief=brief,
+            shared=shared,
         )
 
         # Scan and index (metadata only!)
-        stats = self._scan_mount(mount)
+        stats = self._attach_shared(mount) if shared else self._scan_mount(mount)
 
         self.mounts[vfs_path] = mount
         self._dirty = True
+
+        result = {
+            "success": True,
+            "mount_point": vfs_path,
+            "local_path": local_path,
+            "files_indexed": stats["files"],
+            "dirs_indexed": stats["dirs"],
+            "total_size": stats["total_size"],
+            "scan_time_ms": stats["scan_time_ms"],
+        }
+        if not poll:
+            return result
 
         # EBENE 2: Subscribe to the poll registry for external-change detection.
         # Other agents / editors / git modifying local_path will be reflected
@@ -3329,15 +3848,40 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                 f"Could not subscribe to poll registry: {_poll_err}"
             )
 
-        return {
-            "success": True,
-            "mount_point": vfs_path,
-            "local_path": local_path,
-            "files_indexed": stats["files"],
-            "dirs_indexed": stats["dirs"],
-            "total_size": stats["total_size"],
-            "scan_time_ms": stats["scan_time_ms"],
-        }
+        return result
+
+    def _attach_shared(self, mount: ShadowMount, max_age: float | None = None) -> dict:
+        """_scan_mount for a mount with shared=True: the list exists once, only own files are checked here."""
+        from toolboxv2.mods.isaa.base.patch.mount_poll_registry import DEFAULT_POLL_INTERVAL
+
+        files, directories = self._path_index()
+        shared = SharedMount.of(mount)
+        # Between two polls no agent knows better than the shared list
+        stats = shared.scan(DEFAULT_POLL_INTERVAL if max_age is None else max_age)
+        files.attach(shared, shared.files)
+        directories.attach(shared, shared.directories)
+        for path, f in files.own_items():
+            if not PathIndexDict.is_below(path, mount.vfs_path) or f.is_dirty:
+                continue
+            try:
+                st = os.stat(shared.local(path))
+            except OSError:
+                if not f.readonly:
+                    del files[path]
+                    stats["removed"] += 1
+                continue
+            if f.is_loaded and f.local_mtime is not None and st.st_mtime > f.local_mtime:
+                f._content = None
+                f.backing_type = FileBackingType.SHADOW
+            f.local_mtime, f.size_bytes = st.st_mtime, st.st_size
+        for path, folder in reversed(directories.own_items()):
+            if path != mount.vfs_path and PathIndexDict.is_below(path, mount.vfs_path) \
+                    and not folder.readonly and not os.path.isdir(shared.local(path)) \
+                    and not files.children(path) and not directories.children(path):
+                del directories[path]
+                stats["removed"] += 1
+        self._dirty = True
+        return stats
 
     def _scan_mount(self, mount: ShadowMount) -> dict:
         """
@@ -3526,7 +4070,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         # Save dirty files if requested
         saved = []
         if save_changes and not mount.readonly:
-            for path, f in list(self.files.items()):
+            for path, f in self._path_index()[0].own_items():
                 if path.startswith(vfs_path) and isinstance(f, VFSFile):
                     if f.is_dirty and f.local_path:
                         result = self._sync_to_local(path)
@@ -3534,6 +4078,9 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
                             saved.append(path)
 
         # Remove all entries under mount point
+        if mount.shared:
+            for index in self._path_index():
+                index.detach()
         paths_to_remove = [p for p in self.files if p.startswith(vfs_path)]
         for p in paths_to_remove:
             del self.files[p]
@@ -3566,7 +4113,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
         synced = []
         errors = []
 
-        for path, f in list(self.files.items()):
+        # shared: a file this agent never touched is read when needed
+        for path, f in self._path_index()[0].own_items():
             if path.startswith(vfs_path) and isinstance(f, VFSFile):
                 if f.is_dirty:
                     continue
@@ -3580,7 +4128,7 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
 
         stats = {"files": 0, "dirs": 0}
         if not skip_rescan:
-            stats = self._scan_mount(mount)
+            stats = self._attach_shared(mount, max_age=0) if mount.shared else self._scan_mount(mount)
 
         return {
             "success": len(errors) == 0,

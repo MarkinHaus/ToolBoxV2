@@ -143,6 +143,8 @@ class MountWatcher:
     def _poll_loop(self) -> None:
         try:
             self._build_initial_snapshot()
+            for shared in self._shared_mounts():        # changes between its scan and this snapshot
+                shared.scan()
         except Exception as e:
             logger.error("[%s] Initial scan failed: %s", self.local_path, e)
             return
@@ -257,7 +259,15 @@ class MountWatcher:
 
     # ── Dispatch ──────────────────────────────────────────────────────
 
+    def _shared_mounts(self) -> list:
+        from toolboxv2.mods.isaa.base.Agent.vfs_v2 import SharedMount
+        return SharedMount.for_folder(self.local_path)
+
     def _dispatch_changes(self, changes: dict[str, str]) -> None:
+        for shared in self._shared_mounts():            # once, whatever the number of agents
+            for abs_path in changes:
+                rel = os.path.relpath(abs_path, self.local_path).replace(os.sep, "/")
+                shared.update(shared.mount.vfs_path.rstrip("/") + "/" + rel)
         with self._lock:
             subs = list(self._subscribers)
         if not subs:
@@ -341,6 +351,10 @@ class MountWatcher:
 
             rel = os.path.relpath(abs_path, local_prefix)
             vfs_file_path = mount_stripped + "/" + rel.replace(os.sep, "/")
+
+            if mount_obj.shared and vfs.files.own(vfs_file_path) is None:
+                vfs._dirty = True                       # nothing of its own there: the SharedMount knows
+                continue
 
             if change_type == "deleted":
                 existing = vfs.files.get(vfs_file_path)

@@ -4,8 +4,6 @@ import os
 import unittest
 from pathlib import Path
 
-import yaml
-
 import toolboxv2.tb_manifest as tm
 from toolboxv2.tb_manifest.converter import ConfigConverter
 
@@ -15,7 +13,6 @@ MANIFEST = """
     app: {instance_id: conv-test}
     workers:
       http: [{name: http_main, port: 8111}]
-      websocket: [{name: ws_main, port: 8222}]
     isaa:
       enabled: true
 """
@@ -28,13 +25,10 @@ class TargetsTest(HomeCase):
         self.write_manifest(MANIFEST)
         self.m = tm.get_manifest(reload=True)
 
-    def test_config_yaml_in_home(self):
-        files = ConfigConverter(self.m).apply_all()
-        target = self.home / "config.yaml"
-        self.assertIn(target, [Path(f) for f in files])
-        data = yaml.safe_load(target.read_text(encoding="utf-8"))
-        self.assertEqual(data["http_worker"]["port"], 8111)
-        self.assertEqual(data["ws_worker"]["port"], 8222)
+    def test_no_second_config_file(self):
+        """tb_web reads the manifest itself; a generated config.yaml would only go stale."""
+        ConfigConverter(self.m).apply_all()
+        self.assertEqual(list(self.tmp.rglob("config.yaml")), [])
 
     def test_services_json_in_info_dir(self):
         files = ConfigConverter(self.m).apply_all()

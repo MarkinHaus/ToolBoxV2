@@ -21,15 +21,15 @@ class ManifestInUseTest(ComCase):
         self.linked(b, a)
         call = f"com.run('f', to={name_a!r}).result(5)"
         path = a.home / "tb-manifest.yaml"
-        good = path.read_text()
+        good = path.read_text(encoding="utf-8")
         for bad in ("com: [", "", good.replace("run:", "rnu:")):
-            path.write_text(bad)
+            path.write_text(bad, encoding="utf-8")
             time.sleep(0.6)
             self.assertEqual(b(call), 1, bad[:20])
             self.assertTrue(a("com.is_hub"))
         raw = yaml.safe_load(good)
         raw["com"]["nodes"][name_b]["run"] = []
-        path.write_text(yaml.safe_dump(raw))
+        path.write_text(yaml.safe_dump(raw), encoding="utf-8")
         self.until(lambda: self._refused(b, call), 5)
 
     def _refused(self, b, call):
@@ -75,6 +75,40 @@ class CloseTest(ComCase):
         a.do("job.join(10)")
         time.sleep(0.1)
         self.assertEqual(b("len(seen)"), a("total[0]"))
+
+
+class HubLivesTest(ComCase):
+    """Phase 7, F-Hub1: unter Windows starb der Vermittler mit jedem Partner und behielt die Sperre."""
+
+    def test_hub_outlives_a_killed_process(self):
+        a, b = self.spawn(self.home(), "a", "b")
+        a.do("hub = com.hub")
+        b.kill()
+        self.until(lambda: len(a("com.status()['processes']")) == 1)
+        time.sleep(0.6)                                     # noch zwei Takte
+        self.assertTrue(a("com.hub is hub and hub.is_alive()"))
+
+    def test_hub_outlives_a_node_that_leaves_or_dies(self):
+        for how in ("end", "kill"):
+            a = self.spawn(self.home(f"ha-{how}", listen="lan", dead_s=2), "a")[0]
+            b = self.spawn(self.home(f"hb-{how}", listen="lan", dead_s=2), "b")[0]
+            self.pair(a, b)
+            a.do("hub = com.hub")
+            getattr(b, how)()
+            self.until(lambda: [n["way"] for n in a("com.status()['nodes']")] == [None], what=how)
+            time.sleep(0.6)
+            self.assertTrue(a("com.hub is hub and hub.is_alive()"), how)
+            b, = self.spawn(b.home, "b2")
+            self.linked(a, b)
+
+    def test_failed_hub_gives_everything_back(self):
+        """Ein Fehler im Vermittler, auch noch beim Aufraeumen: Sperre und Port sind frei, es geht weiter."""
+        a, b = self.spawn(self.home(), "a", "b")
+        b("com.openchannel('x', rec)")
+        a.do("hub = com.hub; port = hub.port; hub.waker.call(lambda: setattr(hub, 'remotes', None))")
+        self.until(lambda: a("com.hub is not hub and not hub.is_alive()") and a("com.send('x', 1)") == 1, 5)
+        self.assertEqual(b("com.status()['port']"), a("port"))
+        self.assertIn("the hub failed", a.stderr())
 
 
 class NoAsyncioLoopTest(ComCase):

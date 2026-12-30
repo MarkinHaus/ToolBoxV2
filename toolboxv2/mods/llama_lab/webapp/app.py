@@ -4,7 +4,7 @@
 Auth split:
   * /v1/*           OpenAI-compatible, Bearer API-key (external clients)
   * /user|/admin|/playground  TB session auth (auth=True) — rides the native login
-  * public          /, /api/*, /health, /api/signup
+  * public (auth=False)  /, /docs/, /api/*, /health; /v1/* checks its own key
 Inference is proxied to the served llama-server (OpenAI-compatible) selected by
 the models bridge; no Ollama anywhere.
 """
@@ -15,9 +15,9 @@ from pathlib import Path
 
 import httpx
 
-from toolboxv2.utils.workers.fast_tb import FastTB
-from toolboxv2.utils.workers.server_worker import ParsedRequest
-from toolboxv2.utils.workers.session import SessionData
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.request import ParsedRequest
+from toolboxv2.tb_web.session import SessionData
 
 from . import db
 from .live import LiveHandler, make_ws_class
@@ -91,7 +91,7 @@ async def _proxy(base_url: str, path: str, payload: dict, timeout=300.0):
 
 # === OpenAI-compatible v1 (API key) =========================================
 
-@app.get("/v1/models")
+@app.get("/v1/models", auth=False)
 async def v1_models(request: ParsedRequest):
     if not await _key(request):
         return _err(401, "Invalid API key")
@@ -119,7 +119,7 @@ def _needs(messages):
     return audio, vision
 
 
-@app.post("/v1/chat/completions")
+@app.post("/v1/chat/completions", auth=False)
 async def v1_chat(request: ParsedRequest):
     auth = await _key(request)
     if not auth:
@@ -161,7 +161,7 @@ async def v1_chat(request: ParsedRequest):
         return _err(500, str(e))
 
 
-@app.post("/v1/embeddings")
+@app.post("/v1/embeddings", auth=False)
 async def v1_embeddings(request: ParsedRequest):
     auth = await _key(request)
     if not auth:
@@ -177,7 +177,7 @@ async def v1_embeddings(request: ParsedRequest):
         return _err(500, str(e))
 
 
-@app.post("/v1/audio/transcriptions")
+@app.post("/v1/audio/transcriptions", auth=False)
 async def v1_transcribe(request: ParsedRequest):
     auth = await _key(request)
     if not auth:
@@ -193,7 +193,7 @@ async def v1_transcribe(request: ParsedRequest):
 
 # --- live (omni) ---
 
-@app.post("/v1/audio/live")
+@app.post("/v1/audio/live", auth=False)
 async def v1_live_create(request: ParsedRequest):
     auth = await _key(request)
     if not auth:
@@ -203,7 +203,7 @@ async def v1_live_create(request: ParsedRequest):
     return res if "error" not in res else _err(400, res["error"])
 
 
-@app.delete("/v1/audio/live/{session_token}")
+@app.delete("/v1/audio/live/{session_token}", auth=False)
 async def v1_live_close(request: ParsedRequest, session_token: str):
     if not await _key(request):
         return _err(401, "Invalid API key")
@@ -401,28 +401,28 @@ async def chat_session_delete(session: SessionData, sid: int):
 
 # === Public =================================================================
 
-@app.get("/")
+@app.get("/", auth=False)
 async def landing():
     return _page("index.html")
 
 
-@app.get("/docs/")
+@app.get("/docs/", auth=False)
 async def docs_page():
     return _page("docs.html")
 
 
-@app.get("/health")
+@app.get("/health", auth=False)
 async def health():
     await _ensure_init()
     return {"status": "ok", "running": len(models().running())}
 
 
-@app.get("/api/models")
+@app.get("/api/models", auth=False)
 async def public_models():
     return {"models": [{"id": m["name"], "type": m["modality"]} for m in models().running()]}
 
 
-@app.post("/api/signup")
+@app.post("/api/signup", auth=False)
 async def signup(request: ParsedRequest):
     await _ensure_init()
     b = request.json_data or {}
@@ -597,7 +597,7 @@ async def admin_config_set(request: ParsedRequest, session: SessionData):
 
 # --- public uptime ---
 
-@app.get("/api/uptime")
+@app.get("/api/uptime", auth=False)
 async def public_uptime(days: int = 30):
     rows = await _aq("SELECT status,active_models,latency_ms,created_at FROM uptime_checks "
                      "WHERE datetime(created_at) > datetime('now', ?) ORDER BY created_at",

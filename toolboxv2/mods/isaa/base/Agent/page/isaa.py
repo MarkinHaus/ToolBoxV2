@@ -207,6 +207,14 @@ class FlowAgentLLM:
             with_context=False,
             model_preference=self.pref,
         )
+        if not callable(stream_fn) and not hasattr(stream_fn, "__aiter__"):
+            # Ollama: a_run_llm_completion schaltet das Streaming ab und gibt die fertige Nachricht zurueck
+            reply = self._parse_model_response(stream_fn)
+            if reply.content:
+                yield reply.content
+            if final_calls := _extract_tool_calls(stream_fn):
+                yield "\n```json\n" + json.dumps(final_calls) + "\n```"
+            return
         agen = stream_fn() if callable(stream_fn) else stream_fn
 
         final_calls = []
@@ -629,16 +637,20 @@ def _skills_hook(agent):
     async def hook(_engine, session) -> str:
         query = _latest_query(session)
         sm = getattr(getattr(agent, "session_manager", None), "skills_manager", None)
-        if not query or sm is None:
+        if not query:
             return ""
         try:
-            if hasattr(sm, "match_skills_async"):
+            if sm is None:
+                skills = []
+            elif hasattr(sm, "match_skills_async"):
                 skills = await sm.match_skills_async(query, 3)
             else:
                 skills = sm.match_skills(query, 3)
         except Exception as e:  # pragma: no cover - env dependent
             logger.debug("skills prep hook failed: %s", e)
             return ""
+        from toolboxv2.mods.isaa.extras.system_knowledge import guides_for
+        skills = guides_for(agent, query) + list(skills or [])
         if not skills:
             return ""
         lines = [f"- {sk.name}: {(sk.description or '').splitlines()[0][:120]}" for sk in skills]
@@ -709,12 +721,13 @@ def _skill_loader(agent):
 
     def load(name: str):
         sm = getattr(getattr(agent, "session_manager", None), "skills_manager", None)
-        if sm is None:
-            return None
         skills = getattr(sm, "skills", {}) or {}
         skill = skills.get(name) or next(
             (sk for sk in skills.values() if getattr(sk, "name", None) == name), None
         )
+        if skill is None:
+            from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
+            skill = guide_by_id(agent, name)
         if skill is None:
             return None
         return {
@@ -1084,6 +1097,10 @@ def make_page_engine(
 # ================================================================== sub-agent factory
 SUB_AGENT_PROMPT = """\
 You are a focused SUB-AGENT for one specific task.
+YOUR TASK (stays valid for the whole run):
+<<<
+{task}
+>>>
 - You can ONLY write to {output_dir}/ (reads: entire VFS).
 - You CANNOT spawn sub-agents and CANNOT ask follow-up questions - work with the given information.
 - Token budget: {budget}. Step limit: {max_steps}.
@@ -1099,16 +1116,18 @@ def _bind_world_model(engine: PageEngine, agent, live: bool = True) -> None:
     Aenderung nur das Ende des Cache-Praefixes entwertet; mit live=True bei jeder Aenderung neu."""
     import hashlib
     from toolboxv2.mods.isaa.base.Agent.builder import on_world_model_change, world_model_block
+    from toolboxv2.mods.isaa.extras.system_knowledge import on_change, prompt_line
     base = engine.static
 
     def refresh(_wm=None) -> None:
-        block = world_model_block(agent)
+        block = "\n\n".join(b for b in (prompt_line(agent, page=True) if live else "", world_model_block(agent)) if b)
         engine.static = f"{base}\n\n{block}" if block else base
         engine.static_hash = hashlib.sha256(engine.static.encode()).hexdigest()[:12]
 
     refresh()
     if live:
         on_world_model_change(agent, refresh)
+        on_change(agent, refresh)
 
 
 def get_base_page_engine(agent, root: str | Path | None = None, cfg: Config | None = None) -> PageEngine:
@@ -1133,6 +1152,7 @@ def make_page_sub_engine(
     agent,
     *,
     output_dir: str,
+    task: str,
     max_steps: int,
     budget: int | None = None,
     allow: list[str] | None = None,
@@ -1142,7 +1162,7 @@ def make_page_sub_engine(
     Wie ``PageEngine.spawn_sub``, aber langlebig (Resume) und mit V3-kompatiblem Verhalten:
     keine Rückfragen (ask=None), Step-Limit = max_iterations, Sub-Agent-Prompt."""
     base = get_base_page_engine(agent)
-    prompt = SUB_AGENT_PROMPT.format(output_dir=output_dir.rstrip("/"), budget=budget, max_steps=max_steps)
+    prompt = SUB_AGENT_PROMPT.format(task=task, output_dir=output_dir.rstrip("/"), budget=budget, max_steps=max_steps)
     sysmsg = (getattr(getattr(agent, "amd", None), "system_message", "") or "").strip()
     sub = PageEngine(
         base.root, base.llm, tools=base.tools, kernel=base.kernel_factory,
@@ -1171,6 +1191,7 @@ async def close_page_sub_engine(sub: PageEngine) -> None:
         drop = getattr(sub.tools, "drop_session", None)
         if callable(drop):
             drop(ss.id)
+        getattr(sub.store, "_mounted", set()).discard(ss.id)
     sub.sessions.clear()
 
 

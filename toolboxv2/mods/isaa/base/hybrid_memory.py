@@ -24,6 +24,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -48,6 +49,7 @@ except ImportError:
         "HybridMemoryStore requires faiss-cpu or faiss-gpu. "
         "Install with: pip install faiss-cpu"
     )
+from toolboxv2 import get_logger
 from toolboxv2.mods.isaa.base.VectorStores.types import Chunk
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -76,7 +78,8 @@ CREATE TABLE IF NOT EXISTS entries (
     meta_language TEXT,               -- python|rust|de|en
     meta_category TEXT,
     meta_importance REAL DEFAULT 0.5,
-    meta_custom TEXT                  -- JSON für Rest
+    meta_custom TEXT,                 -- JSON für Rest
+    embedding   BLOB                  -- float32 vector, source of truth for the FAISS RAM index
 );
 
 CREATE INDEX IF NOT EXISTS idx_entries_space   ON entries(space, is_active);
@@ -127,6 +130,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
+# An open connection costs three file handles (db, -wal, -shm) and every agent brings its own
+# stores, so each thread keeps only the most recently used ones open. The others reopen on use.
+_MAX_OPEN_CONNS = 64
+_open_conns = threading.local()       # .lru: id(store) -> store, oldest first
+
+
 class HybridMemoryStore:
     """
     Hybrid Index: SQLite(Meta+FTS5+Relations) + FAISS(Vectors) + MinIO(Backup)
@@ -175,6 +184,7 @@ class HybridMemoryStore:
 
         # FAISS — Reuse existing FaissVectorStore (no wrapper!)
         self._faiss = FaissVectorStore(embedding_dim)
+        self._changes = 0         # adds and removals, see VFSMemoryIndexer.save_index
         self._id_map = {}  # entry_id → faiss_idx
         self._idx_map = {}  # faiss_idx → entry_id
         self._next_idx = 0
@@ -196,13 +206,11 @@ class HybridMemoryStore:
         if conn is not None:
             try:
                 conn.execute("SELECT 1 FROM entries LIMIT 1")  # schema-aware liveness probe
+                self._mark_used()
                 return conn
             except sqlite3.Error:
-                try:
-                    conn.close()
-                except sqlite3.Error:
-                    pass
-                self._local.conn = None
+                self._drop_conn()
+        conn = None
         try:
             conn = sqlite3.connect(str(self.db_path), timeout=30.0, isolation_level=None)
             conn.row_factory = sqlite3.Row
@@ -210,14 +218,11 @@ class HybridMemoryStore:
             if mode.lower() != "wal":
                 conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
-            # Ensure schema exists (healing may have left empty DB)
-            try:
-                conn.execute("SELECT 1 FROM entries LIMIT 1")
-            except sqlite3.OperationalError:
-                conn.executescript(SCHEMA_SQL)
+            self._ensure_schema(conn)   # healing or an old backup may have left another state
         except sqlite3.DatabaseError as e:
             try:
-                conn.close()
+                if conn is not None:
+                    conn.close()
             except sqlite3.Error:
                 pass
             del conn
@@ -228,7 +233,48 @@ class HybridMemoryStore:
                 return self._get_conn()  # retry on fresh DB
             raise
         self._local.conn = conn
+        self._mark_used()
         return conn
+
+    @staticmethod
+    def _ensure_schema(conn: sqlite3.Connection):
+        """Create missing tables; add the embedding column to a database from before it existed."""
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(entries)")}
+        if not columns:
+            conn.executescript(SCHEMA_SQL)
+        elif "embedding" not in columns:
+            try:
+                conn.execute("ALTER TABLE entries ADD COLUMN embedding BLOB")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e).lower():      # another connection was faster
+                    raise
+
+    def _mark_used(self):
+        """Move to the end of this thread's open connections, close the oldest above the limit."""
+        lru = getattr(_open_conns, "lru", None)
+        if lru is None:
+            lru = _open_conns.lru = OrderedDict()
+        lru[id(self)] = self
+        lru.move_to_end(id(self))
+        if len(lru) <= _MAX_OPEN_CONNS:
+            return
+        for store in list(lru.values()):
+            if len(lru) <= _MAX_OPEN_CONNS:
+                break
+            conn = getattr(store._local, "conn", None)
+            if store is not self and (conn is None or not conn.in_transaction):
+                store._drop_conn()
+
+    def _drop_conn(self):
+        """Close this thread's connection; the next use opens a new one."""
+        conn = getattr(self._local, "conn", None)
+        self._local.conn = None
+        getattr(_open_conns, "lru", {}).pop(id(self), None)
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error as e:
+                get_logger().debug(f"[HybridMemory] close {self.db_path}: {e}")
 
     @contextmanager
     def _tx(self):
@@ -255,11 +301,7 @@ class HybridMemoryStore:
                 if attempt >= _retries:
                     raise
                 msg = str(e).lower()
-                try:
-                    if getattr(self._local, "conn", None): self._local.conn.close()
-                except sqlite3.Error:
-                    pass
-                self._local.conn = None  # force reconnect on next _get_conn
+                self._drop_conn()  # force reconnect on next _get_conn
                 if "locked" in msg or "busy" in msg:
                     time.sleep(0.1 * (attempt + 1))  # ponytail: linear backoff, exp if contention high
                 elif any(k in msg for k in ("malformed", "corrupt", "not a database", "disk i/o error")):
@@ -393,7 +435,7 @@ class HybridMemoryStore:
             (content_hash, self.space),
         ).fetchone()
 
-        if existing:
+        if existing and existing[0] in self._id_map:
             return existing[0]  # Return existing ID
 
         # Generate new ID
@@ -428,6 +470,8 @@ class HybridMemoryStore:
                     (content_hash, self.space),
                 ).fetchone()
                 if existing:
+                    if existing[0] not in self._id_map:      # row from an old database, vector was lost
+                        self._add_vector(conn, existing[0], content, content_hash, embedding)
                     return existing[0]  # Return existing ID
 
                 # 1. Insert into SQLite entries table
@@ -472,20 +516,33 @@ class HybridMemoryStore:
                             (concept, entry_id),
                         )
 
-                # 4. Add to FAISS with proper Chunk object
-                faiss_idx = self._next_idx
-                chunk = Chunk(
-                    text=content,
-                    embedding=embedding,
-                    metadata={"id": entry_id},
-                    content_hash=content_hash,
-                )
-                self._faiss.add_embeddings(embedding.reshape(1, -1), [chunk])
-                self._id_map[entry_id] = faiss_idx
-                self._idx_map[faiss_idx] = entry_id
-                self._next_idx += 1
+                # 4. Vector: SQLite (persistent) + FAISS (search)
+                self._add_vector(conn, entry_id, content, content_hash, embedding)
 
         return entry_id
+
+    def _add_vector(self, conn, entry_id: str, content: str, content_hash: str, embedding: np.ndarray):
+        vector = np.asarray(embedding, dtype=np.float32).reshape(1, -1)
+        conn.execute("UPDATE entries SET embedding = ? WHERE id = ?", (vector.tobytes(), entry_id))
+        chunk = Chunk(
+            text=content,
+            embedding=embedding,
+            metadata={"id": entry_id},
+            content_hash=content_hash,
+        )
+        self._faiss.add_embeddings(vector, [chunk])
+        self._id_map[entry_id] = self._next_idx
+        self._idx_map[self._next_idx] = entry_id
+        self._next_idx += 1
+        self._changes += 1
+
+    def has_content(self, content: str) -> bool:
+        """True if add() would only return an existing entry, so no embedding is needed."""
+        row = self._exec(
+            "SELECT id FROM entries WHERE content_hash=? AND is_active=1 AND space=?",
+            (hashlib.sha256(content.encode()).hexdigest(), self.space),
+        ).fetchone()
+        return row is not None and row[0] in self._id_map
 
     def query(
         self,
@@ -557,7 +614,7 @@ class HybridMemoryStore:
         if "bm25" in search_modes:
             # FTS5-Sanitizer: alle Sonderzeichen (inkl. '?'!), Keywords und
             # Mehrfach-Spaces entfernen. EINE Variable, die auch in der SQL
-            # verwendet wird (alter Zustand: safe_query fehlte '?', 
+            # verwendet wird (alter Zustand: safe_query fehlte '?',
             # safe_query_text wurde nicht benutzt -> 'syntax error near "?"').
             _fts5_unsafe = re.compile(r'[\\/.:"\'(){}\[\]^~*!@#$&|<>=,;?%-]')
             safe_query = ' '.join(_fts5_unsafe.sub(' ', query_text).split())
@@ -708,6 +765,14 @@ class HybridMemoryStore:
                 )
 
         return new_id
+
+    def delete_since(self, space: str, ts: float) -> int:
+        """Soft-delete all entries of `space` written at or after `ts` (epoch). -> count"""
+        rows = self._exec("SELECT id FROM entries WHERE space = ? AND is_active = 1 AND created_at >= ?",
+                          (space, ts)).fetchall()
+        for row in rows:
+            self.delete(row[0])
+        return len(rows)
 
     def delete(self, entry_id: str, hard: bool = False):
         """
@@ -1097,6 +1162,8 @@ class HybridMemoryStore:
                 self.dim = maps_data.get("dim", self.dim)
                 self.space = maps_data.get("space", self.space)
 
+        self._sync_vectors()
+
         # Rebuild FTS5 index from loaded entries
         self._rebuild_fts5()
 
@@ -1132,6 +1199,7 @@ class HybridMemoryStore:
             self._next_idx = loaded.get("next_idx", 0)
             self.dim = loaded.get("dim", self.dim)
             self.space = loaded.get("space", self.space)
+            self._sync_vectors()
         else:
             # V1 / KnowledgeBase pickle format
             self._migrate_from_pickle(data)
@@ -1168,7 +1236,12 @@ class HybridMemoryStore:
         if filtered:
             # executescript() implicitly commits; use raw conn, not _tx()
             conn = self._get_conn()
-            conn.executescript("\n".join(filtered))
+            # The dump has positional INSERTs without the embedding column.
+            conn.execute("ALTER TABLE entries DROP COLUMN embedding")
+            try:
+                conn.executescript("\n".join(filtered))
+            finally:
+                self._ensure_schema(conn)
 
     def _rebuild_fts5(self):
         """Rebuild FTS5 index from entries table"""
@@ -1221,6 +1294,43 @@ class HybridMemoryStore:
                     self._next_idx = maps["next_idx"]
             except Exception:
                 pass
+        self._sync_vectors()
+
+    def _sync_vectors(self):
+        """Rebuild the FAISS RAM index from the vectors in SQLite.
+
+        The saved index file knows no texts and can be older than the database. It is only
+        needed for rows from before the embedding column: their vector is copied over once."""
+        with self._lock:
+            index, id_map = self._faiss.index, self._id_map
+            rescued = []
+            if id_map and index.d == self.dim:
+                for row in self._exec(
+                    "SELECT id FROM entries WHERE is_active = 1 AND space = ? AND embedding IS NULL", (self.space,)
+                ).fetchall():
+                    idx = id_map.get(row["id"])
+                    if idx is not None and idx < index.ntotal:
+                        rescued.append((index.reconstruct(int(idx)).tobytes(), row["id"]))
+            if rescued:
+                with self._tx() as conn:
+                    conn.executemany("UPDATE entries SET embedding = ? WHERE id = ?", rescued)
+
+            size = self.dim * 4
+            rows = self._exec(
+                "SELECT id, content, content_hash, embedding FROM entries "
+                "WHERE is_active = 1 AND space = ? AND length(embedding) = ? ORDER BY rowid",
+                (self.space, size),
+            ).fetchall()
+            self._faiss = FaissVectorStore(self.dim)
+            self._id_map = {row["id"]: i for i, row in enumerate(rows)}
+            self._idx_map = {i: eid for eid, i in self._id_map.items()}
+            self._next_idx = len(rows)
+            if rows:
+                vectors = np.frombuffer(b"".join(row["embedding"] for row in rows), dtype=np.float32).reshape(-1, self.dim)
+                self._faiss.add_embeddings(vectors, [
+                    Chunk(text=row["content"], embedding=vectors[i], metadata={"id": row["id"]}, content_hash=row["content_hash"])
+                    for i, row in enumerate(rows)
+                ])
 
     def _migrate_from_pickle(self, data: bytes):
         """
@@ -1354,6 +1464,7 @@ class HybridMemoryStore:
             if not ids:
                 return 0
 
+            self._changes += 1
             with self._tx() as conn:
                 placeholders = ",".join("?" * len(ids))
                 conn.execute(
@@ -1497,9 +1608,7 @@ class HybridMemoryStore:
 
     def close(self):
         """Close database connection"""
-        if hasattr(self._local, "conn") and self._local.conn:
-            self._local.conn.close()
-            self._local.conn = None
+        self._drop_conn()
 
     # ════════════════════ Helper Methods ════════════════════
 

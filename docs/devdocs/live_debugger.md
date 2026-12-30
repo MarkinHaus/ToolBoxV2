@@ -59,4 +59,4 @@ watchdog()
 ## Related
 
 - [Core Types](types.md) — `AppType` threading
-- [WSWorker](ws_worker.md) — ping watchdog uses this
+- [Web Runtime](../runtime/index.md)

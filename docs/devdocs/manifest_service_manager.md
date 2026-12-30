@@ -130,11 +130,8 @@ autostart:
 ## Used By
 
 - `tb services` CLI — auto-start on boot
-- [Manifest System](../runtime/config.md) — reads autostart section
-- [CLI Worker Manager](cli_worker_manager.md) — starts actual workers
+- [Web Runtime](../runtime/index.md)
 
 ## Related
 
-- [Manifest Config](../runtime/config.md) — `autostart.*` keys
-- [WorkerManager](cli_worker_manager.md) — starts/stops workers
 - [Service Manager CLI](../services/cli.md) — `tb services` commands
