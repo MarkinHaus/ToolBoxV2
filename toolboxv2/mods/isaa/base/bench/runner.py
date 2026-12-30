@@ -125,10 +125,11 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
     return res
 
 
-def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 1) -> Report:
+def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 1, repeat: int = 1) -> Report:
     """one(nummer) -> TaskResult, bis zu `slots` gleichzeitig. on_task(fertige, alle, ergebnis, nummer), nie zwei zugleich.
+    repeat: so oft jede Aufgabe. Die Nummern laufen durch: erst alle Aufgaben des ersten Durchgangs, dann die des zweiten.
     Der Bericht hat die Reihenfolge der Aufgaben, nicht die, in der sie fertig wurden."""
-    results: list[TaskResult | None] = [None] * len(tasks)
+    results: list[TaskResult | None] = [None] * (len(tasks) * repeat)
     lock, t0, state = threading.Lock(), time.perf_counter(), {"errors": 0, "done": 0}
 
     def work(i: int) -> None:
@@ -137,21 +138,22 @@ def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 
         try:
             r = one(i)
         except Exception as e:                  # reisst die anderen nicht mit
-            r = tasks[i].result(error=f"{type(e).__name__}: {e}")
+            r = tasks[i % len(tasks)].result(error=f"{type(e).__name__}: {e}")
+        r.round = i // len(tasks) + 1
         with lock:
             results[i] = r
             state["done"] += 1
             if state["errors"] < MAX_ERRORS:
                 state["errors"] = state["errors"] + 1 if r.error else 0
             if on_task:
-                on_task(state["done"], len(tasks), r, i)
+                on_task(state["done"], len(results), r, i)
 
     with ThreadPoolExecutor(max(1, slots)) as pool:
-        for f in [pool.submit(work, i) for i in range(len(tasks))]:
+        for f in [pool.submit(work, i) for i in range(len(results))]:
             f.result()
     report = Report(model_id, results=[r for r in results if r])
     if None in results:
         report.metadata.update(aborted=True, abort_reason=T("{0} technische Fehler in Folge", state["errors"]))
     report.total_time_s = sum(r.latency_ms for r in report.results) / 1000
-    report.metadata.update(parallel=max(1, slots), wall_s=round(time.perf_counter() - t0, 1))
+    report.metadata.update(repeat=repeat, parallel=max(1, slots), wall_s=round(time.perf_counter() - t0, 1))
     return report

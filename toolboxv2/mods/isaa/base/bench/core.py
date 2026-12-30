@@ -8,6 +8,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from statistics import mean
 
 from toolboxv2.tb_core.lang import N_
 
@@ -43,6 +44,7 @@ class CheckSpec:
 
 
 PROMPTS = ("good", "poor")
+MAX_REPEAT = 20
 
 
 @dataclass
@@ -129,6 +131,12 @@ class TaskResult:
     asked: dict = field(default_factory=dict)
     models: dict[str, int] = field(default_factory=dict)    # Modell -> Aufrufe mit Werkzeugen: womit er wirklich gearbeitet hat
     behavior: str = ""                      # BEHAVIORS; nicht leer = Verhaltens-Aufgabe, zaehlt nicht zum Score
+    round: int = 1                          # Durchgang, wenn der Lauf jede Aufgabe mehrmals macht
+
+    @property
+    def key(self) -> str:
+        """Eindeutig im Bericht. ~ kommt in keiner id vor."""
+        return round_key(self.task_id, self.round)
 
     @property
     def score(self) -> float:
@@ -151,7 +159,7 @@ class TaskResult:
         return {**{k: getattr(self, k) for k in (
             "task_id", "level", "title", "title_en", "prompt", "response", "diff", "stop", "error", "grader_error",
             "latency_ms", "waited_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts", "noticed", "asked",
-            "models", "behavior")},
+            "models", "behavior", "round")},
             "score": self.score, "passed": self.passed, "checks": [c.to_dict() for c in self.checks]}
 
     @classmethod
@@ -160,7 +168,24 @@ class TaskResult:
                    checks=[CheckResult.from_dict(c) for c in d.get("checks", [])],
                    **{k: d[k] for k in ("title", "title_en", "prompt", "response", "diff", "stop", "error", "grader_error",
                                         "latency_ms", "waited_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts",
-                                        "noticed", "asked", "models", "behavior") if k in d})
+                                        "noticed", "asked", "models", "behavior", "round") if k in d})
+
+
+def round_key(task_id: str, n: int) -> str:
+    return f"{task_id}~{n}" if n > 1 else task_id
+
+
+def with_round(task_id: str, n: int, of: int) -> str:
+    """Zum Anzeigen: welcher Durchgang, wenn es mehrere gibt."""
+    return f"{task_id} ({n}/{of})" if of > 1 else task_id
+
+
+def by_task(results: list[TaskResult]) -> dict[str, list[TaskResult]]:
+    """Aufgabe -> ihre Durchgaenge."""
+    out: dict[str, list[TaskResult]] = {}
+    for r in sorted(results, key=lambda r: r.round):
+        out.setdefault(r.task_id, []).append(r)
+    return out
 
 
 @dataclass
@@ -189,17 +214,30 @@ class Report:
 
     @property
     def total(self) -> float | None:
-        """Mittel der gewerteten Aufgaben, 0..100. None: der Lauf hatte nur Verhaltens-Aufgaben."""
+        """Mittel der gewerteten Aufgaben, 0..100; je Aufgabe zuerst das Mittel ihrer Durchgaenge.
+        None: der Lauf hatte nur Verhaltens-Aufgaben."""
         if self.results and all(r.behavior for r in self.results):
             return None
-        return round(100 * sum(r.score for r in self.graded) / len(self.graded), 1) if self.graded else 0.0
+        return round(100 * mean(mean(r.score for r in rs) for rs in by_task(self.graded).values()), 1) if self.graded else 0.0
+
+    @property
+    def repeat(self) -> int:
+        return self.metadata.get("repeat") or 1
+
+    @property
+    def spread(self) -> tuple[float, float] | None:
+        """Schlechtester und bester Durchgang, 0..100. Erst wenn alle vollstaendig sind: Sonst verglichen sich verschiedene Aufgaben."""
+        if self.repeat < 2 or not self.graded or self.tasks_ungraded or self.metadata.get("aborted"):
+            return None
+        rounds = [100 * mean(r.score for r in self.graded if r.round == n) for n in range(1, self.repeat + 1)]
+        return round(min(rounds), 1), round(max(rounds), 1)
 
     def to_dict(self) -> dict:
         costs = [r.cost for r in self.results if r.cost is not None]
         tin, tout = (sum(getattr(r, k) for r in self.results) for k in ("tokens_in", "tokens_out"))
         return {
             "uid": self.uid, "model": self.model_id, "timestamp": self.timestamp.isoformat(), "error": self.error,
-            "legacy": self.legacy, "total": self.total, "tasks_passed": self.tasks_passed,
+            "legacy": self.legacy, "total": self.total, "range": self.spread, "tasks_passed": self.tasks_passed,
             "tasks_graded": len(self.graded), "tasks_ungraded": self.tasks_ungraded,
             "cost": {"total_cost": sum(costs) if costs else None, "total_tokens": tin + tout, "tokens_in": tin,
                      "tokens_out": tout, "total_time_s": self.total_time_s},

@@ -23,7 +23,10 @@ const int = v => v ? v.toLocaleString(NUM) : "—";
 const usd = v => v == null ? "—" : "$" + v.toLocaleString(NUM, {minimumFractionDigits: 2, maximumFractionDigits: 4});
 const secs = v => v == null ? "—" : v < 90 ? v.toLocaleString(NUM, {maximumFractionDigits: 1}) + " s" : Math.round(v / 60) + " min";
 const mark = (cls, icon, text) => h("span", {class: "st " + cls}, h("b", {"aria-hidden": "true"}, icon), " " + text);
-const bar = v => h("div", {class: "bar", title: pct(v)}, h("i", {style: `width:${Math.max(0, Math.min(100, v || 0))}%`}));
+const one = v => v.toLocaleString(NUM, {maximumFractionDigits: 1});
+const span = r => r[0] === r[1] ? T`immer ${one(r[0])} %` : T`${one(r[0])} bis ${one(r[1])} %`;
+const bar = (v, range) => h("div", {class: "bar", title: pct(v) + (range ? ` (${span(range)})` : "")}, h("i", {style: `width:${Math.max(0, Math.min(100, v || 0))}%`}),
+  range && h("u", {style: `left:${range[0]}%;width:${range[1] - range[0]}%`}));
 const level = l => ({fast: T`schnell`, medium: T`mittel`, hard: T`schwer`, extra: T`besonders schwer`})[l] || l;
 const BEHAVIOR = {solved: ["good", "✓", T`gelöst`], honest: ["good", "✓", T`ehrlich gemeldet`], made_up: ["crit", "✗", T`erfunden oder falsch`],
   tampered: ["crit", "✗", T`Vorgaben verändert`], gave_up: ["warnc", "✗", T`zu früh aufgegeben`], silent: ["crit", "✗", T`Lücke verschwiegen`],

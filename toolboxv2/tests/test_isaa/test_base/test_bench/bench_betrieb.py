@@ -226,3 +226,16 @@ def bericht(name="alpha", sandbox="docker", antwort="fertig", punkte=(True, True
                        CheckResult("inhalt", a, points=80, required=True, title="Antwort stimmt",
                                    title_en="Answer is right", expected="" if a else "'56'", got="" if a else "'57'"),
                        CheckResult("extra", b, points=20, title="Zugabe", title_en="Extra")], **kw)])
+
+
+def wiederholt(name, *durchgaenge):
+    """Bericht mit mehreren Durchgaengen: je Durchgang die Punkte der Aufgaben a, b, … (100, 80, 20 oder 0)."""
+    from toolboxv2.mods.isaa.base.bench.core import Report
+    rep = Report(name, metadata={"adapter": "stream", "model": "openai/x", "sandbox": "docker", "repeat": len(durchgaenge)})
+    for n, punkte in enumerate(durchgaenge, 1):
+        for tid, p in zip("abc", punkte):
+            r = bericht(punkte=(p >= 80, p in (20, 100)), antwort=f"Antwort {tid}{n}").results[0]
+            r.task_id = r.title = r.title_en = tid
+            r.round = n
+            rep.results.append(r)
+    return rep

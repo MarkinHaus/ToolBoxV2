@@ -257,9 +257,23 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G58 | Jeder Aufruf im Verlauf hat vor der nächsten Anfrage eine Antwort |
 | G59 | Text ist nie ein Aufruf |
 
+**Mehrere Durchgänge** (Wunsch des Owners vom 2026-12-30):
+
+| # | Regel |
+|---|---|
+| G60 | CLI (`--repeat N`, auch im Menü) und Web-UI lassen jede Aufgabe 1 bis 20 Mal laufen, Vorgabe 1. Jeder Durchgang ist ein eigener Lauf der Aufgabe: eigener Agent, eigener Ordner. Der Agent erfährt nichts davon |
+| G61 | Der Score ist das Mittel, je Aufgabe und über alle. Daneben steht die Spanne vom schlechtesten zum besten Durchgang. Sie erscheint erst, wenn alle Durchgänge vollständig sind |
+| G62 | Im Bericht zeigt jede Aufgabe Mittel, Spanne und wie oft sie bestanden wurde. In den Details lässt sich jeder Durchgang ansehen. Der Rang richtet sich nach dem Anteil bestandener Durchgänge |
+| G63 | `retry` holt einzelne fehlende Durchgänge nach. Läufe und Berichte von früher gelten als ein Durchgang |
+
+**`shift_focus` in isaa:**
+
+| # | Regel |
+|---|---|
+| G64 | `shift_focus` läuft wirklich: Der Verlauf wird durch die Zusammenfassung ersetzt, der Auftrag bleibt, der Lauf geht weiter. Es steht allein wie `final_answer` (G56). Zusätzliche Schritte gibt es höchstens fünfmal je Lauf |
+
 ## 8. Nicht enthalten
 
 | Was | Grund |
 |---|---|
-| Mehrfachläufe je Aufgabe mit Mittelwert | Ein Lauf je Aufgabe streut. Bei Bedarf ein eigener Auftrag |
 | Reparatur von F1 (HabitTracker speichert nichts) | außerhalb des Auftrags. T3 startet fest bei `3d023a1` und bleibt auch danach gleich schwer |

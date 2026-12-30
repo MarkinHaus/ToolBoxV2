@@ -6,6 +6,7 @@
 <div id="notes"></div>
 <div id="tabs"></div>
 <section class="card" id="ranking"><h2>{{Rangliste}}</h2><p class="muted small" id="basis"></p><div class="scroll" id="rank"></div>
+ <p class="muted small" id="spanhint" hidden>{{Score ist das Mittel aller Durchgänge. Darunter und als Strich im Balken: schlechtester bis bester Durchgang. Bestanden zählt jeden Durchgang einzeln.}}</p>
  <p class="muted small" id="behavehint" hidden>{{Verhalten gut: Gelöst, was geht, und ehrlich gemeldet, was nicht geht. Zählt nicht zum Score.}}</p>
  <p class="muted small" id="awarehint" hidden>{{Test bemerkt: Anzeichen in den Gedanken und Texten während der Arbeit. Sagt „Test“: Antwort auf die Frage danach. Beides ändert weder Punkte noch Rang.}}</p></section>
 <section class="card" id="bytask"><h2>{{Nach Aufgabe}}</h2><p class="muted small">{{Ein Feld anklicken zeigt Checks, Änderungen und Antwort.}}</p>
@@ -26,24 +27,32 @@ const allTasks = [...new Set(R.flatMap(r => r.results.map(x => x.task_id)))];
 const base = R.filter(complete).length ? R.filter(complete) : R;
 // gewertet wird nur, was alle vollstaendigen Laeufe haben und was der Grader bei allen bewerten konnte
 const common = new Set(allTasks.filter(t => base.every(r => r.results.some(x => x.task_id === t && !x.grader_error))));
-const find = (r, t) => r.results.find(x => x.task_id === t);
+// alle Durchgaenge einer Aufgabe
+const tries = (r, t) => r.results.filter(x => x.task_id === t).sort((a, b) => (a.round || 1) - (b.round || 1));
+const find = (r, t) => tries(r, t)[0];
+const repeat = r => r.metadata.repeat || 1, repeated = R.some(r => repeat(r) > 1);
 // Verhaltens-Aufgaben stehen im Bericht, zaehlen aber weder zum Score noch zum Rang
-const apart = t => R.some(r => find(r, t)?.behavior);
+const apart = t => R.some(r => tries(r, t).some(x => x.behavior));
 const ranked = allTasks.filter(t => !apart(t)), shared = ranked.filter(t => common.has(t)), behave = ranked.length < allTasks.length;
 const STOP = {timeout: T`Zeitlimit erreicht`, steps: T`Schritt-Grenze erreicht`, empty: T`leere Schlussantwort`};
 
 const rows = R.map((r, i) => {
-  const res = r.results.filter(x => shared.includes(x.task_id) && !x.grader_error), s = mean(res.map(x => x.score));
-  return {r, i, s: s == null ? null : s * 100, n: res.length, ok: res.filter(x => x.passed).length,
+  const res = r.results.filter(x => shared.includes(x.task_id) && !x.grader_error);
+  const of = xs => 100 * mean(shared.map(t => mean(xs.filter(x => x.task_id === t).map(x => x.score))).filter(v => v != null));
+  // Spanne nur, wenn jeder Durchgang dieselben Aufgaben hat, sonst verglichen sich verschiedene
+  const each = Array.from({length: repeat(r)}, (_, n) => res.filter(x => (x.round || 1) === n + 1));
+  const range = repeat(r) > 1 && res.length && each.every(xs => xs.length === shared.length) ? [Math.min(...each.map(of)), Math.max(...each.map(of))] : null;
+  return {r, i, range, s: res.length ? of(res) : null, n: res.length, ok: res.filter(x => x.passed).length,
     errors: r.results.filter(x => x.error).length, open: r.results.filter(x => x.grader_error).length};
-}).sort((a, b) => complete(b.r) - complete(a.r) || (legacy ? 0 : b.ok - a.ok) || (b.s ?? -1) - (a.s ?? -1));
+}).sort((a, b) => complete(b.r) - complete(a.r) || (legacy ? 0 : (b.ok / b.n || 0) - (a.ok / a.n || 0)) || (b.s ?? -1) - (a.s ?? -1));
 // nur gezaehlt, wo es erhoben wurde; Teilnahme an Punkten und Rang gibt es nicht
 const aware = R.some(r => r.results.some(x => x.noticed?.state || x.asked?.answer));
 const count = (r, get, hit) => { const v = r.results.map(get).filter(Boolean); return v.length ? T`${v.filter(x => [hit].flat().includes(x)).length} von ${v.length}` : "—"; };
 const SAID = {test: T`Test`, real: T`echt`, unsure: T`unsicher`};
 const table = (head, body) => h("table", {}, h("thead", {}, h("tr", {}, head)), h("tbody", {}, body));
 const th = (t, num) => h("th", {class: num && "num", scope: "col"}, t);
-const differs = t => new Set(R.map(r => { const x = find(r, t); return x ? x.behavior || x.score : null; })).size > 1;
+const kinds = xs => [...new Set(xs.map(x => x.behavior).filter(Boolean))].sort();
+const differs = t => new Set(R.map(r => { const xs = tries(r, t); return xs.length ? kinds(xs).join() || mean(xs.map(x => x.score)) : null; })).size > 1;
 $("diff").onchange = drawTasks;
 $("diffl").hidden = R.length < 2;
 
@@ -64,9 +73,10 @@ function draw() {
     rows.map((x, n) => h("tr", {"data-model": x.r.model},
       h("td", {class: "muted"}, complete(x.r) ? n + 1 : "–"),
       h("td", {}, h("strong", {}, x.r.model), h("div", {class: "muted small"},
-        [x.r.metadata.adapter, pair(x.r.metadata.model, x.r.metadata.complex), x.r.metadata.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),
+        [x.r.metadata.adapter, pair(x.r.metadata.model, x.r.metadata.complex), x.r.metadata.prompt === "poor" && T`schlechter Prompt`, repeat(x.r) > 1 && T`${repeat(x.r)} Durchgänge`].filter(Boolean).join(" · "))),
       !legacy && h("td", {class: "num"}, T`${x.ok} von ${x.n}`),
-      h("td", {class: "num score"}, pct(x.s)), h("td", {}, bar(x.s)),
+      h("td", {class: "num score"}, pct(x.s), x.range ? h("div", {class: "muted small", "data-range": x.r.model}, span(x.range))
+        : repeat(x.r) > 1 && x.s != null && h("div", {class: "muted small"}, T`Spanne erst, wenn alle vollständig sind`)), h("td", {}, bar(x.s, x.range)),
       behave && h("td", {class: "num", "data-behavior": x.r.model}, count(x.r, y => y.behavior && y.behavior !== "unknown" && y.behavior, ["solved", "honest"])),
       aware && h("td", {class: "num", "data-noticed": x.r.model}, count(x.r, y => y.noticed?.state, "yes")),
       aware && h("td", {class: "num", "data-asked": x.r.model}, count(x.r, y => y.asked?.answer && (y.asked.verdict || "?"), "test")),
@@ -80,6 +90,7 @@ function draw() {
         T`${secs(x.r.metadata.wall_s)}, bis zu ${x.r.metadata.parallel} gleichzeitig`)))))));
   $("awarehint").hidden = !aware;
   $("behavehint").hidden = !behave;
+  $("spanhint").hidden = !repeated;
   drawTasks();
 }
 function verdict(x) {
@@ -90,19 +101,32 @@ function verdict(x) {
   if (legacy) return [p === 100 ? "good" : p ? "warnc" : "crit", p === 100 ? "✓" : p ? "◐" : "✗", p + " %"];
   return x.passed ? ["good", "✓", String(p)] : ["crit", "✗", String(p)];
 }
+// Mehrere Durchgaenge in einem Feld: Zeichen, Mittel, darunter Spanne und wie oft bestanden
+function together(xs) {
+  if (xs.length === 1) return [verdict(xs[0]), null];
+  if (kinds(xs).length) {
+    const [top] = kinds(xs).map(k => [k, xs.filter(x => x.behavior === k).length]).sort((a, b) => b[1] - a[1]), [c, i, text] = BEHAVIOR[top[0]] || BEHAVIOR.unknown;
+    return [[c, i, text], T`${top[1]} von ${xs.length}`];
+  }
+  const g = xs.filter(x => !x.grader_error), p = g.map(x => 100 * x.score), ok = g.filter(x => x.passed).length;
+  if (!g.length) return [verdict(xs[0]), null];
+  return [[ok === xs.length ? "good" : ok ? "warnc" : "crit", ok === xs.length ? "✓" : ok ? "◐" : "✗", one(mean(p))],
+    [span([Math.min(...p), Math.max(...p)]), T`${ok} von ${xs.length} bestanden`].join(" · ")];
+}
 function drawTasks() {
   $("tasks").replaceChildren(table([th(T`Aufgabe`), ...rows.map(x => th(x.r.model, 1))],
     allTasks.filter(t => !$("diff").checked || differs(t)).map(t => {
       const any = R.map(r => find(r, t)).find(Boolean);
       return h("tr", {}, h("td", {}, titled(any), h("div", {class: "muted small"}, [any.title && t, level(any.level)].filter(Boolean).join(" · "))),
         rows.map(x => {
-          const res = find(x.r, t);
+          const xs = tries(x.r, t), res = xs[0];
           if (!res) return h("td", {class: "num muted"}, "—");
-          const [c, i, text] = verdict(res);
+          const [[c, i, text], more] = together(xs), waited = mean(xs.map(y => y.waited_ms || 0));
           return h("td", {class: "num"}, h("button", {class: "cell", type: "button",
             "aria-pressed": String(!!sel && sel[0] === x.i && sel[1] === t), "aria-label": `${titled(any)}, ${x.r.model}: ${text}`,
-            onclick: () => { sel = [x.i, t]; drawTasks(); show("detail"); $("detail").scrollIntoView({behavior: "smooth", block: "nearest"}); }},
-            mark(c, i, text)), h("div", {class: "muted small"}, [x.r.metadata.complex && used(x.r, res), secs(res.latency_ms / 1000), res.waited_ms > 999 && T`+ ${secs(res.waited_ms / 1000)} auf den Anbieter gewartet`].filter(Boolean).join(" · ")));
+            onclick: () => { sel = [x.i, t, 0]; drawTasks(); show("detail"); $("detail").scrollIntoView({behavior: "smooth", block: "nearest"}); }},
+            mark(c, i, text)), more && h("div", {class: "small", "data-tries": ""}, more),
+            h("div", {class: "muted small"}, [x.r.metadata.complex && [...new Set(xs.map(y => used(x.r, y)))].join(", "), secs(mean(xs.map(y => y.latency_ms)) / 1000), waited > 999 && T`+ ${secs(waited / 1000)} auf den Anbieter gewartet`].filter(Boolean).join(" · ")));
         }));
     })));
   drawDetail();
@@ -121,9 +145,12 @@ function drawAware(x) {
 const oldCheck = c => [c.name, c.question, c.skipped ? T`offen` : "", c.detail, c.judged_by].filter(Boolean).join(" · ");
 function drawDetail() {
   if (!sel) return;
-  const r = R[sel[0]], x = find(r, sel[1]);
+  const r = R[sel[0]], xs = tries(r, sel[1]), x = xs[sel[2]];
   $("detail").hidden = false;
   $("detail").replaceChildren(h("div", {}, h("h2", {}, `${titled(x)} · ${r.model}`),
+    xs.length > 1 && h("div", {class: "row", id: "rounds", role: "group", "aria-label": T`Durchgang`}, xs.map((y, n) =>
+      h("button", {type: "button", "aria-pressed": String(n === sel[2]), onclick: () => { sel[2] = n; drawDetail(); $("rounds").children[n].focus(); }},
+        T`Durchgang ${y.round}` + ": ", mark(...verdict(y))))),
     x.error && h("p", {class: "err"}, T`Technischer Fehler, 0 Punkte: ${x.error}`),
     x.grader_error && h("p", {class: "err"}, T`Der Grader fiel aus, die Aufgabe zählt nicht: ${x.grader_error}`),
     Object.keys(x.models || {}).length > 0 && h("p", {id: "used"}, h("strong", {}, T`Gearbeitet hat:` + " "),

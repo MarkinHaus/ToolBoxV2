@@ -150,5 +150,15 @@
  "Dann dauert ein Lauf etwa so lange wie die längste Aufgabe. Lehnt der Anbieter Anfragen ab, wartet der Agent; diese Zeit zählt nicht zum Zeitlimit. Bei Modellen auf diesem Rechner (Ollama) laufen sie immer nacheinander.": "A run then takes about as long as its longest task. If the provider rejects requests, the agent waits; that time does not count towards the time limit. With models on this computer (Ollama) they always run one after another.",
  "Oben die Arbeitszeit aller Aufgaben zusammen, hier von Anfang bis Ende": "Above: working time of all tasks together, here: from start to finish",
  "{0}, bis zu {1} gleichzeitig": "{0}, up to {1} at the same time",
- "+ {0} auf den Anbieter gewartet": "+ {0} waiting for the provider"
+ "+ {0} auf den Anbieter gewartet": "+ {0} waiting for the provider",
+ "immer {0} %": "always {0} %",
+ "{0} bis {1} %": "{0} to {1} %",
+ "Wie oft jede Aufgabe": "How often each task",
+ "Ab 2 zeigt der Bericht Mittel und Spanne. Zeit und Kosten steigen mit.": "From 2 on the report shows mean and range. Time and cost grow with it.",
+ "{0} Durchgänge": "{0} rounds",
+ "Spanne erst, wenn alle vollständig sind": "Range only once all are complete",
+ "Score ist das Mittel aller Durchgänge. Darunter und als Strich im Balken: schlechtester bis bester Durchgang. Bestanden zählt jeden Durchgang einzeln.": "Score is the mean of all rounds. Below it and as a line in the bar: worst to best round. Passed counts every round on its own.",
+ "{0} von {1} bestanden": "{0} of {1} passed",
+ "Durchgang": "Round",
+ "Durchgang {0}": "Round {0}"
 }

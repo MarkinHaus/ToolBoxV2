@@ -101,8 +101,16 @@ Jeder Fall ist am alten Stand nachgestellt und hat einen festen Test: `tests/tes
 
 - Gelesen wird an einer Stelle: `llm_router/tool_calls.py`.
 - Verlauf je Anbieter: Gemini bekommt seine Signatur zurück, DeepSeek seine Gedanken, Mistral passende ids und keine Systemnachricht mitten im Verlauf. Cohere hat die Adresse für das OpenAI-Format.
-- **Fund, nicht behoben:** `shift_focus` wird als Endantwort gelesen und läuft deshalb nie. Angeboten wird es dem Modell trotzdem.
-- **Fund, nicht behoben:** Beim Beenden der Web-UI mit Strg+C liest der Hintergrund-Lauf (`tb_web/runs.py`) selten noch aus der schon geschlossenen Datenbank. Folge ist eine Fehlermeldung in der Konsole, einmal in drei Durchläufen gesehen.
+- **Fund, behoben (G64):** `shift_focus` wurde als Endantwort gelesen und lief deshalb nie. Dabei fielen drei Folgefehler auf: Nach dem Aufräumen fehlte der Aufruf zum Ergebnis, der Auftrag selbst war weg, und jeder Aufruf gab zehn Schritte mehr ohne Grenze.
+- **Fund, behoben:** Kam Strg+C genau beim Start der Web-UI, beendete niemand den Hintergrund-Läufer (`tb_web/runs.py`). Er las dann aus der schon geschlossenen Datenbank.
+- **Fund, behoben:** Auf `master` (`07a8edac`) fehlte in `tb_core/lang/en.json` ein Komma. Auf Englisch ließ sich die Datei nicht lesen.
+- **Fund, behoben:** Auf `master` stand in `vfs-ordnen` „Rechnung 0620“ statt 0420. Kein Modell konnte die Aufgabe bestehen, auch die Musterlösung nicht.
+
+## Mehrere Durchgänge (G60–G63)
+
+- Eine Aufgabe läuft auf Wunsch bis zu 20 Mal. CLI, Web-UI und Bericht zeigen Mittel und Spanne.
+- Ein ausgefallener Durchgang wird einzeln nachgeholt; geprüft mit einem Anbieter, der nur im zweiten Durchgang ablehnt.
+- Drei bis fünf Durchgänge zeigen, ob ein Unterschied zwischen zwei Modellen größer ist als die Schwankung.
 
 ## Gleichzeitig (G48–G53)
 
@@ -136,6 +144,6 @@ Die Arbeitszeit je Aufgabe war mit Störungen 13 bis 17 Sekunden, ohne 13. Das W
 
 ## Grenzen
 
-- Ein Lauf je Aufgabe streut. Kleine Unterschiede zwischen Modellen sagen wenig.
+- Ein Durchgang je Aufgabe streut. Kleine Unterschiede zwischen Modellen sagen erst mit `--repeat` etwas.
 - `local` ist kein Schutz: Der Agent hat deine Rechte und kann Lösungen auf GitHub nachschlagen.
 - Die Container verhindern Abschreiben. Gegen bösartige Agenten sind sie nicht gebaut.
