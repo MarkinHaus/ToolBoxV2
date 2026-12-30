@@ -292,7 +292,7 @@ class Files(LoopTest):
 
     def test_diffs_without_context_and_names_like_patterns(self):
         project = self.e.project()
-        self.commit(project, src__lang="".join(f"{i}\n" for i in range(40)), src__i="i")
+        self.commit(project, src__lang="".join(f"{i}\n" for i in range(40)), src__i="i", **{"src__[id]": "zu"})
         self.begin(project, forbid=["src/[id]"])
         (self.box / "src/lang").write_text("".join(f"{i}\n" for i in range(40) if i not in (5, 25)))
         (self.box / "src/i").write_text("neu")
