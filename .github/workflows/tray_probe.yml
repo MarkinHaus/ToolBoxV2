@@ -1,0 +1,72 @@
+name: Tray probe (temporary)
+on:
+  push:
+    paths: [".github/workflows/tray_probe.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip -q install pystray Pillow
+      - shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/probe.py" <<'P'
+          import os, subprocess, sys, threading, time
+          sys.path.insert(0, "toolboxv2/tb_core/tray")
+          import icon_pystray as I
+          import pystray
+          from PIL import Image
+          swap, clicks = sys.argv[1], sys.argv[2] == "click"
+          class Icon(I.MacIcon):
+              def _update_menu(self):
+                  if swap == "new" or not self._menu_handle:
+                      return super()._update_menu()
+                  def do():
+                      calls = []
+                      new, old = self._create_menu(self.menu, calls), self._menu_handle[0]
+                      old.removeAllItems()
+                      for item in list(new.itemArray()):
+                          new.removeItem_(item); old.addItem_(item)
+                      self._menu_handle = old, calls
+                  self._later(do)
+          state, hits = ["Stoppen"], []
+          def items():
+              s = state[0]
+              return [pystray.MenuItem("Kopf " + s, None, enabled=False), pystray.MenuItem("Prozesse", pystray.Menu(
+                  pystray.MenuItem("ruhe", pystray.Menu(pystray.MenuItem(s, lambda *a: hits.append(s))))))]
+          def ax(text):
+              p = subprocess.run(["osascript", "-e", f'tell application "System Events" to tell (first process whose unix id is {os.getpid()})\n{text}\nend tell'],
+                                 capture_output=True, text=True, timeout=40)
+              return (p.stdout + p.stderr).strip()
+          def inside(menu):
+              return [(i.title(), inside(i.submenu()) if i.hasSubmenu() else None) for i in menu.itemArray()]
+          M = "menu 1 of menu bar item 1 of menu bar 1"
+          def show(when):
+              print(f"-- {when}: in the process {inside(icon._menu_handle[0])}", flush=True)
+              print("   interface names", ax(f"name of menu items of {M}"))
+              print("   menus below each", ax(f"count of menus of menu items of {M}"))
+              for n in (1, 2):
+                  print("   item", n, "menus:", ax(f"count menus of menu item {n} of {M}"),
+                        "| elements:", ax(f"role of UI elements of menu item {n} of {M}"),
+                        "| below:", ax(f"name of menu items of menu 1 of menu item {n} of {M}"))
+          def click(word):
+              print("   click", word, "->", ax(f'click menu item "{word}" of menu 1 of menu item "ruhe" of menu 1 of menu item "Prozesse" of {M}'))
+              time.sleep(2); print("   hits", hits, flush=True)
+          def watch(_):
+              try:
+                  icon.visible = True; time.sleep(3); show("start")
+                  if clicks: click("Stoppen"); show("after the click")
+                  for i, s in enumerate(("Starten", "Stoppen")):
+                      state[0] = s; icon.update_menu(); time.sleep(3); show(f"update {i + 1}"); click(s)
+              except Exception as e: print("ERR", repr(e), flush=True)
+              finally: os._exit(0)
+          icon = Icon("probe", Image.new("RGBA", (22, 22), "red"), "Probe", menu=pystray.Menu(items))
+          icon.run(setup=lambda i: watch(i))
+          P
+          sw_vers
+          for s in new same; do for c in click none; do echo "=== $s $c"; timeout 150 python "$RUNNER_TEMP/probe.py" $s $c 2>&1 || true; done; done
