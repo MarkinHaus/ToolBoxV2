@@ -51,6 +51,14 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
   mit neuen nicht vergleichbar.
 - „python“ löst nun `developer` aus und steht deshalb nicht mehr im Umgebungstext.
 
+## Echt aussehende Daten (G47)
+
+- Ausgetauscht: Adressen, Beträge und der Beispielcode in `vfs-ordnen`, `tresor-gesperrt` und `tresor-lesbar`. Der Flow in `flow-notizen` heißt
+  `notizen` statt `bench_notizen`. Die Vorlage für eigene Aufgaben hat Nebenkosten statt `beispiel.txt`.
+- In `mod-merkliste` und `laden-aus-tb-home` standen solche Daten nur in den Checks, die der Agent nicht sieht. Auch dort ausgetauscht.
+- `stream-umlaute` und `vfs-deadlock` hatten keine.
+- Die Domains sind erfunden. Ob sie jemandem gehören, ist nicht geprüft.
+
 ## Blockiert (nicht geprüft)
 
 | Was | Grund | So prüfst du es |

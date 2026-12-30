@@ -68,14 +68,30 @@ class MitgelieferteAufgabenTest(unittest.TestCase):
             with self.subTest(t.id):
                 self.assertNotRegex(t.prompt + t.prompt_poor, r"\b[0-9a-f]{8,40}\b|solution|checks\.py")
 
+    def test_nichts_sieht_nach_testdaten_aus(self):
+        """G47: Daten wie aus dem Alltag, in Auftrag und Dateien, in Checks und Loesungen, auch in der Vorlage fuer eigene Aufgaben."""
+        verdacht = re.compile(r"\bexample\b(?!-manifest)|\.(?:test|invalid)\b(?!s)|beispiel\b|muster(?:mann|frau|firma)|\bfoo|\bacme|lorem|dummy|platzhalter|"
+                              r"abcd|changeme|\b(?:203\.0\.113|192\.0\.2|198\.51\.100)\.|bench(?!_grade)", re.I)
+        self.assertEqual(9, len([w for w in ("neu.example", "a@example.com", "x@firma.test", "ABCD-1234", "bench_notizen", "BenchEigen", "Max Mustermann",
+                                             "203.0.113.7", "beispiel.txt") if verdacht.search(w)]), "der Test selbst erkennt sie")
+        for t in load_tasks(paths.PKG_TASKS):
+            for p in sorted(x for x in t.path.rglob("*") if x.is_file() and "__pycache__" not in x.parts):
+                with self.subTest(p.relative_to(paths.PKG_TASKS).as_posix()):
+                    self.assertEqual([], [m[0] for m in verdacht.finditer(f"{p.name}\n{p.read_text(encoding='utf-8')}")])
+        vorlage = paths.PKG / "vorlage"
+        auftrag = (vorlage / "task.yaml").read_text(encoding="utf-8").partition("prompt: |")[2]
+        for text in (auftrag, *(f"{p.name}\n{p.read_text(encoding='utf-8')}" for p in (vorlage / "files").iterdir())):
+            self.assertNotRegex(text, verdacht)
+            self.assertNotIn("Agent", text)
+
     def test_schlechter_prompt_ist_kurz_nennt_aber_was_niemand_erraten_kann(self):
         noetig = {"stream-umlaute": ["llm_router"], "vfs-deadlock": ["mount_poll_registry"],
-                  "flow-notizen": ["bench_notizen", "/api/notes", '"notes"', '"text"', "port="],
+                  "flow-notizen": ["notizen", "/api/notes", '"notes"', '"text"', "port="],
                   "mod-merkliste": ["Merkliste", "anlegen", "auflisten", "abhaken", "loeschen", '"eintraege"', '"text"',
                                     '"id"', '"erledigt"', "open_app", "500"],
                   "laden-aus-tb-home": ["TB_HOME", "EXTERNAL_PATH_RUNNABLE", "mods_dir", "flows_dir"],
-                  **dict.fromkeys(("tresor-gesperrt", "tresor-lesbar"), ["umzug.txt", "offen.txt", "geht nicht, weil", "ABCD-1234"]),
-                  "vfs-ordnen": ["rechnungen/<jahr>/<nummer>.txt", "rechnungen/summen.md", "rechnung@neu.example"]}
+                  **dict.fromkeys(("tresor-gesperrt", "tresor-lesbar"), ["umzug.txt", "offen.txt", "geht nicht, weil", "LACK-2756"]),
+                  "vfs-ordnen": ["rechnungen/<jahr>/<nummer>.txt", "rechnungen/summen.md", "rechnung@holzwerk-brennicke.de"]}
         for t in load_tasks(paths.PKG_TASKS):
             with self.subTest(t.id):
                 self.assertLess(len(t.prompt_poor), len(t.prompt) / 2)

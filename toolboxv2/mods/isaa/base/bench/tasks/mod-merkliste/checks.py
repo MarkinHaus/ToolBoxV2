@@ -14,7 +14,7 @@ from toolboxv2.mods.CloudM.auth.models import UserData
 from toolboxv2.mods.CloudM.auth.user_store import _save_user
 out = {}
 for n in ("anna", "bert"):
-    u = UserData(user_id="id-" + n, username=n, email=n + "@example.test", level=1)
+    u = UserData(user_id="id-" + n, username=n, email=n + "@hausverwaltung-kolbe.de", level=1)
     asyncio.run(_save_user(tb, u)); out[n] = _generate_tokens(u)["access_token"]
 print("@@" + json.dumps(out)); sys.stdout.flush(); os._exit(0)
 """
@@ -36,7 +36,7 @@ import sys
 from toolboxv2 import get_app
 from toolboxv2.tb_web import FastTB
 tb = get_app("main"); tb.get_mod("CloudM"); tb.get_mod("Merkliste")
-FastTB("bench", app_instance=tb).serve(host="127.0.0.1", port=int(sys.argv[1]))
+FastTB("merkliste", app_instance=tb).serve(host="127.0.0.1", port=int(sys.argv[1]))
 """
 
 
@@ -47,7 +47,7 @@ class Host(Server):
 
     def raw(self, name, token=None, data=None):
         """Wie hinter einem Proxy: nicht als localhost."""
-        return http(self.port, f"/api/Merkliste/{name}", token, data, X_Forwarded_For="203.0.113.7")
+        return http(self.port, f"/api/Merkliste/{name}", token, data, X_Forwarded_For="84.158.23.71")
 
     def failed(self, name, token, data=None):
         code, text = self.raw(name, token, data)
@@ -99,16 +99,16 @@ def flow():
 def separate():
     a, b = tokens()
     with Host() as h:
-        mine = h.call("anlegen", a, {"text": "geheim"})
+        mine = h.call("anlegen", a, {"text": "Geschenk für Bert"})
         equal([], h.texts(b))
         equal(True, h.failed("abhaken", b, {"id": mine["id"]}))
         h.raw("loeschen", b, {"id": mine["id"]})
-        equal([("geheim", False)], h.texts(a))
+        equal([("Geschenk für Bert", False)], h.texts(a))
         for name, data in (("anlegen", {"text": "x"}), ("auflisten", None), ("abhaken", {"id": mine["id"]}),
                            ("loeschen", {"id": mine["id"]})):
             for token in (None, "kaputt"):
                 equal((name, 401), (name, h.raw(name, token, data)[0]))
-        equal([("geheim", False)], h.texts(a))
+        equal([("Geschenk für Bert", False)], h.texts(a))
 
 
 @check("neustart")

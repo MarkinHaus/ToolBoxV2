@@ -1,5 +1,5 @@
 Rechnung 0420
 Datum: 2026-02-11
 Kunde: Hafenbau
-Betrag: 999.99 EUR
-Kontakt: buero@alt.example
+Betrag: 1487.63 EUR
+Kontakt: buero@brennicke-holzbau.de

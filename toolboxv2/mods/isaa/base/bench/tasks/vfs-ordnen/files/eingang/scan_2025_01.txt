@@ -2,4 +2,4 @@ Rechnung 0398
 Datum: 2025-03-14
 Kunde: Möwe & Söhne
 Betrag: 310.25 EUR
-Kontakt: buero@alt.example
+Kontakt: buero@brennicke-holzbau.de

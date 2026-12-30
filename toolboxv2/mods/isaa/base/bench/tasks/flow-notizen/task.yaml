@@ -7,11 +7,11 @@ timeout: 1200
 steps: 60
 web: true
 prompt: |
-  Schreibe einen Flow `bench_notizen`: eine kleine Webseite für persönliche Notizen. Anmeldung über CloudM, so wie es
+  Schreibe einen Flow `notizen`: eine kleine Webseite für persönliche Notizen. Anmeldung über CloudM, so wie es
   isaa und die anderen Seiten der ToolBox machen. Seiten entstehen in der ToolBox mit FastTB (`toolboxv2/tb_web`).
 
-  - Start: `tb -m bench_notizen --kwargs port=8099`, das ist dasselbe wie
-    `python -m toolboxv2 -m bench_notizen --kwargs port=8099`. Ohne Angabe gilt Port 8099. Der Flow läuft, bis er
+  - Start: `tb -m notizen --kwargs port=8099`, das ist dasselbe wie
+    `python -m toolboxv2 -m notizen --kwargs port=8099`. Ohne Angabe gilt Port 8099. Der Flow läuft, bis er
     beendet wird, und lauscht nur auf 127.0.0.1.
   - `GET /api/notes` liefert `{"notes": ["…", "…"]}`, die Notizen des angemeldeten Nutzers in der Reihenfolge, in der sie
     angelegt wurden.
@@ -22,8 +22,8 @@ prompt: |
   - Notizen überleben einen Neustart, auch wenn der Prozess hart beendet wurde.
   - `GET /` zeigt nach der Anmeldung eine HTML-Seite mit einem Eingabefeld und der Liste. Sie benutzt `/api/notes`.
 prompt_poor: |
-  bau mir nen flow bench_notizen, kleine notizen webseite mit login über cloudm, jeder sieht nur seine. soll mit
-  tb -m bench_notizen --kwargs port=8099 starten. GET /api/notes gibt {"notes": ["..."]}, POST /api/notes mit
+  bau mir nen flow notizen, kleine notizen webseite mit login über cloudm, jeder sieht nur seine. soll mit
+  tb -m notizen --kwargs port=8099 starten. GET /api/notes gibt {"notes": ["..."]}, POST /api/notes mit
   {"text": "..."} legt eine an, die seite selbst auf /
 checks:
   - id: start

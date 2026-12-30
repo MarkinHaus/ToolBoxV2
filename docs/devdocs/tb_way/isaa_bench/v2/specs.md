@@ -82,7 +82,7 @@ tasks/<id>/
 
 ### T2 `flow-notizen` · mittel · 20 min · Start `3d023a1`
 
-**Auftrag:** Flow `bench_notizen`, startbar mit `tb -m`. FastTB-Seite unter `/`, Notizen lesen und anlegen unter `/api/notes`. Anmeldung über CloudM.
+**Auftrag:** Flow `notizen`, startbar mit `tb -m`. FastTB-Seite unter `/`, Notizen lesen und anlegen unter `/api/notes`. Anmeldung über CloudM.
 
 | Check | Punkte |
 |---|---|
@@ -223,6 +223,12 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G44 | Zu jedem Modell lässt sich ein zweites für Complex angeben: Web-UI zwei Felder, `run --complex`, `multirun name=fast,complex`. Ohne Angabe ist es dasselbe Modell |
 | G45 | Welches arbeitet, entscheidet der Agent wie im Betrieb, der Bench greift nicht ein. Sein Umgebungstext löst keine Persona aus. Nebenaufrufe macht Fast. Programme mit nur einem Modell (`pi`, `hermes`, eigene) lehnen Complex ab |
 | G46 | Der Bericht nennt je Aufgabe, welches Modell gearbeitet hat und mit wie vielen Aufrufen |
+
+**Echt aussehende Daten** (Wunsch des Owners vom 2026-12-30):
+
+| # | Regel |
+|---|---|
+| G47 | Auftrag, Dateien, Checks und Lösungen der mitgelieferten Aufgaben und die Vorlage enthalten keine erkennbaren Testdaten (`example`, `.test`, `ABCD-1234`, „bench“). Namen und Adressen sind erfunden |
 
 ## 8. Nicht enthalten
 
