@@ -334,6 +334,7 @@ class PathsConfig(BaseModel):
     # Module directories
     mods_dir: str = Field(default="./mods")
     flows_dir: str = Field(default="./flows")
+    apps_dir: str = Field(default="./apps", description="Own FastTB apps, one folder each")
     mods_dev_dir: str = Field(default="./mods_dev")
     mods_storage_dir: str = Field(default="./mods_sto")
     # Build/Distribution - IMPORTANT for nginx static_root!

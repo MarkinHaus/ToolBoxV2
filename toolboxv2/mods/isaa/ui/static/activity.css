@@ -1,0 +1,388 @@
+/* Activity area beside the chat (activity.js). Tokens as in isaa.css; the fallbacks carry both themes,
+   because the page does not get the tbjs base stylesheet. */
+
+:root {
+  --act-width: 340px;
+  --act-bg: var(--bg-base, #08080d);
+  --act-raised: var(--bg-surface, #12121a);
+  --act-text: var(--text-main, rgba(255,255,255,0.85));
+  --act-muted: var(--text-muted, rgba(255,255,255,0.62));
+  --act-line: var(--border-subtle, rgba(255,255,255,0.11));
+  --act-primary: var(--primary, #4a9eff);
+  --act-ok: var(--success, #3ecf6e);
+  --act-warn: var(--warning, #f5a623);
+  --act-bad: var(--error, #ff6b76);
+}
+:root[data-theme="light"] {
+  --act-bg: var(--bg-base, #d8e8ec);
+  --act-raised: var(--bg-surface, #eef6f8);
+  --act-text: var(--text-main, #0a1a1f);
+  --act-muted: var(--text-muted, #435b63);
+  --act-line: var(--border-subtle, rgba(10,26,31,0.18));
+  --act-primary: var(--primary, #0b63c4);
+  --act-ok: var(--success, #12703a);
+  --act-warn: var(--warning, #8a5300);
+  --act-bad: var(--error, #b4202e);
+}
+
+/* ---------- place in the page ---------- */
+
+.activity {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--act-bg);
+  border-left: 1px solid var(--act-line);
+  color: var(--act-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.activity[hidden], .activity [hidden], .activity-toggle[hidden], .activity-count[hidden] { display: none !important; }
+
+@media (min-width: 1100px) {
+  .isaa-body[data-activity="open"] { grid-template-columns: 56px minmax(0, 1fr) var(--act-width); }
+  .isaa-body[data-activity="open"][data-panel-open="true"] { grid-template-columns: var(--sb-width, 280px) minmax(0, 1fr) var(--act-width); }
+  .isaa-body[data-activity="open"] .isaa-main { min-width: 0; }
+  /* the input bar stays inside the narrower column and clear of the widget button (scale 0.92) */
+  .isaa-body[data-activity="open"][data-view="chat"] .isaa-input-bar,
+  .isaa-body[data-activity="open"][data-view="widgets"] .isaa-input-bar {
+    width: min(760px, calc((100% - 128px) * 1.087));
+    max-width: min(760px, calc((100% - 128px) * 1.087));
+  }
+  .isaa-body[data-activity="open"] .running-footer {
+    right: calc(var(--act-width) + 16px);
+    max-width: calc(100vw - var(--act-width) - 96px);
+    overflow-x: auto;
+  }
+  .isaa-body[data-activity="open"] .widget-toggle { right: calc(var(--act-width) + 16px); }
+}
+
+.activity.is-overlay {
+  position: fixed;
+  top: 0; right: 0; bottom: 0;
+  height: auto;
+  width: min(var(--act-width), 100vw);
+  z-index: 70;
+  box-shadow: -8px 0 30px rgba(0,0,0,0.35);
+  animation: act-in var(--duration-normal, 200ms) ease;
+}
+@keyframes act-in { from { transform: translateX(100%); } to { transform: none; } }
+@media (max-width: 767px) {
+  .activity.is-overlay { width: 100vw; bottom: calc(56px + env(safe-area-inset-bottom)); border-left: none; }
+}
+
+/* narrow: the toggle would cover the first message */
+@media (max-width: 1099px) {
+  .isaa-body[data-view="chat"] .isaa-view { padding-top: 60px; }
+}
+
+/* room for the toggle at the top right while the area is closed */
+@media (min-width: 768px) {
+  .isaa-body[data-activity="closed"] .activity-toggle:not([hidden]) ~ .running-footer { right: 68px; }
+}
+
+.activity-toggle {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  width: 40px;
+  height: 40px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--act-line);
+  border-radius: 9999px;
+  background: var(--act-raised);
+  color: var(--act-muted);
+  cursor: pointer;
+}
+.activity-toggle:hover, .activity-toggle[aria-expanded="true"] { color: var(--act-primary); }
+.activity-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background: var(--act-primary);
+  color: var(--act-bg);
+  font: 700 11px/18px var(--font-mono, monospace);
+}
+
+/* ---------- head + sections ---------- */
+
+.act-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  height: 64px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--act-line);
+}
+.act-head h2 {
+  flex: 1 1 auto;
+  margin: 0;
+  font: 600 11px var(--font-mono, monospace);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--act-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* wide: the toggle sits over the right end of the head */
+.activity:not(.is-overlay) > .act-head { padding-right: 60px; }
+.activity:not(.is-overlay) .act-close { display: none; }
+.activity:not(.is-overlay) .act-detail .act-head { padding-right: 60px; }
+.act-close {
+  width: 40px; height: 40px;
+  border: 1px solid var(--act-line);
+  border-radius: 9999px;
+  background: var(--act-raised);
+  color: var(--act-text);
+  cursor: pointer;
+}
+
+.act-scroll, .act-detail-scroll { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
+.activity.has-detail > .act-scroll, .activity.has-detail > .act-head { visibility: hidden; }
+
+.act-sec { border-bottom: 1px solid var(--act-line); }
+.act-sec h3 { margin: 0; }
+.act-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  background: none;
+  border: none;
+  color: var(--act-text);
+  font: 600 13px var(--font-sans, system-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.act-sec-title { flex: 1 1 auto; }
+.act-count { font: 11px var(--font-mono, monospace); color: var(--act-muted); }
+.act-sec-body { padding: 0 12px 12px; }
+.act-chev::before { content: '▸'; display: inline-block; width: 1em; color: var(--act-muted); }
+[aria-expanded="true"] > .act-chev::before { content: '▾'; }
+
+.act-empty { margin: 4px 0 8px; color: var(--act-muted); }
+.act-empty p { margin: 0 0 8px; }
+
+/* ---------- buttons ---------- */
+
+.act-btn, .act-chip {
+  background: var(--act-raised);
+  border: 1px solid var(--act-line);
+  border-radius: var(--radius-md, 6px);
+  color: var(--act-text);
+  font: 12px var(--font-sans, system-ui);
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.act-btn:hover, .act-chip:hover { border-color: var(--act-primary); }
+.act-btn:disabled { opacity: 0.5; cursor: default; }
+.act-btn.is-danger { color: var(--act-bad); }
+.act-link {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  color: var(--act-primary);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.activity :focus-visible, .activity-toggle:focus-visible, .act-dlg :focus-visible {
+  outline: 2px solid var(--act-primary);
+  outline-offset: -2px;
+}
+.activity-toggle:focus-visible { outline-offset: 2px; }
+
+/* ---------- tasks + notes ---------- */
+
+.act-folder { margin-bottom: 10px; }
+.act-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  color: var(--act-text);
+  font: 12px var(--font-sans, system-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.act-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.act-num { font: 11px var(--font-mono, monospace); color: var(--act-muted); }
+.act-progress { height: 4px; border-radius: 2px; background: var(--act-line); overflow: hidden; margin: 2px 0 6px; }
+.act-progress span { display: block; height: 100%; background: var(--act-ok); transition: width 300ms ease; }
+.act-next {
+  margin: 0 0 4px;
+  padding: 4px 8px;
+  border-left: 3px solid var(--act-line);
+  overflow-wrap: anywhere;
+}
+.act-next.is-now { border-left-color: var(--act-primary); }
+.act-next strong { display: block; font: 600 10px var(--font-mono, monospace); text-transform: uppercase; letter-spacing: 1px; color: var(--act-muted); }
+.act-items { list-style: none; margin: 0; padding: 0; }
+.act-items li { display: flex; gap: 6px; padding: 2px 0; overflow-wrap: anywhere; }
+.act-items li > span:last-child { min-width: 0; }
+.act-items li.is-done { color: var(--act-muted); }
+.act-box { flex: 0 0 auto; }
+.act-items li.is-done .act-box { color: var(--act-ok); }
+
+.act-note { margin: 4px 0 8px; }
+.act-note-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.act-note h4, .act-label {
+  margin: 8px 0 4px;
+  font: 600 10px var(--font-mono, monospace);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--act-muted);
+}
+.act-md, .act-plain, .act-full { overflow-wrap: anywhere; }
+.act-md {
+  padding: 6px 8px;
+  background: var(--act-raised);
+  border: 1px solid var(--act-line);
+  border-radius: var(--radius-md, 6px);
+}
+.act-clip { max-height: 220px; overflow: auto; }
+.act-md > :first-child { margin-top: 0; }
+.act-md > :last-child { margin-bottom: 0; }
+.act-md h1, .act-md h2, .act-md h3, .act-md h4, .act-md h5, .act-md h6 { margin: 8px 0 4px; font: 600 13px var(--font-sans, system-ui); letter-spacing: 0; text-transform: none; color: var(--act-text); }
+.act-md p, .act-md ul, .act-md ol, .act-md pre, .act-md blockquote, .act-md table { margin: 4px 0; }
+.act-md ul, .act-md ol { padding-left: 18px; }
+.act-md a[href] { color: var(--act-primary); }
+.act-md pre, .act-plain { white-space: pre-wrap; font: 11px var(--font-mono, monospace); margin: 0; }
+.act-md code { font: 11px var(--font-mono, monospace); }
+.act-md table { display: block; overflow-x: auto; border-collapse: collapse; }
+.act-md td, .act-md th { border: 1px solid var(--act-line); padding: 2px 6px; }
+
+/* ---------- cards ---------- */
+
+.act-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.act-chip { border-radius: 9999px; padding: 3px 10px; }
+.act-chip span { color: var(--act-muted); font: 11px var(--font-mono, monospace); }
+.act-chip[aria-pressed="true"] { border-color: var(--act-primary); background: color-mix(in srgb, var(--act-primary) 18%, transparent); }
+
+.act-card {
+  background: var(--act-raised);
+  border: 1px solid var(--act-line);
+  border-radius: var(--radius-md, 6px);
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.act-card[data-status="running"] { border-left: 3px solid var(--act-primary); }
+.act-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  background: none;
+  border: none;
+  color: var(--act-text);
+  font: 12px var(--font-sans, system-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.act-card-main:hover { background: color-mix(in srgb, var(--act-primary) 8%, transparent); }
+.act-task, .act-thought {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.act-thought { color: var(--act-muted); font-style: italic; }
+.act-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; font: 11px var(--font-mono, monospace); color: var(--act-muted); }
+.act-status { color: var(--act-text); }
+.act-status[data-status="running"] { color: var(--act-primary); }
+.act-status[data-status="completed"] { color: var(--act-ok); }
+.act-status[data-status="max_iterations"], .act-status[data-status="paused"], .act-status[data-status="timeout"] { color: var(--act-warn); }
+.act-status[data-status="failed"], .act-status[data-status="lost"] { color: var(--act-bad); }
+.act-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; }
+.act-more, .act-add { width: 100%; }
+.act-dl { margin: 0; padding: 0 10px 8px; }
+.act-dl dt { font: 600 10px var(--font-mono, monospace); text-transform: uppercase; letter-spacing: 1px; color: var(--act-muted); margin-top: 6px; }
+.act-dl dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- sub-agent detail ---------- */
+
+.act-detail { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--act-bg); }
+.act-detail-scroll { padding: 10px 12px 24px; }
+.act-info .act-actions { padding: 8px 0 0; }
+.act-full { margin: 0; white-space: pre-wrap; }
+.act-files { list-style: none; margin: 0; padding: 0; }
+.act-history { list-style: none; margin: 0; padding: 0; }
+.act-ev { border-left: 2px solid var(--act-line); padding: 3px 0 3px 8px; margin-bottom: 4px; overflow-wrap: anywhere; }
+.act-ev[data-type="error"] { border-left-color: var(--act-bad); }
+.act-ev[data-type="warning"] { border-left-color: var(--act-warn); }
+.act-ev-head, .act-tool summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.act-tool summary { cursor: pointer; }
+.act-tool summary::before { content: '▸'; color: var(--act-muted); }
+.act-tool[open] summary::before { content: '▾'; }
+.act-step { font: 10px var(--font-mono, monospace); color: var(--act-muted); }
+.act-ev-text { white-space: pre-wrap; }
+.act-tool pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--act-raised);
+  border-radius: var(--radius-md, 6px);
+  font: 11px var(--font-mono, monospace);
+}
+
+/* ---------- "new job" form ---------- */
+
+.act-dlg-back { overflow-y: auto; }
+.dlg.act-dlg {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  background: var(--act-raised);
+  color: var(--act-text);
+}
+.act-dlg h3 { margin: 0; font-size: 15px; }
+.act-dlg label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--act-muted); }
+.act-dlg label[hidden] { display: none; }
+.act-dlg input, .act-dlg select, .act-dlg textarea {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--act-bg);
+  border: 1px solid var(--act-line);
+  border-radius: var(--radius-md, 6px);
+  color: var(--act-text);
+  font: 13px var(--font-sans, system-ui);
+  color-scheme: inherit;
+}
+.act-dlg textarea { resize: vertical; }
+.act-dlg .btn-secondary { color: var(--act-text); border-color: var(--act-line); }
+.act-error { margin: 0; color: var(--act-bad); }
+
+@media (prefers-reduced-motion: reduce) {
+  .activity.is-overlay { animation: none; }
+  .act-progress span { transition: none; }
+}
+
+/* the footer at the top right would cover the first message */
+@media (min-width: 768px) {
+  .isaa-body[data-view="chat"]:has(.running-footer:not([hidden])) .isaa-view { padding-top: 60px; }
+}

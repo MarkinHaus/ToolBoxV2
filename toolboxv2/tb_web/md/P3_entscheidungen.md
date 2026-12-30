@@ -11,7 +11,7 @@ Stand: 2026-12-28 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.m
 
 ## 2. Karte
 
-![Karte tb_web](karte.svg)
+![Karte tb_web](../karte.svg)
 
 | Teil | Aufgabe | Lokal | Server |
 |---|---|---|---|

@@ -126,11 +126,11 @@ class LiveObsHub:
         # ---- end_run wrap ----
         prev_end = obs.end_run
 
-        def hub_end(success: bool, final_answer: str = ""):
+        def hub_end(success: bool, final_answer: str = "", **kwargs):
             run = obs.active_run()
             rid = run.run_id if run else None
             parent_rid = run.parent_run_id if run else ""
-            prev_end(success, final_answer)
+            prev_end(success, final_answer, **kwargs)
             final_dict = None
             if rid:
                 reloaded = obs.get_run(rid)

@@ -32,7 +32,7 @@
 | G5 | Lokal: Ordner im Temp-Verzeichnis, eigenes `TB_HOME`, die Arbeitskopie steht vorn im `PYTHONPATH`. **Kein Schutz:** Der Agent hat die Rechte des Nutzers |
 | G6 | Bericht und Web-UI zeigen `isoliert` oder `nicht isoliert`. Ein Vergleich aus beidem zeigt eine Warnung |
 | G7 | Der Agent benutzt die echte isaa-Shell. `ShellSession` lernt dafür einen anderen Startbefehl; ohne Angabe bleibt alles wie heute |
-| G8 | Erlaubte Werkzeuge: `shell`, `vfs_shell`, `vfs_view`, `search_vfs`, `vfs_diagnostics` und die festen der Engine (`think`, `final_answer` …). Die Arbeitskopie liegt im VFS unter `/project`. Alles andere wird abgemeldet: Websuche, `vfs_mount`, `fs_copy_*`, `exec_code`, `web_shell` |
+| G8 | Erlaubte Werkzeuge: `shell`, `vfs_shell`, `vfs_view`, `search_vfs`, `vfs_diagnostics` und die festen der Engine (`think`, `final_answer` …). Die Arbeitskopie liegt im VFS unter `/project`. Alles andere wird abgemeldet: Websuche, `vfs_mount`, `fs_copy_*`, `exec_code`, `web_shell`. Das System-Wissen des Agenten (`tb_search`, `tb_read` …) ist aus: Es liest den heutigen Code der ToolBox, also auch die Lösungen |
 | G9 | Das Image wird beim ersten Lauf gebaut und wiederverwendet: Python 3.12, Abhängigkeiten, `pytest`, gebautes `tbjs.css` |
 | G10 | Der Start-Commit kommt aus dem lokalen Git, sonst einzeln von GitHub. Geht beides nicht: Abbruch mit Grund, vor dem ersten Modellaufruf |
 

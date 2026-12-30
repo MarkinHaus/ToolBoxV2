@@ -26,9 +26,9 @@ CLI: `tb logs status | tail [cat] [-n] | show [cat] [--since] | send on|off <cat
 
 ## Status
 
-- [x] OODA 1 Analyse — [OODA1_analyse.md](OODA1_analyse.md)
-- [x] OODA 2 Specs — [specs.md](specs.md)
+- [x] OODA 1 Analyse — [OODA1_analyse.md](md/OODA1_analyse.md)
+- [x] OODA 2 Specs — [specs.md](md/specs.md)
 - [x] OODA 3 Tests — `tests/` (eingefroren, Änderungen nur mit OK)
   `python -m unittest discover -s toolboxv2/tb_logger/tests -t .`
-- [x] OODA 4 Implementierung + Migration — [OODA4_bericht.md](OODA4_bericht.md) (D1–D9 freigegeben)
-- [x] OODA 5 Betrieb — [OODA5_bericht.md](OODA5_bericht.md) (freigegeben 2026-12-21; O2 echt 21/21; Nachträge: `installer.ps1`, Windows-Suite, F51) · Doku: `docs/devdocs/tb_way/tb_logger/`
+- [x] OODA 4 Implementierung + Migration — [OODA4_bericht.md](md/OODA4_bericht.md) (D1–D9 freigegeben)
+- [x] OODA 5 Betrieb — [OODA5_bericht.md](md/OODA5_bericht.md) (freigegeben 2026-12-21; O2 echt 21/21; Nachträge: `installer.ps1`, Windows-Suite, F51) · Doku: `docs/devdocs/tb_way/tb_logger/`

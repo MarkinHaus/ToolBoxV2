@@ -83,6 +83,18 @@ class AgentTest(_Lauf):
         res = self.ergebnis("gut", "--adapter", "page")
         self.assertEqual((True, 0.8), (res["passed"], res["score"]), res["tool_calls"])
 
+    def test_agent_bekommt_kein_system_wissen_der_installierten_toolbox(self):
+        """tb_search und tb_read lesen den heutigen Code, also auch die Loesungen (G8)."""
+        from toolboxv2.mods.isaa.extras.system_knowledge import LINE, PAGE_LINE
+        self.u.task()
+        for adapter in ("stream", "page"):
+            self.u.llm.models["gut"] = arbeiter(("tb_search", {"query": "MountPollRegistry"}))
+            with self.subTest(adapter):
+                res = self.ergebnis("gut", "--adapter", adapter)
+                self.assertNotIn("mount_poll_registry", json.dumps([t["result"] for t in res["tool_calls"]]))
+                texte = "\n".join(str(m.get("content")) for q in self.u.llm.requests for m in q["messages"])
+                self.assertEqual([False, False], [x.strip()[:60] in texte for x in (LINE, PAGE_LINE)])
+
     def test_agent_sieht_nur_die_erlaubten_werkzeuge(self):
         self.u.task()
         self.u.llm.models["gut"] = arbeiter(("list_tools", {}), ("load_tools", {"tools": ["searchWeb", "vfs_mount",

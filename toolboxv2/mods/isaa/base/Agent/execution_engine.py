@@ -18,6 +18,7 @@ Author: FlowAgent V3
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import hashlib
 import json
@@ -1067,6 +1068,7 @@ class ExecutionContext:
     last_response: str = ""      # letzte final_response (fuer chat-history bei resume)
     resume_count: int = 0        # wie oft resumed wurde
     error: str = ""              # Grund, wenn der Lauf mit einem Fehler abbrach (nicht im Checkpoint)
+    answered: bool = False       # the final answer is there: a pause comes too late (not in the checkpoint)
 
     clean_done: dict = field(default_factory=dict, repr=False)   # see clean_messages (not in the checkpoint)
 
@@ -1108,6 +1110,10 @@ class ExecutionContext:
     taskmap_injected_type: Optional[str] = None
     task_guid_agent_locked: bool = False  # Agent hat aktiv task_type/subtype via task_guid gesetzt
     notes_gate_fired: bool = False  # Notiz-Gate hat final_answer bereits einmal abgelehnt
+    notes_gate_open: List[str] = field(default_factory=list)  # open items of that refusal (for UIs)
+
+    # Hints of the user for the running run; _loop_preamble puts them into the history
+    steering: List[str] = field(default_factory=list)
 
     # Kontextlast (inkrementell, nicht im Checkpoint): siehe ContextLoadTracker
     context_load: ContextLoadTracker = field(
@@ -1209,6 +1215,7 @@ class ExecutionContext:
             "max_iterations": self.max_iterations,
             "last_response": self.last_response,
             "resume_count": self.resume_count,
+            "steering": list(self.steering),
 
         "matched_skill_ids": [s.id for s in self.matched_skills] if self.matched_skills else [],
         "active_persona_name": self.active_persona.name if self.active_persona else "default",
@@ -1242,6 +1249,7 @@ class ExecutionContext:
         ctx.max_iterations = int(data.get("max_iterations", os.getenv("DEFAULT_MAX_ITERATIONS", 30)))
         ctx.last_response = data.get("last_response", "")
         ctx.resume_count = data.get("resume_count", 0)
+        ctx.steering = list(data.get("steering", []))
 
         ctx._cold_skill_ids = data.get("matched_skill_ids", [])
         ctx._cold_persona_name = data.get("active_persona_name", "default")
@@ -1844,6 +1852,10 @@ def clean_tc_dict(tc: dict):
     func["arguments"] = json.dumps(args, ensure_ascii=False)
     return tc
 
+# (engine, session) of the run in this task
+_run_session: contextvars.ContextVar = contextvars.ContextVar("isaa_run_session", default=(None, None))
+
+
 class ExecutionEngine(SubAgentResumeExtension):
     """
     Main orchestration engine for FlowAgent.
@@ -1916,7 +1928,7 @@ class ExecutionEngine(SubAgentResumeExtension):
         # Active executions for pause/resume
         self._active_executions: Dict[str, ExecutionContext] = {}
         self._session_last_run: dict[str, str] = {}  # session_id → run_id
-        self._current_session: "AgentSessionV2" = None
+        self._last_session: "AgentSessionV2 | None" = None
 
         # Finalization locks (for background commit after final_answer)
         self._finalize_locks: Dict[str, asyncio.Lock] = {}  # per session
@@ -2203,7 +2215,7 @@ BEISPIELE:
                 if _obs:
                     # Always snapshot final ctx → cold resume reliable after eviction
                     _obs.end_step(ctx_checkpoint=ctx.to_checkpoint())
-                    _obs.end_run(success=success, final_answer=final_response or "")
+                    _obs.end_run(success=success, final_answer=final_response or "", resume_ctx=self._resume_ctx(ctx))
             except Exception as e:
                 self.live.log(f"[Finalize] OBS end_step failed: {e}", logging.ERROR)
 
@@ -2343,7 +2355,7 @@ BEISPIELE:
                         **llm_kwargs,
                     )
                 except Exception as e:
-                    self.live.error = str(e)
+                    self.live.error = ctx.error = str(e)
                     self.live.enter(AgentPhase.ERROR, f"LLM Error: {e}")
                     final_response = f"Es ist ein Fehler aufgetreten: {str(e)}\n\nIch konnte die Aufgabe leider nicht abschließen."
                     success = False
@@ -2465,12 +2477,14 @@ BEISPIELE:
                             break
 
                     if final_in_batch:
+                        ctx.answered = True
                         self._narrator.on_summarise()
                         break
                     # else: loop continues, model gets correction system-message
                 else:
                     if response and response.content:
                         final_response = response.content
+                        ctx.answered = True
                         break
 
             # 6. Handle max iterations reached
@@ -2503,6 +2517,7 @@ BEISPIELE:
         except Exception as e:
             log.exception("[Engine] CRASH")
             self.live.log(f"[CRASH] {type(e).__name__}: {e}", logging.ERROR)
+            ctx.error = f"{type(e).__name__}: {e}"
             success = False
             if ctx.status == "running":
                 ctx.status = "paused"  # F1: fortsetzbar, aber nie mehr 'running'
@@ -2515,7 +2530,8 @@ BEISPIELE:
             # OBS: IMMER end_run, auch bei crash
             _obs = getattr(self.agent, 'obs', None)
             if _obs and _obs.active_run():
-                _obs.end_run(success=success, final_answer=(final_response if isinstance(final_response, str) else final_response.final_text_content) if final_response is not None else "CRASH")
+                _obs.end_run(success=success, final_answer=(final_response if isinstance(final_response, str) else final_response.final_text_content) if final_response is not None else "CRASH",
+                             resume_ctx=self._resume_ctx(ctx))
         if get_ctx:
             return final_response, ctx
         return final_response
@@ -2894,6 +2910,8 @@ BEISPIELE:
                             _gate = self._notes_gate_message(ctx)
                             if _gate:
                                 ctx.working_history.append({"role": "system", "content": _gate})
+                                yield enrich({"type": "warning", "reason": "notes_gate", "message": _gate,
+                                              "open_items": ctx.notes_gate_open})
                                 if _obs:
                                     _obs.record_tool_end("final_answer", result_summary="notes gate", status="error")
                                 final_response = None
@@ -2902,6 +2920,7 @@ BEISPIELE:
                             if _obs:
                                 _obs.record_tool_end("final_answer", result_summary="break loop", status="ok")
                             self._narrator.on_summarise()
+                            ctx.answered = True
                             yield enrich(
                                 {
                                     "type": "final_answer",
@@ -3016,6 +3035,7 @@ BEISPIELE:
                     else:
                         if collected_content:
                             final_response = collected_content
+                            ctx.answered = True
                             yield enrich({"type": "final_answer", "answer": final_response})
                             break
 
@@ -3068,7 +3088,8 @@ BEISPIELE:
                 if ctx.status == "running":
                     ctx.status = "paused"  # F4: andere Endstatus nicht ueberschreiben (B12)
                 if _obs and _obs.active_run():
-                    _obs.end_run(success=success, final_answer=final_response or "CRASH")
+                    _obs.end_run(success=success, final_answer=final_response or "CRASH",
+                                 resume_ctx=self._resume_ctx(ctx))
             yield enrich(
                 {"type": "done", "success": success, "final_answer": final_response}
             )
@@ -3393,6 +3414,8 @@ BEISPIELE:
                             _gate = self._notes_gate_message(ctx)
                             if _gate:
                                 ctx.working_history.append({"role": "system", "content": _gate})
+                                yield enrich({"type": "warning", "reason": "notes_gate", "message": _gate,
+                                              "open_items": ctx.notes_gate_open})
                                 if _obs:
                                     _obs.record_tool_end("final_answer", result_summary="notes gate", status="error")
                                 final_response = None
@@ -3401,6 +3424,7 @@ BEISPIELE:
                             if _obs:
                                 _obs.record_tool_end("final_answer", result_summary="break loop", status="ok")
                             self._narrator.on_summarise()
+                            ctx.answered = True
                             yield enrich(
                                 {
                                     "type": "final_answer",
@@ -3466,12 +3490,14 @@ BEISPIELE:
                             yield nc
 
                         if final_response is not None:
+                            ctx.answered = True
                             self._narrator.on_summarise()
                             break
                     else:
                         # No tool calls — content IS the final answer
                         if content:
                             final_response = content
+                            ctx.answered = True
                             yield enrich({"type": "content", "chunk": content})
                             yield enrich({"type": "final_answer", "answer": final_response})
                             break
@@ -3514,7 +3540,8 @@ BEISPIELE:
                 # OBS: IMMER end_run, auch bei crash
                 _obs = getattr(self.agent, 'obs', None)
                 if _obs and _obs.active_run():
-                    _obs.end_run(success=success, final_answer=final_response or "CRASH")
+                    _obs.end_run(success=success, final_answer=final_response or "CRASH",
+                                 resume_ctx=self._resume_ctx(ctx))
 
             yield enrich(
                 {"type": "done", "success": success, "final_answer": final_response}
@@ -3557,6 +3584,9 @@ BEISPIELE:
         ):
             ctx.context_config = self.agent.amd.context_config
 
+        if not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras import system_knowledge
+            system_knowledge.sync(self.agent)  # before this run counts as running
         self._active_executions[ctx.run_id] = ctx
         self._session_last_run[session_id] = ctx.run_id
         ctx.session_id = session_id
@@ -3845,6 +3875,9 @@ BEISPIELE:
             return_exceptions=False,
         )
         ctx.matched_skills = matched_skills_result
+        if not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras.system_knowledge import guides_for
+            ctx.matched_skills = guides_for(self.agent, query) + ctx.matched_skills
 
         self._preload_skill_tools(ctx, query)
 
@@ -3878,6 +3911,8 @@ BEISPIELE:
         persist_blocking: bool = False,
     ):
         """Common post-loop: stats + finalize."""
+        if ctx.answered and ctx.status == "paused":
+            ctx.status = "running"  # paused during the model call that brought the answer: nothing is left to resume
         if not hasattr(ctx.active_persona, "stats"):
             ctx.active_persona.stats = PersonaStats()
 
@@ -3908,8 +3943,21 @@ BEISPIELE:
             task = asyncio.create_task(finalize_coro)
             self._pending_finalize_tasks[ctx.run_id] = task
 
+    def _resume_ctx(self, ctx: ExecutionContext) -> dict | None:
+        """Checkpoint of a run that can go on, also after a restart. Sub-agents are resumed by their manager."""
+        if self.is_sub_agent or ctx.status not in ("paused", "max_iterations"):
+            return None
+        return ctx.to_checkpoint()
+
     def _loop_preamble(self, ctx: ExecutionContext) -> tuple[str | None, list[dict], str]:
         """Iteration bookkeeping + loop warning. Returns warning msg or None."""
+        if ctx.steering:
+            # Every iteration passes here, after the tool results of the last one. Calls that got
+            # none (refused final_answer) are answered first: providers reject text in between.
+            _sub._answer_open_tool_calls(ctx.working_history)
+            ctx.working_history.extend(
+                {"role": "user", "content": f"[STEERING] {text}"} for text in ctx.steering)
+            ctx.steering.clear()
         # Poll non-blocking task-map classification (injects if ready)
         task_type = self._poll_taskmap_bg(ctx)
         _obs = getattr(self.agent, 'obs', None)
@@ -3979,6 +4027,18 @@ BEISPIELE:
             manager = self._sub_managers[session_id] = SubAgentManager(
                 parent_engine=self, parent_session=session, is_sub_agent=False)
         manager.parent_session = session
+
+    @property
+    def _current_session(self) -> "AgentSessionV2 | None":
+        """Session of the run this task belongs to: several chats share one engine and run side by side.
+        Outside of a run: the session that was set last."""
+        engine, session = _run_session.get()
+        return session if engine is self else self._last_session
+
+    @_current_session.setter
+    def _current_session(self, session) -> None:
+        _run_session.set((self, session))
+        self._last_session = session
 
     @property
     def _sub_agent_manager(self) -> SubAgentManager | None:
@@ -6157,6 +6217,12 @@ BEISPIELE:
         if guide:
             static_parts.append("\n" + guide)
 
+        if not self.is_sub_agent:
+            from toolboxv2.mods.isaa.extras.system_knowledge import prompt_line
+            line = prompt_line(self.agent)
+            if line:
+                static_parts.append("\n" + line)
+
         # Agent-Weltmodell: letzter statischer Teil. Aendert sich selten; steht es hier statt
         # oben (in system_message), entwertet eine Aenderung nur diesen Rest des Cache-Praefixes.
         from toolboxv2.mods.isaa.base.Agent.builder import world_model_block
@@ -6251,6 +6317,7 @@ BEISPIELE:
             return None
 
         ctx.notes_gate_fired = True
+        ctx.notes_gate_open = [it[len("- [ ]"):].strip() for _folder, items in problems for it in items]
         lines = [
             "final_answer blocked once: your own checklist still has open items.",
             "Resolve each one, or move it to open.md with a reason, then call "
@@ -6668,7 +6735,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
             ExecutionContext if found and paused, None otherwise
         """
         ctx = self._active_executions.get(execution_id)
-        if ctx is None:
+        if ctx is None or ctx.answered:
             return None
 
         ctx.status = "paused"
@@ -6785,9 +6852,10 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
         """
         # 1. Resolve matched_skills from IDs
         if hasattr(ctx, '_cold_skill_ids') and ctx._cold_skill_ids:
+            from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
             resolved = []
             for sid in ctx._cold_skill_ids:
-                skill = self.skills_manager.skills.get(sid)
+                skill = self.skills_manager.skills.get(sid) or guide_by_id(self.agent, sid)
                 if skill:
                     resolved.append(skill)
             ctx.matched_skills = resolved
@@ -6987,6 +7055,7 @@ Die Aufgabe war möglicherweise zu komplex oder ich bin in einer Schleife geland
                 return f"Error: Execution {execution_id} is not resumable (status: {ctx.status})"
 
             ctx.status = "running"
+            ctx.error, ctx.answered = "", False
             ctx.max_iterations = ctx.current_iteration + max_iterations
             ctx.resume_count += 1
             if content:

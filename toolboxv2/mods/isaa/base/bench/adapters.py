@@ -130,6 +130,7 @@ async def _bench_agent(model: str, engine: str):
     agent = await isaa.get_agent("self", model_override=model)
     agent.amd.fast_llm_model = agent.amd.complex_llm_model = model
     agent.amd.engine = engine
+    agent.set_system_knowledge(False)       # seine Werkzeuge lesen die installierte ToolBox: dort stehen die Loesungen
     handler = agent.llm_handler
     limiter = getattr(handler, "rate_limiter", None)
     if limiter is not None:  # Specs S2: nie still ein anderes Modell messen

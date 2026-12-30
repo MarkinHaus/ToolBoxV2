@@ -629,16 +629,20 @@ def _skills_hook(agent):
     async def hook(_engine, session) -> str:
         query = _latest_query(session)
         sm = getattr(getattr(agent, "session_manager", None), "skills_manager", None)
-        if not query or sm is None:
+        if not query:
             return ""
         try:
-            if hasattr(sm, "match_skills_async"):
+            if sm is None:
+                skills = []
+            elif hasattr(sm, "match_skills_async"):
                 skills = await sm.match_skills_async(query, 3)
             else:
                 skills = sm.match_skills(query, 3)
         except Exception as e:  # pragma: no cover - env dependent
             logger.debug("skills prep hook failed: %s", e)
             return ""
+        from toolboxv2.mods.isaa.extras.system_knowledge import guides_for
+        skills = guides_for(agent, query) + list(skills or [])
         if not skills:
             return ""
         lines = [f"- {sk.name}: {(sk.description or '').splitlines()[0][:120]}" for sk in skills]
@@ -709,12 +713,13 @@ def _skill_loader(agent):
 
     def load(name: str):
         sm = getattr(getattr(agent, "session_manager", None), "skills_manager", None)
-        if sm is None:
-            return None
         skills = getattr(sm, "skills", {}) or {}
         skill = skills.get(name) or next(
             (sk for sk in skills.values() if getattr(sk, "name", None) == name), None
         )
+        if skill is None:
+            from toolboxv2.mods.isaa.extras.system_knowledge import guide_by_id
+            skill = guide_by_id(agent, name)
         if skill is None:
             return None
         return {
@@ -1103,16 +1108,18 @@ def _bind_world_model(engine: PageEngine, agent, live: bool = True) -> None:
     Aenderung nur das Ende des Cache-Praefixes entwertet; mit live=True bei jeder Aenderung neu."""
     import hashlib
     from toolboxv2.mods.isaa.base.Agent.builder import on_world_model_change, world_model_block
+    from toolboxv2.mods.isaa.extras.system_knowledge import on_change, prompt_line
     base = engine.static
 
     def refresh(_wm=None) -> None:
-        block = world_model_block(agent)
+        block = "\n\n".join(b for b in (prompt_line(agent, page=True) if live else "", world_model_block(agent)) if b)
         engine.static = f"{base}\n\n{block}" if block else base
         engine.static_hash = hashlib.sha256(engine.static.encode()).hexdigest()[:12]
 
     refresh()
     if live:
         on_world_model_change(agent, refresh)
+        on_change(agent, refresh)
 
 
 def get_base_page_engine(agent, root: str | Path | None = None, cfg: Config | None = None) -> PageEngine:

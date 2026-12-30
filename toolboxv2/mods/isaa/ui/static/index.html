@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ISAA</title>
 <link rel="stylesheet" href="/static/isaa.css">
+  <link rel="stylesheet" href="/static/activity.css">
+  <link rel="stylesheet" href="/static/widget.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -44,6 +46,16 @@
           <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
         </svg>
       </button>
+      <button class="sb-icon" data-panel="apps" title="Apps">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M17.5 14v7M14 17.5h7"/>
+        </svg>
+      </button>
+      <button class="sb-icon" data-panel="settings" title="Einstellungen" data-t-title>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/>
+        </svg>
+      </button>
     </nav>
     <div id="sb-panel" class="sb-panel"></div>
     <div id="sb-resize" class="sb-resize" title="Breite ziehen"></div>
@@ -57,6 +69,8 @@
     <div id="view" class="isaa-view"></div>
     <!-- Input bubble (always at bottom for chat, centered for welcome) -->
     <div id="input-bar" class="isaa-input-bar">
+      <!-- Live state of the run of this chat + "continue" after pause / step limit: filled by app.js -->
+      <div id="run-bar" class="run-bar" hidden></div>
       <div id="omni-bar" class="omni-bar" hidden>
         <span class="omni-dot"></span>
         <span id="omni-phase" role="status"></span>
@@ -66,13 +80,16 @@
         <button id="omni-go" class="omni-btn">Starten</button>
       </div>
       <div class="bubble" id="bubble">
-        <textarea id="prompt" placeholder="Frag oder mach…" rows="1"></textarea>
+        <textarea id="prompt" placeholder="Frag oder mach…" data-t-placeholder rows="1"></textarea>
         <div class="bubble-actions">
           <span class="attachments" id="attachments"></span>
           <button class="btn-icon" id="btn-omni" title="Mit dem Agenten sprechen (Omni)" aria-label="Mit dem Agenten sprechen" aria-pressed="false">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
           </button>
-          <button class="btn-icon" id="btn-cancel" title="Abbrechen" hidden>
+          <button class="btn-icon" id="btn-pause" title="Pausieren" aria-label="Pausieren" data-t-title hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M8 5v14M16 5v14"/></svg>
+          </button>
+          <button class="btn-icon" id="btn-cancel" title="Abbrechen" data-t-title hidden>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="6" width="12" height="12"/></svg>
           </button>
           <button class="btn-icon btn-send" id="btn-send" title="Senden">
@@ -82,6 +99,13 @@
       </div>
     </div>
   </main>
+
+  <!-- Activity beside the chat (tasks, notes, sub-agents, jobs): filled by activity.js -->
+  <aside id="activity" class="activity" hidden></aside>
+  <button id="activity-toggle" class="activity-toggle" title="Aktivität ein- oder ausblenden" aria-label="Aktivität ein- oder ausblenden" data-t-title>
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>
+    <span id="activity-count" class="activity-count" hidden></span>
+  </button>
 
   <!-- Running footer (sub-agents + parallel chats) -->
   <div id="running-footer" class="running-footer" hidden></div>
@@ -97,6 +121,8 @@
     <button class="mn-btn" data-panel="agent" title="Agent">⚙</button>
     <button class="mn-btn" data-panel="skills" title="Skills">✦</button>
     <button class="mn-btn" data-panel="tools" title="Tools">🔧</button>
+    <button class="mn-btn" data-panel="apps" title="Apps">▦</button>
+    <button class="mn-btn" data-panel="settings" title="Einstellungen" data-t-title>☰</button>
   </nav>
 
   <!-- ISA logo template, cloned by app.js -->
@@ -116,6 +142,7 @@
     </svg>
   </template>
 
+  <script src="/static/i18n.js"></script>
   <script src="/static/store.js"></script>
   <script src="/static/ui.js"></script>
   <script src="/static/ws.js"></script>
@@ -124,6 +151,7 @@
 <script src="/static/widgets.js"></script>
   <script src="/static/md-render.js"></script>
   <script src="/static/voice.js"></script>
+  <script src="/static/activity.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

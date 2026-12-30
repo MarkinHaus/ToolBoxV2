@@ -21,6 +21,8 @@
     var html = marked.parse(raw);
     el.innerHTML = html;
     el.dataset.mdParsed = 'true';
+    // a link in an answer must not replace the chat
+    el.querySelectorAll('a[href]').forEach(function (a) { a.target = '_blank'; a.rel = 'noopener'; });
     el.querySelectorAll('pre code').forEach(function (block) {
       hljs.highlightElement(block);
     });

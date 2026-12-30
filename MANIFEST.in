@@ -2,6 +2,7 @@ recursive-include toolboxv2/features_packed *.zip *.md
 recursive-include toolboxv2/features/core *
 recursive-include toolboxv2/features/mini *
 include env-template
+recursive-include docs *.md
 include toolboxv2/tb_manifest/*.yaml
 global-exclude __pycache__
 global-exclude *.py[cod]

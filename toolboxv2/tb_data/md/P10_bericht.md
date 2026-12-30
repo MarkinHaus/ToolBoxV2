@@ -89,7 +89,7 @@ Tests: `data` 213 und `manifest` 147 grün. `core`, `mini`, `web`, `clis`, `cont
 |---|---|
 | `migrate` ließ Quellen mit unlesbaren Dateien offen und importierte bei **jedem** Lauf ihre lesbaren Werte neu: neuere Einstellungen wurden zurückgesetzt, gelöschte kamen wieder | Specs §19.5 M1, `test_p10_migrate.py` (vorher 3 von 5 rot) |
 
-Zusammenspiel mit tb_com: [`tb_core/00_bereitschaft.md`](../../docs/devdocs/tb_way/tb_core/00_bereitschaft.md).
+Zusammenspiel mit tb_com: [`tb_core/00_bereitschaft.md`](../../../docs/devdocs/tb_way/tb_core/00_bereitschaft.md).
 
 ## 9. Funde außerhalb (nicht behoben)
 

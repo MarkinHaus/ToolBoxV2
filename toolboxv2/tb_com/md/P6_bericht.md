@@ -1,6 +1,6 @@
 # tb_com — Phase 6 (Implementierung): Bericht
 
-Stand 2026-12-28 · Branch `claude/sleepy-feynman-h61qha` · gebaut nach [`specs.md`](specs.md) · Bedienung: [`README.MD`](README.MD)
+Stand 2026-12-28 · Branch `claude/sleepy-feynman-h61qha` · gebaut nach [`specs.md`](specs.md) · Bedienung: [`README.MD`](../README.MD)
 
 **Ergebnis:** tb_com ist gebaut. Alle 140 eingefrorenen Tests sind grün, keine dieser Testdateien wurde geändert. Das bestehende System benutzt tb_com noch **nicht**; das ist Phase 8.
 

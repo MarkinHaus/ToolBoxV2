@@ -534,10 +534,11 @@ connect();
     # =========================================================================
 
     def _rebuild_index(self):
-        self._route_index.clear()
-        for route in self._routes:
-            self._route_index.setdefault(route.method, []).append(route)
         self._index_dirty = False
+        index: Dict[str, List[Route]] = {}
+        for route in self._routes:
+            index.setdefault(route.method, []).append(route)
+        self._route_index = index       # in one step: other threads answer requests meanwhile
 
     def resolve_route(self, path: str, method: str) -> Optional[Tuple[Route, Dict[str, str]]]:
         """Find matching route and extract path params.
@@ -628,8 +629,13 @@ connect();
                 bad.append(f"WS {w.path}")
         return bad
 
-    def mount_app(self, other: "FastTB", fallback_prefix: str, source: str) -> List[str]:
+    def mount_app(self, other: "FastTB", fallback_prefix: str, source: str, *,
+                  contained: bool = False, local_only: bool = False) -> List[str]:
         """Merge `other`'s routes into this app (Modell A).
+
+        contained: everything of `other` (pages, API, static files, WS) lives below the prefix and
+        nothing outside of it; its pages have to use relative addresses. A mounted source is replaced
+        in one step. local_only: below the prefix, only this machine gets an answer.
 
         - other '/'  -> relocated to '/<fallback_prefix>' (matches with/without
           trailing slash)
@@ -642,6 +648,8 @@ connect();
         re-mounting the same source first unmounts it.
         """
         fp = "/" + fallback_prefix.strip("/")
+        if contained:
+            return self._mount_contained(other, fp, source, local_only)
         conflicts = self.mount_conflicts(other, fp)
         if conflicts:
             adopt = self._adoptable_conflicts(other, fp, conflicts)
@@ -694,10 +702,47 @@ connect();
 
         self._mounted_sources[source] = {
             "routes": added_routes, "static": added_static,
-            "ws_routes": added_ws, "prefix": fp,
+            "ws_routes": added_ws, "prefix": fp, "title": other.title, "local_only": local_only,
         }
         self._index_dirty = True
         return []
+
+    def _mount_contained(self, other: "FastTB", fp: str, source: str, local_only: bool) -> List[str]:
+        def moved(r):
+            path = fp + "/" + r.path.lstrip("/")
+            pattern, names = _path_to_regex(path)
+            return replace(r, path=path, pattern=pattern, param_names=names,
+                           auth=r.auth if r.auth is not None else other.auth)
+
+        def to_root():      # without the slash, relative addresses of the page would miss the prefix
+            return 302, {"Location": fp + "/"}, b""
+        pattern, _ = _path_to_regex(fp)
+        routes = [Route(fp, "GET", to_root, pattern, [], auth=False), *map(moved, other._routes)]
+        ws = [moved(w) for w in other._ws_routes]
+        static = [(fp + p, d) for p, d in other._static_mounts]
+
+        old = self._mounted_sources.get(source) or {"routes": [], "ws_routes": [], "static": []}
+        gone = {id(x) for x in (*old["routes"], *old["ws_routes"])}
+        kept, kept_ws = [r for r in self._routes if id(r) not in gone], [w for w in self._ws_routes if id(w) not in gone]
+        taken = {(r.method, r.path) for r in kept} | {("WS", w.path) for w in kept_ws}
+        bad = [f"{m} {p}" for m, p in [*((r.method, r.path) for r in routes), *(("WS", w.path) for w in ws)]
+               if (m, p) in taken]
+        if bad:
+            return bad
+        for mount, asked in zip(static, other._static_mounts):
+            own = other._static_auth.get(asked)
+            self._static_auth[mount] = own if own is not None else other.auth
+        self._mounted_sources[source] = {"routes": routes, "ws_routes": ws, "static": static, "prefix": fp,
+                                         "title": other.title, "local_only": local_only, "contained": True}
+        self._routes, self._ws_routes = kept + routes, kept_ws + ws
+        self._static_mounts = [s for s in self._static_mounts if s not in old["static"]] + static
+        self._index_dirty = True
+        return []
+
+    def mount_of(self, path: str) -> dict:
+        """The contained or local-only app this path belongs to, else {}."""
+        return next((m for m in list(self._mounted_sources.values()) if (m.get("contained") or m.get("local_only"))
+                     and (path == m["prefix"] or path.startswith(m["prefix"] + "/"))), {})
 
     def _adoptable_conflicts(self, other: "FastTB", fp: str,
                              conflicts: List[str]):
@@ -756,7 +801,7 @@ connect();
 
     def list_mounted(self) -> List[Dict[str, str]]:
         """Sources currently merged into this owner app (for UI display)."""
-        return [{"source": src, "prefix": meta["prefix"]}
+        return [{"source": src, "prefix": meta["prefix"], "title": meta.get("title") or ""}
                 for src, meta in self._mounted_sources.items()]
 
     def has_route(self, path: str, method: str) -> bool:

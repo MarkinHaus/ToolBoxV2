@@ -541,6 +541,32 @@ class AgentNetworkManifest(BaseModel):
 # =============================================================================
 
 
+def _job_run(agent, session_id: str):
+    """Context of the newest run of this session, or None."""
+    engine = getattr(agent, "_execution_engine_cache", None)
+    return getattr(engine, "_active_executions", {}).get(getattr(engine, "_session_last_run", {}).get(session_id))
+
+
+async def _watch_job(live, job_id: str, agent, session_id: str) -> None:
+    """Show step, tool and context of a running job once a second; ends by being cancelled."""
+    shown = None
+    while live is not None:
+        await asyncio.sleep(1)
+        run = _job_run(agent, session_id)
+        if run is None or not hasattr(run, "tools_used"):  # the page engine keeps other contexts
+            continue
+        engine = agent._execution_engine_cache
+        tool = run.tools_used[-1] if run.tools_used else None
+        now = (run.current_iteration, len(run.tools_used))
+        if now == shown:
+            continue
+        live.update_iteration(job_id, iteration=run.current_iteration,
+                              tool=tool if shown is None or now[1] != shown[1] else None,
+                              context_used=engine._calculate_context_load(run),
+                              context_max=engine._get_max_context_tokens(run))
+        shown = now
+
+
 class Tools(MainTool):
     def __init__(self, app=None):
         self.run_callback = None
@@ -739,7 +765,15 @@ class Tools(MainTool):
             return await agent.a_dream(dream_cfg)
 
         agent = await self.get_agent(job.agent_name)
-        return await agent.a_run(job.query, session_id=job.run_session())
+        session_id = job.run_session()
+        watch = asyncio.create_task(_watch_job(getattr(getattr(self, "job_scheduler", None), "_live", None), job.job_id, agent, session_id))
+        try:
+            result = await agent.a_run(job.query, session_id=session_id)
+        finally:
+            watch.cancel()
+        if error := getattr(_job_run(agent, session_id), "error", ""):  # a_run returns it as an answer
+            raise RuntimeError(error)
+        return result
 
     # =========================================================================
     # CHAIN SUPPORT - Helper Methods
@@ -1551,14 +1585,16 @@ class Tools(MainTool):
         self.config["VAULTS"] = os.getenv("VAULTS")
 
     async def on_exit(self):
-        tasks = [self.job_scheduler.stop()]
+        tasks = [self.job_scheduler.stop()]  # one that fails must not keep the config from being saved
         for agent_name, agent_instance in self.config.items():
             if agent_name.startswith("agent-instance-") and agent_instance:
                 if isinstance(agent_instance, FlowAgent):
                     tasks.append(agent_instance.close())
 
         threading.Thread(target=self.save_to_mem_sync, daemon=True).start()
-        await asyncio.gather(*tasks)
+        for problem in await asyncio.gather(*tasks, return_exceptions=True):
+            if isinstance(problem, Exception):
+                get_logger().error("isaa on_exit: %s: %s", type(problem).__name__, problem, exc_info=problem)
         if self.config.get("controller-init"):
             self.controller.save(self.config["controller_file"])
         cleanup_sessions()
@@ -2047,6 +2083,7 @@ class Tools(MainTool):
         # agent_instance.
 
         self.config[instance_key] = agent_instance
+        agent_instance._save_system_knowledge = lambda choice: self._store_system_knowledge(agent_name, choice)
         try:
             self._restore_packed_tools(agent_name, agent_instance)
             _task = asyncio.create_task(self._auto_pack(agent_name, agent_instance))
@@ -2062,6 +2099,25 @@ class Tools(MainTool):
 
         self.print(f"Built and cached FlowAgent instance: {agent_name}")
         return agent_instance
+
+    def set_system_knowledge(self, agent_name: str, enabled: bool | None) -> bool:
+        """Switch for any agent, built or not (extras/system_knowledge). Returns what is in effect."""
+        from toolboxv2.mods.isaa.extras.system_knowledge import effective, valid
+        instance = self.config.get(f"agent-instance-{agent_name}")
+        if instance is not None:
+            return instance.set_system_knowledge(enabled)
+        self._store_system_knowledge(agent_name, valid(enabled))
+        return effective(agent_name, enabled)
+
+    def _store_system_knowledge(self, agent_name: str, choice: bool | None) -> None:
+        """Every place the next build reads from: waiting builder, configuration in memory, agent.json."""
+        from toolboxv2.mods.isaa.extras.system_knowledge import store
+        builder = row_agent_builder_sto.get(agent_name)
+        if builder is not None:
+            builder.config.system_knowledge = choice
+        if agent_name in self.agent_data:
+            self.agent_data[agent_name]["system_knowledge"] = choice
+        store(Path(f"{get_app().data_dir}/Agents/{agent_name}/agent.json"), choice)
 
     async def delete_agent(self, agent_name: str) -> bool:
         """
@@ -4123,6 +4179,8 @@ async def serve_app(self, app=None, host: str = DEFAULT_HOST, port: int = DEFAUL
     # If ISAA ends up the owner, let OBS join it.
     from toolboxv2.tb_core.localUI.tray_api import register_collective_commands
     register_collective_commands(isaa_app)
+    from toolboxv2.tb_core.localUI import own_apps
+    own_apps.attach(isaa_app)
 
     self.print(f"[ISAA UI] serving on http://{host}:{port}")
     from toolboxv2.mods.isaa.extras.live_obs_server import app, start_disk_scanner

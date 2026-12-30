@@ -18,6 +18,11 @@ Der erste Lauf mit allen Aufgaben zeigte den Gedächtnis-Fehler (G33): Die Muste
 
 **Aufgabe `vfs-deadlock`:** Ohne die Reparatur blieb ein Testlauf wirklich im beschriebenen Deadlock stehen. Der Fehler ist also echt.
 
+## Zusammenführung mit `master` (`ee877324`)
+
+`master` brachte ein System-Wissen für Agenten mit, dessen Werkzeuge den heutigen Code lesen. Im Bench ist es aus (G8), mit Test.
+isaa-, Kern- und Web-Tests gegen das reine `master`: **neu rot: 0** (vorher wie nachher dieselben 146).
+
 ## Blockiert (nicht geprüft)
 
 | Was | Grund | So prüfst du es |

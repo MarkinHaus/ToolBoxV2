@@ -5,9 +5,15 @@ Written by JobScheduler during _fire_job, read by job_viewer.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+import psutil
+
+from toolboxv2 import get_logger
+from toolboxv2.tb_manifest._fileio import atomic_write_text, file_lock
 
 
 @dataclass
@@ -24,6 +30,7 @@ class JobLiveEntry:
     started_at: str = ""
     last_update: str = ""
     current_query: str = ""
+    pid: int = 0                  # process that runs the job; 0 = written by an older version
 
     def context_pct(self) -> float:
         return min(100.0, self.context_used / self.context_max * 100) if self.context_max else 0.0
@@ -47,7 +54,7 @@ class JobLiveStateWriter:
     def start(self, job_id: str, name: str, agent_name: str, query: str) -> None:
         self._entries[job_id] = JobLiveEntry(
             job_id=job_id, name=name, agent_name=agent_name,
-            status="running", current_query=query[:300],
+            status="running", current_query=query[:300], pid=os.getpid(),
             started_at=datetime.now(timezone.utc).isoformat(),
             last_update=datetime.now(timezone.utc).isoformat(),
         )
@@ -87,18 +94,21 @@ class JobLiveStateWriter:
         self._entries.pop(job_id, None)
         self._flush()
 
+    def runs_elsewhere(self, job_id: str) -> bool:
+        """True if another living process runs this job right now."""
+        entry = JobLiveStateReader(self._file).read().get(job_id)
+        return entry is not None and entry.status == "running" and entry.pid not in (0, os.getpid())
+
     def _flush(self) -> None:
+        """Replace the entries of this process; those of other living processes stay."""
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            self._file.write_text(
-                json.dumps(
-                    {jid: e.to_dict() for jid, e in self._entries.items()},
-                    indent=2, default=str,
-                ),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+            with file_lock(self._file):
+                others = {jid: e for jid, e in JobLiveStateReader(self._file).read().items()
+                          if e.pid not in (0, os.getpid())}
+                atomic_write_text(self._file, json.dumps(
+                    {jid: e.to_dict() for jid, e in {**others, **self._entries}.items()}, indent=2, default=str))
+        except Exception as e:  # only a display: the job itself goes on
+            get_logger().warning("Live state of the jobs not written: %s", e)
 
 
 class JobLiveStateReader:
@@ -108,10 +118,12 @@ class JobLiveStateReader:
         self._file = live_file
 
     def read(self) -> dict[str, JobLiveEntry]:
+        """Entries of living processes; one that was killed cannot take its entries back."""
         try:
             if self._file.exists():
                 raw = json.loads(self._file.read_text(encoding="utf-8"))
-                return {jid: JobLiveEntry.from_dict(d) for jid, d in raw.items()}
-        except Exception:
-            pass
+                entries = {jid: JobLiveEntry.from_dict(d) for jid, d in raw.items()}
+                return {jid: e for jid, e in entries.items() if not e.pid or psutil.pid_exists(e.pid)}
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            get_logger().warning("Live state of the jobs not readable: %s", e)
         return {}

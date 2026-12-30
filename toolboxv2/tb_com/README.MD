@@ -1,6 +1,6 @@
 # tb_com
 
-Verbindet ToolBox-Prozesse: Nachrichten, große Daten und Aufgaben, auf einem Rechner und zwischen gekoppelten Rechnern. Immer verschlüsselt. Source of Truth: [`specs.md`](specs.md).
+Verbindet ToolBox-Prozesse: Nachrichten, große Daten und Aufgaben, auf einem Rechner und zwischen gekoppelten Rechnern. Immer verschlüsselt. Source of Truth: [`specs.md`](md/specs.md).
 
 ## Nutzung
 
