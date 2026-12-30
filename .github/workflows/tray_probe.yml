@@ -66,7 +66,8 @@ jobs:
               except Exception as e: print("ERR", repr(e), flush=True)
               finally: os._exit(0)
           icon = Icon("probe", Image.new("RGBA", (22, 22), "red"), "Probe", menu=pystray.Menu(items))
+          threading.Timer(120, lambda: (print("TIMEOUT", flush=True), os._exit(1))).start()
           icon.run(setup=lambda i: watch(i))
           P
           sw_vers
-          for s in new same; do for c in click none; do echo "=== $s $c"; timeout 150 python "$RUNNER_TEMP/probe.py" $s $c 2>&1 || true; done; done
+          for s in new same; do for c in click none; do echo "=== $s $c"; python "$RUNNER_TEMP/probe.py" $s $c 2>&1 || true; done; done
