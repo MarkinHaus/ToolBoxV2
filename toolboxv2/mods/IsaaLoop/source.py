@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import uuid
 from pathlib import Path, PurePosixPath
 
 from toolboxv2.tb_core.lang import T
@@ -12,6 +13,7 @@ from .package import Package, git_root
 
 MAX_BYTES = 200 * 1024 ** 2
 JUNK = {"__pycache__", ".pytest_cache", ".git"}
+PEERS = ".peers"                                        # here an agent finds the state of another one
 
 
 class SourceError(RuntimeError):
@@ -116,7 +118,7 @@ class Workspace:
         """The files of a commit, without git."""
         _remove(folder)
         folder.mkdir(parents=True)
-        index = {"GIT_INDEX_FILE": str(self.folder / f"index-{os.getpid()}")}
+        index = {"GIT_INDEX_FILE": str(self.folder / f"index-{uuid.uuid4().hex[:8]}")}
         try:
             git(self.repo, "read-tree", commit, env=index)
             git(self.repo, "checkout-index", "-a", f"--prefix={folder}/", env=index)
@@ -124,12 +126,24 @@ class Workspace:
             Path(index["GIT_INDEX_FILE"]).unlink(missing_ok=True)
         return folder
 
-    def pack(self, commit: str, target: Path) -> Path:
+    def pack(self, commit: str, target: Path, peer: str | None = None) -> Path:
+        """peer: a commit whose edit paths go along below .peers/best"""
         with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
             files = self.export(commit, Path(tmp) / "f")
+            _remove(files / PEERS)
             with tarfile.open(target, "w") as tar:
                 tar.add(files, arcname=".")
+                if peer:
+                    best = self.export(peer, Path(tmp) / "peer")
+                    _remove(best / PEERS)
+                    for name in self.package.source.edit:
+                        if os.path.lexists(best / name):
+                            tar.add(best / name, arcname=PurePosixPath(PEERS, "best", name).as_posix())
         return target
+
+    def same(self, commit: str) -> str:
+        """Equal for commits with equal files."""
+        return git(self.repo, "rev-parse", f"{commit}^{{tree}}")
 
     def take(self, archive: Path, commit: str, base: str, message: str):
         """Put the edit paths of an archive from the sandbox on top of `commit`. -> new commit, None = no change.
@@ -159,7 +173,7 @@ class Workspace:
             name = rest.partition("\t")[2]
             if mode == "120000" and links.get(name) == git(tree, "show", f"{commit}:{name}"):
                 git(tree, "checkout", "-q", commit, "--", name)
-        for name in source.forbid:
+        for name in (*source.forbid, PEERS):
             _remove(tree / name)
             if git(tree, "ls-tree", base, "--", name):
                 git(tree, "checkout", "-q", base, "--", name)
@@ -206,7 +220,7 @@ class Workspace:
             raise SourceError(f"{name} changes nothing")
         return new
 
-    def remember(self, commit: str, number: int) -> None:
+    def remember(self, commit: str, number: int | str) -> None:
         """Discarded states stay readable too."""
         git(self.repo, "update-ref", f"refs/loop/round-{number}", commit)
 

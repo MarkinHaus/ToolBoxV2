@@ -12,7 +12,7 @@ from toolboxv2.tb_logger import get_logger
 
 from .evalrun import docker
 from .package import Package
-from .source import MAX_BYTES, TooLarge
+from .source import MAX_BYTES, PEERS, TooLarge
 
 BUILT_IN = ["sandbox_shell", "sandbox_edit", "sandbox_view", "sandbox_code", "sandbox_browser"]
 HINT_AT = 0.8
@@ -20,7 +20,7 @@ GIVE_UP_S = 3600                                        # that long the provider
 DEAD = {401, 402, 403, 404}                             # waiting does not help
 IMAGES = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF")
 
-ROLE = """You improve one project in a loop. Each round you get the best state so far in your sandbox, make ONE \
+ROLE = """You improve one project in a loop. Each round you get your best state so far in your sandbox, make ONE \
 well-founded change and submit it. A fixed evaluation that you cannot change then decides: better is kept, \
 everything else is thrown away. You work alone, nobody answers questions."""
 
@@ -134,10 +134,13 @@ async def web_search(query: str) -> str:
     return await search(query)
 
 
-def instructions(package: Package, state: dict, rows: list[dict], number: int) -> str:
+def instructions(package: Package, state: dict, rows: list[dict], number: int, peer: dict | None = None) -> str:
+    """state: that of this agent; rows: its own rounds; peer: the best state of all, if it gets it in this round"""
     better = "higher" if package.score.direction == "max" else "lower"
     out = [(package.folder / "agenttask.md").read_text(encoding="utf-8").strip(), "", "# This round", "",
            f"- Round {number}. The project is in the working directory of your sandbox tools.",
+           *([f"- You are agent {state['agent']} of {package.mode.agents}. Each one works on its own state."]
+             if package.mode.agents > 1 else []),
            f"- You may change: {', '.join(package.source.edit)}. Everything else is put back.",
            *([f"- Off limits inside of it: {', '.join(package.source.forbid)}"] if package.source.forbid else []),
            f"- Your state has score {state['score']:g}, {better} is better. A change is kept from "
@@ -148,6 +151,12 @@ def instructions(package: Package, state: dict, rows: list[dict], number: int) -
     if package.setup:
         out += ["- It is prepared with these commands; run them in your sandbox if you need the same tools:",
                 *(f"    {s}" for s in package.setup)]
+    if peer:
+        out += ["", "# The state of another agent", "",
+                f"- {PEERS}/best/ holds the files you may change as they are in the best state of all agents. "
+                f"Its score is {peer['score']:g}, its last idea: {peer['idea'] or '-'}",
+                "- Decide yourself: take all of it, take parts, or stay with yours. Taking it over unchanged is no "
+                f"improvement. {PEERS}/ is only there in this round and never part of your result."]
     mine = [r for r in rows if r["round"] > 0][-20:]
     if mine:
         out += ["", "# Earlier rounds (yours, newest last)", ""]
@@ -199,9 +208,10 @@ class Agent:
                 .with_system_message(ROLE).with_checkpointing(False)
                 .with_only_custom_tools(keep=BUILT_IN).with_sub_agents(False).with_docker(False).with_lsp(False)
                 .with_private_global(self.folder / "global")
-                .with_sandbox(import_dirs=[], export_dirs=[], memory=limits.memory, cpus=limits.cpus))
+                .with_sandbox(import_dirs=[], export_dirs=[], memory=limits.memory, cpus=limits.cpus,
+                              alone=True))
 
-    async def work(self, archive: Path, state: dict, rows: list[dict], number: int) -> Work:
+    async def work(self, archive: Path, state: dict, rows: list[dict], number: int, peer: dict | None = None) -> Work:
         done, said = asyncio.Event(), []
 
         def submit(idea: str) -> str:
@@ -238,8 +248,8 @@ class Agent:
             box = await self._sandbox(self._open, session, archive)
             clock.restart()
             limit, told = self.package.time.round_min * 60, False
-            running = asyncio.create_task(agent.a_run(instructions(self.package, state, rows, number), session_id=sid,
-                                                      max_iterations=1_000_000))
+            running = asyncio.create_task(agent.a_run(instructions(self.package, state, rows, number, peer),
+                                                      session_id=sid, max_iterations=1_000_000))
             while not running.done() and not done.is_set() and clock.used < limit:
                 if not told and clock.used >= limit * HINT_AT:
                     told = agent.steer(sid, f"{HINT_AT:.0%}".replace("%", " %") + " of the round are over. Finish what "
@@ -317,7 +327,7 @@ class Agent:
         names = " ".join(shlex.quote(f"./{n}" if n.startswith("-") else n) for n in self.package.source.edit)
         r = box.exec(f"rm -f .out.tar; set --; for f in {names}; do if [ -e \"$f\" ] || [ -L \"$f\" ]; then set -- \"$@\" \"$f\"; "
                      "fi; done; if [ $# = 0 ]; then tar -cf .out.tar -T /dev/null; else "
-                     "tar -cf .out.tar --exclude=./.shell --exclude=./out --exclude=./.out.tar \"$@\"; fi", timeout=600)
+                     f"tar -cf .out.tar --exclude=./.shell --exclude=./out --exclude=./.out.tar --exclude=./{PEERS} \"$@\"; fi", timeout=600)
         if not r["success"] or r["returncode"]:
             raise SandboxDead(T("Das Ergebnis kommt nicht aus der Sandbox: {0}", r["stderr"]))
         self._fetch(box, ".out.tar", target, MAX_BYTES + 20 * 1024 ** 2)

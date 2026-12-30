@@ -727,7 +727,6 @@
   "source.path liegt in einem Git-Repo. Nimm dessen Wurzel: path: {0}, edit: [{1}]": "source.path is inside a git repository. Take its root: path: {0}, edit: [{1}]",
   "Paket-Ordner {0} gibt es nicht": "There is no package folder {0}",
   "stop: mindestens ein Ende angeben (rounds, plateau, score, tokens oder hours)": "stop: give at least one end (rounds, plateau, score, tokens or hours)",
-  "mode: mehrere Agents und Teams gibt es noch nicht, nur agents: 1 und team: off": "mode: several agents and teams do not exist yet, only agents: 1 and team: off",
   "network: false gibt es für den Agent noch nicht; das Eval läuft immer ohne Netz": "network: false does not exist for the agent yet; the eval always runs without network",
   "source.{0}: {1} muss ein Pfad innerhalb der Quelle sein": "source.{0}: {1} must be a path inside the source",
   "source.{0}: {1} gibt es in {2} nicht": "source.{0}: {1} does not exist in {2}",
@@ -763,7 +762,10 @@
   "Ausgangsstand {0}/{1}": "start {0}/{1}",
   "Entwurf gespeichert. Weiter mit: {0}": "Draft saved. Go on with: {0}",
   "{0} ist ein Entwurf ohne Freigabe. Weiter mit: {1}": "{0} is a draft that is not approved. Go on with: {1}",
-  "Stopp": "Stop"
+  "Stopp": "Stop",
+  "mode: Teams gibt es noch nicht, nur team: off": "mode: teams do not exist yet, only team: off",
+  "Agent {0}: Score {1} aus Runde {2}": "Agent {0}: score {1} from round {2}",
+  "Modus": "Mode"
  },
  "web": {
   "Quelltext": "Source code",

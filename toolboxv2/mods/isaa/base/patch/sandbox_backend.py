@@ -43,6 +43,8 @@ PORT_RANGE = (7000, 7099)
 from toolboxv2 import get_app
 STATE_DIR = Path(get_app().appdata) / ".tb_sandbox"
 CONTAINER_PREFIX = "tb-sbx-"
+# In the default network of docker every container reaches the API of every other sandbox, and that has no password
+ALONE_NETWORK = "tb-sandbox-alone"
 KEY_RE = re.compile(r"^([A-Za-z0-9_-]{4,64})\.([A-Za-z0-9_-]{4,64})$")
 GLOBAL_DIR = Path(os.getenv("TB_SANDBOX_GLOBAL_DIR", str(Path(get_app().data_dir) / "Agents"/ "VFS"/ "global")))
 GLOBAL_MOUNT = "/work/global"
@@ -188,9 +190,12 @@ class SandboxOptions:
     export_dirs: list[str] | None = None
     memory: str | None = None               # docker --memory
     cpus: float | None = None               # docker --cpus
+    alone: bool = False                     # no connection to other containers
 
     def limits(self) -> dict:
-        return {k: v for k, v in (("memory", self.memory), ("cpus", self.cpus)) if v is not None}
+        """Options of `docker run`; other ones than before make a new container."""
+        return {k: v for k, v in (("memory", self.memory), ("cpus", self.cpus),
+                                  ("network", ALONE_NETWORK if self.alone else None)) if v is not None}
 
 
 def _slug(name: str) -> str:
@@ -286,7 +291,12 @@ class DockerLifecycle:
                 AIO_IMAGE,
                 timeout=120,
             )
-            if run.returncode == 0 or not re.search("already (in use|allocated)", run.stderr):
+            if run.returncode and f"network {ALONE_NETWORK} not found" in run.stderr:
+                made = _docker("network", "create", "-o", "com.docker.network.bridge.enable_icc=false", ALONE_NETWORK, timeout=30)
+                if made.returncode and "already exists" not in made.stderr:
+                    run = made
+                    break
+            elif run.returncode == 0 or not re.search("already (in use|allocated)", run.stderr):
                 break
             _docker("rm", "-f", self.container, timeout=30)      # somebody else was faster; docker left it behind
         if run.returncode != 0:

@@ -1,10 +1,12 @@
 """The manager of the runs: rounds, keep or discard, pause, crash and going on (specs §7, §8).
 
 A run is a folder `data_root()/isaa_loop/runs/<id>`: run.json (what was started), state.json (the last finished
-round), results.jsonl, package/, repo/. tb_web.runs executes it and carries pause, stop and progress."""
+round), results.jsonl, exchange.jsonl, package/, repo/. tb_web.runs executes it and carries pause, stop and progress."""
 import asyncio
+import copy
 import json
 import os
+import random
 import shutil
 import threading
 import time
@@ -16,7 +18,7 @@ from toolboxv2.tb_core.lang import T
 from toolboxv2.mods.isaa.base.bench.core import write_atomic
 from toolboxv2.tb_web import runs
 
-from .agent import Agent, ModelDead, SandboxDead
+from .agent import Agent, ModelDead, SandboxDead, Work
 from .evalrun import DockerError, Eval, Verdict, alive, image
 from .package import Package, load
 from .source import TooLarge, Workspace
@@ -91,16 +93,21 @@ class Run:
 
     @property
     def state(self) -> dict:
-        return json.loads((self.folder / "state.json").read_text(encoding="utf-8"))
+        state = json.loads((self.folder / "state.json").read_text(encoding="utf-8"))
+        return state if "agents" in state else state | _alone(state["best"])            # started before there were several
 
     def _write(self, name: str, data: dict) -> None:
         write_atomic(self.folder / name, json.dumps(data, ensure_ascii=False, indent=1))
 
     @property
     def rows(self) -> list[dict]:
-        """The finished rounds. A line behind the state belongs to a round that a crash cut off."""
+        return self.finished("results.jsonl")
+
+    def finished(self, name: str) -> list[dict]:
+        """The lines of the finished rounds. One behind the state belongs to a round that a crash cut off."""
         last, out = self.state["round"], []
-        for line in (self.folder / "results.jsonl").read_text(encoding="utf-8").splitlines():
+        file = self.folder / name
+        for line in file.read_text(encoding="utf-8").splitlines() if file.exists() else []:
             try:
                 row = json.loads(line)
             except ValueError:                          # cut off in the middle
@@ -139,6 +146,7 @@ class Run:
         reason = s["reason"] or (job.error if job and job.status == runs.FAILED else "")
         return {"id": self.id, "folder": str(self.folder), "state": self.status, "reason": reason, "round": s["round"],
                 "rounds": p.get("rounds"), "best": s["best"], "base": s["base"], "tokens": s["tokens"],
+                "agents": [{k: a[k] for k in ("agent", "round", "score", "commit")} for a in s["agents"]],
                 "model": self.info["model"], "source": self.info["source"]}
 
 
@@ -157,6 +165,15 @@ def get(id_: str | None = None) -> Run:
     if id_ and len(found) > 1:
         raise LoopError(T("Mehrere Läufe passen zu {0!r}: {1}", id_, ", ".join(r.id for r in found)))
     return found[-1]
+
+
+def _alone(start: dict, count: int = 1) -> dict:
+    """Every agent begins with the same state. idle: rounds without an own improvement; sure: measured twice."""
+    return {"agents": [{**start, "agent": n, "idea": "", "idle": 0, "sure": False} for n in range(1, count + 1)], "shared": ""}
+
+
+def _lines(rows: list[dict]) -> str:
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
 
 
 # -- start and go on ------------------------------------------------------------------
@@ -191,7 +208,8 @@ def create(folder, model: str, with_changes: bool | None = None) -> Run:
         best = {"round": 0, "agent": 0, "score": verdict.score, "commit": commits["base"]}
         run = {"id": id_, "created": time.time(), "model": model, "job": "", "source": str(start), **commits,
                "stop": package.stop.model_dump(exclude_none=True)}
-        state = {"round": 0, "best": best, "base": best, "tokens": 0, "seconds": 0.0, "idle": 0, "reason": "", "ended": ""}
+        state = {"round": 0, "best": best, "base": best, "tokens": 0, "seconds": 0.0, "idle": 0, "reason": "", "ended": "",
+                 **_alone(best, package.mode.agents)}
         row = _row(0, 0, commits["base"], verdict, "base", "", 0, time.monotonic() - began)
         (target / "results.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
         write_atomic(target / "state.json", json.dumps(state))
@@ -270,7 +288,13 @@ def _over(package: Package, state: dict) -> str:
 
 def _clean(run: Run, package: Package) -> None:
     Eval(run.folder, package, None, run.id, "").remove()
-    Agent(run.folder / "agent-1", package, run.id, run.info["model"]).clean()
+    for agent in _agents(run, package):
+        agent.clean()
+
+
+def _agents(run: Run, package: Package) -> list[Agent]:
+    return [Agent(run.folder / f"agent-{n}", package, run.id, run.info["model"], n)
+            for n in range(1, package.mode.agents + 1)]
 
 
 interrupted = threading.Event()                         # Ctrl+C: put the round away and pause
@@ -281,10 +305,11 @@ async def _job(active, id: str) -> dict:
     package, state = run.package, run.state
     space = Workspace(run.folder, package)
     test = Eval(run.folder, package, space, run.id, run.info["base"])
-    (run.folder / "agent-1").mkdir(exist_ok=True)
-    agent = Agent(run.folder / "agent-1", package, run.id, run.info["model"])
-    keep = run.rows                                     # without the lines of a round that was cut off
-    write_atomic(run.folder / "results.jsonl", "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+    agents = _agents(run, package)
+    for agent in agents:
+        agent.folder.mkdir(exist_ok=True)
+    for name in ("results.jsonl", "exchange.jsonl"):    # without the lines of a round that was cut off
+        write_atomic(run.folder / name, _lines(run.finished(name)))
     if state["reason"]:
         state["reason"] = ""
         run._write("state.json", state)
@@ -293,68 +318,166 @@ async def _job(active, id: str) -> dict:
         while not (reason := _over(package, state)):
             active.progress(min(1.0, state["round"] / (package.stop.rounds or state["round"] + 1)),
                             T("Runde {0}", state["round"] + 1))
-            row = await _round(run, package, space, test, agent, state)
-            with (run.folder / "results.jsonl").open("a", encoding="utf-8") as f:
-                f.write(json.dumps(row, ensure_ascii=False) + "\n")
-            better = row["decision"] == "keep"
-            state = state | {"round": row["round"], "tokens": state["tokens"] + row["tokens"],
-                             "seconds": state["seconds"] + row["seconds"], "idle": 0 if better else state["idle"] + 1}
-            if better:
-                state["best"] = {k: row[k] for k in ("round", "agent", "score", "commit")}
+            state, rows, exchange = await _round(run, package, space, test, agents, state)
+            for name, new in (("results.jsonl", rows), ("exchange.jsonl", exchange)):
+                with (run.folder / name).open("a", encoding="utf-8") as f:
+                    f.write(_lines(new))
             run._write("state.json", state)
             active.save({"round": state["round"]})      # ends here if somebody asked for a pause
         run._write("state.json", state | {"reason": reason, "ended": runs.DONE})
         return {"reason": reason, "best": state["best"]}
     except (Broken, DockerError, ModelDead, SandboxDead) as e:
-        run._write("state.json", state | {"reason": str(e) or type(e).__name__})
+        run._write("state.json", run.state | {"reason": str(e) or type(e).__name__})
         active.pause()
         active.save({"round": state["round"]})
     except asyncio.CancelledError:
         if interrupted.is_set():
             active.pause()
             active.save({"round": state["round"]})
-        run._write("state.json", state | {"ended": runs.CANCELLED})
+        run._write("state.json", run.state | {"ended": runs.CANCELLED})
         raise
     finally:
         try:
             # No await: once "paused" is saved, the runner cancels this job again
-            agent.clean()
-            _clean(run, package)
+            for agent in agents:
+                agent.clean()
+            test.remove()
         except DockerError:                             # then there is nothing to remove either
             pass
 
 
-async def _round(run: Run, package: Package, space: Workspace, test: Eval, agent: Agent, state: dict) -> dict:
-    number, mine, began = state["round"] + 1, state["best"], time.monotonic()
+def _best(package: Package, base: dict, agents: list[dict]) -> dict:
+    """The best state of all; of equal ones the one that was first there."""
+    sign = -1 if package.score.direction == "max" else 1
+    top = min([base, *agents], key=lambda a: (sign * a["score"], a["round"], a["agent"]))
+    return {k: top[k] for k in ("round", "agent", "score", "commit")}
 
-    def row(commit, verdict, decision, work=None):
-        return _row(number, 1, commit, verdict, decision, work.idea if work else "", work.tokens if work else 0,
-                    time.monotonic() - began)
-    archive = await asyncio.to_thread(space.pack, mine["commit"], run.folder / "agent-1" / "state.tar")
+
+async def _round(run: Run, package: Package, space: Workspace, test: Eval, agents: list[Agent], state: dict):
+    """-> (state afterwards, lines for results.jsonl, lines for exchange.jsonl). `state` itself stays as it was:
+    a round that breaks off counts for nobody."""
+    state, began = copy.deepcopy(state), time.monotonic()
+    number, rows = state["round"] + 1, run.rows
+    to = await _exchange(package, space, test, state, number)
+    peer = state["agents"][state["best"]["agent"] - 1] if to else None
+    exchange = [{"round": number, "from": peer["agent"], "to": to, "commit": peer["commit"], "score": peer["score"]}] if to else []
+
+    async def one(agent: Agent, mine: dict):
+        start, given = time.monotonic(), peer if mine["agent"] in to else None
+        archive = await asyncio.to_thread(space.pack, mine["commit"], agent.folder / "state.tar", given and given["commit"])
+        try:
+            work = await agent.work(archive, mine, [r for r in rows if r["agent"] == mine["agent"]], number, given)
+        except TooLarge as e:
+            work = e
+        return work, time.monotonic() - start
+    works = await _all([one(*x) for x in zip(agents, state["agents"])])
+    for agent in agents:
+        await asyncio.to_thread(agent.freeze, True)
+    known = {space.same(a["commit"]): dict(a) for a in state["agents"] if a["commit"] != run.info["base"]}
+    out = []
+    for mine, (work, seconds) in zip(state["agents"], works):
+        start = time.monotonic()
+        row = await _judge(run, package, space, test, mine, known, number, work)
+        row["seconds"] = round(seconds + time.monotonic() - start, 1)
+        out.append(row)
+        mine["idle"] += 1
+        if row["decision"] in ("keep", "adopted"):
+            other = known.get(space.same(row["commit"])) if row["decision"] == "adopted" else None
+            before = {k: mine[k] for k in ("round", "score", "commit", "idea", "idle")}
+            mine.update(round=number, score=row["score"], commit=row["commit"], idea=other["idea"] if other else row["idea"],
+                        sure=bool(other and other["sure"]), before=before)
+            if not other:
+                mine["idle"] = 0
+    best = _best(package, state["base"], state["agents"])
+    better = package.better(best["score"], state["best"]["score"])
+    if better:
+        state["best"] = best
+    state.update(round=number, tokens=state["tokens"] + sum(r["tokens"] for r in out),
+                 seconds=state["seconds"] + time.monotonic() - began, idle=0 if better else state["idle"] + 1)
+    return state, out, exchange
+
+
+async def _all(jobs) -> list:
+    """All at the same time; when one fails, the others end before it goes on."""
+    tasks = [asyncio.ensure_future(j) for j in jobs]
     try:
-        work = await agent.work(archive, mine, run.rows, number)
-    except TooLarge as e:
-        return row(mine["commit"], Verdict(False, None, notes=str(e)), "discard")
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        await asyncio.wait(tasks, timeout=60)
+        raise
+
+
+async def _exchange(package: Package, space: Workspace, test: Eval, state: dict, number: int) -> list[int]:
+    """Who gets the best state in this round (S29-S31). It is measured once more before; the worse value counts."""
+    count, share = package.mode.agents, package.mode.share
+    if count == 1 or share == "none" or number < 2 or (count == 2 and number % 2 == 0):
+        return []
+    while True:
+        best = state["best"]
+        if not best["agent"] or best["commit"] == state["shared"]:
+            return []
+        same = space.same(best["commit"])
+        others = [a for a in state["agents"] if space.same(a["commit"]) != same]
+        if not others:
+            return []
+        owner = state["agents"][best["agent"] - 1]
+        if owner["sure"]:
+            break
+        verdict = await _measured(test, best["commit"])
+        if not verdict.passed or not package.better(verdict.score, owner["before"]["score"]):
+            owner.update(owner["before"])               # it was luck: back to the state before
+        else:
+            worse = min if package.score.direction == "max" else max
+            owner["score"] = worse(owner["score"], verdict.score)
+        owner["sure"] = True
+        state["best"] = _best(package, state["base"], state["agents"])
+    chance = random.Random(f"{package.seed}-{number}")
+    others.sort(key=lambda a: (-a["idle"], chance.random()))
+    state["shared"] = best["commit"]
+    return sorted(a["agent"] for a in (others if share == "all" else others[:count // 2]))
+
+
+async def _judge(run: Run, package: Package, space: Workspace, test: Eval, mine: dict, known: dict, number: int, work) -> dict:
+    """Take what one agent handed in and measure it. -> its line for results.jsonl"""
+    many = package.mode.agents > 1
+
+    def row(commit, verdict, decision):
+        done = isinstance(work, Work)
+        return _row(number, mine["agent"], commit, verdict, decision, work.idea if done else "", work.tokens if done else 0, 0)
+    if isinstance(work, TooLarge):
+        return row(mine["commit"], Verdict(False, None, notes=str(work)), "discard")
+    who = f"round {number}, agent {mine['agent']}" if many else f"round {number}"
     try:
         new = await asyncio.to_thread(space.take, work.archive, mine["commit"], run.info["base"],
-                                      f"round {number}: {work.idea or 'no idea given'}"[:500])
+                                      f"{who}: {work.idea or 'no idea given'}"[:500])
     except TooLarge as e:
-        return row(mine["commit"], Verdict(False, None, notes=str(e)), "discard", work)
+        return row(mine["commit"], Verdict(False, None, notes=str(e)), "discard")
     if new is None and work.failed:                     # would fail the same way in every round
         raise Broken(T("Der Agent bricht ab: {0}", f"{type(work.failed).__name__}: {work.failed}"))
     if new is None:
-        return row(mine["commit"], Verdict(False, None, notes=T("nichts geändert")), "discard", work)
-    await asyncio.to_thread(space.remember, new, number)
-    await asyncio.to_thread(agent.freeze, True)
-    verdict = await _measure(test, new)
-    if verdict.crashed:                                 # its fault or that of the eval?
-        again = await _measure(test, run.info["base"])
-        if not again.passed:
-            raise Broken(T("Das Eval ist kaputt, auch der Ausgangsstand besteht nicht mehr: {0}", again.notes))
-        return row(new, verdict, "crash", work)
+        return row(mine["commit"], Verdict(False, None, notes=T("nichts geändert")), "discard")
+    if other := known.get(space.same(new)):             # taken over as it is: already measured
+        better = package.better(other["score"], mine["score"])
+        return row(other["commit"], Verdict(True, other["score"], notes=work.notes), "adopted" if better else "discard")
+    await asyncio.to_thread(space.remember, new, f"{number}-{mine['agent']}" if many else number)
+    verdict = await _measured(test, new)
+    if verdict.crashed:
+        return row(new, verdict, "crash")
     verdict.notes = " ".join(x for x in (verdict.notes, work.notes) if x)
     better = verdict.passed and package.better(verdict.score, mine["score"])
-    return row(new, verdict, "keep" if better else "discard", work)
+    return row(new, verdict, "keep" if better else "discard")
+
+
+async def _measured(test: Eval, commit: str) -> Verdict:
+    """Without a result: its fault or that of the eval?"""
+    verdict = await _measure(test, commit)
+    if verdict.crashed:
+        again = await _measure(test, test.base)
+        if not again.passed:
+            raise Broken(T("Das Eval ist kaputt, auch der Ausgangsstand besteht nicht mehr: {0}", again.notes))
+    return verdict
 
 
 async def _measure(test: Eval, commit: str) -> Verdict:

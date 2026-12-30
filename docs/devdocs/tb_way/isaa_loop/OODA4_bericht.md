@@ -1,6 +1,6 @@
-# OODA 4: Bauen (isaa loop, Schritt 1 und 2)
+# OODA 4: Bauen (isaa loop, Schritt 1 bis 3)
 
-Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mods/IsaaLoop/README.md). Fertig sind **ein Agent, ein Lauf, Kommandozeile** (Schritt 1) und der **Generator** (Schritt 2, unten). Es fehlen: mehrere Agents, Web-UI, Team.
+Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mods/IsaaLoop/README.md). Fertig sind **ein Agent, ein Lauf, Kommandozeile** (Schritt 1) der **Generator** (Schritt 2) und **mehrere Agents mit Austausch** (Schritt 3), beide unten. Es fehlen: Web-UI, Team.
 
 ## Was wo liegt (`toolboxv2/mods/IsaaLoop/`)
 
@@ -69,3 +69,41 @@ Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mo
 | `setup` in `examples/tb_data/env.yaml` | die Paketliste ist geprüft, der `pip install` im Docker-Build nicht (kein Netz dort) |
 | Ein Test von `tb_data` braucht das Programm `minio` | im Eval des Beispiels ausgenommen |
 | Unruhiger Rechner | die Streuung bestimmt `min_delta`. Hier liefen Tests nebenher, auf ruhigem Rechner wird es kleiner |
+
+# Schritt 3: mehrere Agents (`parallel`)
+
+| Datei | Änderung |
+|---|---|
+| `loop.py` | Runde für n Agents, Austausch, Nachmessen, `exchange.jsonl`. Ein Agent ist derselbe Weg mit n = 1 |
+| `source.py`, `agent.py` | `.peers/best/` hinein, nie heraus; Auftrag nennt nur eigene Versuche |
+| `cli.py`, `generator.py` | Score je Agent im Status; der Generator kennt und bespricht `mode` |
+| isaa `sandbox_backend.py`, `builder.py` | neu: `with_sandbox(alone=True)`, siehe unten |
+
+| Prüfung | Ergebnis |
+|---|---|
+| Eingefrorene Tests (`test_parallel.py`) | 13 von 13 grün |
+| Neu: `test_exchange.py` | 8, grün: Glückstreffer ohne Bestand, „kleiner ist besser“, alte Läufe, Reste einer abgebrochenen Runde |
+| Neu: `test_real_parallel.py` (`TB_LOOP_DOCKER=1`) | 3 Agents in echten Containern, grün |
+| Gegenprobe | 14 eingebaute Fehler, am Ende alle rot. 4 blieben zuerst grün: 1 war falsch gebaut, 1 war doppelt abgesichert, für 2 fehlte ein Test |
+
+**Beim Bauen gefunden und behoben**
+
+| Fund | Lösung |
+|---|---|
+| Ein Agent erreichte über Dockers Standardnetz die Sandbox-Steuerung der Nachbarn und konnte dort Befehle ausführen | `alone=True`: eigenes Docker-Netz ohne Verbindung untereinander. Der Loop nutzt es immer. **Andere isaa-Agents bleiben, wie sie waren**; ob sie es auch sollen, entscheidest du |
+| Ein Glückstreffer kann nachgemessen schlechter sein als der Stand davor | der Agent geht auf den Stand davor zurück |
+
+**Festgelegt, weil die Specs es offen ließen**
+
+| Punkt | Regel |
+|---|---|
+| Neuer Gesamt-Bester | erst ab `min_delta` Vorsprung vor dem bisherigen, sonst entscheidet die Messstreuung |
+| Übernahme ohne genug Vorsprung | unter `min_delta` besser als der eigene Stand → `discard`, nicht `adopted` |
+| `.peers/best/` | enthält nur die `edit`-Pfade, der Rest ist ohnehin gleich |
+
+| Offen | Stand |
+|---|---|
+| Echte AIO-Sandbox, echtes Modell, Windows | hier nicht prüfbar |
+| Anbieter-Limits | jeder Agent wartet für sich, sie stimmen sich nicht ab |
+| Docker-Netz `tb-sandbox-alone` | bleibt nach dem Lauf bestehen, leer und wiederverwendet |
+| Fund außerhalb des Auftrags, nicht geändert | `test_job_session_isolation.py::…test_b7_job_create_default…` ist rot, wenn `test_icli2_omni_track.py` oder `test_agent_world_model.py` vorher im selben Prozess lief. Auf reinem `master` genauso |

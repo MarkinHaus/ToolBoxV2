@@ -39,7 +39,7 @@ all, an evaluation that measures the right thing and cannot be cheated.
 
 Way of working:
 - Read the project first. Ask only what you cannot find there, a few questions at a time: goal, what is measured, what \
-must not be touched, minutes per round, when to stop, all in the language of the user. Each final_answer goes to the \
+must not be touched, minutes per round, when to stop, one agent or several at a time, all in the language of the user. Each final_answer goes to the \
 user and ends your turn.
 - Be generous with times, a round that is cut off is lost work. Long rounds are fine when the user agrees. At least one \
 stop has to be talked about expressly.
@@ -59,6 +59,8 @@ env.yaml (unknown fields are errors):
   limits: {cpus: 2, memory: 4g}         # optional
   time: {round_min: 60, eval_min: 15}
   score: {direction: max, min_delta: 0.03, repeat: 5}     # min_delta: the self test raises it to the noise it measures
+  mode: {agents: 1, share: half}        # several agents work at the same time, each needs `limits` and costs tokens;
+                                        # share: half, all or none of the others get the best state
   stop: {rounds: 20, plateau: 5}        # at least one of rounds, plateau, score, tokens, hours
 
 eval.py runs as root in a fresh container without network:
@@ -150,7 +152,8 @@ class Generator:
                              for k, v in model.model_dump(exclude_none=True).items())
         rows = [(T("Paket"), self.folder), (T("Projekt"), p.root if p.source.path else T("keins")),
                 (T("änderbar"), ", ".join(p.source.edit)), (T("tabu"), ", ".join(p.source.forbid) or "-"),
-                (T("Zeit in Minuten"), items(p.time)), (T("Stopp"), items(p.stop)), (T("Score"), items(p.score)),
+                (T("Zeit in Minuten"), items(p.time)), (T("Stopp"), items(p.stop)),
+                (T("Modus"), items(p.mode)), (T("Score"), items(p.score)),
                 (T("Eval-Image"), " + ".join([p.image, *p.setup])),
                 (T("Selbsttest"), T("bestanden. Score {0}, Streuung {1}, längste Messung {2} s", f"{r['score']:g}",
                                     f"{r['spread']:.3g}", r["seconds"]))]

@@ -113,10 +113,11 @@ def resume(a) -> int:
     return _follow(loop.get(a.run))
 
 
-def _line(row: dict) -> str:
+def _line(row: dict, many: bool = False) -> str:
     score = "-" if row["score"] is None else f"{row['score']:g}"
     text = " ".join((row["idea"] or row["notes"]).split())[:100]
-    return f"{row['round']:>4}  {row['decision']:<8} {score:>10}  {text}"
+    who = (f"Agent {row['agent']}" if row["agent"] else "").ljust(10) if many else ""
+    return f"{row['round']:>4}  {who}{row['decision']:<8} {score:>10}  {text}"
 
 
 def _follow(run) -> int:
@@ -133,12 +134,12 @@ def _follow(run) -> int:
         runner._interrupt(job.id)
     signal.signal(signal.SIGINT, ctrl_c)
     say(T("Lauf {0}, Modell {1}. Strg+C pausiert.", run.id, run.info["model"]))
-    shown = 0
+    shown, many = 0, len(run.state["agents"]) > 1
     runner.start()
     while True:
         over = job.status in (*runs.OVER, runs.PAUSED) and not runner.busy
         for row in run.rows[shown:]:
-            say(_line(row))
+            say(_line(row, many))
             shown += 1
         if over:
             break
@@ -158,6 +159,9 @@ def _show(s: dict) -> None:
              runs.CANCELLED: T("abgebrochen"), runs.PAUSED: T("pausiert"), "unterbrochen": T("unterbrochen")}
     say(T("{0}: {1}, Runde {2}, Score {3} (Anfang {4})", s["id"], names[s["state"]], s["round"],
             f"{s['best']['score']:g}", f"{s['base']['score']:g}") + (f" · {s['reason']}" if s["reason"] else ""))
+    if len(s["agents"]) > 1:
+        for a in s["agents"]:
+            say("  " + T("Agent {0}: Score {1} aus Runde {2}", a["agent"], f"{a['score']:g}", a["round"]))
 
 
 def status(a) -> int:
@@ -168,7 +172,7 @@ def status(a) -> int:
         run = loop.get(a.run)
         _show(run.summary())
         for row in run.rows:
-            say(_line(row))
+            say(_line(row, len(run.state["agents"]) > 1))
     else:
         runs = loop.every()
         for run in runs:

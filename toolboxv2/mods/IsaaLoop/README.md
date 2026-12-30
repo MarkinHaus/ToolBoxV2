@@ -30,6 +30,14 @@ Quelle (`source` in `env.yaml`):
 
 Beim leeren Start muss `eval.py` auch den leeren Stand bestehen lassen, z. B. `result(True, 0.0)`.
 
+Mehrere Agents gleichzeitig (`mode` in `env.yaml`):
+
+```yaml
+mode: {agents: 4, share: half}      # half, all oder none
+```
+
+Jeder Agent hat eigenen Container und eigenen Stand. Am Anfang einer Runde bekommt bei `half` die Hälfte der anderen den besten Stand als `.peers/best/`, vorher wird er nachgemessen. Bei zwei Agents geschieht das nur jede zweite Runde. Wer wann was bekommen hat, steht im Lauf-Ordner in `exchange.jsonl`. `limits` gilt je Agent, Tokens fallen für jeden an.
+
 Offene Änderungen im Git-Projekt: `start` verlangt `--with-changes` (sie gehören zum Ausgangsstand) oder `--only-committed` (sie bleiben außen vor).
 
 ## Paket

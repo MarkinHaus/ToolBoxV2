@@ -139,6 +139,7 @@ Ergebnis: `{"pass": true, "score": 1.18, "metrics": {…}, "notes": "…"}`
 | ✅ | Import-/Export-Sperre greift, folgt Symlinks, ganze Ordner erlaubbar: `with_sandbox(import_dirs=[…])` |
 | ✅ | `with_only_custom_tools(keep=[…])`, `with_private_global(…)`, auch für Sub-Agents |
 | ✅ | Privates `/global` ist im Container nur lesbar. Sonst könnte er per Symlink Host-Dateien über das VFS öffnen |
+| ✅ | `with_sandbox(alone=True)`: Agents erreichen die Container der anderen nicht, das Internet schon |
 | ✅ | CPU-/RAM-Limit, Port nur an `127.0.0.1`, sicherer Parallelstart |
 | ✅ | `with_docker()`, `with_lsp()`, `with_sub_agents()` wirken |
 | offen | Netz aus für den Agent-Container: `--network none` trennt auch die Sandbox-API, braucht eine eigene Lösung |
@@ -191,7 +192,7 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 
 ## 13. Festlegungen aus den Tests (OODA 3, Schritt 3: `parallel`)
 
-`tests/test_parallel.py`. **Wartet auf Freigabe.** Noch nicht gebaut, alle Tests sind rot.
+`tests/test_parallel.py`. Freigegeben und **eingefroren**. Stand: gebaut, siehe [`OODA4_bericht.md`](OODA4_bericht.md).
 
 | # | Festlegung |
 |---|---|
