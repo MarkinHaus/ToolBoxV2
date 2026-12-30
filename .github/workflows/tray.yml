@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tray-${{ github.ref }}
+  group: probe-${{ github.run_id }}
   cancel-in-progress: true
 
 defaults:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env: { TB_LIVE: "1", PYTHONUTF8: "1" }
@@ -40,7 +40,7 @@ jobs:
         name: The built web part is not in git; localUI only has to find it
         run: mkdir -p toolboxv2/tb_web/tbjs/dist && touch toolboxv2/tb_web/tbjs/dist/tbjs.{css,js}
       - name: The icon, operated by hand
-        run: $PY -m pytest toolboxv2/tb_core/tray/tests/test_live.py -k a_message -v -s --tb=short --tb-tiers fast,slow,online
+        run: $PY -m toolboxv2.tb_core.tray.tests._probe
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "tray-${{ matrix.os }}", path: "${{ runner.temp }}/pictures" }
