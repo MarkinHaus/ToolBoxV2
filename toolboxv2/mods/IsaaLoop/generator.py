@@ -8,7 +8,6 @@ import hashlib
 import json
 import math
 import os
-import shlex
 import shutil
 import tempfile
 import uuid
@@ -22,7 +21,7 @@ from toolboxv2.tb_core.lang import T
 from .agent import Clock, forget, open_session
 from .evalrun import DockerError, Eval, alive, image
 from .loop import LoopError, _measure, alone, mine, on_signals, root, sweep
-from .package import DRAFT, Package, PackageError, git_root, load
+from .package import DRAFT, Package, PackageError, command, git_root, load
 from .source import SourceError, Workspace, git
 
 BASE_RUNS = 5                                           # so often the start is measured to know the noise
@@ -68,7 +67,7 @@ eval.py runs as root in a fresh container without network:
   from loop_eval import NEW, BASE, HOLDOUT, REPEAT, run, result
   out = run(["python", "-m", "pytest", "-q"], cwd=NEW)      # code of the project only with run(), never by import;
                                                             # out.seconds: how long that program took
-  result(out.returncode == 0, score=1.0, metrics={}, notes=out.stdout[-500:])
+  result(out.returncode == 0, score=1.0, metrics={}, notes=(out.stdout + out.stderr)[-500:])
 NEW is the changed state, BASE the start of the run, HOLDOUT the folder holdout/ of the package, which only eval.py can \
 read. Everything the project prints can be faked by the agent: check the behaviour, take the time with run(...).seconds or in eval.py, compare \
 NEW with BASE where that takes out the noise of the machine. Tests of the project belong into source.forbid.
@@ -436,7 +435,7 @@ def _talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
                     line = ask("> ", False)
                 if line is None:
                     if g.state["talk"]:
-                        say("\n" + T("Entwurf gespeichert. Weiter mit: {0}", f"new {shlex.quote(str(g.folder))}"))
+                        say("\n" + T("Entwurf gespeichert. Weiter mit: {0}", command("new", g.folder, model)))
                     return False
                 if not line:
                     continue

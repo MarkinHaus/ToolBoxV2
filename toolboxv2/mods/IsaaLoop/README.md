@@ -96,8 +96,10 @@ Beispiel von Hand geschrieben: [`examples/tb_data`](examples/tb_data).
 from loop_eval import BASE, NEW, run, result
 
 tests = run(["python", "-m", "pytest", "-q"], cwd=NEW)
-result(tests.returncode == 0, score=1.0, metrics={}, notes=tests.stdout[-500:])
+result(tests.returncode == 0, score=1.0, metrics={}, notes=(tests.stdout + tests.stderr)[-500:])
 ```
+
+pytest ist im Image nicht dabei, dafür in `env.yaml`: `setup: [pip install pytest]`.
 
 Projekt-Code immer über `run(…)` starten: Er läuft als anderer Nutzer und kann weder `holdout/` lesen noch das Ergebnis schreiben. Ein `import` des Projekts in `eval.py` hebt diesen Schutz auf.
 

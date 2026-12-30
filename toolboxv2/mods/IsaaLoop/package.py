@@ -1,6 +1,8 @@
 """The loop package: agenttask.md, eval.py, env.yaml, optional holdout/ and start/ (specs §3)."""
 import math
 import os
+import shlex
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Annotated, Literal, Optional
@@ -102,7 +104,14 @@ def git_env() -> dict:
         "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_IMPLICIT_WORK_TREE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE")}
 
 
+def command(action: str, folder: Path, model: str = "") -> str:
+    """A command that works when it is pasted."""
+    return f"python -m toolboxv2.mods.IsaaLoop {action} {shlex.quote(str(folder))}" + (f" --model {model}" if model else "")
+
+
 def git_root(folder: Path) -> Optional[Path]:
+    if not shutil.which("git"):
+        raise PackageError(T("git ist nicht installiert"))
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, env=git_env(), capture_output=True, text=True)
     if r.returncode == 0:
         return Path(r.stdout.strip()).resolve()
@@ -154,7 +163,7 @@ def load(folder, draft: bool = False, project: bool = True) -> Package:
     if not folder.is_dir():
         raise PackageError(T("Paket-Ordner {0} gibt es nicht", folder))
     if (folder / DRAFT).exists() and not draft:
-        raise PackageError(T("{0} ist ein Entwurf ohne Freigabe. Weiter mit: {1}", folder, f"new {folder}"))
+        raise PackageError(T("{0} ist ein Entwurf ohne Freigabe. Weiter mit: {1}", folder, command("new", folder)))
     problems = [T("{0} fehlt", n) for n in ("agenttask.md", "eval.py", "env.yaml") if not (folder / n).is_file()]
     package = None
     if (folder / "env.yaml").is_file():

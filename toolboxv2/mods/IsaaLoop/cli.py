@@ -2,7 +2,6 @@
 import argparse
 import json
 import os
-import shlex
 import signal
 import sys
 import time
@@ -122,6 +121,7 @@ def _models(a, now: str = "") -> str:
 
 def new(a) -> int:
     from .generator import talk
+    from .package import command
     model = _models(a)
 
     def tell(**what):
@@ -139,9 +139,8 @@ def new(a) -> int:
     if a.json:
         tell(approved=True)
         return 0
-    folder = shlex.quote(str(a.package.expanduser().resolve()))
-    say(T("Freigegeben. Los geht es mit: {0}", f"python -m toolboxv2.mods.IsaaLoop start {folder}"
-          + (f" --model {model}" if a.model or a.fast or a.complex else "")))
+    say(T("Freigegeben. Los geht es mit: {0}", command("start", a.package.expanduser().resolve(),
+                                                       model if a.model or a.fast or a.complex else "")))
     return 0
 
 

@@ -40,7 +40,7 @@ def git(folder, *args, env=None, input=None, text=True):
                         "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.relative=false",
                         "-c", "diff.context=3", "-c", "diff.interHunkContext=0",
                         *map(str, args)],
-                       cwd=folder, capture_output=True, input=input, env={**git_env(), **(env or {})})
+                       cwd=folder, capture_output=True, input=input, env={**git_env(), "LANGUAGE": "en", **(env or {})})
     if r.returncode:
         raise SourceError(f"git {' '.join(map(str, args[:3]))}: {r.stderr.decode(errors='replace').strip()[-800:]}")
     return r.stdout.decode(errors="surrogateescape").strip() if text else r.stdout
@@ -118,7 +118,9 @@ class Workspace:
             self.whole.touch()
         if is_git:
             if head:
-                git(self.repo, "fetch", "-q", "--no-tags", "--depth", "1", root.as_uri(), "HEAD")
+                git(self.repo, "fetch", "-q", "--no-tags", "--depth", "1",
+                    # git has just accepted the project, but asks once more about its .git
+                    "--upload-pack", "git -c safe.directory=* upload-pack", root.as_uri(), "HEAD")
                 git(self.repo, "checkout", "-q", "--detach", head)
             else:
                 self._commit(self.repo, "start")

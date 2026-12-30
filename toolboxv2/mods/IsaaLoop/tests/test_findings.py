@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tarfile
 import time
@@ -475,6 +476,12 @@ class Files(LoopTest):
                     git_root(folder)
             with self.assertRaises(PackageError):
                 self.begin(project)
+        config = self.e.root / "gitconfig"
+        # What git tells the user to do has to be enough. The run belongs to the user, here it has to be named too
+        own = [self.e.root / "laufeigen" / x for x in ("repo", "repo/.git", "tree")]
+        config.write_text("[safe]\n" + "".join(f"\tdirectory = {x}\n" for x in (project, *own)))
+        with mock.patch.dict(os.environ, GIT_TEST_ASSUME_DIFFERENT_OWNER="1", GIT_CONFIG_GLOBAL=str(config)):
+            self.begin(project, name="eigen")
         git(project, "worktree", "add", "-q", "../wt")
         project.rename(self.e.root / "woanders")
         with self.assertRaisesRegex(PackageError, "wt"):
@@ -514,6 +521,20 @@ class Files(LoopTest):
         self.assertFalse((project / "src/daten").is_symlink())
         self.assertEqual("1\n", (project / "src/value.txt").read_text())
 
+    def test_without_git(self):
+        package = self.e.package(self.e.project())
+        with mock.patch("shutil.which", return_value=None), self.assertRaisesRegex(PackageError, "git"):
+            load(package)
+
+    def test_what_a_full_disk_looks_like(self):
+        from toolboxv2.mods.IsaaLoop import loop
+        free = shutil.disk_usage(self.e.root)
+        with mock.patch.object(loop, "root", lambda: self.e.root):
+            self.assertTrue(loop._full(OSError(28, os.strerror(28))))
+            self.assertFalse(loop._full(SourceError("unable to write file x")))
+            with mock.patch.object(shutil, "disk_usage", return_value=free._replace(free=0)):
+                self.assertTrue(loop._full(SourceError("unable to write file x")))
+
     def test_a_full_disk_is_not_the_fault_of_the_agent(self):
         from toolboxv2.mods.IsaaLoop import loop
         self.begin(self.e.project())
@@ -522,6 +543,7 @@ class Files(LoopTest):
         def judge(text):
             self.space.take = mock.Mock(side_effect=shutil.Error([("a", "b", text)]))
             return asyncio.run(loop._judge(run, self.space.package, self.space, None, {"agent": 1, "commit": self.base}, {}, 1, work))
+        self.enterContext(mock.patch.object(loop, "root", lambda: self.e.root))
         self.assertEqual("discard", judge("[Errno 36] File name too long")["decision"])
         with self.assertRaisesRegex(loop.Broken, "No space"):
             judge("[Errno 28] No space left on device")
@@ -774,6 +796,18 @@ result(first, 1, notes="VERSTELLT")
         self.e.start(self.e.package(self.e.root / "projekt"))
         self.assertEqual((False, False, []), (left.exists(), late.exists(), self.e.containers()))
         self.assertEqual("fertig", self.e.status()["state"])
+
+    def test_a_full_disk_pauses(self):
+        self.e.model([value(3), submit()])
+        package = self.e.package(self.e.project())
+        code = ("import sys; from pathlib import Path; from toolboxv2.mods.IsaaLoop import cli, source\n"
+                "def full(*a): raise OSError(28, 'No space left on device')\n"
+                "source.Workspace._unpack = full\n"
+                "sys.exit(cli.main(sys.argv[1:]))")
+        r = subprocess.run([sys.executable, "-c", code, "start", str(package), "--model", "openai/loop"], cwd=self.e.root,
+                           env=self.e.env(), capture_output=True, text=True, timeout=90)
+        self.assertEqual(("pausiert", 0), (self.e.status()["state"], self.e.status()["round"]), r.stdout + r.stderr)
+        self.assertIn("No space", self.e.status()["reason"])
 
     def test_a_provider_that_never_answers_pauses(self):
         self.e.model([lambda b: time.sleep(12) or 500])

@@ -438,6 +438,12 @@ def on_signals(handler) -> None:
             signal.signal(number, handler)
 
 
+def _full(e: Exception) -> bool:
+    """Is it the disk? git does not always give the reason."""
+    return any(os.strerror(n) in str(e) for n in (errno.ENOSPC, errno.EDQUOT, errno.EIO)) \
+        or shutil.disk_usage(root()).free < 1024 ** 2
+
+
 async def _job(active, id: str) -> dict:
     run = Run(id)
     package, state = run.package, run.state
@@ -465,7 +471,9 @@ async def _job(active, id: str) -> dict:
             active.save({"round": state["round"]})      # ends here if somebody asked for a pause
         run._write("state.json", state | {"reason": reason, "ended": runs.DONE})
         return {"reason": reason, "best": state["best"]}
-    except (Broken, DockerError, ModelDead, SandboxDead) as e:
+    except Exception as e:
+        if not isinstance(e, (Broken, DockerError, ModelDead, SandboxDead)) and not _full(e):
+            raise
         run._write("state.json", run.state | {"reason": str(e) or type(e).__name__})
         active.pause()
         active.save({"round": state["round"]})
@@ -593,7 +601,7 @@ async def _judge(run: Run, package: Package, space: Workspace, test: Eval, mine:
         # Files that no project can have. Anything else that git reports is not the fault of the agent
         if type(e) is SourceError and "invalid path" not in str(e):
             raise
-        if any(os.strerror(n) in str(e) for n in (errno.ENOSPC, errno.EDQUOT, errno.EIO)):
+        if _full(e):
             raise Broken(str(e)) from None
         return row(mine["commit"], Verdict(False, None, notes=f"{type(e).__name__}: {e}"), "discard")
     if new is None and work.failed:                     # would fail the same way in every round

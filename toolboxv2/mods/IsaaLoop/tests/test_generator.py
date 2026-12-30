@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
-from loop_env import EVAL, LoopTest, call, git, submit, value             # noqa: E402
+from loop_env import EVAL, LOOP, LoopTest, call, git, submit, value             # noqa: E402
 
 NOISY = EVAL.replace("result(value <= limit, value,",
                      "import random\nresult(value <= limit, value + random.random() / 5,")
@@ -126,8 +126,9 @@ class Generator(LoopTest):
 
     def test_going_on_later(self):
         project = self.e.project()
-        self.new([say("FRAGE-EINS")], "ziel", "ANTWORT-EINS", source=project, code=None)
-        self.refuses_to_start()
+        out = self.new([say("FRAGE-EINS")], "ziel", "ANTWORT-EINS", source=project, code=None)
+        self.assertIn(f"python -m {LOOP} new {self.package} --model openai/loop", out)          # works when it is pasted
+        self.assertIn(f"python -m {LOOP} new {self.package}", self.e.start(self.package, code=1))
         steps = [*files(), self_test(), say("Fertig.")]
         self.model = self.e.model()
         self.model.rounds = [steps, steps]                  # the talk so far may arrive as messages or as text

@@ -254,3 +254,17 @@ Auftrag: Geheimnisse, Datensicherheit, noch nicht geprüfte Abläufe. **7 Fehler
 | Volle Platte beim Übernehmen einer Runde zählte als verworfen | Pause |
 | Volle Platte bei `apply` ohne Git sperrte jedes weitere | wiederholbar |
 | Klein: halbe Kopie bei `--to`, stummes Ende bei voller Platte, relativer Zielordner in der UI | behoben |
+
+## Neunte Gegenprüfung
+
+Auftrag: die letzten Korrekturen, isaa für alle anderen, der erste Tag eines neuen Nutzers nach README. **Urteil: bereit zum Mergen.** 5 kleine Fehler, alle behoben:
+
+| Fund | Lösung |
+|---|---|
+| Fehlte pytest im Eval-Image, war die Begründung leer | Beispiel nimmt auch die Fehlerausgabe, README nennt `setup` |
+| „Weiter mit: new …“ ließ sich nicht einfügen | ganzer Befehl mit Modell |
+| Volle Platte beim Übernehmen einer Runde: nicht auf jedem Weg eine Pause | jetzt immer |
+| Nach `safe.directory` für ein fremdes Repo kam noch eine zweite Rückfrage | reicht einmal |
+| `check` ohne Git: „Unerwarteter Fehler“ | „git ist nicht installiert“ |
+
+**Für die Versionshinweise:** `sandbox_import` und `sandbox_export` erlauben für alle Agents nur noch den VFS-Ordner und `TB_SANDBOX_*_DIRS`. Vorher ging jeder Ordner des Rechners. Die Ablehnung nennt die Einstellung.
