@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karte tb_core</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#d8e8ec,#08080d);--pane:light-dark(#f3f9fb,#10101a);--ink:light-dark(#0a1a1f,#e2e2e8);--soft:light-dark(#3f5057,#a2a2ae);
+--edge:light-dark(#a9c0c8,#33333f);--fill:light-dark(oklch(48% .18 230),oklch(52% .17 230));
+--kern:light-dark(oklch(41% .15 230),oklch(74% .12 230));--spaeter:light-dark(oklch(43% .17 305),oklch(76% .12 305));
+--bleibt:light-dark(#5b6d75,#8b8b99);--abloesen:light-dark(oklch(43% .1 70),oklch(78% .13 80));--pruefen:light-dark(oklch(45% .19 25),oklch(74% .15 25))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'IBM Plex Sans',system-ui,sans-serif}
+code,.m{font-family:'IBM Plex Mono',ui-monospace,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}
+.w{max-width:1400px;margin:auto;padding:0 max(16px,2.5vw)}
+header.w{padding-top:26px}h1{font-size:clamp(28px,3.6vw,42px);line-height:1.08;margin:0 0 10px;font-weight:600;text-wrap:balance}
+h2{font-size:25px;line-height:1.2;margin:0 0 8px;font-weight:600}h3{font-size:18px;margin:26px 0 6px;font-weight:600}
+p{max-width:74ch;margin:0 0 12px}.soft{color:var(--soft)}
+nav{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--edge)}
+nav .w{display:flex;gap:4px;overflow-x:auto}
+nav a{flex:none;padding:11px 14px;color:var(--soft);text-decoration:none;border-bottom:2px solid transparent}
+nav a[aria-current]{color:var(--ink);border-color:var(--fill);font-weight:600}
+section{padding-block:22px 60px}section[hidden]{display:none}
+button,input{font:inherit;color:inherit;min-height:44px;border:1px solid var(--edge);border-radius:6px;background:var(--pane);padding:6px 14px}
+button{cursor:pointer}button.main{background:var(--fill);border-color:var(--fill);color:#fff}
+:focus-visible{outline:2px solid var(--kern);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:10px}
+.bar input[type=search]{width:min(340px,100%)}.bar label{display:flex;gap:7px;align-items:center;min-height:44px}
+input[type=checkbox]{min-height:0;width:18px;height:18px;accent-color:var(--fill)}
+#pfad{display:flex;flex-wrap:wrap;gap:2px;align-items:center;margin-bottom:8px}
+#pfad button{border:0;background:none;padding:4px 8px;color:var(--kern);text-decoration:underline;text-underline-offset:3px}#pfad b{padding:4px 8px}
+.g{display:grid;gap:18px;align-items:start}
+@media(min-width:1080px){.g{grid-template-columns:minmax(0,1fr) 370px}#info{position:sticky;top:62px;max-height:calc(100vh - 80px);overflow:auto}}
+.box{background:var(--pane);border:1px solid var(--edge);border-radius:12px}
+#graph{overflow:auto}#info{padding:16px 18px}
+svg{display:block}svg text{fill:var(--ink);font:13.5px 'IBM Plex Sans',system-ui,sans-serif}svg .s{fill:var(--soft);font-size:12px}svg .h{fill:var(--soft);font-size:13px;font-weight:600}
+.n{cursor:pointer}.n rect{fill:var(--bg);stroke:var(--edge)}.n:hover rect{stroke:var(--ink)}.n.on rect{stroke:var(--kern);stroke-width:2.5}
+.n.off{opacity:.32}.e{fill:none;stroke:var(--soft);opacity:.33}.e.on{opacity:.95;stroke:var(--kern)}.e.off{opacity:.05}
+.e.bad{stroke:var(--pruefen);opacity:.6}.e.bad.off{opacity:.07}.e.bad.on{opacity:1}.e.l{stroke-dasharray:5 4}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;padding:10px 14px;border-top:1px solid var(--edge)}
+.v{display:inline-flex;align-items:center;gap:7px}.v::before{content:"";flex:none;width:11px;height:11px;border-radius:50%;background:var(--c)}
+#info h2{font-size:21px;overflow-wrap:anywhere}#info p{margin-bottom:8px}
+details{border-top:1px solid var(--edge)}summary{cursor:pointer;padding:9px 0;display:flex;justify-content:space-between;gap:10px}
+summary::after{content:attr(data-n);color:var(--soft)}details ul{list-style:none;margin:0 0 10px;padding:0}
+details li{font-size:13.5px;padding:3px 0;line-height:1.4}
+li button,td button{min-height:0;border:0;background:none;padding:2px 0;text-align:left;color:var(--kern);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.t{overflow-x:auto;margin:8px 0 22px}table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--edge)}th{color:var(--soft);font-weight:600}
+td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:700px){.stack thead{display:none}.stack tr{display:block;padding:10px 0;border-bottom:1px solid var(--edge)}.stack td{display:block;border:0;padding:2px 0;text-align:left!important}.stack td[data-l]::before{content:attr(data-l) ": ";color:var(--soft)}}
+.pick{border-color:var(--kern)}.opt{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));margin:14px 0 26px}
+.opt>div{padding:16px 18px}.opt h3{margin-top:0}
+ol.plan{list-style:none;padding:0;margin:14px 0 26px}ol.plan li{display:grid;grid-template-columns:38px minmax(0,1fr);gap:4px 12px;padding:13px 0;border-bottom:1px solid var(--edge)}
+ol.plan b.z{font-size:22px;line-height:1.2;color:var(--kern);grid-row:span 2}ol.plan p{margin:0}
+</style></head><body>
+<header class="w">
+<h1>App zieht in den Kern, aber in Teilen und nicht als Datei</h1>
+<p>Der Kern in <code>utils</code> ist klein: <b id="f1"></b> der <b id="f2"></b> Dateien. Verschiebt man <code>toolbox.py</code> einfach so, hängen Farben, Doku-System und Testhilfen mit dran. Deshalb zuerst abkoppeln, dann umziehen. Der Rest von <code>utils</code> bleibt oder folgt später.</p>
+</header>
+<nav><div class="w" id="nav"><a href="#graph">Graph</a><a href="#umzug">Was zieht um</a><a href="#probleme">Probleme heute</a><a href="#danach">Reihenfolge und danach</a></div></nav>
+<main class="w">
+
+<section id="s-graph">
+<div class="bar">
+<input type="search" id="suche" list="namen" placeholder="Datei oder Methode suchen" aria-label="Datei oder Methode suchen"><datalist id="namen"></datalist>
+<label><input type="checkbox" id="o-lazy" checked> Importe erst in Funktionen</label>
+<label><input type="checkbox" id="o-test"> Tests</label>
+<label><input type="checkbox" id="o-bad"> nur Verstöße</label>
+</div>
+<div id="pfad"></div>
+<div class="g"><div class="box"><div id="graph"></div><div class="key" id="key"></div></div><aside class="box" id="info" aria-live="polite"></aside></div>
+</section>
+
+<section id="s-umzug" hidden>
+<h2>Empfehlung: zerlegen und alte Namen weiterleiten</h2>
+<div class="opt">
+<div class="box"><h3>A. In utils lassen</h3><p>Kein Aufwand. Aber <code>tb_core</code> braucht <code>get_app</code> an vielen Stellen und dürfte es nach Regel 16 nie importieren. Die Restliste würde nie leer.</p><p class="soft">Nicht empfohlen</p></div>
+<div class="box"><h3>B. Datei verschieben</h3><p>Schnell. <code>toolbox.py</code> zieht über seine festen Importe <span id="b1"></span> Dateien mit <span id="b2"></span> Zeilen mit. Nicht zum Kern gehören davon: <span id="b3" class="m"></span>.</p><p class="soft">Nicht empfohlen</p></div>
+<div class="box pick"><h3>C. Zerlegen, Hülle behalten</h3><p>Teile <code>types</code>, <code>registry</code>, <code>loader</code>, <code>runner</code>, <code>tasks</code>, <code>app</code> in <code>tb_core/app</code>. <code>App</code> bleibt mit denselben Namen, die alten Pfade leiten weiter. Kein Mod muss sich ändern.</p><p><b>Empfohlen</b>, wie in OODA 1 Q1 und Q2</p></div>
+</div>
+
+<h3>Was am Kern hängt und vorher ab muss</h3>
+<p>Regel 16 verbietet <code>tb_core</code> jeden Import aus <code>utils</code>, auch in Funktionen. Was der Kern von dort braucht, muss <code>utils</code> also von außen einstecken. Das Muster gibt es schon: <code>_wire_web()</code> in <code>toolboxv2/__init__.py</code>.</p>
+<div class="t"><table class="stack"><thead><tr><th>Was hängt dran</th><th>Wo</th><th>Lösung</th></tr></thead><tbody>
+<tr><td><code>Style</code>, <code>Spinner</code></td><td>47 Farb-Aufrufe in <code>toolbox</code>, <code>getting_and_closing_app</code> und <code>main_tool</code>, dazu 5 Spinner</td><td>Log ohne Farbe über <code>tb_logger</code>, sichtbare Ausgabe über eine Funktion, die <code>utils</code> einsteckt</td></tr>
+<tr><td><code>mkdocs</code> (3 806 Zeilen)</td><td><code>App.__init__</code>, bei jedem Start</td><td>Einsteckpunkt, geladen bei erster Benutzung</td></tr>
+<tr><td><code>all_functions_enums</code></td><td><code>types.py</code> holt sich daraus mit <code>*</code> auch <code>dataclass</code> und <code>Enum</code></td><td>direkt aus der Standardbibliothek importieren</td></tr>
+<tr><td><code>helper_test_functions</code></td><td>Testläufer in <code>AppType</code></td><td>Testläufer bleibt in <code>utils</code></td></tr>
+<tr><td><code>FileHandler</code></td><td><code>app.config_fh</code>, 8 Nutzer</td><td>zieht mit um, braucht nur <code>tb_data</code></td></tr>
+<tr><td><code>Session</code></td><td><code>app.session</code>, 7 Nutzer</td><td>Einsteckpunkt bis zum CloudM-Umbau</td></tr>
+<tr><td><code>cli_worker_manager</code></td><td><code>AppType.start_server</code>, ohne Nutzer</td><td>löschen</td></tr>
+<tr><td>Proxy und Erststart</td><td><code>getting_and_closing_app</code></td><td>Proxy-Funktion bleibt in <code>utils</code>, Erststart wird eingesteckt</td></tr>
+</tbody></table></div>
+
+<h3>Jede Datei aus utils</h3>
+<div class="t"><table class="stack" id="alle"><thead><tr><th>Datei</th><th>Wohin</th><th class="r">Zeilen</th><th class="r">Nutzer</th><th>Warum</th></tr></thead><tbody></tbody></table></div>
+<p class="soft">Nutzer: Dateien ohne Tests, die daraus importieren. Befehle, die <code>__main__</code> über ihren Namen lädt, zählen nicht mit und können deshalb 0 haben.</p>
+</section>
+
+<section id="s-probleme" hidden>
+<h2>Was heute nicht stimmt</h2>
+<p>K1 bis K12 stehen in OODA 1. Ich habe sie am 30.12.2026 neu laufen lassen (Linux, Python 3.12). Alle außer K11 bestätigt, K4 und K12 genauer eingegrenzt. K11 lief nicht noch einmal.</p>
+<h3>Neu, wichtig für den Umzug</h3><div class="t"><table class="stack" id="neu"><thead><tr><th>Nr.</th><th>Fund</th><th>Folge</th><th>Im Graph</th></tr></thead><tbody></tbody></table></div>
+<h3>Aus OODA 1</h3><div class="t"><table class="stack" id="kalt"><thead><tr><th>Nr.</th><th>Fund</th><th>Heutiger Lauf</th><th>Im Graph</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<section id="s-danach" hidden>
+<h2>Reihenfolge</h2>
+<p>Gegenüber OODA 1 §7 ist Schritt 3 neu: erst in <code>utils</code> abkoppeln, dann umziehen. So lässt sich jeder Schritt einzeln prüfen.</p>
+<ol class="plan">
+<li><b class="z">1</b><b>Verhalten festhalten</b><p>Tests gegen den heutigen Kern, auch für K1 bis K10.</p></li>
+<li><b class="z">2</b><b><code>toolboxv2/__init__.py</code> lädt erst bei Benutzung</b><p>Auch <code>utils/__init__</code> und <code>utils/extras/__init__</code>, sonst kommen Desktop-Dateien weiter mit.</p></li>
+<li><b class="z">3</b><b>Abkoppeln, noch in <code>utils</code></b><p>Farben, Doku-System, Testläufer, Session und Erststart über Einsteckpunkte. <code>start_dir</code> aus <code>tb_root_dir</code> statt aus dem Dateipfad.</p></li>
+<li><b class="z">4</b><b><code>types</code>, <code>registry</code>, <code>runner</code> umziehen</b><p>Alte Pfade leiten weiter.</p></li>
+<li><b class="z">5</b><b><code>loader</code>, <code>tasks</code>, <code>app</code>, <code>get_app</code> umziehen</b><p>K1 bis K9 dabei beheben.</p></li>
+<li><b class="z">6</b><b>Restliste von <code>tb_core</code> leeren</b><p><span id="d1"></span> Dateien: <span id="d2" class="m"></span></p></li>
+</ol>
+<h2>Was nach dem Kern kommt</h2>
+<div class="t"><table class="stack"><thead><tr><th>Baustelle</th><th>Warum erst danach</th><th>Was dann wegfällt</th></tr></thead><tbody>
+<tr><td><b>Alter Fernzugriff</b></td><td><code>DaemonApp</code> und <code>ProxyApp</code> hängen direkt an <code>App</code></td><td>die Gruppe Daemon, Proxy, Broadcast. <code>tb_com</code> übernimmt</td></tr>
+<tr><td><b>CloudM-Umbau</b></td><td>braucht <code>app.data</code> aus dem neuen Kern. Aufgaben C1 bis C6 in <code>tb_data/specs.md</code> §19.3</td><td><code>scoped_storage</code>, <code>blobs</code>, <code>config_fh</code>, Mod <code>DB</code>; Entscheidung über <code>session</code></td></tr>
+<tr><td><b>Feature-Pakete</b></td><td>die Dateiliste stimmt erst, wenn der Kern an seinem Platz liegt (N5)</td><td>veraltete Einträge in <code>features/*/feature.yaml</code></td></tr>
+<tr><td><b>Mods umstellen</b></td><td>die Weiterleitung hält solange alles am Laufen</td><td>die alten Pfade in <code>utils</code></td></tr>
+<tr><td><b><code>tb_tauri</code></b></td><td>steht über <code>tb_core</code>, ist noch leer</td><td>offen</td></tr>
+</tbody></table></div>
+<h2>Entscheidungen für dich</h2>
+<p>Zusätzlich zu Q1 bis Q12 in OODA 1, die noch offen sind.</p>
+<div class="t"><table class="stack"><thead><tr><th>Nr.</th><th>Frage</th><th>Empfehlung</th></tr></thead><tbody>
+<tr><td>D1</td><td>Wie kommt der Kern an Teile, die in <code>utils</code> bleiben? Q7 und Q9 sagen „lädt sie bei Benutzung“, Regel 16 verbietet genau das.</td><td>Einsteckpunkte. <code>utils</code> meldet sich beim Kern an, der Kern importiert nichts</td></tr>
+<tr><td>D2</td><td>Zieht <code>FileHandler</code> mit um?</td><td>Ja, bis zum CloudM-Umbau. Sonst lässt sich <code>app.config_fh</code> nicht halten</td></tr>
+<tr><td>D3</td><td>Wie leiten die alten Pfade weiter?</td><td>Alter und neuer Pfad liefern dasselbe Modul, keine Kopie der Namen. Sonst ändern Tests, die <code>registered_apps</code> ersetzen, die falsche Stelle</td></tr>
+<tr><td>D4</td><td>Die Restliste (Schritt 6) sofort oder nach dem Kern?</td><td>Danach. Der Umzug bleibt sonst nicht prüfbar</td></tr>
+</tbody></table></div>
+</section>
+<p class="soft">Stand <span id="stand"></span>. Aus dem Quelltext gelesen, neu erzeugen mit <code>python docs/devdocs/tb_way/tb_core/karte.py</code>. Aufrufe von App-Methoden sind am Namen erkannt (<code>app</code>, <code>_app</code>, <code>tb_app</code>, <code>get_app()</code>), einzelne können fehlen oder zu viel sein.</p>
+</main>
+<script>
+const DATA=/*DATEN*/null;
+{
+const $=i=>document.getElementById(i),N=DATA.nodes,F=DATA.facts,by={},esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';'),num=n=>(n||0).toLocaleString('de-DE');
+const V={kern:'zieht in den Kern',spaeter:'zieht später nach tb_core',bleibt:'bleibt in utils',abloesen:'wird ersetzt',pruefen:'kein Aufrufer gefunden'};
+N.forEach((n,i)=>{by[n.id]=n;n.i=i;n.k=[];n.in=[];n.out=[]});N.forEach(n=>{if(n.p)by[n.p].k.push(n);else n.col??=0});
+const E=DATA.edges.map(([s,t,k,ls])=>({s:N[s],t:N[t],k,ls}));E.forEach(e=>{e.s.out.push(e);e.t.in.push(e)});
+const chain=n=>{const r=[];for(;n;n=by[n.p])r.push(n);return r},top_=n=>chain(n).at(-1),sub=n=>[n,...n.k.flatMap(sub)],isTest=n=>top_(n).id==='a:tests';
+const inner=n=>chain(n).some(x=>x.id==='toolboxv2.utils.toolbox'||x.id==='toolboxv2.utils.system.types');
+const old=n=>{const t=top_(n);return t.col===1||['a:mods','a:flows','a:start'].includes(t.id)};
+const bad=e=>{const a=top_(e.s),b=top_(e.t);return a!==b&&((a.col===1&&b.col===0)||(a.id==='a:tb_core'&&old(e.t)))};
+let focus=null,sel=by['g:kern'];
+const lines=n=>n.k.length&&!n.n?n.k.reduce((a,k)=>a+lines(k),0):n.n||0;
+const name=n=>n.id[0]==='m'?'App.'+n.l:n.l;
+function use(e){return (e.k!=='l'||$('o-lazy').checked)&&($('o-test').checked||!(isTest(e.s)||isTest(e.t)))&&(!$('o-bad').checked||bad(e))}
+
+function view(){
+  // what stands in the middle, and how each edge maps to the boxes that are visible
+  const all=focus?sub(focus):N,inside=new Set(all),deep=focus&&inner(focus),up=new Set(focus?chain(focus):[]);
+  let kids=focus?(focus.k.length?[...focus.k]:[focus]):N.filter(n=>!n.p);
+  if(!$('o-test').checked)kids=kids.filter(k=>k.id!=='a:tests');
+  const es=E.filter(e=>use(e)&&(inside.has(e.s)||inside.has(e.t))&&(deep?e.k==='c'||e.s===focus:e.k!=='c'));
+  const kidOf=n=>{const c=chain(n);return c.find(x=>kids.includes(x))||(n===focus?focus:null)};
+  const place=(n,fine)=>{const c=chain(n),i=c.findIndex(x=>!x.p||up.has(by[x.p]));return c[fine?Math.max(0,i-1):i]};
+  const side=(d,fine)=>new Set(es.filter(e=>!inside.has(e[d])).map(e=>place(e[d],fine)));
+  const fine={s:side('s',1).size<=22,t:side('t',1).size<=22};
+  const L=new Map();
+  for(const e of es){
+    const a=inside.has(e.s)?kidOf(e.s):place(e.s,fine.s),b=inside.has(e.t)?kidOf(e.t):place(e.t,fine.t);
+    if(!a||!b||a===b)continue;
+    const ka=inside.has(e.s)?'m'+a.i:'l'+a.i,kb=inside.has(e.t)?'m'+b.i:'r'+b.i,key=ka+'>'+kb;
+    const l=L.get(key)||{ka,kb,a,b,src:new Set(),lazy:true,bad:false};
+    l.src.add(e.s);if(e.k!=='l')l.lazy=false;if(bad(e))l.bad=true;L.set(key,l);
+  }
+  const links=[...L.values()];
+  if(focus&&links.some(l=>l.a===focus&&l.ka==='m'+focus.i)&&!kids.includes(focus))kids.push(focus);
+  return{kids,links};
+}
+const colName=['Nutzer','utils nach Aufgabe','Neue Bausteine'];
+function draw(){
+  const{kids,links}=view(),box=$('graph'),W=Math.max(box.clientWidth,740),w=[0,1,2].map(c=>Math.min(c===1?290:215,W*.29)),X=[26,(W-w[1])/2,W-w[2]-26],P=new Map();
+  const cols=[[],[],[]],deg=k=>links.filter(l=>l.ka===k||l.kb===k).reduce((a,l)=>a+l.src.size,0);
+  if(!focus)kids.forEach(k=>cols[k.col].push({key:'m'+k.i,n:k}));
+  else{
+    cols[1]=kids.map(k=>({key:'m'+k.i,n:k,self:k===focus&&focus.k.length>0}));
+    for(const[c,p]of[[0,'l'],[2,'r']]){const s=new Map();links.forEach(l=>{const k=c?l.kb:l.ka;if(k[0]===p)s.set(k,c?l.b:l.a)});cols[c]=[...s].map(([key,n])=>({key,n}))}
+  }
+  const core=x=>x.n.id==='g:kern'||x.n.id==='a:tb_core'?1e6:0;
+  cols.forEach((c,i)=>c.sort((a,b)=>core(b)+deg(b.key)-core(a)-deg(a.key)));
+  const mid=new Map(cols[1].map((x,i)=>[x.key,i]));
+  if(focus)for(const c of[0,2])cols[c].forEach(x=>{const m=links.flatMap(l=>l.ka===x.key?[mid.get(l.kb)]:l.kb===x.key?[mid.get(l.ka)]:[]);x.o=m.reduce((a,b)=>a+b,0)/m.length}),cols[c].sort((a,b)=>a.o-b.o);
+  const tall=!focus,h=tall?48:34,gap=tall?15:9,H=Math.max(1,...cols.map(c=>c.length))*(h+gap)+46;
+  cols.forEach((c,i)=>{const free=H-46-c.length*(h+gap);c.forEach((x,j)=>P.set(x.key,{...x,x:X[i],y:38+free/2+j*(h+gap),w:w[i],c:i}))});
+  const S=sel&&[...P.values()].find(p=>p.n===sel)?.key,near=new Set([S]);links.forEach(l=>{if(l.ka===S)near.add(l.kb);if(l.kb===S)near.add(l.ka)});
+  const path=l=>{const a=P.get(l.ka),b=P.get(l.kb);if(!a||!b)return'';const ay=a.y+h/2,by_=b.y+h/2;
+    if(a.c===b.c){const right=a.c>0,x=right?a.x+a.w:a.x,d=(right?1:-1)*Math.min(a.c===1?60:22,14+Math.abs(ay-by_)*.18);return`M${x} ${ay-5}C${x+d} ${ay-5} ${x+d} ${by_+5} ${x+(right?5:-5)} ${by_+5}`}
+    const r=a.c<b.c,x1=r?a.x+a.w:a.x,x2=r?b.x-5:b.x+b.w+5,m=(x1+x2)/2;return`M${x1} ${ay+(r?0:6)}C${m} ${ay+(r?0:6)} ${m} ${by_+(r?0:6)} ${x2} ${by_+(r?0:6)}`};
+  const cut=(s,px)=>{const m=Math.floor(px/7.3);return s.length>m?s.slice(0,m-1)+'…':s};
+  const cls=l=>`e${l.lazy?' l':''}${l.bad?' bad':''}${S?(l.ka===S||l.kb===S?' on':' off'):''}`;
+  const heads=focus?[cols[0].length?'nutzt es':'',focus.k.length?focus.l+' enthält':'','wird davon genutzt']:colName;
+  heads[2]=cols[2].length?heads[2]:'';
+  box.innerHTML=`<svg width="${W}" height="${H}" role="group" aria-label="Abhängigkeiten"><defs><marker id="pf" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>`+
+   heads.map((t,i)=>`<text class="h" x="${X[i]}" y="23">${esc(cut(t,w[i]))}</text>`).join('')+
+   links.sort((a,b)=>(a.ka===S||a.kb===S)-(b.ka===S||b.kb===S)).map(l=>`<path class="${cls(l)}" d="${path(l)}" stroke-width="${Math.min(6,1+Math.log2(l.src.size)*.75).toFixed(1)}" marker-end="url(#pf)"><title>${esc(name(l.a))} → ${esc(name(l.b))}: ${l.src.size} ${l.src.size===1?'Stelle':'Dateien oder Methoden'}</title></path>`).join('')+
+   [...P.values()].map(p=>{const n=p.n,z=lines(n),r=z&&(n.v||n.k.length||n.f)?num(z):'',lab=p.self?'eigene Importe':n.l,lx=n.v?26:12;
+    return`<g class="n${p.key===S?' on':S&&!near.has(p.key)?' off':''}" data-i="${n.i}" tabindex="0" role="button" aria-label="${esc(name(n))}" transform="translate(${p.x} ${p.y})"><rect width="${p.w}" height="${h}" rx="6"/>${n.v?`<circle cx="14" cy="${tall?17:h/2}" r="5" fill="var(--${n.v})"/>`:''}<text x="${lx}" y="${tall?21:h/2+5}">${esc(cut(lab,p.w-lx-(tall?8:r.length*7+14)))}</text>${tall?`<text class="s" x="12" y="38">${n.col===1?n.k.length+' Dateien, ':''}${r||0} Zeilen</text>`:r?`<text class="s" x="${p.w-10}" y="${h/2+4}" text-anchor="end">${r}</text>`:''}<title>${esc(name(n))}</title></g>`}).join('')+'</svg>';
+  if(focus&&!links.length)box.insertAdjacentHTML('beforeend','<p style="padding:0 16px" class="soft">Mit diesen Filtern gibt es hier keine Verbindungen.</p>');
+  $('pfad').innerHTML=[null,...(focus?chain(focus).reverse():[])].map((n,i,a)=>i===a.length-1?`<b>${n?esc(n.l):'Überblick'}</b>`:`<button data-i="${n?n.i:-1}">${n?esc(n.l):'Überblick'}</button><span class="soft">›</span>`).join('');
+  info();
+}
+function list(title,es,d){
+  if(!es.length)return'';const g=new Map();
+  for(const e of es){const o=e[d],t=chain(o),k=t.length>1&&!t.at(-1).col&&t.at(-2).k.length?t.at(-2):t.at(-1),lab=k===t.at(-1)?k.l:t.at(-1).l+' / '+k.l,m=g.get(lab)||new Map();m.set(o,[...(m.get(o)||[]),e]);g.set(lab,m)}
+  const files=new Set(es.map(e=>e[d])).size;
+  return`<h3>${title} (${files})</h3>`+[...g].sort((a,b)=>b[1].size-a[1].size).map(([k,m])=>`<details${g.size<3&&m.size<12?' open':''}><summary data-n="${m.size}">${esc(k)}</summary><ul>${[...m].map(([o,x])=>`<li><button class="m" data-i="${o.i}">${esc(o.f?o.f.replace(/^toolboxv2\//,'').replace(/:\d+$/,''):o.l)}${o.id[1]===':'?' '+esc(o.l):''}</button> <span class="soft">Zeile ${[...new Set(x.flatMap(e=>e.ls))].sort((a,b)=>a-b).slice(0,8).join(', ')}${x.some(e=>e.k==='l')?', erst in Funktion':''}${x.some(bad)?', <span style="color:var(--pruefen)">Verstoß</span>':''}</span></li>`).join('')}</ul></details>`).join('');
+}
+function info(){
+  const n=sel||focus;if(!n){$('info').innerHTML='<p class="soft">Kasten antippen, um Einzelheiten zu sehen.</p>';return}
+  const s=new Set(sub(n)),deep=n.id[1]===':'&&'pmt'.includes(n.id[0]),ok=e=>use(e)&&(deep?e.k==='c':e.k!=='c');
+  const i=[],o=[];s.forEach(x=>{x.in.forEach(e=>ok(e)&&!s.has(e.s)&&i.push(e));x.out.forEach(e=>ok(e)&&!s.has(e.t)&&o.push(e))});
+  $('info').innerHTML=`<h2>${esc(name(n))}</h2>${n.f?`<p class="m soft">${esc(n.f)}</p>`:''}${n.v?`<p><span class="v" style="--c:var(--${n.v})"><b>${V[n.v]}</b></span></p>`:''}${n.w?`<p>${esc(n.w)}</p>`:''}${n.d?`<p class="soft">${esc(n.d)}</p>`:''}<p>${num(lines(n))} Zeilen${n.r?', wird bei jedem <code>import toolboxv2</code> geladen':''}</p>`+
+   (n===focus?'':`<button class="main" data-open="${n.i}">${n.k.length?'Hineingehen':'Nachbarn zeigen'}</button>`)+list('Wird genutzt von',i,'s')+list('Nutzt',o,'t');
+}
+const open_=n=>{location.hash=n?'graph/'+n.id:'graph'};
+function hits(ev){const b=ev.target.closest('[data-open],[data-i]');if(!b)return;
+  if(b.dataset.open)return open_(N[b.dataset.open]);const n=N[b.dataset.i];
+  if(b.closest('#graph')){if(sel===n&&n!==focus)return open_(n);sel=n;draw();const again=$('graph').querySelector(`[data-i="${n.i}"]`);again&&again.focus({preventScroll:true})}else open_(n)}
+$('s-graph').addEventListener('click',hits);$('graph').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();hits(e)}});
+['o-lazy','o-test','o-bad'].forEach(i=>$(i).onchange=()=>{if($('o-bad').checked&&!focus)sel=null;draw()});
+const label=n=>n.id.startsWith('toolboxv2')?n.id.slice(10)||'toolboxv2':n.id[1]===':'?(n.id[0]==='m'?'App.':n.id[0]==='t'?'types.':'')+n.l:n.id,find={};
+N.forEach(n=>find[label(n)]=n);$('namen').innerHTML=Object.keys(find).map(k=>`<option value="${esc(k)}">`).join('');
+$('suche').addEventListener('change',e=>{const q=e.target.value.trim().toLowerCase();if(!q)return;const k=Object.keys(find),hit=k.find(x=>x.toLowerCase()===q)||k.find(x=>x.toLowerCase().endsWith('.'+q))||k.find(x=>x.toLowerCase().includes(q));e.target.setCustomValidity(hit?'':'Nichts gefunden');e.target.reportValidity();if(hit){e.target.value='';open_(find[hit])}});
+$('suche').addEventListener('input',e=>e.target.setCustomValidity(''));
+$('key').innerHTML=Object.entries(V).map(([k,t])=>`<span class="v" style="--c:var(--${k})">${t}</span>`).join('')+'<span>gestrichelt: Import erst in Funktionen</span><span style="color:var(--pruefen)">rot: Verstoß, zeigt nach oben oder verletzt Regel 16</span><span>Zahl rechts: Zeilen</span>';
+
+// ---- text sections ----
+const go=(id,t)=>by[id]?`<button data-i="${by[id].i}">${t||esc(name(by[id]))}</button>`:'';const U='toolboxv2.utils.';
+const row=(c,ls=[])=>`<tr>${c.map((x,i)=>`<td${ls[i]?` data-l="${ls[i]}"`:''}>${x}</td>`).join('')}</tr>`;
+const files=N.filter(n=>n.v&&n.id.startsWith('toolboxv2.utils')),order=Object.keys(V),users=n=>new Set(n.in.filter(e=>e.k!=='c'&&!isTest(e.s)).map(e=>e.s)).size;
+files.sort((a,b)=>order.indexOf(a.v)-order.indexOf(b.v)||users(b)-users(a));
+$('alle').tBodies[0].innerHTML=files.map(n=>`<tr><td><button class="m" data-i="${n.i}">${esc(n.f.replace('toolboxv2/utils/',''))}</button></td><td><span class="v" style="--c:var(--${n.v})">${V[n.v]}</span></td><td class="r" data-l="Zeilen">${num(n.n)}</td><td class="r" data-l="Nutzer">${users(n)}</td><td>${esc(n.w)}</td></tr>`).join('');
+$('neu').tBodies[0].innerHTML=[
+['N1','<code>start_dir</code> wird aus dem Ort von <code>toolbox.py</code> berechnet (<code>/utils</code> wird abgeschnitten)','Liegt die Datei in <code>tb_core/app</code>, zeigt es dorthin: <code>get_all_mods</code>, ModManager und Feature-Manager suchen Mods im falschen Ordner','m:__init__'],
+['N2','Die Vorschläge Q7 und Q9 lassen den Kern Teile aus <code>utils</code> bei Benutzung laden. Regel 16 verbietet auch das','Der Wächter-Test <code>test_tb_import_rule.py</code> würde rot. Entscheidung D1','g:kern'],
+['N3','Neun Dateien hängen im Kreis: <code>toolbox</code>, <code>types</code>, <code>main_tool</code>, <code>getting_and_closing_app</code>, <code>file_handler</code>, <code>session</code>, <code>helper_test_functions</code>, <code>prox_util</code>, <code>proxy_app</code>. Er läuft nur, weil ein Teil der Importe in Funktionen steht','Keine dieser Dateien lässt sich allein verschieben, ohne vorher abzukoppeln','g:kern'],
+['N4','Fehlt eine Abhängigkeit, wird <code>App</code> still <code>None</code>. So geschehen mit <code>tqdm</code>, das nur <code>state_system</code> braucht','Es bleibt bei einer Ausgabe. <code>get_app(name=…)</code> scheitert später mit einem Fehler, der nichts mit der Ursache zu tun hat',U+'system.state_system'],
+['N5','Genauer zu K12: Ein Ordner nur aus den Dateien von <code>core</code> und <code>mini</code> lässt sich nicht importieren, <code>tb_web</code> fehlt. Mit <code>cli</code> und <code>web</code> ist <code>App</code> <code>None</code>, weil <code>base_widget</code> zu <code>desktop</code> gehört. Mit <code>desktop</code> scheitert der Start an <code>tb_data</code>','Der Kern hängt an <code>web</code> und <code>desktop</code> und an Bausteinen, die in keinem Paket stehen. Im Wheel liegt alles, dort fällt es nicht auf',U+'extras.base_widget'],
+['N6','Tote Verweise: <code>tb run</code> lädt <code>tb_lang_cli</code>, das es nicht gibt. <code>features/core</code> nennt 8 fehlende Dateien, <code>features/cli</code> eine','<code>tb run</code> bricht ab, die Paketlisten sind veraltet','toolboxv2.__main__'],
+].map(([a,b,c,d])=>row([`<b>${a}</b>`,b,c,go(d)])).join('');
+$('kalt').tBodies[0].innerHTML=[
+['K1','Eigene Schleife wird sofort durch eine ersetzt, die nicht läuft','bestätigt: 20 Aufgaben, 21 neue Threads','m:loop_gard'],
+['K2','Nach <code>asyncio.run</code> gehen Hintergrundaufgaben verloren','bestätigt: 0 von 3 liefen. Die erste gab einen Fehler im Log, die anderen beiden nichts','m:run_bg_task'],
+['K3','<code>a_exit</code> bricht nach <code>run_bg_task</code> ab','bestätigt: <code>AttributeError … is_alive</code>','m:_cleanup_threads'],
+['K4','Asynchrones <code>on_exit</code> wird nicht ausgeführt','<b>enger als beschrieben:</b> Es geht verloren nach <code>remove_mod</code> und bei Mods als Klasse, wenn danach <code>exit()</code> folgt. <code>a_exit()</code> führt Vorgemerktes aus, und dekorierte Funktionen laufen auch bei <code>exit()</code>','m:remove_mod'],
+['K5','<code>run_any</code> gibt bei Fehlern still <code>None</code> zurück','bestätigt für unbekannte Funktion und fehlenden Mod','m:run_any'],
+['K6','<code>debug</code> ändert das Verhalten bei Fehlern','bestätigt: ohne <code>Result</code>, mit wirft es','m:debug_rains'],
+['K7','<code>get_mod</code> gibt <code>None</code> statt <code>ValueError</code>','bestätigt','m:get_mod'],
+['K8','Funktion ohne Parameter schluckt jedes Argument','bestätigt','m:fuction_runner'],
+['K9','<code>memory_cache</code> gibt allen dasselbe Objekt','bestätigt: Änderung beim nächsten Aufruf sichtbar','m:_create_decorator'],
+['K10','Synchrone Funktion hält bei <code>a_run_any</code> die Schleife an','bestätigt: 0 andere Schritte in 1 s','m:a_run_any'],
+['K11','<code>app.run</code> hängt ab Tiefe 4','nicht neu geprüft, kein Aufrufer','m:run'],
+['K12','Feature-Paket <code>core</code> unvollständig','bestätigt, siehe N5','g:pakete'],
+].map(([a,b,c,d])=>row([`<b>${a}</b>`,b,c,go(d)])).join('');
+for(const i of['s-umzug','s-probleme'])$(i).addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(b)open_(N[b.dataset.i])});
+const late=files.filter(n=>n.v==='spaeter');
+for(const[i,t]of Object.entries({f1:F.kern_files,f2:F.utils_files,b1:F.drag_files,b2:num(F.drag_lines),b3:F.drag.join(', '),d1:late.length,d2:late.map(n=>n.l).join(', '),stand:F.date+', Commit '+F.commit}))$(i).textContent=t;
+
+function route(first){
+  const h=decodeURIComponent(location.hash.slice(1))||'graph',[tab,...r]=h.split('/'),t=['graph','umzug','probleme','danach'].includes(tab)?tab:'graph';
+  document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!=='s-'+t);
+  document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+t?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+  if(t==='graph'){focus=by[r.join('/')]||null;if(focus&&!focus.k.length&&!focus.in.length&&!focus.out.length&&focus.p)focus=by[focus.p];sel=focus?(focus.k.length?null:focus):by['g:kern'];draw();$('graph').scrollLeft=focus?($('graph').scrollWidth-$('graph').clientWidth)/2:0}
+  if(first!==true&&$('nav').parentNode.getBoundingClientRect().top<=0)scrollTo(0,document.querySelector('nav').offsetTop);
+}
+addEventListener('hashchange',route);let lw=0;const ro=new ResizeObserver(()=>{const c=$('graph').clientWidth;if(c&&c!==lw){lw=c;draw()}});route(true);ro.observe($('graph'));
+}
+</script></body></html>
