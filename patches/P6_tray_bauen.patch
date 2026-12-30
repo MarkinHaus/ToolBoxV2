@@ -1,0 +1,1933 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 673fdb8..dd32584 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -184,7 +184,14 @@ web = [
+     "webauthn>=2.5.1",
+ ]
+ 
++tray = [
++    "dbus-fast>=2.24; sys_platform == 'linux'",
++    "pystray>=0.19.5; sys_platform != 'linux'",
++    "Pillow>=10; sys_platform != 'linux'",
++]
++
+ desktop = [
++    "toolboxv2[tray]",
+     "pygetwindow>=0.0.9",
+     "pyautogui>=0.9.54",
+     "google-auth-oauthlib>=1.2.2",
+diff --git a/toolboxv2/__main__.py b/toolboxv2/__main__.py
+index 6b1f792..381072b 100644
+--- a/toolboxv2/__main__.py
++++ b/toolboxv2/__main__.py
+@@ -403,7 +403,7 @@ RUNNER_KEYS = sorted({
+     "help", "!", "version", "venv", "db", "gui", "p2p", "status", "browser", "mcp", "login", "logout", "run", "mods",
+     "flow", "user", "workers", "build", "http_worker", "access", "services",
+     "registry", "llm-gateway", "mkdocs", "analyze", "docksh", "depsy", "docker-image", "fl", "jsx", "ytss",
+-    "LiveSync", "tray", "local-cli", "local-ui",
++    "LiveSync", "local-cli", "local-ui",
+ } | set(tool_names()))
+ 
+ DEFAULT_MODI = "local-cli"
+@@ -1742,43 +1742,8 @@ async def setup_app(ov_name=None, App=TbApp):
+         except Exception:
+             pass
+ 
+-        async def check_and_start_fallback():
+-            await asyncio.sleep(2.0)  # Dem Tauri-Client Zeit zum Verbinden geben
+-            from toolboxv2.tb_core.localUI.tray_api import has_active_subscribers
+-            _subs = has_active_subscribers()
+-            import logging as _lg
+-            _lg.basicConfig(level=_lg.DEBUG)
+-            _lg.info(f"check_and_start_fallback: has_active_subscribers={_subs}")
+-            if not _subs:
+-                # Guard: skip if tray service is already running via tb services
+-                try:
+-                    from pathlib import Path as _P
+-                    from toolboxv2 import tb_root_dir as _root
+-                    _tray_pid_file = _P(_root) / ".info" / "pids" / "tray.pid"
+-                    if _tray_pid_file.exists():
+-                        _tpid = int(_tray_pid_file.read_text(encoding="utf-8").strip())
+-                        from toolboxv2.utils.extras.fallback_tray import _pid_alive
+-                        if _pid_alive(_tpid):
+-                            tb_app.sprint("Tray service already running, skipping fallback")
+-                            return
+-                except Exception:
+-                    pass
+-                from toolboxv2.utils.extras.fallback_tray import run_fallback_tray
+-                tb_app.sprint("No Tauri listener detected. Launching Fallback Tray...")
+-                # icon.run() is BLOCKING (Win32 GetMessage loop).
+-                # Must run in a dedicated thread, NOT on the asyncio event loop.
+-                import threading
+-                tray_thread = threading.Thread(
+-                    target=run_fallback_tray,
+-                    args=(tb_app,),
+-                    name="FallbackTray",
+-                    daemon=False
+-                )
+-                tray_thread.start()
+-                _lg.info(f"Tray thread started: {tray_thread.is_alive()}")
+-
+-        # B: Tray Auto-Start — einkommentiert
+-        tb_app.run_bg_task_advanced(check_and_start_fallback)
++        from toolboxv2.tb_core import tray
++        tray.ensure()
+ 
+     elif args.background_application:
+ 
+@@ -2381,9 +2346,6 @@ def runner_setup():
+         "LiveSync": lambda: __import__(
+             "toolboxv2.mods.CloudM.LiveSync.cli", fromlist=["main"]
+         ).main(),
+-        "tray": lambda: __import__(
+-            "toolboxv2.utils.extras.fallback_tray", fromlist=["run_tray_service"]
+-        ).run_tray_service(),
+     }
+ 
+     runner.update({name: lambda name=name: _run_tool(name, sys.argv[1:]) for name in tool_names()})
+diff --git a/toolboxv2/tb_core/cliAdapter/tools/tray.py b/toolboxv2/tb_core/cliAdapter/tools/tray.py
+new file mode 100644
+index 0000000..d6a6de9
+--- /dev/null
++++ b/toolboxv2/tb_core/cliAdapter/tools/tray.py
+@@ -0,0 +1,173 @@
++"""tb tray: what runs of the ToolBox, start, stop, quit; and the icon on a desktop (tb_core/tray/md/specs.md §5)."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++import time
++
++from ...lang import N_, T
++from .. import Action, Command, Page, Row, Tool, ToolError
++
++
++def _state(p):
++    return {"running": T("läuft"), "stopped": T("steht")}.get(p.state, T("Fehler"))
++
++
++def _ago(since):
++    if not since:
++        return ""
++    s = int(time.time() - since)
++    return f"{s} s" if s < 60 else f"{s // 60} min" if s < 3600 else f"{s // 3600} h" if s < 86400 else f"{s // 86400} d"
++
++
++class Tray(Tool):
++    title, group, live = "Tray", N_("Status & Übersicht"), 1.0
++
++    def parser(self):
++        p = argparse.ArgumentParser(prog="tb tray", description=T("Laufende Teile der ToolBox und das Icon in der Leiste"))
++        sub = p.add_subparsers(dest="do")
++        sub.add_parser("status", help=T("was läuft")).add_argument("--json", action="store_true")
++        sub.add_parser("start", help=T("Icon zeigen"))
++        sub.add_parser("stop", help=T("nur das Icon schließen"))
++        one = sub.add_parser("proc", help=T("ein Prozess"))
++        one.add_argument("what", choices=("start", "stop", "restart", "log"))
++        one.add_argument("name")
++        sub.add_parser("quit", help=T("alles beenden")).add_argument("--yes", action="store_true", help=T("ohne Rückfrage"))
++        sub.add_parser("autostart", help=T("nach der Anmeldung starten")).add_argument("to", choices=("on", "off"))
++        menu = sub.add_parser("menu", help=T("das Menü des Icons"))
++        menu.add_argument("--json", action="store_true")
++        menu.add_argument("--was-running", default="", help=argparse.SUPPRESS)
++        sub.add_parser("do", help=T("ein Klick auf einen Eintrag")).add_argument("id")
++        return p
++
++    def main(self, argv):
++        from ... import tray
++        from ...tray import processes
++        a = self.parser().parse_args(argv)
++        try:
++            return getattr(self, "_" + (a.do or "bare"))(a) or 0
++        except (tray.NoDesktop, processes.ProcessError) as e:
++            print(e, file=sys.stderr)
++            return 1
++
++    def _bare(self, a):
++        from ... import tray
++        if not tray.why_not():
++            return self._start(a)
++        a.json = False
++        return self._status(a)
++
++    def _status(self, a):
++        from dataclasses import asdict
++
++        from ... import tray
++        from ...tray import processes
++        icon, procs = tray.status(), processes.find()
++        if a.json:
++            print(json.dumps({"icon": icon, "processes": [asdict(p) for p in procs]}))
++            return
++        for p in procs:
++            print(f"{'●' if p.state == 'running' else '○'} {p.label:24} {T(processes.KINDS[p.kind]):10} {_state(p):8} "
++                  f"{p.pid or '':>8} {_ago(p.since) if p.pid else ''}")
++        print(T("Icon: läuft") if icon["running"] else T("Icon: aus. {0}", icon["reason"]))
++
++    def _start(self, a):
++        from ... import tray
++        tray.start()
++
++    def _stop(self, a):
++        from ... import tray
++        tray.stop()
++
++    def _proc(self, a):
++        from ...tray import processes
++        if a.what == "log":
++            return self._log(a.name)
++        getattr(processes, a.what)(a.name)
++
++    def _log(self, name):
++        from toolboxv2.utils.clis.service_manager import ServiceManager
++        path = ServiceManager().log_path(name)
++        if not path.exists():
++            raise ToolError(T("{0} hat noch nichts geschrieben", name))
++        with open(path, encoding="utf-8", errors="replace") as f:
++            try:
++                while True:
++                    print(f.read(), end="", flush=True)
++                    if not sys.stdout.isatty():
++                        return
++                    time.sleep(0.5)
++            except KeyboardInterrupt:
++                return
++
++    def _quit(self, a):
++        from toolboxv2.tb_manifest import get_manifest
++
++        from ...tray import menu, processes
++        if not a.yes:
++            jobs = sum(p.kind == "job" and p.state == "running" for p in processes.find())
++            profile = get_manifest().app.profile
++            why = (T("{0} Aufträge laufen", jobs) if jobs else
++                   T("Das ist ein Server, seine Webseite geht aus") if profile and profile.value == "server" else "")
++            if why and not sys.stdin.isatty():
++                raise processes.ProcessError(T("{0}. Trotzdem beenden: tb tray quit --yes", why))
++            if why and input(T("{0}. Zum Beenden „beenden“ eintippen: ", why)).strip() != T("beenden"):
++                return 1
++        try:
++            menu.quit_all()
++        except processes.ProcessError as e:
++            menu.tell(str(e))
++            raise
++
++    def _autostart(self, a):
++        from ...tray import autostart
++        autostart.switch(a.to == "on")
++
++    def _menu(self, a):
++        from ...tray import menu
++        print(json.dumps(menu.data([x for x in a.was_running.split(",") if x])))
++
++    def _do(self, a):
++        from ...tray import menu
++        menu.run(a.id)
++
++    def page(self, path, query, limit):
++        from ...tray import processes
++        rows = [Row(p.id, (p.label, T(processes.KINDS[p.kind]), _state(p), str(p.pid or ""), _ago(p.since) if p.pid else ""),
++                    {"running": "ok", "error": "error"}.get(p.state, "off"))
++                for p in processes.find() if query.lower() in f"{p.label} {p.kind}".lower()]
++        return Page("Tray", (T("Name"), T("Art"), T("Zustand"), "PID", T("seit")), tuple(rows[:limit]), total=len(rows))
++
++    def _act(self, do):
++        def run(path, row_id):
++            from ...tray import processes
++            what = do or ("stop" if processes.get(row_id).state == "running" else "start")
++            try:
++                getattr(processes, what)(row_id)
++            except processes.ProcessError as e:
++                raise ToolError(str(e)) from e
++            return {"stop": T("gestoppt"), "start": T("gestartet"), "restart": T("neu gestartet")}[what]
++        return run
++
++    def _end(self, path, row_id):
++        from ...tray import menu, processes
++        try:
++            menu.quit_all()
++        except processes.ProcessError as e:
++            raise ToolError(str(e)) from e
++        return T("beendet")
++
++    def _show(self, path, row_id):
++        kind, _, name = row_id.partition(":")
++        if kind != "service":
++            raise ToolError(T("Nur Dienste haben hier ein Log"))
++        return Command(("tray", "proc", "log", name))
++
++    def actions(self, path):
++        return (Action("s", T("starten/stoppen"), self._act("")), Action("r", T("neu starten"), self._act("restart")),
++                Action("l", T("Log"), self._show),
++                Action("q", T("alles beenden"), self._end, admin=True, confirm=T("beenden"), needs_row=False))
++
++
++TOOL = Tray()
+diff --git a/toolboxv2/tb_core/lang/en.json b/toolboxv2/tb_core/lang/en.json
+index 917e1cc..b35f7e0 100644
+--- a/toolboxv2/tb_core/lang/en.json
++++ b/toolboxv2/tb_core/lang/en.json
+@@ -519,7 +519,73 @@
+   " {0} ist fertig · F6 zeigt es ": " {0} has ended · F6 shows it ",
+   "Beenden": "Quit",
+   "{0} läuft noch. Sicher beenden?": "{0} is still running. Really quit?",
+-  "{0} schließen und die CLI beenden": "close {0} and quit the CLI"
++  "{0} schließen und die CLI beenden": "close {0} and quit the CLI",
++  "beendet": "ended",
++  "Laufende Teile der ToolBox und das Icon in der Leiste": "What runs of the ToolBox, and the icon in the tray bar",
++  "Icon zeigen": "show the icon",
++  "nur das Icon schließen": "close only the icon",
++  "ein Prozess": "one process",
++  "ohne Rückfrage": "without asking",
++  "das Menü des Icons": "the menu of the icon",
++  "Icon: läuft": "Icon: running",
++  "Icon: aus. {0}": "Icon: off. {0}",
++  "{0} hat noch nichts geschrieben": "{0} has not written anything yet",
++  "{0} Aufträge laufen": "Running jobs: {0}",
++  "Name": "Name",
++  "seit": "since",
++  "Nur Dienste haben hier ein Log": "Only services have a log here",
++  "starten/stoppen": "start/stop",
++  "neu starten": "restart",
++  "Log": "Log",
++  "alles beenden": "quit everything",
++  "Das ist ein Server, seine Webseite geht aus": "This is a server, its website goes down",
++  "{0}. Trotzdem beenden: tb tray quit --yes": "{0}. Quit anyway: tb tray quit --yes",
++  "beenden": "quit",
++  "gestartet": "started",
++  "neu gestartet": "restarted",
++  "was läuft": "what is running",
++  "nach der Anmeldung starten": "start after the login",
++  "ein Klick auf einen Eintrag": "a click on an entry",
++  "{0}. Zum Beenden „beenden“ eintippen: ": "{0}. Type “quit” to quit: ",
++  "Das Tray ist im Manifest ausgeschaltet (tray.enabled)": "The tray is switched off in the manifest (tray.enabled)",
++  "Über SSH gibt es kein Icon. `tb tray` zeigt die Prozesse hier": "There is no icon over SSH. `tb tray` shows the processes here",
++  "Im Profil Server gibt es kein Icon. `tb tray` zeigt die Prozesse": "There is no icon in the Server profile. `tb tray` shows the processes",
++  "Hier ist kein Desktop. `tb tray` zeigt die Prozesse": "There is no desktop here. `tb tray` shows the processes",
++  "Es fehlt das Paket {0}: pip install \"toolboxv2[tray]\"": "The package {0} is missing: pip install \"toolboxv2[tray]\"",
++  "Das Icon ist nicht gestartet: {0}": "The icon did not start: {0}",
++  "Dieser Desktop zeigt keine Tray-Icons. `tb tray` zeigt die Prozesse": "This desktop shows no tray icons. `tb tray` shows the processes",
++  "1 Auftrag läuft: trotzdem beenden": "1 job is running: quit anyway",
++  "{0} Aufträge laufen: trotzdem beenden": "{0} jobs are running: quit anyway",
++  "Den Eintrag {0} gibt es nicht": "There is no entry {0}",
++  "ToolBox · {0} Prozesse laufen": "ToolBox · {0} processes running",
++  "ToolBox · 1 Prozess läuft": "ToolBox · 1 process running",
++  "ToolBox öffnen": "Open ToolBox",
++  "Terminal öffnen": "Open terminal",
++  "Läuft noch: {0}": "Still running: {0}",
++  "App": "App",
++  "Prozesse": "Processes",
++  "Ein Auftrag läuft noch": "A job is still running",
++  "Stoppen": "Stop",
++  "Aufträge (1 läuft)": "Jobs (1 running)",
++  "Aufträge ({0} laufen)": "Jobs ({0} running)",
++  "Neu starten": "Restart",
++  "Starten": "Start",
++  "App-Modus": "App mode",
++  "HUD-Modus": "HUD mode",
++  "App schließen": "Close app",
++  "App starten": "Start app",
++  "Auftrag": "Job",
++  "Daemon": "Daemon",
++  "Terminal": "Terminal",
++  "Den Prozess {0} gibt es nicht": "There is no process {0}",
++  "{0} lässt sich hier nicht starten": "{0} cannot be started here",
++  "{0} gehört zu einem Terminal und bleibt offen": "{0} belongs to a terminal and stays open",
++  "{0} lässt sich nicht beenden": "{0} cannot be ended",
++  "ToolBox-App": "ToolBox app",
++  "PID {0}: {1}": "PID {0}: {1}",
++  "localUI antwortet nicht: {0}": "localUI does not answer: {0}",
++  "localUI": "localUI",
++  "Kein Terminalprogramm gefunden": "No terminal program found"
+  },
+  "web": {
+   "Quelltext": "Source code",
+diff --git a/toolboxv2/tb_core/localCLI/menu.py b/toolboxv2/tb_core/localCLI/menu.py
+index 7757b16..0fa3b5d 100644
+--- a/toolboxv2/tb_core/localCLI/menu.py
++++ b/toolboxv2/tb_core/localCLI/menu.py
+@@ -792,15 +792,11 @@ def _failed(e):
+     tb_logger.get_logger().error("localCLI: %s", e, exc_info=e)
+ 
+ 
+-def _tray(profile):
++def _tray():
+     """On a desktop the CLI brings its tray along (specs.md §5)."""
+-    from toolboxv2.utils.clis.service_manager import ServiceManager
+-    from toolboxv2.utils.extras.fallback_tray import wanted
++    from .. import tray
+     try:
+-        mgr = ServiceManager()
+-        set_to = (mgr.load_config().get("services", {}).get("tray") or {}).get("auto_start")
+-        if wanted(profile, mgr.is_service_running("tray")[0], set_to):
+-            mgr.start_service("tray")
++        tray.ensure()
+     except Exception as e:                  # never a reason not to open the CLI
+         _failed(e)
+ 
+@@ -845,7 +841,7 @@ def _main(tool, out):
+                     output=create_output(out.terminal), away=_away, leave=_leave)
+     if tool:
+         screen.stack.append(Place(load(tool)))
+-    threading.Thread(target=_tray, args=(start.state["profile"],), daemon=True).start()
++    threading.Thread(target=_tray, daemon=True).start()
+     try:
+         code = asyncio.run(screen.run())
+     finally:
+diff --git a/toolboxv2/tb_core/localUI/app.py b/toolboxv2/tb_core/localUI/app.py
+index 5514b38..395f62b 100644
+--- a/toolboxv2/tb_core/localUI/app.py
++++ b/toolboxv2/tb_core/localUI/app.py
+@@ -448,6 +448,8 @@ def serve(tb_app=None, port=None, browser=True):
+     if use != wanted:
+         print(T("Port {0} ist belegt.", wanted), flush=True)
+     threading.Thread(target=show, args=(f"http://{HOST}:{use}",), daemon=True).start()
++    from .. import tray
++    tray.ensure()
+     until_end(app, svc, server)
+     return 0
+ 
+diff --git a/toolboxv2/tb_core/localUI/desktop.py b/toolboxv2/tb_core/localUI/desktop.py
+index ff6a6f6..cc9f122 100644
+--- a/toolboxv2/tb_core/localUI/desktop.py
++++ b/toolboxv2/tb_core/localUI/desktop.py
+@@ -113,10 +113,19 @@ def serve(host: str, port: int, standby: bool = False, with_parent: bool = False
+     publish_endpoint(host, port)
+     tray = TrayClient(worker_id="tauri_worker", label="Tauri / Local UI", category="core", base_url=base_url)
+     tray.report(running=True, url=base_url)
++    from toolboxv2.tb_core import tray as icon
++    icon.ensure()
+     until_end(app, svc, server)
+ 
+ 
+ def main(argv=None) -> int:
++    argv = sys.argv[1:] if argv is None else argv
++    if argv[:1] == ["--tray"]:                          # packed there is no `python -m`: tb_core/tray starts this program
++        from toolboxv2.tb_core.tray import icon
++        return icon.main(*argv[1:])
++    if argv[:1] == ["--tb-tray"]:
++        from toolboxv2.tb_core.cliAdapter import load
++        return load("tray").main(argv[1:])
+     # Before the defaults: BlobFile chooses its backend from these at import time.
+     os.environ["TAURI_ENV"] = "true"
+     os.environ["TB_ENV"] = "tauri"
+diff --git a/toolboxv2/tb_core/localUI/tray_api.py b/toolboxv2/tb_core/localUI/tray_api.py
+index 4a50cbb..7f4c4c4 100644
+--- a/toolboxv2/tb_core/localUI/tray_api.py
++++ b/toolboxv2/tb_core/localUI/tray_api.py
+@@ -182,6 +182,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
+ 
+     @app.post("/tray/status")
+     async def post_status(request):
++        if (err := _ensure_local(request)) is not None:
++            return err
+         data = _read_body_as_dict(request)
+         worker_id = (data.get("worker_id") or "").strip()
+         if not worker_id:
+@@ -201,6 +203,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
+ 
+     @app.post("/tray/notify")
+     async def post_notify(request):
++        if (err := _ensure_local(request)) is not None:
++            return err
+         data = _read_body_as_dict(request)
+         source = (data.get("source") or "unknown").strip()
+         message = (data.get("message") or "").strip()
+@@ -210,6 +214,13 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
+         ev = store.add_notification(source, message, level)
+         return {"ok": True, "event": ev}
+ 
++    @app.get("/tray/menu")
++    async def get_menu(request):
++        if (err := _ensure_local(request)) is not None:
++            return err
++        from toolboxv2.tb_core.tray import menu
++        return await asyncio.to_thread(menu.data)
++
+     @app.get("/tray/state")
+     async def get_state(request):
+         return store.state()
+@@ -217,6 +228,7 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
+     @app.sse("/tray/events")
+     async def sse_events(request):
+         """Tauri (or anything else) subscribes here for live updates."""
++        said = _app_is_here(request)
+         # Emit current state immediately so a fresh subscriber gets oriented
+         yield {"event": "state", "data": store.state()}
+ 
+@@ -237,6 +249,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
+                 yield {"event": ev.get("type", "message"), "data": ev}
+         finally:
+             unsubscribe()
++            if said:
++                _app_is_gone(said)
+ 
+     @app.get("/tray/apps")
+     async def get_apps(request):
+@@ -268,7 +282,8 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
+         if not handler:
+             return {"error": f"unknown command: {cmd}", "available": sorted(_command_handlers.keys())}
+         try:
+-            result = handler(**args) if not asyncio.iscoroutinefunction(handler) else await handler(**args)
++            result = (await handler(**args) if asyncio.iscoroutinefunction(handler)
++                      else await asyncio.to_thread(handler, **args) if cmd == "menu" else handler(**args))
+             return {"ok": True, "result": result}
+         except TypeError as e:
+             return {"error": f"bad args for {cmd}: {e}"}
+@@ -280,6 +295,39 @@ def mount_tray_api(app, store: Optional[TrayStateStore] = None) -> TrayStateStor
+ 
+ # Pluggable command handlers — registered by the tauri-worker for Tauri to call.
+ _command_handlers: Dict[str, Callable[..., Any]] = {}
++_command_handlers.update(app=lambda do: _cmd_app(do), menu=lambda id: _cmd_menu(id))
++
++
++def _app_is_here(request):
++    """The desktop app names itself in headers, so that no website can slip in the path of a program."""
++    headers = {str(k).lower(): v for k, v in (request.headers or {}).items()}
++    exe, version = headers.get("x-toolbox-exe"), headers.get("x-toolbox-app")
++    if not exe or _ensure_local(request) is not None:
++        return None
++    import psutil
++
++    from toolboxv2.tb_manifest import info_dir
++    said = {"exe": exe, "version": version, "pid": None, "born": None}
++    for p in psutil.process_iter(["cmdline", "exe", "create_time"]):
++        if exe == p.info["exe"] or exe in (p.info["cmdline"] or [])[:2]:
++            said.update(pid=p.pid, born=p.info["create_time"])
++            break
++    (info_dir() / "app.json").write_text(json.dumps(said), encoding="utf-8")
++    return said
++
++
++def _app_is_gone(said):
++    from toolboxv2.tb_manifest import info_dir
++    (info_dir() / "app.json").write_text(json.dumps({**said, "pid": None}), encoding="utf-8")
++
++
++def _cmd_app(do):
++    get_store().emit({"type": "app", "do": do, "ts": time.time()})
++
++
++def _cmd_menu(id):
++    from toolboxv2.tb_core.tray import menu
++    menu.run(id)
+ 
+ 
+ def register_command_handler(name: str, fn: Callable[..., Any]) -> None:
+diff --git a/toolboxv2/tb_core/tray/__init__.py b/toolboxv2/tb_core/tray/__init__.py
+new file mode 100644
+index 0000000..1ffd149
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/__init__.py
+@@ -0,0 +1,136 @@
++"""The one tray of the ToolBox: a process of its own for the icon, and `tb tray` for everything else (md/specs.md)."""
++from __future__ import annotations
++
++import json
++import os
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++START_S = 45
++
++
++class NoDesktop(Exception):
++    """No icon possible; the text says why."""
++
++
++def _info():
++    from toolboxv2.tb_manifest import info_dir
++    folder = Path(info_dir())
++    (folder / "pids").mkdir(parents=True, exist_ok=True)
++    return folder
++
++
++def _state():
++    try:
++        return json.loads((_info() / "tray.json").read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        return {}
++
++
++def running():
++    """PID of the icon, None if there is none. The lock decides, not a number that somebody else may have by now."""
++    from toolboxv2.tb_manifest._fileio import _try_lock, _unlock
++    with open(_info() / "tray.lock", "a+b") as f:
++        try:
++            _try_lock(f)
++        except OSError:
++            return _state().get("pid") or 0
++        _unlock(f)
++    return None
++
++
++def why_not():
++    """Why there can be no icon here; '' if there can."""
++    from toolboxv2.tb_manifest import get_manifest
++
++    from ..lang import T
++    m = get_manifest(reload=True)
++    if not m.tray.enabled:
++        return T("Das Tray ist im Manifest ausgeschaltet (tray.enabled)")
++    if os.getenv("SSH_CONNECTION") or os.getenv("SSH_TTY"):
++        return T("Über SSH gibt es kein Icon. `tb tray` zeigt die Prozesse hier")
++    if m.app.profile and m.app.profile.value == "server":
++        return T("Im Profil Server gibt es kein Icon. `tb tray` zeigt die Prozesse")
++    if sys.platform.startswith("linux") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
++        return T("Hier ist kein Desktop. `tb tray` zeigt die Prozesse")
++    import importlib.util
++    need = "dbus_fast" if sys.platform.startswith("linux") else "pystray"
++    if importlib.util.find_spec(need) is None:
++        return T("Es fehlt das Paket {0}: pip install \"toolboxv2[tray]\"", need)
++    return ""
++
++
++def packed():
++    """Is this the sidecar `tb-worker` of the desktop app, a program without `python -m`?"""
++    return bool(getattr(sys, "frozen", False) or "__compiled__" in vars(sys.modules["toolboxv2"])
++                or Path(sys.executable).stem.startswith("tb-worker"))
++
++
++def command(*args):
++    """Command line of `tb tray <args>`."""
++    return [sys.executable, *(["--tb-tray"] if packed() else ["-m", "toolboxv2", "tray"]), *args]
++
++
++def _spawn():
++    info = _info()
++    python = sys.executable
++    if sys.platform == "win32" and not packed():
++        quiet = Path(python).with_name(Path(python).name.lower().replace("python.exe", "pythonw.exe"))
++        python = str(quiet) if quiet.exists() else python
++    if sys.platform == "win32":
++        how = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
++    else:
++        how = {"start_new_session": True}
++    with open(info / "tray.log", "wb") as log:
++        icon = ["--tray"] if packed() else [str(Path(__file__).with_name("icon.py"))]
++        return subprocess.Popen([python, *icon, str(info), *command()],
++                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, **how)
++
++
++def start():
++    """The icon is there afterwards, or NoDesktop says why not. -> PID"""
++    from ..lang import T
++    if reason := why_not():
++        raise NoDesktop(reason)
++    p, end = None if running() is not None else _spawn(), time.monotonic() + START_S
++    while time.monotonic() < end:
++        now = running()
++        if now is not None and _state().get("ready"):
++            return now
++        if p is not None and p.poll() and running() is None:
++            break
++        time.sleep(0.05)
++    if _state().get("reason") == "no bar":
++        raise NoDesktop(T("Dieser Desktop zeigt keine Tray-Icons. `tb tray` zeigt die Prozesse"))
++    raise NoDesktop(T("Das Icon ist nicht gestartet: {0}", (_info() / "tray.log").read_text(errors="replace")[-800:]))
++
++
++def ensure():
++    """Starts the icon if it may and does not run yet. Never waits, never raises for "not here"."""
++    if not why_not() and running() is None:
++        _spawn()
++
++
++def stop():
++    """Ends the icon, only the icon."""
++    pid = running()
++    if pid is None:
++        return
++    (_info() / "tray.stop").touch()
++    end = time.monotonic() + 6
++    while running() is not None and time.monotonic() < end:
++        time.sleep(0.1)
++    if running() is not None and pid:
++        import psutil
++        psutil.Process(pid).kill()
++
++
++def status():
++    pid = running()
++    reason = "" if pid is not None else why_not()
++    if pid is None and not reason and _state().get("reason") == "no bar":
++        from ..lang import T
++        reason = T("Dieser Desktop zeigt keine Tray-Icons. `tb tray` zeigt die Prozesse")
++    return {"running": pid is not None, "pid": pid, "reason": reason}
+diff --git a/toolboxv2/tb_core/tray/autostart.py b/toolboxv2/tb_core/tray/autostart.py
+new file mode 100644
+index 0000000..39f3deb
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/autostart.py
+@@ -0,0 +1,56 @@
++"""The entry that runs `tb --sm` after the login of this person. No admin rights, nothing of others is touched."""
++import os
++import plistlib
++import shlex
++import subprocess
++import sys
++from pathlib import Path
++
++NAME = "ToolBoxV2"
++RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
++
++
++def _home():
++    from toolboxv2.tb_manifest import home
++    return str(home())
++
++
++def _windows(on):
++    import winreg
++    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
++        if on:
++            python = sys.executable
++            code = f"import os,runpy,sys;os.environ['TB_HOME']={_home()!r};sys.argv[1:]=['--sm'];" \
++                   "runpy.run_module('toolboxv2',run_name='__main__')"
++            winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, subprocess.list2cmdline([python, "-c", code]))
++        else:
++            try:
++                winreg.DeleteValue(key, NAME)
++            except FileNotFoundError:
++                pass
++
++
++def _mac(on):
++    path = Path.home() / "Library" / "LaunchAgents" / "com.toolboxv2.tray.plist"
++    if not on:
++        return path.unlink(missing_ok=True)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_bytes(plistlib.dumps({
++        "Label": "com.toolboxv2.tray", "RunAtLoad": True, "EnvironmentVariables": {"TB_HOME": _home()},
++        "ProgramArguments": [sys.executable, "-m", "toolboxv2", "--sm"]}))
++
++
++def _linux(on):
++    base = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
++    path = base / "autostart" / "toolboxv2.desktop"
++    if not on:
++        return path.unlink(missing_ok=True)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    run = shlex.join(["env", f"TB_HOME={_home()}", sys.executable, "-m", "toolboxv2", "--sm"])
++    path.write_text(f"[Desktop Entry]\nType=Application\nName=ToolBox\nExec={run}\nTerminal=false\n", encoding="utf-8")
++
++
++def switch(on):
++    from toolboxv2.utils.clis.service_manager import ServiceManager
++    {"win32": _windows, "darwin": _mac}.get(sys.platform, _linux)(on)
++    ServiceManager().configure_service("tray", auto_start=on)
+diff --git a/toolboxv2/tb_core/tray/desktop_app.py b/toolboxv2/tb_core/tray/desktop_app.py
+new file mode 100644
+index 0000000..3f65697
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/desktop_app.py
+@@ -0,0 +1,23 @@
++"""Where `tb gui install` puts the desktop app."""
++import os
++import sys
++from pathlib import Path
++
++
++def install_dir():
++    if sys.platform == "win32":
++        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
++    elif sys.platform == "darwin":
++        base = Path.home() / "Applications"
++    else:
++        base = Path.home() / ".local" / "share"
++    return base / "ToolBoxV2" / "app"
++
++
++def installed_path():
++    """The program itself, None if it is not installed."""
++    folder = install_dir()
++    path = (folder / "simple-core.exe" if sys.platform == "win32" else
++            folder / "simple-core.app" / "Contents" / "MacOS" / "simple-core" if sys.platform == "darwin" else
++            folder / "simple-core")
++    return path if path.exists() else None
+diff --git a/toolboxv2/tb_core/tray/icon.py b/toolboxv2/tb_core/tray/icon.py
+new file mode 100644
+index 0000000..8af96b3
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/icon.py
+@@ -0,0 +1,103 @@
++"""The icon: `python icon.py <info folder> <command line of tb tray>`. A thin shell, so that it costs next to nothing all day.
++
++It must not import toolboxv2 (that alone is 44 MB). The menu and every click are a short `tb tray …` of their own.
++The icon runs in the main thread: macOS demands it, Windows wants window and messages in the same thread.
++"""
++import importlib
++import json
++import os
++import sys
++from pathlib import Path
++
++
++def lock(path):
++    """Held until the process ends, also after a crash. None: another icon has it."""
++    f = open(path, "a+b")
++    try:
++        if os.name == "nt":
++            import msvcrt
++            f.seek(0)
++            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
++        else:
++            import fcntl
++            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++    except OSError:
++        f.close()
++        return None
++    return f
++
++
++class Shell:
++    """What is the same for every desktop: watching, calling `tb`, saying why something failed."""
++
++    look_s, ico = 2, Path(__file__).parents[1] / "localUI" / "static" / "favicon.ico"
++
++    def __init__(self, info, tray):
++        self.info, self.tray = Path(info), tray
++        self.menu, self.seen, self.running = {"entries": [], "pids": [], "paths": []}, None, []
++
++    def tell(self, **state):
++        tmp = self.info / f"tray.json.{os.getpid()}"
++        tmp.write_text(json.dumps({"pid": os.getpid(), **state}), encoding="utf-8")
++        os.replace(tmp, self.info / "tray.json")
++
++    def look(self):
++        """Has something changed? Only file times and known numbers: 0.1 ms."""
++        import psutil
++        now = [psutil.pid_exists(p) for p in self.menu["pids"]]
++        for path in self.menu["paths"]:
++            try:
++                now.append(os.stat(path).st_mtime_ns)
++            except OSError:
++                now.append(0)
++        changed, self.seen = now != self.seen, now
++        return changed
++
++    def note(self):
++        """A message somebody left for the person; '' if none."""
++        path = self.info / "tray.note"
++        try:
++            text = path.read_text(encoding="utf-8")
++            path.unlink()
++            return text
++        except FileNotFoundError:
++            return ""
++
++    def stopped(self):
++        if not self.info.is_dir():      # uninstalled: nobody could reach this icon any more
++            return True
++        try:
++            os.unlink(self.info / "tray.stop")
++            return True
++        except FileNotFoundError:
++            return False
++
++    def argv(self, *args):
++        return [*self.tray, *args]
++
++    def menu_argv(self):
++        return self.argv("menu", "--json", "--was-running", ",".join(self.running))
++
++    def take(self, out):
++        """The answer of `tb tray menu`. -> [notes]"""
++        self.menu = json.loads(out.decode("utf-8").strip().splitlines()[-1])
++        self.look()
++        self.running = self.menu["running"]
++        return self.menu["notes"]
++
++
++def main(info, *tray):
++    held = lock(Path(info) / "tray.lock")
++    if held is None:
++        return 0
++    shell = Shell(info, tray)
++    shell.stopped()                 # a request from before this start
++    shell.tell(ready=False)
++    name = "icon_dbus" if sys.platform.startswith("linux") else "icon_pystray"
++    reason = importlib.import_module(f".{name}" if __package__ else name, __package__ or None).run(shell)
++    shell.tell(ready=False, reason=reason)
++    return 3 if reason else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(*sys.argv[1:]))
+diff --git a/toolboxv2/tb_core/tray/icon_dbus.py b/toolboxv2/tb_core/tray/icon_dbus.py
+new file mode 100644
+index 0000000..bd8d25b
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/icon_dbus.py
+@@ -0,0 +1,261 @@
++"""The icon on Linux: StatusNotifierItem and com.canonical.dbusmenu, for KDE, Xfce, GNOME with its extension and others."""
++# ruff: noqa: F821, F722  (D-Bus types stand in the annotations)
++import asyncio
++import itertools
++import os
++import struct
++import sys
++import zlib
++
++from dbus_fast import Message, MessageType, PropertyAccess, Variant
++from dbus_fast.aio import MessageBus
++from dbus_fast.service import ServiceInterface, dbus_method, dbus_property, dbus_signal
++
++READ, BAR, BAR_S = PropertyAccess.READ, "org.kde.StatusNotifierWatcher", 10
++
++
++def _png(data):
++    """RGBA rows of an 8 bit RGBA PNG without interlace (like in our .ico). -> (width, height, bytes)"""
++    w, h, depth, kind, *_, lace = struct.unpack(">IIBBBBB", data[16:29])
++    if (depth, kind, lace) != (8, 6, 0):
++        raise ValueError(f"PNG with depth {depth}, type {kind}, interlace {lace}")
++    at, packed = 8, b""
++    while at < len(data):
++        size, name = struct.unpack(">I4s", data[at:at + 8])
++        packed += data[at + 8:at + 8 + size] if name == b"IDAT" else b""
++        at += 12 + size
++    raw, n, out, above = zlib.decompress(packed), w * 4, bytearray(), bytearray(w * 4)
++    for y in range(h):
++        how, row = raw[y * (n + 1)], bytearray(raw[y * (n + 1) + 1:(y + 1) * (n + 1)])
++        for x in range(n):
++            a, b, c = row[x - 4] if x > 3 else 0, above[x], above[x - 4] if x > 3 else 0
++            if how == 1:
++                add = a
++            elif how == 2:
++                add = b
++            elif how == 3:
++                add = (a + b) // 2
++            elif how == 4:
++                p = a + b - c
++                add = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
++            else:
++                break
++            row[x] = (row[x] + add) & 255
++        out += row
++        above = row
++    return w, h, bytes(out)
++
++
++def pictures(ico):
++    """[[width, height, ARGB]] of every size in the .ico."""
++    data, out = ico.read_bytes(), []
++    for i in range(struct.unpack("<H", data[4:6])[0]):
++        size, at = struct.unpack("<II", data[6 + 16 * i + 8:6 + 16 * i + 16])
++        w, h, rgba = _png(data[at:at + size])
++        argb = bytearray(len(rgba))
++        argb[0::4], argb[1::4], argb[2::4], argb[3::4] = rgba[3::4], rgba[0::4], rgba[1::4], rgba[2::4]
++        out.append([w, h, bytes(argb)])
++    return out
++
++
++class Item(ServiceInterface):
++    def __init__(self, ico):
++        super().__init__("org.kde.StatusNotifierItem")
++        self.pictures = pictures(ico)
++
++    @dbus_property(access=READ)
++    def Category(self) -> "s":
++        return "ApplicationStatus"
++
++    @dbus_property(access=READ)
++    def Id(self) -> "s":
++        return "toolbox"
++
++    @dbus_property(access=READ)
++    def Title(self) -> "s":
++        return "ToolBox"
++
++    @dbus_property(access=READ)
++    def Status(self) -> "s":
++        return "Active"
++
++    @dbus_property(access=READ)
++    def IconName(self) -> "s":
++        return ""
++
++    @dbus_property(access=READ)
++    def IconPixmap(self) -> "a(iiay)":
++        return self.pictures
++
++    @dbus_property(access=READ)
++    def ItemIsMenu(self) -> "b":
++        return True
++
++    @dbus_property(access=READ)
++    def Menu(self) -> "o":
++        return "/Menu"
++
++    @dbus_method()
++    def Activate(self, x: "i", y: "i"):
++        """A left click: the bar opens the menu itself (ItemIsMenu)."""
++
++
++class Menu(ServiceInterface):
++    def __init__(self, click):
++        super().__init__("com.canonical.dbusmenu")
++        self.click, self.rev, self.rows = click, 1, {0: ({}, [], "")}
++
++    def fill(self, entries):
++        self.rows, new = {}, itertools.count(1)
++
++        def add(id, entry, children):
++            props = {}
++            if entry is not None and not entry["label"]:
++                props["type"] = Variant("s", "separator")
++            elif entry is not None:
++                props["label"] = Variant("s", entry["label"].replace("_", "__"))
++                props["enabled"] = Variant("b", entry["enabled"])
++            if children or id == 0:
++                props["children-display"] = Variant("s", "submenu")
++            kids = []
++            for e in children:
++                kid = next(new)
++                add(kid, e, e["children"])
++                kids.append(kid)
++            self.rows[id] = props, kids, entry["id"] if entry and not children else ""
++        add(0, None, entries)
++        self.rev += 1
++
++    def node(self, id, depth):
++        props, kids, _ = self.rows.get(id, ({}, [], ""))
++        return [id, props, [Variant("(ia{sv}av)", self.node(k, depth - 1)) for k in kids] if depth else []]
++
++    @dbus_property(access=READ)
++    def Version(self) -> "u":
++        return 3
++
++    @dbus_property(access=READ)
++    def Status(self) -> "s":
++        return "normal"
++
++    @dbus_method()
++    def GetLayout(self, parent: "i", depth: "i", names: "as") -> "u(ia{sv}av)":
++        return [self.rev, self.node(parent, depth)]
++
++    @dbus_method()
++    def GetGroupProperties(self, ids: "ai", names: "as") -> "a(ia{sv})":
++        return [[i, self.rows[i][0]] for i in ids or self.rows if i in self.rows]
++
++    @dbus_method()
++    def GetProperty(self, id: "i", name: "s") -> "v":
++        return self.rows[id][0][name]
++
++    @dbus_method()
++    def AboutToShow(self, id: "i") -> "b":
++        return False
++
++    @dbus_method()
++    def AboutToShowGroup(self, ids: "ai") -> "aiai":
++        return [[], []]
++
++    @dbus_method()
++    def Event(self, id: "i", kind: "s", data: "v", time: "u"):
++        if kind == "clicked" and self.rows.get(id, ("", "", ""))[2]:
++            self.click(self.rows[id][2])
++
++    @dbus_method()
++    def EventGroup(self, events: "a(isvu)") -> "ai":
++        for id, kind, _, _ in events:
++            if kind == "clicked" and self.rows.get(id, ("", "", ""))[2]:
++                self.click(self.rows[id][2])
++        return []
++
++    @dbus_signal()
++    def LayoutUpdated(self) -> "ui":
++        return [self.rev, 0]
++
++
++class Icon:
++    def __init__(self, shell):
++        self.shell, self.tasks = shell, set()
++
++    async def call(self, dest, path, interface, member, signature="", body=()):
++        r = await self.bus.call(Message(destination=dest, path=path, interface=interface, member=member,
++                                        signature=signature, body=list(body)))
++        return None if r.message_type is MessageType.ERROR else r.body
++
++    async def register(self):
++        return await self.call(BAR, "/StatusNotifierWatcher", BAR, "RegisterStatusNotifierItem", "s", (self.name,)) is not None
++
++    async def note(self, text):
++        await self.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
++                        "org.freedesktop.Notifications", "Notify", "susssasa{sv}i",
++                        ("ToolBox", 0, "", "ToolBox", text[-600:], [], {}, 8000))
++
++    async def tb(self, argv):
++        p = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL,
++                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
++        out, err = await p.communicate()
++        return p.returncode, out, err.decode("utf-8", "replace").strip()
++
++    async def refresh(self):
++        code, out, err = await self.tb(self.shell.menu_argv())
++        if code:
++            print(err, file=sys.stderr, flush=True)
++            return
++        old = self.shell.menu["entries"]
++        for text in self.shell.take(out):
++            await self.note(text)
++        if self.shell.menu["entries"] != old:
++            self.menu.fill(self.shell.menu["entries"])
++            self.menu.LayoutUpdated()
++
++    def click(self, id):
++        t = asyncio.ensure_future(self.do(id))
++        self.tasks.add(t)
++        t.add_done_callback(self.tasks.discard)
++
++    async def do(self, id):
++        code, _, err = await self.tb(self.shell.argv("do", id))
++        if code:
++            print(err, file=sys.stderr, flush=True)
++            await self.note(err)
++        self.shell.seen = None
++
++    async def run(self):
++        self.bus = await MessageBus().connect()
++        self.name, self.menu = f"org.kde.StatusNotifierItem-{os.getpid()}-1", Menu(self.click)
++        self.bus.export("/StatusNotifierItem", Item(self.shell.ico))
++        self.bus.export("/Menu", self.menu)
++        await self.bus.request_name(self.name)
++        for _ in range(BAR_S * 2):          # after the login the bar may come later than we do
++            if there := await self.register():
++                break
++            await asyncio.sleep(0.5)
++        if not there:
++            return "no bar"
++        self.bus.add_message_handler(self.owner)
++        await self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s",
++                        (f"type='signal',member='NameOwnerChanged',arg0='{BAR}'",))
++        await self.refresh()
++        self.shell.tell(ready=True)
++        while not self.shell.stopped() and self.bus.connected:
++            if self.shell.look():
++                await self.refresh()
++                if not self.shell.menu.get("enabled", True):
++                    break
++            if text := self.shell.note():
++                await self.note(text)
++            await asyncio.sleep(self.shell.look_s)
++        return ""
++
++    def owner(self, m):
++        """The bar was restarted: it does not know us any more."""
++        if m.member == "NameOwnerChanged" and m.body[0] == BAR and m.body[2]:
++            t = asyncio.ensure_future(self.register())
++            self.tasks.add(t)
++            t.add_done_callback(self.tasks.discard)
++
++
++def run(shell):
++    return asyncio.run(Icon(shell).run())
+diff --git a/toolboxv2/tb_core/tray/icon_pystray.py b/toolboxv2/tb_core/tray/icon_pystray.py
+new file mode 100644
+index 0000000..d90a0ee
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/icon_pystray.py
+@@ -0,0 +1,68 @@
++"""The icon on Windows and macOS with pystray: the icon in the main thread, watching in a second one."""
++import subprocess
++import sys
++import threading
++
++import pystray
++from PIL import Image
++
++QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
++
++
++class Icon:
++    def __init__(self, shell):
++        self.shell, self.again = shell, threading.Event()
++        self.icon = pystray.Icon("toolbox", Image.open(shell.ico).convert("RGBA"), "ToolBox", menu=pystray.Menu(self.items))
++
++    def items(self):
++        return self.rows(self.shell.menu["entries"])
++
++    def rows(self, entries):
++        return [pystray.Menu.SEPARATOR if not e["label"] else pystray.MenuItem(
++            e["label"], pystray.Menu(*self.rows(e["children"])) if e["children"] else self.click(e["id"]),
++            enabled=e["enabled"]) for e in entries]
++
++    def tb(self, argv):
++        return subprocess.run(argv, input=b"", capture_output=True, **QUIET)
++
++    def click(self, id):
++        def run():
++            p = self.tb(self.shell.argv("do", id))
++            if p.returncode:
++                self.icon.notify(p.stderr.decode("utf-8", "replace").strip()[-250:], "ToolBox")
++            self.shell.seen = None
++            self.again.set()
++        return lambda icon, item: threading.Thread(target=run, daemon=True).start()
++
++    def watch(self):
++        ready = False
++        while not self.shell.stopped():
++            if self.shell.look():
++                p = self.tb(self.shell.menu_argv())
++                if p.returncode == 0:
++                    old = self.shell.menu["entries"]
++                    for text in self.shell.take(p.stdout):
++                        self.icon.notify(text[-250:], "ToolBox")
++                    if self.shell.menu["entries"] != old:
++                        self.icon.update_menu()
++                    if not self.shell.menu.get("enabled", True):
++                        break
++                else:
++                    print(p.stderr.decode("utf-8", "replace"), file=sys.stderr, flush=True)
++            if not ready:
++                ready = True
++                self.icon.visible = True
++                self.shell.tell(ready=True)
++            if text := self.shell.note():
++                self.icon.notify(text[-250:], "ToolBox")
++            self.again.wait(self.shell.look_s)
++            self.again.clear()
++        self.icon.stop()
++
++    def run(self):
++        self.icon.run(setup=lambda icon: self.watch())
++
++
++def run(shell):
++    Icon(shell).run()
++    return ""
+diff --git a/toolboxv2/tb_core/tray/md/P6_bericht.md b/toolboxv2/tb_core/tray/md/P6_bericht.md
+new file mode 100644
+index 0000000..2963f35
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/md/P6_bericht.md
+@@ -0,0 +1,59 @@
++# tray — Phase 6 (Bauen): Bericht
++
++Stand: 2026-12-30 · gebaut nach [`specs.md`](specs.md) · Lesezeit: 3 Minuten
++
++**Phasen:** 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · **▶ 6 Bauen** · 7 Validieren · 8 Umstellen · 9 Validieren
++
++**Ergebnis:** Der Baustein steht in `tb_core/tray/`. Alle 56 eingefrorenen Tests sind grün, ohne Änderung an ihnen. **Ein alter Test ist rot** (§3).
++
++## 1. Was da ist
++
++| Teil | Stand |
++|---|---|
++| Tray unter Linux, Windows, macOS | gebaut. macOS lief noch nie |
++| `tb tray` mit allen Unterbefehlen, Seite in localCLI | gebaut |
++| Start durch CLI, localUI, Daemon, Dienst `tray` | gebaut |
++| Schalter `tray.enabled` im Manifest, Standard an | gebaut |
++| Tray ↔ App: Anmeldung, Menü, Ereignisse, `tb-worker --tray` | auf unserer Seite gebaut. Die App selbst folgt in Phase 8 |
++| Texte deutsch und englisch, Extra `toolboxv2[tray]` | gebaut |
++
++## 2. Prüfungen
++
++| Prüfung | Ergebnis |
++|---|---|
++| Tests des Trays | 54 grün, dazu 2 mit echter Xfce-Leiste und mit Windows-Python in Wine |
++| `tb --test desktop` | 87 grün, 1 rot (§3) |
++| Nachbarn: localUI, Kern, CLI | 7 rot und 28 Fehler, **mit und ohne** diesen Umbau dieselben. Die Seitentests von localUI (Teil der 28) liefen hier also nicht |
++| Sprache, Importregel | grün, keine neue Altlast |
++| Verbrauch im Leerlauf (Linux) | **19,0 MB, 0,025 % CPU**. Grenze: 35 MB, 0,3 % |
++| Von Hand: „Beenden“ über localUI | Dienst, Auftrag und localUI selbst weg nach 16 s |
++| Von Hand: Start als verpackter Sidecar | Icon läuft. Nachgestellt mit einem Skript namens `tb-worker`, nicht mit einem echten Paket |
++
++## 3. Der rote Test
++
++| | |
++|---|---|
++| Welcher | `tests/gui_tray/test_tauri_cli_and_onboarding.py::test_daemon_setzt_tb_tray_url_vor_tray_start` |
++| Warum | Er sucht in `__main__.py` die Zeile, die das **alte** Tray im Daemon startet. Die entfällt nach specs §8 |
++| Fehler in P5 | Der Bericht nannte für diese Datei nur „Importpfad“. Darum habe ich den Test nicht angefasst |
++| Vorschlag | Er prüft künftig, dass `TB_TRAY_URL` vor `tray.ensure()` gesetzt ist |
++
++## 4. Anders als im Entwurf
++
++| Fund | Lösung |
++|---|---|
++| „Beenden“ über localUI beendet den Prozess, der gerade aufräumt | ein losgelöster Prozess räumt auf |
++| Verpackt gibt es kein `python -m` | der Sidecar startet sich selbst mit `--tray` und `--tb-tray` |
++| Datenordner gelöscht: das Icon blieb für immer | es schließt sich |
++| Die Suche nach der App zog Altbestand in `tb_core` | der Ort steht jetzt in `desktop_app.py`, `tb gui` fragt dort nach |
++
++Für die ersten drei gibt es noch **keinen** Test im Repo, nur die Handprobe.
++
++## 5. Bis Phase 8 offen
++
++| Punkt | Folge bis dahin |
++|---|---|
++| Altes Tray (`fallback_tray.py`) ist noch da, `tb -init web` startet es noch | dort sind zwei Icons möglich |
++| Tray der Tauri-App | mit offener App zwei Icons |
++| Auswahl im Installer, Schalter in den Einstellungen | es gibt nur `tb tray autostart on\|off` und das Manifest |
++| `daemon` beendet sich nach zwei Sekunden selbst (F18) | nicht angefasst, dafür fehlt der Auftrag |
+diff --git a/toolboxv2/tb_core/tray/md/specs.md b/toolboxv2/tb_core/tray/md/specs.md
+index 6292f61..73de808 100644
+--- a/toolboxv2/tb_core/tray/md/specs.md
++++ b/toolboxv2/tb_core/tray/md/specs.md
+@@ -49,6 +49,7 @@ Beenden
+ | Nur eines je Nutzer und `TB_HOME` | Dateisperre `.info/tray.lock`. Sie fällt beim Absturz von selbst weg. Ein zweiter Start endet mit Exit-Code 0 |
+ | Manifest | neuer Abschnitt `tray: {enabled: true}`. Bei `false` startet nirgends ein Icon, ein laufendes schließt sich in höchstens 10 s. `tb tray status` und das Stoppen gehen weiter |
+ | Kein Icon | über SSH, im Profil Server, ohne Desktop, ohne Tray-Leiste. `tb tray start` nennt den Grund |
++| Datenordner gelöscht | das Icon schließt sich von selbst |
+ | Eigener Prozess, Icon im **Hauptthread** | auf jedem System, nie mehr als Thread im Daemon. macOS verlangt es, Windows braucht Fenster und Nachrichtenschleife im selben Thread |
+ 
+ **Autostart-Eintrag, je Nutzer und ohne Admin-Rechte:** Windows `HKCU\…\Run`, macOS `~/Library/LaunchAgents`, Linux `~/.config/autostart/*.desktop`.
+@@ -69,6 +70,7 @@ Der Installer schlägt ihn auf Desktops vor, **vorausgewählt an**. Danach schal
+ | Autostart | bleibt eingeschaltet. Bei der nächsten Anmeldung ist alles wieder da |
+ | Andere `TB_HOME`, Docker | werden nie angefasst |
+ | **Nie ein fremder Prozess** | Vor jedem Stopp: Ist der Prozess **jünger** als seine PID-Datei (Toleranz 2 s), wurde die Nummer neu vergeben. Dann wird die Datei gelöscht und nichts beendet. Das Format der PID-Dateien bleibt gleich |
++| Klick kommt über localUI | localUI wird selbst beendet. Darum räumt ein eigener, losgelöster Prozess auf |
+ | Wo | im `ServiceManager`, damit `tb services stop` und F2 es auch bekommen |
+ 
+ ## 5. `tb tray` für Server und Terminal
+@@ -106,6 +108,7 @@ Exit-Codes: 0 erledigt, 1 ging nicht (Grund auf stderr), 2 falscher Aufruf. F2 
+ | `icon_dbus.py` | Linux: StatusNotifierItem und dbusmenu mit `dbus-fast` |
+ | `autostart.py` | Eintrag je System |
+ | `terminal.py` | `tb …` in einem eigenen Terminalfenster |
++| `desktop_app.py` | wo `tb gui install` die App ablegt; `utils/clis/tauri_cli.py` fragt hier nach |
+ | `api.py` | `/tray/*` |
+ | `tests/` | |
+ 
+diff --git a/toolboxv2/tb_core/tray/menu.py b/toolboxv2/tb_core/tray/menu.py
+new file mode 100644
+index 0000000..dc62bab
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/menu.py
+@@ -0,0 +1,162 @@
++"""The menu as plain data and what its entries do (md/specs.md §2). Knows no icon library."""
++from __future__ import annotations
++
++import os
++import subprocess
++import sys
++from dataclasses import asdict, dataclass
++
++from ..lang import T
++from . import processes as P
++
++PROCS, JOBS, NOTICE_S, LEAVES = 15, 5, 10, "TB_TRAY_LEAVES"
++
++
++@dataclass(frozen=True)
++class Entry:
++    id: str
++    label: str
++    state: str = ""
++    enabled: bool = True
++    children: tuple[Entry, ...] = ()
++
++
++def _dot(p):
++    return "●" if p.state == "running" else "○"
++
++
++def _procs(procs):
++    out = []
++    for p in [p for p in procs if p.kind in ("service", "daemon", "localui")][:PROCS]:
++        run = p.state == "running"
++        does = ([] if run and p.kind != "service" else [Entry(f"proc:{p.id}:{'restart' if run else 'start'}",
++                                                             T("Neu starten") if run else T("Starten"))])
++        does += [Entry(f"proc:{p.id}:stop", T("Stoppen"))] if run else []
++        does += [Entry(f"proc:{p.id}:log", T("Log"))] if p.kind == "service" else []
++        out.append(Entry(f"proc:{p.id}", f"{_dot(p)} {p.label}", p.state, children=tuple(does)))
++    return tuple(out)
++
++
++def build(procs, app):
++    line = Entry("", "")
++    work = [p for p in procs if p.kind in ("service", "daemon", "localui") and p.state == "running"]
++    jobs = [p for p in procs if p.kind == "job"]
++    active = [p for p in jobs if p.state == "running"]
++    n = len(work) + len(active)
++    head = T("ToolBox · 1 Prozess läuft") if n == 1 else T("ToolBox · {0} Prozesse laufen", n)
++    out = [Entry("head", head, enabled=False), line,
++           Entry("open", T("ToolBox öffnen"))]
++    if app["running"]:
++        out.append(Entry("app", T("App"), "running", children=(
++            Entry("app:mode_app", T("App-Modus")), Entry("app:mode_hud", T("HUD-Modus")),
++            Entry("app:quit", T("App schließen")))))
++    elif app["installed"]:
++        out.append(Entry("app", T("App"), "stopped", children=(Entry("app:start", T("App starten")),)))
++    out += [Entry("terminal", T("Terminal öffnen")), line]
++    if rows := _procs(procs):
++        out.append(Entry("procs", T("Prozesse"), children=rows))
++    if jobs:
++        title = (T("Aufträge") if not active else T("Aufträge (1 läuft)") if len(active) == 1 else
++                 T("Aufträge ({0} laufen)", len(active)))
++        out.append(Entry("jobs", title, children=tuple(
++            Entry(f"proc:{p.id}", f"{_dot(p)} {p.label.replace('.', ' ')}", p.state, bool(p.state == "running"),
++                  (Entry(f"proc:{p.id}:stop", T("Stoppen")),) if p.state == "running" else ()) for p in jobs[:JOBS])))
++    ask = (T("1 Auftrag läuft: trotzdem beenden") if len(active) == 1 else
++           T("{0} Aufträge laufen: trotzdem beenden", len(active)))
++    out += [line, Entry("quit", T("Beenden"), children=(Entry("quit:force", ask),) if active else ())]
++    return out
++
++
++def data(was_running=()):
++    """For the icon: the menu, what to watch cheaply, and what to tell the person."""
++    from toolboxv2.tb_manifest import info_dir, manifest_file
++    from toolboxv2.tb_web.endpoint import endpoint_file
++
++    from ..localCLI import jobs
++    from . import why_not
++    procs = P.find()
++    info = info_dir()
++    ended = [j for j in jobs.all() if j["id"] in was_running and j["status"] != "running" and j["seconds"] > NOTICE_S]
++    return {"entries": [asdict(e) for e in build(procs, P.app())],
++            "pids": [p.pid for p in procs if p.pid],
++            "paths": [str(x) for x in (info / "pids", info / "jobs", info / "services.json", info / "app.json",
++                                       manifest_file(), endpoint_file())],
++            "enabled": not why_not(),
++            "running": [p.id[4:] for p in procs if p.kind == "job" and p.state == "running"],
++            "notes": [f"{j['line']}: {jobs.state(j)}" for j in ended]}
++
++
++def _open():
++    app = P.app()
++    if app["running"]:
++        return P.tell_app("show")
++    if app["installed"]:
++        return _start_app(app)
++    from ..localCLI.menu import open_browser
++    open_browser()
++
++
++def _start_app(app):
++    own = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
++           else {"start_new_session": True})
++    subprocess.Popen([app["exe"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **own)
++
++
++def _terminal(*argv):
++    from .terminal import open_terminal
++    open_terminal(argv)
++
++
++def ids(entries):
++    return [i for e in entries for i in (e.id, *ids(e.children))]
++
++
++def run(id):
++    """What a click does. Raises ProcessError with the reason."""
++    word, _, rest = id.partition(":")
++    if word == "quit":
++        if rest != "force" and any(p.kind == "job" and p.state == "running" for p in P.find()):
++            raise P.ProcessError(T("Ein Auftrag läuft noch"))
++        return quit_all()
++    if word == "app" and rest:
++        return _start_app(P.app()) if rest == "start" else P.stop("app") if rest == "quit" else P.tell_app(rest)
++    if id == "open":
++        return _open()
++    if id == "terminal":
++        return _terminal()
++    if word == "proc" and rest.count(":") > 0:
++        proc, _, do = rest.rpartition(":")
++        if do == "log":
++            return _terminal("tray", "proc", "log", proc.partition(":")[2])
++        if do in ("start", "stop", "restart"):
++            return getattr(P, do)(proc)
++    raise P.ProcessError(T("Den Eintrag {0} gibt es nicht", id))
++
++
++def _inside():
++    """Does this process belong to something that is about to end (a click that came through localUI)?"""
++    import psutil
++    here = {psutil.Process().pid, *(p.pid for p in psutil.Process().parents())}
++    return any(p.pid in here for p in P.find(everything=True) if p.can_stop and p.state == "running")
++
++
++def quit_all():
++    from . import command, stop
++    if not os.getenv(LEAVES) and _inside():
++        # a process that nobody ends along with localUI does it
++        own = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
++               if sys.platform == "win32" else {"start_new_session": True})
++        subprocess.Popen(command("do", "quit:force"), env={**os.environ, LEAVES: "1"}, stdin=subprocess.DEVNULL,
++                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **own)
++        return
++    left = P.quit_all()
++    if left:
++        raise P.ProcessError(T("Läuft noch: {0}", ", ".join(left)))
++    stop()
++
++
++def tell(text):
++    """The icon shows this as a message."""
++    from . import _info, running
++    if running() is not None:
++        (_info() / "tray.note").write_text(text, encoding="utf-8")
+diff --git a/toolboxv2/tb_core/tray/processes.py b/toolboxv2/tb_core/tray/processes.py
+new file mode 100644
+index 0000000..6abfc41
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/processes.py
+@@ -0,0 +1,273 @@
++"""What belongs to this TB_HOME and runs, and how it is started and ended (md/specs.md §4, §6)."""
++from __future__ import annotations
++
++import json
++import os
++import time
++from concurrent.futures import ThreadPoolExecutor
++from dataclasses import dataclass
++
++from ..cliAdapter import ToolError
++from ..lang import N_, T
++
++GRACE, WATCH_S = 10, 3
++
++
++class ProcessError(Exception):
++    """It did not work; the text says why."""
++
++
++@dataclass(frozen=True)
++class Proc:
++    id: str
++    label: str
++    kind: str
++    state: str
++    pid: int | None = None
++    since: float | None = None
++    can_stop: bool = True
++
++
++def _manager():
++    from toolboxv2.utils.clis.service_manager import ServiceManager
++    return ServiceManager()
++
++
++def _since(pid):
++    import psutil
++    try:
++        p = psutil.Process(pid)
++        return None if p.status() == psutil.STATUS_ZOMBIE else p.create_time()
++    except psutil.Error:
++        return None
++
++
++def _what(argv):
++    """(kind, name) of a command line, None if it is no `tb`."""
++    names = [os.path.basename(a).lower() for a in argv]
++    if any(n.startswith("tb-worker") for n in names[:1]) or "toolboxv2.tb_core.localui.desktop" in names:
++        return "localui", ""
++    if "icon.py" in names[:3] or "job_runner.py" in names:
++        return "own", ""
++    if "toolboxv2" in names[:4]:
++        rest = argv[names.index("toolboxv2") + 1:]
++    elif names[:1] == ["tb"] or names[1:2] == ["tb"]:
++        rest = argv[names.index("tb") + 1:]
++    elif any("toolboxv2" in a for a in argv[:4]):
++        rest = argv[3:]
++    else:
++        return None
++    if "-bgr" in rest or "-bg" in rest:
++        return "daemon", "main"
++    if rest[:1] == ["local-ui"]:
++        return "localui", ""
++    return "cli", " ".join(["tb", *rest[:3]])
++
++
++def _scan(everything=False):
++    """[(pid, parent pids, kind, name, since)] of every `tb` with this TB_HOME, without this process."""
++    import psutil
++
++    from toolboxv2.tb_manifest.paths import default_home, home
++    here, out = os.path.realpath(home()), []
++    for p in psutil.process_iter(["pid", "cmdline"]):
++        argv = p.info["cmdline"] or []
++        if p.pid == os.getpid() and not everything or not (what := _what(argv)) or what[0] == "own":
++            continue
++        try:
++            if p.status() == psutil.STATUS_ZOMBIE:
++                continue
++            if os.path.realpath(p.environ().get("TB_HOME") or default_home()) != here:
++                continue
++            out.append((p.pid, {x.pid for x in p.parents()}, *what, p.create_time()))
++        except (psutil.Error, OSError):
++            continue
++    return out
++
++
++def app():
++    """What the desktop app said about itself, and whether it is there now."""
++    from toolboxv2.tb_manifest import info_dir
++    try:
++        said = json.loads((info_dir() / "app.json").read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        said = {}
++    exe = said.get("exe") if os.path.exists(said.get("exe") or "") else None
++    if not exe:
++        from .desktop_app import installed_path
++        exe = str(installed_path() or "") or None
++    pid = said.get("pid")
++    there = bool(pid and _since(pid) == said.get("born"))
++    return {"installed": bool(exe), "exe": exe, "running": there, "pid": pid if there else None,
++            "version": said.get("version"), "since": said.get("born") if there else None}
++
++
++def find(everything=False):
++    """[Proc]: jobs, services, daemon, localUI, app, open terminals. everything: also this process itself."""
++    from ..localCLI import jobs
++    out, known = [], set()
++    for j in jobs.all():
++        run = j["status"] == "running"
++        out.append(Proc(f"job:{j['id']}", jobs.short(j["line"]), "job", "running" if run else "stopped", j["pid"] if run
++                        else None, j["started"]))
++        known |= {j["pid"]} if run else set()
++    for name, s in _manager().get_all_status().items():
++        if name == "tray" or not (s["running"] or s["auto_start"]):
++            continue
++        known |= {s["pid"]} if s["running"] else set()
++        out.append(Proc(f"service:{name}", name, "service", "running" if s["running"] else "stopped", s["pid"],
++                        _since(s["pid"]) if s["running"] else None))
++    a = app()
++    if a["running"]:
++        known.add(a["pid"])
++        out.append(Proc("app", T("ToolBox-App"), "app", "running", a["pid"], a["since"]))
++    rows = _scan(everything)
++    ours = known | {r[0] for r in rows if r[2] != "cli"}
++    for pid, parents, kind, name, since in rows:
++        if pid in known or parents & ours:
++            continue
++        id = {"localui": "localui", "daemon": f"daemon:{name}"}.get(kind, f"cli:{pid}")
++        label = {"localui": T("localUI"), "daemon": T("Daemon")}.get(kind, name)
++        out.append(Proc(id, label, kind, "running", pid, since, kind != "cli"))
++    return out
++
++
++def get(id):
++    p = next((p for p in find() if id in (p.id, p.id.partition(":")[2])), None)
++    if p is None:
++        name = id.partition(":")[2] or id
++        if name in _manager().get_all_status():
++            return Proc(f"service:{name}", name, "service", "stopped")
++        raise ProcessError(T("Den Prozess {0} gibt es nicht", id))
++    return p
++
++
++def start(id):
++    p = get(id)
++    if p.state == "running":
++        return
++    if p.kind != "service":
++        raise ProcessError(T("{0} lässt sich hier nicht starten", p.label))
++    r = _manager().start_service(p.label)
++    if not r.success:
++        raise ProcessError(f"{p.label}: {r.error}")
++    end = time.monotonic() + WATCH_S            # under load a broken one lives longer than the half second of the manager
++    while time.monotonic() < end:
++        if not _manager().is_service_running(p.label)[0]:
++            raise ProcessError(f"{p.label}: {_manager().last_output(p.label)}")
++        time.sleep(0.2)
++
++
++def _end(pid, since=None):
++    """Asks, waits, ends hard; with all children. -> gone?"""
++    import psutil
++    try:
++        p = psutil.Process(pid)
++        if since and abs(p.create_time() - since) > 1:
++            return True
++        family = [p, *(c for c in p.children(recursive=True) if c.pid != os.getpid())]
++        p.terminate()
++    except psutil.NoSuchProcess:
++        return True
++    except psutil.Error as e:
++        raise ProcessError(T("PID {0}: {1}", pid, e)) from e
++    _, left = psutil.wait_procs(family[:1], GRACE)
++    left += [c for c in family[1:] if c.is_running()]
++    for c in left:
++        try:
++            c.kill()
++        except psutil.NoSuchProcess:
++            continue
++    return not psutil.wait_procs(left, 3)[1]
++
++
++def stop(id):
++    p = id if isinstance(id, Proc) else get(id)
++    if p.state != "running":
++        return
++    if not p.can_stop:
++        raise ProcessError(T("{0} gehört zu einem Terminal und bleibt offen", p.label))
++    if p.kind == "job":
++        import psutil
++
++        from ..localCLI import jobs
++        try:
++            job = psutil.Process(p.pid)
++            jobs.stop(p.id.partition(":")[2])
++            job.wait(GRACE)
++            ok = True
++        except (psutil.NoSuchProcess, ToolError):
++            ok = True                   # it ended by itself just now
++        except psutil.TimeoutExpired:
++            ok = _end(p.pid)
++    elif p.kind == "service":
++        import psutil
++        try:
++            family = [c for c in psutil.Process(p.pid).children(recursive=True) if c.pid != os.getpid()]
++        except psutil.Error:
++            family = []
++        ok = _manager().stop_service(p.label)
++        for c in family:
++            if c.is_running():
++                _end(c.pid)
++    else:
++        if p.kind == "app":
++            try:
++                tell_app("quit")
++            except ProcessError:
++                pass                    # localUI is gone; then the process is asked itself
++            else:
++                import psutil
++                try:
++                    psutil.Process(p.pid).wait(GRACE)
++                except psutil.Error:
++                    pass
++        ok = _end(p.pid, p.since)
++    if not ok:
++        raise ProcessError(T("{0} lässt sich nicht beenden", p.label))
++
++
++def restart(id):
++    p = get(id)
++    stop(p)
++    start(p.id)
++
++
++def tell_app(do):
++    from toolboxv2.tb_web.endpoint import local_ui_url
++    post(local_ui_url(), "app", do=do)
++
++
++def post(url, command, **args):
++    import urllib.request
++    data = json.dumps({"command": command, "args": args}).encode()
++    try:
++        with urllib.request.urlopen(urllib.request.Request(url + "/tray/command", data, {
++                "Content-Type": "application/json"}), timeout=5) as r:
++            got = json.loads(r.read())
++    except (OSError, ValueError) as e:
++        raise ProcessError(T("localUI antwortet nicht: {0}", e)) from e
++    if not got.get("ok"):
++        raise ProcessError(str(got.get("error")))
++
++
++def quit_all():
++    """Ends everything but the terminals of the person and the icon. -> names of what is still there"""
++    def one(p):
++        try:
++            stop(p)
++        except Exception as e:          # one that fails must not save the others; what is left is named
++            from toolboxv2.tb_logger import get_logger
++            get_logger().warning("tray: %s: %s", p.id, e)
++    first = lambda p: p.kind in ("job", "daemon", "app") or p.id in ("service:workers", "service:daemon")   # noqa: E731
++    todo = [p for p in find() if p.state == "running" and p.can_stop]
++    for step in ([p for p in todo if first(p)], [p for p in todo if not first(p)]):
++        if step:
++            with ThreadPoolExecutor(len(step)) as pool:
++                list(pool.map(one, step))
++    time.sleep(0.5)
++    return [p.label for p in find() if p.state == "running" and p.can_stop]
++
++
++KINDS = {"service": N_("Dienst"), "job": N_("Auftrag"), "localui": "localUI", "daemon": N_("Daemon"), "app": N_("App"),
++         "cli": N_("Terminal")}
+diff --git a/toolboxv2/tb_core/tray/terminal.py b/toolboxv2/tb_core/tray/terminal.py
+new file mode 100644
+index 0000000..1725473
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/terminal.py
+@@ -0,0 +1,32 @@
++"""A terminal window of its own with `tb <argv>`."""
++import shlex
++import shutil
++import subprocess
++import sys
++
++from ..lang import T
++from .processes import ProcessError
++
++
++def terminal_command(argv):
++    """Argument list that shows `argv` in a visible terminal, None if there is no terminal program."""
++    if sys.platform == "darwin":
++        line = shlex.join(argv).replace("\\", "\\\\").replace('"', '\\"')
++        return ["osascript", "-e", f'tell application "Terminal" to do script "{line}"',
++                "-e", 'tell application "Terminal" to activate']
++    for name, flag in (("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"), ("xterm", "-e")):
++        if path := shutil.which(name):
++            return [path, flag, *argv]
++    return None
++
++
++def open_terminal(argv=()):
++    cmd = [sys.executable, "-m", "toolboxv2", *argv]
++    if sys.platform == "win32":
++        python = cmd[0].replace("pythonw.exe", "python.exe")
++        subprocess.Popen([python, *cmd[1:]], creationflags=subprocess.CREATE_NEW_CONSOLE)
++    elif cmd := terminal_command(cmd):
++        subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
++                         stderr=subprocess.DEVNULL)
++    else:
++        raise ProcessError(T("Kein Terminalprogramm gefunden"))
+diff --git a/toolboxv2/tb_manifest/paths.py b/toolboxv2/tb_manifest/paths.py
+index c54ff9e..30ee533 100644
+--- a/toolboxv2/tb_manifest/paths.py
++++ b/toolboxv2/tb_manifest/paths.py
+@@ -49,8 +49,11 @@ def _installed_root():
+ def home() -> Path:
+     """THE root of all ToolBox state. Read on every call (no caching)."""
+     env = os.environ.get("TB_HOME", "").strip()
+-    if env:
+-        return Path(env)
++    return Path(env) if env else default_home()
++
++
++def default_home() -> Path:
++    """The root of a process without TB_HOME."""
+     if not is_packaged_install():
+         return _PACKAGE_DIR
+     return _installed_root() or _default_user_dir()
+diff --git a/toolboxv2/tb_manifest/schema.py b/toolboxv2/tb_manifest/schema.py
+index 5dd70cf..0d16df1 100644
+--- a/toolboxv2/tb_manifest/schema.py
++++ b/toolboxv2/tb_manifest/schema.py
+@@ -117,6 +117,11 @@ class AppConfig(BaseModel):
+     )
+ 
+ 
++class TrayConfig(BaseModel):
++    """The icon in the tray bar of the desktop."""
++    enabled: bool = Field(default=True, description="Show the ToolBox tray icon on this machine")
++
++
+ class AutostartConfig(BaseModel):
+     """
+     Autostart configuration for system boot.
+@@ -930,6 +935,7 @@ class TBManifest(BaseModel):
+     # Core configuration sections
+     app: AppConfig = Field(default_factory=AppConfig)
+     autostart: AutostartConfig = Field(default_factory=AutostartConfig)
++    tray: TrayConfig = Field(default_factory=TrayConfig)
+     mods: ModsConfig = Field(default_factory=ModsConfig)
+     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+     com: ComConfig = Field(default_factory=ComConfig)
+diff --git a/toolboxv2/utils/clis/service_manager.py b/toolboxv2/utils/clis/service_manager.py
+index 5323c38..42b446b 100644
+--- a/toolboxv2/utils/clis/service_manager.py
++++ b/toolboxv2/utils/clis/service_manager.py
+@@ -242,8 +242,21 @@ class ServiceManager:
+             if cfg.get("auto_start", False)
+         ]
+ 
++    @staticmethod
++    def _somebody_else(pid: int, pid_file) -> bool:
++        """A process younger than its PID file got the number of one that has ended."""
++        import psutil
++        try:
++            return psutil.Process(pid).create_time() > pid_file.stat().st_mtime + 2
++        except psutil.Error:
++            return False
++
+     def is_service_running(self, name: str) -> Tuple[bool, Optional[int]]:
+         """Prüfe ob Service läuft (via PID-File)"""
++        if name == "tray":
++            from toolboxv2.tb_core import tray
++            pid = tray.running()
++            return pid is not None, pid
+         pid_file = self.pids_dir / f"{name}.pid"
+ 
+         if not pid_file.exists():
+@@ -251,6 +264,9 @@ class ServiceManager:
+ 
+         try:
+             pid = int(pid_file.read_text().strip())
++            if self._somebody_else(pid, pid_file):
++                pid_file.unlink(missing_ok=True)
++                return False, None
+ 
+             # Check if process exists
+             if IS_WINDOWS:
+@@ -294,6 +310,15 @@ class ServiceManager:
+         except (ValueError, FileNotFoundError):
+             return False, None
+ 
++    def _start_tray(self) -> ServiceStartResult:
++        """The icon is a process of its own with its own lock (tb_core/tray)."""
++        from toolboxv2.tb_core import tray
++        try:
++            pid = tray.start()
++        except tray.NoDesktop as e:
++            return ServiceStartResult(name="tray", success=False, error=str(e))
++        return ServiceStartResult(name="tray", success=True, pid=pid)
++
+     def start_service(self, name: str, args: Optional[List[str]] = None,
+                       save_args: bool = True) -> ServiceStartResult:
+         """
+@@ -307,6 +332,9 @@ class ServiceManager:
+             args: Argumente für den Service (None = gespeicherte Args verwenden)
+             save_args: Wenn True und args übergeben, speichere Args für Restart
+         """
++        if name == "tray":
++            return self._start_tray()
++
+         # Check if already running
+         running, existing_pid = self.is_service_running(name)
+         if running:
+@@ -409,6 +437,10 @@ class ServiceManager:
+ 
+     def stop_service(self, name: str, graceful: bool = True) -> bool:
+         """Stoppe einen Service via PID"""
++        if name == "tray":
++            from toolboxv2.tb_core import tray
++            tray.stop()
++            return True
+         running, pid = self.is_service_running(name)
+ 
+         if not running or pid is None:
+diff --git a/toolboxv2/utils/clis/tauri_cli.py b/toolboxv2/utils/clis/tauri_cli.py
+index dc370a3..345e3a2 100644
+--- a/toolboxv2/utils/clis/tauri_cli.py
++++ b/toolboxv2/utils/clis/tauri_cli.py
+@@ -83,30 +83,14 @@ def get_worker_binary_name(target: str) -> str:
+ 
+ def get_app_install_dir() -> Path:
+     """Get the directory where the app should be installed."""
+-    if IS_WINDOWS:
+-        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+-    elif IS_MACOS:
+-        base = Path.home() / "Applications"
+-    else:
+-        base = Path.home() / ".local" / "share"
+-    return base / "ToolBoxV2" / "app"
++    from toolboxv2.tb_core.tray.desktop_app import install_dir
++    return install_dir()
+ 
+ 
+ def get_installed_app_path() -> Optional[Path]:
+     """Get path to installed app executable if it exists."""
+-    install_dir = get_app_install_dir()
+-    exe_name = EXECUTABLE_NAMES.get(SYSTEM, "simple-core")
+-
+-    if IS_WINDOWS:
+-        app_path = install_dir / exe_name
+-    elif IS_MACOS:
+-        app_path = install_dir / exe_name / "Contents" / "MacOS" / "simple-core"
+-    else:
+-        app_path = install_dir / exe_name
+-
+-    if app_path.exists():
+-        return app_path
+-    return None
++    from toolboxv2.tb_core.tray.desktop_app import installed_path
++    return installed_path()
+ 
+ 
+ def get_installed_version() -> Optional[str]:
