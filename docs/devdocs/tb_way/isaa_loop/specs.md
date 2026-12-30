@@ -140,8 +140,8 @@ Ergebnis: `{"pass": true, "score": 1.18, "metrics": {…}, "notes": "…"}`
 | ✅ | `with_only_custom_tools(keep=[…])`, `with_private_global(…)`, auch für Sub-Agents |
 | ✅ | Privates `/global` ist im Container nur lesbar. Sonst könnte er per Symlink Host-Dateien über das VFS öffnen |
 | ✅ | CPU-/RAM-Limit, Port nur an `127.0.0.1`, sicherer Parallelstart |
-| offen, S1 | `with_docker()` und `with_lsp()` werfen immer `ValueError`; der Loop braucht beide **aus** |
-| offen, S1 | Netz aus für den Agent-Container: `--network none` trennt auch die Sandbox-API, braucht eine eigene Lösung |
+| ✅ | `with_docker()`, `with_lsp()`, `with_sub_agents()` wirken |
+| offen | Netz aus für den Agent-Container: `--network none` trennt auch die Sandbox-API, braucht eine eigene Lösung |
 | offen, S5 | Sub-Agents im selben Sandbox-Ordner |
 
 ## 10. Reihenfolge
@@ -163,7 +163,7 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T1 | Aufruf: `python -m toolboxv2.mods.IsaaLoop <befehl>`. Ohne Lauf-Angabe gilt der letzte Lauf |
 | T2 | `eval.py` nutzt `from loop_eval import NEW, BASE, HOLDOUT, run, result`. `run` startet Kandidaten-Code als anderer Nutzer, `result` beendet das Eval |
 | T3 | Offene Änderungen im Repo: `--with-changes` oder `--only-committed`, sonst kein Start |
-| T4 | Kein Projekt: das Paket bringt den Ordner `start/` mit, `apply` braucht `--to <ordner>` |
+| T4 | Kein Projekt: das Paket bringt den Ordner `start/` mit (darf fehlen, S4a), `apply` braucht `--to <ordner>` |
 | T5 | `source.path` ist der Wurzelordner des Repos. Ein Unterordner wird abgelehnt, mit der richtigen Angabe in der Meldung |
 | T6 | `apply` überschreibt nie: Branch schon da oder Datei inzwischen geändert → Abbruch |
 | T7 | `pause` wartet das Rundenende ab, Strg+C pausiert sofort (Runde beginnt neu), `stop` beendet endgültig |
@@ -171,3 +171,20 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T9 | Nichts geändert → `discard` ohne Eval. Ergebnis über 200 MB → `discard` mit Grund |
 | T10 | Runde 0 in `results.jsonl` ist der Ausgangsstand (`base`) |
 | T11 | `team: off` heißt: der Agent bekommt kein `spawn_sub_agent`. Dafür braucht der Builder noch einen Schalter |
+
+## 12. Festlegungen aus den Tests (OODA 3, Schritt 2: Generator)
+
+`tests/test_generator.py`. Stand: geschrieben, **warten auf Freigabe**.
+
+| # | Festlegung |
+|---|---|
+| T12 | Aufruf: `new <paket-ordner> [--source <projekt>] [--model …]`. Ohne `--source` ist es „kein Projekt“ |
+| T13 | Dialog im Terminal: erst dein Ziel, dann im Wechsel. Der Generator bekommt mit dem Ziel schon die Dateiliste, damit er nichts fragt, was dort steht |
+| T14 | Er ist ein eigener isaa-Agent wie in S22, ohne Sandbox. Werkzeuge: `files`, `read`, `search` (nur Projekt), `write` (nur Paket), `self_test`, `web_search` |
+| T15 | Nicht lesbar: alles außerhalb, Links nach außen, von Git ignorierte Dateien, `.env` |
+| T16 | `self_test(broken, worse oder better)`: Der Generator liefert die Varianten, das **Programm** misst sie im Eval-Container. Beim leeren Start gibt es nichts Schlechteres, dann muss `better` mehr Punkte bekommen |
+| T17 | Ausgangsstand 5× messen. `min_delta` ist nie kleiner als die Streuung, das Programm trägt es ein |
+| T18 | `eval_min` muss mindestens das Dreifache der längsten Messung sein, sonst nicht bestanden |
+| T19 | Erst nach bestandenem Test zeigt das Programm die Zusammenfassung und fragt. `j` = freigeben, jede andere Antwort geht an den Generator. Jede Änderung am Paket verlangt einen neuen Test |
+| T20 | Ohne Freigabe bleibt ein Entwurf: `start` lehnt ihn ab, `new <paket-ordner>` setzt das Gespräch fort |
+| T21 | Ein Ordner mit fremden Dateien wird nicht angefasst. Unterordner eines Repos: Das Programm trägt selbst die Wurzel ein (T5) |

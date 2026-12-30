@@ -143,14 +143,14 @@ class Env:
             git(folder, "commit", "-qm", "anfang")
         return folder
 
-    def package(self, source=None, evaluation=EVAL, task="Mach value.txt groesser. MARKE-AUFGABE", **changes):
+    def package(self, project=None, evaluation=EVAL, task="Mach value.txt groesser. MARKE-AUFGABE", **changes):
         folder = self.root / "paket"
         folder.mkdir(exist_ok=True)
         config = {"name": "tempo", "source": {"edit": ["src"], "forbid": ["src/fixed"]}, "image": "python:3.13-slim",
                   "limits": {"cpus": 1, "memory": "1g"}, "time": {"round_min": 2, "eval_min": 1},
                   "score": {"direction": "max", "min_delta": 0.1}, "stop": {"rounds": 1}}
-        if source is not None:
-            config["source"]["path"] = str(source)
+        if project is not None:
+            config["source"]["path"] = str(project)
         config.update(changes)
         (folder / "env.yaml").write_text(yaml.safe_dump({k: v for k, v in config.items() if v is not None}))
         (folder / "eval.py").write_text(evaluation)

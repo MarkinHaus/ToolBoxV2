@@ -28,14 +28,14 @@ Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mo
 
 | Prüfung | Ergebnis |
 |---|---|
-| Eingefrorene Tests | 50 von 52 grün, dazu 1 mit echtem Docker (siehe unten). Die 2 roten sind ein Fehler im Test, siehe unten |
+| Eingefrorene Tests | 52 von 52 grün, dazu 1 mit echtem Docker (siehe unten) |
 | Neu: `test_empty_start.py`, `test_provider.py`, zwei in `test_agent_isolation.py` | 8, grün |
 | Echtes Docker (`TB_LOOP_DOCKER=1`) | grün: kein Netz, kein `holdout`, kein root, Original und Ergebnis nicht beschreibbar, nichts vom Host sichtbar |
 | `tb --test isaa --fast` gegen den Stand davor | neu rot: 0 (fast und slow) |
 | Strg+C unter Last | 32 von 32 grün. Vorher blieb manchmal der Container liegen, weil der Runner das Aufräumen abbrach |
 | Gegenprobe | 10 Fehler eingebaut, 9 rot. Der zehnte (Wartezeit, wenn der Router aufgibt) hat jetzt `test_provider.py` |
 
-**Fehler im Test, nicht im Code, Korrektur wartet auf Freigabe:** `test_paths_stay_inside_of_the_source` und `test_a_folder_inside_of_a_repository_names_the_right_way` übergeben `source` doppelt an den Helfer `Env.package` (`TypeError`, bevor der Mod aufgerufen wird). Korrektur: in `loop_env.py` den Parameter `source` in `project` umbenennen. Mit dieser Zeile sind beide grün.
+**Freigegeben und korrigiert, Fehler im Test, nicht im Code:** `test_paths_stay_inside_of_the_source` und `test_a_folder_inside_of_a_repository_names_the_right_way` übergaben `source` doppelt an den Helfer `Env.package` (`TypeError`, bevor der Mod aufgerufen wurde). In `loop_env.py` heißt der Parameter jetzt `project`.
 
 ## Offen und bekannt
 
