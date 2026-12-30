@@ -12,7 +12,7 @@ svg text{fill:var(--ink2);font:12px system-ui,sans-serif}svg .strong{fill:var(--
 .say.program{background:var(--bg)}.say.user{background:var(--track);margin-left:auto;width:fit-content}
 .say.note{font:13px ui-monospace,monospace;color:var(--ink2);max-width:none;margin:2px 0;padding:2px 0}.big{font-size:26px;font-weight:600}.add{color:var(--good)}.del{color:var(--crit)}
 #talkbox,#log{max-height:460px;overflow:auto}#log{margin-top:10px}#log img{max-width:100%;border-radius:8px}
-tr.pick{cursor:pointer}tr.pick:hover{background:var(--bg)}
+#dockerhint *{white-space:normal;overflow-wrap:anywhere}tr.pick{cursor:pointer}tr.pick:hover{background:var(--bg)}
 input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tabs,.phone{display:none}
 @media(max-width:760px){
  body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}h1+p{display:none}
@@ -72,6 +72,7 @@ input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tab
 </main><nav id="tabs" aria-label="{{Bereiche}}"></nav>
 <script>{{COMMON}}</script>
 <script>
+const API = "/isaaloop/api";
 const $ = id => document.getElementById(id);
 let run = null, current = location.hash.slice(1) || null, talk = null, seen = 0, shown = "", live = {agent: 1, number: 0, count: 0, works: false}, follow = true, detail = null;
 async function api(path, body) {
@@ -126,14 +127,14 @@ narrow.addEventListener("change", () => run && drawRun());
 // -- generator --------------------------------------------------------------------
 $("new").onsubmit = async e => {
   e.preventDefault(); $("alert").textContent = "";
-  try { talk = (await api("/api/talks", {package: $("nname").value, source: $("nsource").value, model: $("nmodel").value, complex: $("ncomplex").value})).id; pick(talk); }
+  try { talk = (await api(API + "/talks", {package: $("nname").value, source: $("nsource").value, model: $("nmodel").value, complex: $("ncomplex").value})).id; pick(talk); }
   catch (err) { fail("alert")(err); }
 };
 $("say").onsubmit = e => { e.preventDefault(); send($("text").value); };
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("text").value); } };
 async function send(text) {
   if (!text.trim()) return;
-  try { await api("/api/talks/" + talk, {text}); $("text").value = ""; hear(); } catch (e) { fail("alert")(e); }
+  try { await api(API + "/talks/" + talk, {text}); $("text").value = ""; hear(); } catch (e) { fail("alert")(e); }
 }
 function pick(id) { talk = id; seen = 0; $("talkbox").replaceChildren(); $("text").value = ""; hear(); }
 function drawTalks(all) {                                 // more than the one on the page is open
@@ -145,7 +146,7 @@ async function hear() {
   const mine = ++hearing, id = talk;
   if (!id) return;
   let t;
-  try { t = await api(`/api/talks/${id}?after=${seen}`); } catch (e) {
+  try { t = await api(`${API}/talks/${id}?after=${seen}`); } catch (e) {
     if (mine !== hearing) return;
     if (!e.error) return void setTimeout(() => mine === hearing && hear(), 1000);     // no connection: ask again
     return void ($("talk").hidden = true, talk = null); }
@@ -160,7 +161,7 @@ async function hear() {
     $("say").dataset.state = id + state;
     $("text").hidden = $("saylabel").hidden = !open;
     $("saylabel").textContent = t.state === "approve" ? T`Freigeben, oder schreib, was anders sein soll:` : T`Deine Antwort (Enter sendet, Umschalt+Enter neue Zeile):`;
-    const stop = button(T`Unterbrechen, Entwurf bleibt`, () => api(`/api/talks/${id}/stop`, {}).then(hear).catch(fail("alert")));
+    const stop = button(T`Unterbrechen, Entwurf bleibt`, () => api(`${API}/talks/${id}/stop`, {}).then(hear).catch(fail("alert")));
     $("saybuttons").replaceChildren(...t.state === "over" ? [t.approved ? mark("good", "✓", T`Freigegeben`) : mark("warnc", "■", T`Gespräch beendet, der Entwurf bleibt`)]
       : t.state === "working" ? [mark("", "●", T`arbeitet …`), stop]
       : [t.state === "approve" && button(T`Freigeben`, () => send("j"), {class: "main"}), h("button", {type: "submit"}, T`Senden`), stop].filter(Boolean));
@@ -172,14 +173,14 @@ async function hear() {
 
 // -- start ------------------------------------------------------------------------
 async function configure() {
-  const c = await api("/api/config");
+  const c = await api(API + "/config");
   for (const id of ["", "n"]) if (!$(id + "model").value && !$(id + "complex").value) { $(id + "model").value = c.model; $(id + "complex").value = c.complex; }
   $("packages").replaceChildren(...c.packages.filter(p => !p.draft && !p.problem).map(p => h("option", {value: p.path}, p.name)));
   $("dockerhint").replaceChildren(c.docker ? mark("crit", "✗", c.docker) : mark("good", "✓", T`Docker läuft`));
 }
 function startbuttons(undecided) {
   const go = changes => async () => { $("starterr").textContent = "";
-    try { await api("/api/runs", {package: $("package").value, model: $("model").value, complex: $("complex").value, rounds: $("rounds").value, minutes: $("minutes").value, changes}); startbuttons(); refresh(); }
+    try { await api(API + "/runs", {package: $("package").value, model: $("model").value, complex: $("complex").value, rounds: $("rounds").value, minutes: $("minutes").value, changes}); startbuttons(); refresh(); }
     catch (e) { $("starterr").textContent = e.message; startbuttons(e.undecided); configure().catch(() => {}); } };
   $("start").onsubmit = e => { e.preventDefault(); if (!undecided) go(null)(); };
   $("startbuttons").replaceChildren(...undecided ? [button(T`Mit diesen Änderungen starten`, go(true)), button(T`Nur mit dem letzten Commit starten`, go(false)), button(T`Abbrechen`, () => { $("starterr").textContent = ""; startbuttons(); })]
@@ -192,7 +193,7 @@ let wanted = null;                                         // the tab to open as
 function choose(id) { current = id; location.hash = id; shown = ""; run = null; detail = null; follow = true; live = {agent: 1, number: 0, count: 0, works: false}; $("log").replaceChildren(); $("detail").hidden = true; for (const x of ["runerr", "runsay"]) $(x).textContent = ""; show("runs"); wanted = "run"; refresh(); }
 function drawRuns(d) {
   $("starts").replaceChildren(...d.starts.map(x => h("div", {}, h("div", {class: "row"}, x.failed ? mark("crit", "✗", T`${x.label} startet nicht`) : mark("", "●", T`${x.label}: Ausgangsstand wird gemessen`),
-    x.failed && button(T`Weg damit`, () => api(`/api/starts/${x.id}/forget`, {}).then(refresh))), x.failed && h("pre", {}, x.text))));
+    x.failed && button(T`Weg damit`, () => api(`${API}/starts/${x.id}/forget`, {}).then(refresh))), x.failed && h("pre", {}, x.text))));
   $("runs").replaceChildren(d.runs.length ? h("table", {}, h("thead", {}, h("tr", {}, [T`Lauf`, T`Status`, T`Runde`, T`Score`, T`Anfang`].map((t, i) => h("th", {scope: "col", class: i > 1 && "num"}, t)))),
     h("tbody", {}, d.runs.map(r => h("tr", {}, h("td", {}, button(r.id, () => choose(r.id), {"aria-pressed": String(r.id === current)})), h("td", {}, mark(...STATE[r.state])),
       h("td", {class: "num", "data-name": T`Runde`}, r.rounds ? `${r.round}/${r.rounds}` : r.round), h("td", {class: "num", "data-name": T`Score`}, num(r.best.score)), h("td", {class: "num", "data-name": T`Anfang`}, num(r.base.score)))))) : h("p", {class: "muted"}, T`Noch kein Lauf`));
@@ -201,7 +202,7 @@ let busy = false;
 async function act(name, body) {
   const mine = current;
   busy = true; $("runerr").textContent = $("runsay").textContent = ""; shown = ""; drawHead();
-  try { const got = await api(`/api/runs/${mine}/${name}`, body || {}); if (name === "resume" && typed.run === mine) typed = {}; if (mine === current) $("runsay").textContent = got.text; }
+  try { const got = await api(`${API}/runs/${mine}/${name}`, body || {}); if (name === "resume" && typed.run === mine) typed = {}; if (mine === current) $("runsay").textContent = got.text; }
   catch (e) { if (mine === current) fail("runerr")(e); }
   busy = false; shown = ""; refresh();
 }
@@ -288,7 +289,7 @@ async function drawDetail(r, to) {
   $("detail").hidden = false;
   $("dhead").replaceChildren(h("h2", {style: "margin:0"}, r.agent && run.count > 1 ? T`Runde ${r.round}, Agent ${r.agent}` : T`Runde ${r.round}`), mark(...DECISION[r.decision]));
   $("against").replaceChildren(button(T`Unterschied zum Stand davor`, () => drawDetail(r, "before"), {"aria-pressed": String(to === "before")}), button(T`Unterschied zum Anfang`, () => drawDetail(r, "start"), {"aria-pressed": String(to === "start")}));
-  try { const d = await api(`/api/runs/${current}/diff?commit=${r.commit}&to=${to}&number=${r.round}&agent=${r.agent}`);
+  try { const d = await api(`${API}/runs/${current}/diff?commit=${r.commit}&to=${to}&number=${r.round}&agent=${r.agent}`);
     $("diff").replaceChildren(h("pre", {}, d.diff ? d.diff.split("\n").map(x => h("div", {class: /^\+(?!\+\+ )/.test(x) ? "add" : /^-(?!-- )/.test(x) ? "del" : null}, x || " ")) : T`kein Unterschied`), ...d.cut ? [h("p", {class: "muted"}, T`Der Rest ist zu lang für den Browser.`)] : []);
   } catch (e) { $("diff").replaceChildren(h("p", {class: "err"}, e.message)); }
 }
@@ -306,18 +307,18 @@ function watch() {                                        // the round that is r
 async function hearLog() {
   if (!run || !live.number) return;
   const id = current, {agent, number, count} = live;
-  const d = await api(`/api/runs/${id}/log?agent=${agent}&number=${number}&after=${count}`);
+  const d = await api(`${API}/runs/${id}/log?agent=${agent}&number=${number}&after=${count}`);
   if (id !== current || agent !== live.agent || number !== live.number || count !== live.count) return;
   live.count = d.count;
   const box = $("log"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   box.append(...d.events.map(e => h("div", {}, h("div", {class: "small"}, h("span", {class: "muted"}, new Date(e.t * 1000).toLocaleTimeString(NUM) + " "), e.who && h("span", {}, T`Helfer ${e.who}` + " "), h("strong", {}, e.tool), e.output != null && " →"),
-    e.picture ? h("img", {src: `/api/runs/${id}/picture/${agent}/${e.picture}`, alt: T`Bild, das der Agent angesehen hat`, loading: "lazy"}) : h("pre", {}, e.input ?? e.output))));
+    e.picture ? h("img", {src: `${API}/runs/${id}/picture/${agent}/${e.picture}`, alt: T`Bild, das der Agent angesehen hat`, loading: "lazy"}) : h("pre", {}, e.input ?? e.output))));
   if (!d.count && !box.children.length && !["läuft", "wartet"].includes(run.state)) box.append(h("p", {class: "muted"}, T`Kein Protokoll`));
   if (end && follow) box.scrollTop = box.scrollHeight;
 }
 
 async function refresh() {
-  const d = await api("/api/runs");
+  const d = await api(API + "/runs");
   if (!current && d.runs.length) current = d.runs[0].id;
   if (!talk) { const t = d.talks.find(x => x.state !== "over"); if (t) pick(t.id); }
   drawTalks(d.talks);
@@ -325,7 +326,7 @@ async function refresh() {
   const r = d.runs.find(x => x.id === current), mine = current;
   if (!r) { $("run").hidden = $("detail").hidden = true; return drawTabs(); }
   const key = JSON.stringify([r.id, r.state, r.round, r.reason, r.best]);
-  if (key !== shown && !busy) { const got = await api("/api/runs/" + r.id); if (mine !== current) return; run = got; shown = key; drawRun(); if (!follow) drawPick(); }
+  if (key !== shown && !busy) { const got = await api(API + "/runs/" + r.id); if (mine !== current) return; run = got; shown = key; drawRun(); if (!follow) drawPick(); }
   watch(); if (wanted) { const tab = wanted; wanted = null; show(tab); } else drawTabs();
   await hearLog();
 }

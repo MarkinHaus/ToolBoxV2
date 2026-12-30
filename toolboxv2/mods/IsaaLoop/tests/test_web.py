@@ -54,7 +54,7 @@ class WebCase(LoopTest):
                 self.ui.wait()
 
     def http(self, path, data=None, raw=False, **headers):
-        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}",
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{'/isaaloop' if path.startswith('/api/') else ''}{path}",
                                      data=None if data is None else json.dumps(data).encode(),
                                      headers={"Content-Type": "application/json", **headers})
         with urllib.request.urlopen(req, timeout=60) as r:

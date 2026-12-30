@@ -908,6 +908,7 @@
   "An {0} arbeitet schon ein anderes Gespräch, Prozess {1}": "Another talk is already working on {0}, process {1}",
   "Git kann {0} nicht lesen: {1}": "Git cannot read {0}: {1}",
   "{0}: gib den ganzen Pfad an": "{0}: give the full path",
+  "{0}: gib den ganzen Pfad an": "{0}: give the full path",
   "Complex-Modell, leer = dasselbe": "Complex model, empty = the same",
   "{0}: Oberfläche wird im Browser geöffnet …": "{0}: opening its interface in the browser …",
   "F6 zurück ins Menü, es läuft weiter": "F6 back to the menu, it keeps running",
@@ -928,7 +929,8 @@
   "Dort ist {0} angemeldet, hier {1}. Mit demselben Konto anmelden (tb login) oder dort freigeben: tb manifest set services.manager.live_ui_accounts {2}": "{0} is signed in there, {1} here. Sign in with the same account (tb login) or allow it there: tb manifest set services.manager.live_ui_accounts {2}",
   "niemand": "nobody",
   "Diese Oberfläche öffnet nur F7 in der ToolBox-CLI. Der Link gilt einmal.": "Only F7 in the ToolBox CLI opens this interface. The link works once.",
-  "Link für den Browser auf deinem PC (gilt einmal, Enter macht einen neuen, Strg+C beendet):\n{0}": "Link for the browser on your computer (works once, Enter makes a new one, Ctrl+C ends):\n{0}"
+  "Link für den Browser auf deinem PC (gilt einmal, Enter macht einen neuen, Strg+C beendet):\n{0}": "Link for the browser on your computer (works once, Enter makes a new one, Ctrl+C ends):\n{0}",
+  "Nur von diesem Rechner aus": "Only from this computer"
  },
  "web": {
   "Quelltext": "Source code",
