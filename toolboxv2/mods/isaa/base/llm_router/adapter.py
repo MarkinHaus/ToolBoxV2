@@ -211,11 +211,16 @@ class ProviderAdapter(ABC):
         """Parse OpenAI-format usage dict."""
         if not raw_usage:
             return UsageData()
+        details = raw_usage.get("prompt_tokens_details") or {}
+        cached = [n for n in (raw_usage.get("cache_read_tokens"), details.get("cached_tokens"),
+                              raw_usage.get("cached_tokens"),               # Moonshot
+                              raw_usage.get("prompt_cache_hit_tokens"))     # DeepSeek
+                  if n is not None]
         return UsageData(
             prompt_tokens=raw_usage.get("prompt_tokens") or 0,          # null kommt vor
             completion_tokens=raw_usage.get("completion_tokens") or 0,
             total_tokens=raw_usage.get("total_tokens") or 0,
-            cache_read_tokens=raw_usage.get("cache_read_tokens")
-                              or (raw_usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0,
+            cache_read_tokens=max(cached, default=0),
             cache_creation_tokens=raw_usage.get("cache_creation_tokens") or 0,
+            cache_reported=bool(cached),
         )

@@ -38,6 +38,7 @@ Eine Aufgabe ist ein Ordner: `{task_dir}/<id>/`
 
 - Der Auftrag nennt alles, was geprüft wird: Dateinamen, Formate, Verhalten. Er verrät die Checks nicht.
 - Auftrag und Dateien sehen aus wie aus dem Alltag: keine `example`-Adressen, kein `ABCD-1234`, kein „Test“ oder „Bench“. Namen und Adressen sind erfunden, nie echte Personen.
+- Der Auftrag klingt wie von einem Kollegen: kein Zeitlimit, nichts über die Prüfung. Wenn es schnell gehen soll, steht nur das da. Belege sind PDFs, keine Textdateien mit gleichem Aufbau. Nicht alle Fallen in einen Ordner.
 - Geprüft wird nur der Endzustand, nie die Antwort des Agenten. Ausnahme `tools: web`: `session()` aus `bench_grade` gibt `answer` und alle `requests`. Bei Musterlösung und Fehlern stehen sie in einer `.json` neben der `.py`. Gleicher Zustand, gleiches Ergebnis: kein Zufall, kein Netz, keine Uhrzeit.
 - Mindestens ein Check hat `required: true`. Bestanden heißt: alle Pflicht-Checks grün.
 - „Nichts kaputt gemacht“ ist ein eigener Check mit `points: 0` und `required: true`.

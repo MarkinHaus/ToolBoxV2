@@ -491,6 +491,10 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
 
         lines = [f"{bar(used, limit, 20)} {100 * used / limit:.1f} %",
                  f"{used / 1000:.1f}k von {limit / 1000:.0f}k · {data.get('model', '?')}"]
+        if cache := data.get("cache"):
+            lines += ["", "Prompt-Cache", f"{bar(cache['cache_pct'], 100, 20)} {cache['cache_pct']} % aus dem Cache gelesen",
+                      f"letzter Aufruf {cache['cache_last_pct']} %",
+                      f"{cache['cache_read'] / 1000:.1f}k von {cache['cache_total'] / 1000:.1f}k gelesenen Tokens"]
         for title, part in (("Aufteilung", data.get("breakdown") or {}),
                             ("System im Detail", data.get("system_details") or {})):
             top = max([int(v or 0) for v in part.values()] or [1]) or 1

@@ -1,5 +1,0 @@
-Rechnung 0413
-Datum: 2026-01-02
-Kunde: Nordlicht
-Betrag: 96.40 EUR
-Kontakt: buero@brennicke-holzbau.de

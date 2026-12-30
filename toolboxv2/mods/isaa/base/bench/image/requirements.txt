@@ -50,6 +50,7 @@ pydantic==2.14.4
 pydantic-core==2.50.5
 pygments==2.21.1
 pyjwt==2.15.1
+pypdf==6.21.4
 pytest==9.2.0
 pytest-asyncio==1.5.0
 pytest-xdist==3.9.0

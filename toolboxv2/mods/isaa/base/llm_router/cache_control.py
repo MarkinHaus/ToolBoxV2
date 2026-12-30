@@ -24,6 +24,32 @@ def supports_implicit_cache(prefix: str) -> bool:
     }
 
 
+def _stable_end(messages: list[dict]) -> int | None:
+    """Index behind the last message that the next request repeats, None if nothing changes per request.
+
+    The engine puts one system message with changing content (tools, time, open files) at the very end or
+    directly before the last user message. All later requests drop it, so nothing behind it can be reused."""
+    for i in (len(messages) - 1, len(messages) - 2):
+        if i > 0 and messages[i].get("role") == "system":
+            in_front = any(m.get("role") != "system" for m in messages[:i])
+            return i if in_front and (i == len(messages) - 1 or messages[-1].get("role") == "user") else None
+    return None
+
+
+def _history_marks(messages: list[dict]) -> list[int]:
+    """Messages (at most 2) up to which the conversation is cached."""
+    end = _stable_end(messages)
+    if end is None:
+        asked = [i for i, m in enumerate(messages) if m.get("role") in ("user", "tool")]
+        return asked[-2:-1] if len(messages) >= 4 else []
+    marks = [end - 1]
+    # Where the previous request ended: Anthropic looks only 20 blocks back, many parallel tool calls are more.
+    before = next((i for i in range(end - 1, 0, -1) if messages[i].get("role") == "assistant"), 0) - 1
+    if before >= 0 and messages[before].get("role") != "system":
+        marks.append(before)
+    return marks
+
+
 def inject_cache_breakpoints(
     messages: list[dict],
     tools: list[dict] | None,
@@ -32,72 +58,30 @@ def inject_cache_breakpoints(
 ) -> tuple[list[dict], list[dict] | None]:
     """Adds cache_control markers for Anthropic. No-op for others.
 
-    Anthropic supports up to 4 breakpoints. Strategy:
-      1. Last `system` message       → caches the static system prompt
-      2. Last tool definition         → caches the tool schema
-      3. Last message before final user → caches the conversation history
+    Anthropic supports up to 4 breakpoints and orders tools, system, messages:
+      1. Last tool definition         -> the tool schemas
+      2. First system message         -> the static system prompt
+      3. Last message of the history in front of the block that changes with every request
+      4. The same position of the request before, so that its cache is found again
 
+    Markers sit on the message or tool itself, the adapter moves them to the last content block.
     Returns (new_messages, new_tools). Originals are not mutated.
     """
     if not supports_explicit_cache(prefix):
         return messages, tools
 
-    cache_marker = {"type": "ephemeral"}
-    if ttl == "1h":
-        cache_marker = {"type": "ephemeral", "ttl": "1h"}
+    marker = {"type": "ephemeral", "ttl": "1h"} if ttl == "1h" else {"type": "ephemeral"}
+    enough = _MIN_CHARS_FOR_CACHE["anthropic"]
+    new_messages = list(messages)
+    new_tools = list(tools) if tools else None
 
-    new_messages = [dict(m) for m in messages]
-    new_tools = [dict(t) for t in tools] if tools else None
-    breakpoints_used = 0
-    MAX_BREAKPOINTS = 4
+    if new_tools and sum(len(str(t)) for t in new_tools) >= enough:
+        new_tools[-1] = {**new_tools[-1], "cache_control": marker}
 
-    # 1. System message → structured content with cache_control on last block
-    total_chars = sum(len(str(m.get("content", ""))) for m in new_messages
-                       if m.get("role") == "system")
-    if total_chars >= _MIN_CHARS_FOR_CACHE["anthropic"]:
-        for m in reversed(new_messages):
-            if m.get("role") == "system":
-                content = m.get("content")
-                if isinstance(content, str):
-                    m["content"] = [{
-                        "type": "text",
-                        "text": content,
-                        "cache_control": cache_marker,
-                    }]
-                elif isinstance(content, list) and content:
-                    last = dict(content[-1])
-                    last["cache_control"] = cache_marker
-                    m["content"] = content[:-1] + [last]
-                breakpoints_used += 1
-                break
-
-    # 2. Last tool definition → tool-schema cache
-    if new_tools and breakpoints_used < MAX_BREAKPOINTS:
-        tools_chars = sum(len(str(t)) for t in new_tools)
-        if tools_chars >= _MIN_CHARS_FOR_CACHE["anthropic"]:
-            new_tools[-1]["cache_control"] = cache_marker
-            breakpoints_used += 1
-
-    # 3. History breakpoint — cache everything up to last user/tool turn
-    if breakpoints_used < MAX_BREAKPOINTS and len(new_messages) >= 4:
-        # Find second-to-last user message → cache the conversation up to that point
-        user_indices = [i for i, m in enumerate(new_messages)
-                        if m.get("role") in ("user", "tool")]
-        if len(user_indices) >= 2:
-            cache_at = user_indices[-2]
-            target = new_messages[cache_at]
-            content = target.get("content")
-            if isinstance(content, str):
-                target["content"] = [{
-                    "type": "text",
-                    "text": content,
-                    "cache_control": cache_marker,
-                }]
-            elif isinstance(content, list) and content:
-                last = dict(content[-1])
-                last["cache_control"] = cache_marker
-                target["content"] = content[:-1] + [last]
-            new_messages[cache_at] = target
-            breakpoints_used += 1
+    marks = _history_marks(messages)
+    if messages and messages[0].get("role") == "system" and len(str(messages[0].get("content", ""))) >= enough:
+        marks.append(0)
+    for i in marks:
+        new_messages[i] = {**new_messages[i], "cache_control": marker}
 
     return new_messages, new_tools

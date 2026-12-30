@@ -284,11 +284,13 @@ def _merge_stream_usage(acc: Any, chunk_usage: Any) -> Any:
     fields = ("prompt_tokens", "completion_tokens", "total_tokens",
               "cache_read_tokens", "cache_creation_tokens")
     if acc is None:
-        return _Usage(**{f: int(getattr(chunk_usage, f, 0) or 0) for f in fields})
+        return _Usage(**{f: int(getattr(chunk_usage, f, 0) or 0) for f in fields},
+                      cache_reported=bool(getattr(chunk_usage, "cache_reported", False)))
     for f in fields:
         val = int(getattr(chunk_usage, f, 0) or 0)
         if val > getattr(acc, f):
             setattr(acc, f, val)
+    acc.cache_reported = acc.cache_reported or bool(getattr(chunk_usage, "cache_reported", False))
     return acc
 
 
@@ -1087,6 +1089,7 @@ class FlowAgent:
                 # Kontextgroesse laut Provider fuer GENAU die gesendeten Nachrichten
                 # (erste Runde; Continuations senden zusaetzlich Teil-Output).
                 first_context_tokens = None
+                cache_usage: dict[str, int] = {}        # bleibt leer, wenn der Anbieter nichts zum Cache meldet
                 len_final_text_content = 0
 
                 active_cut_off_tool = None
@@ -1186,6 +1189,11 @@ class FlowAgent:
                     # --- 1. USAGE MERGEN ---
                     if current_usage and first_context_tokens is None:
                         first_context_tokens = self._usage_context_tokens(
+                            llm_kwargs["model"], current_usage
+                        )
+                    if getattr(current_usage, "cache_reported", False):
+                        cache_usage["cache_read"] = cache_usage.get("cache_read", 0) + current_usage.cache_read_tokens
+                        cache_usage["cache_total"] = cache_usage.get("cache_total", 0) + self._usage_context_tokens(
                             llm_kwargs["model"], current_usage
                         )
                     if current_usage:
@@ -1330,6 +1338,7 @@ class FlowAgent:
                     usage={
                         "context_tokens": first_context_tokens or 0,
                         "completion_tokens": getattr(accumulated_usage, "completion_tokens", 0) or 0,
+                        **cache_usage,
                     },
                 )
 
@@ -2474,6 +2483,7 @@ class FlowAgent:
                         max_iter=chunk.get("max_iter", max_iterations),
                         tokens_used=chunk.get("tokens_used", 0),
                         tokens_max=chunk.get("tokens_max", 0),
+                        cache_pct=chunk.get("cache_pct"),
                     )
 
                 # -- Done / Complete -----------------------------------------------
@@ -4553,6 +4563,7 @@ class FlowAgent:
             "immediate_offload_ratio": immediate_offload_ratio,
             "media_tokens": media_tokens,
             "media_count": media_count,
+            "cache": ctx.context_load.cache_fields() if hasattr(ctx, "context_load") else {},
             "breakdown": {
                 "System Prompt Total": t_sys_total,
                 "Active Tools": t_tools,

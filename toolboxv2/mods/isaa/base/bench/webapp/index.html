@@ -75,7 +75,7 @@ function drawOwn(t) {
     catch { note.replaceChildren(T`Der Browser lässt das Kopieren nicht zu. Hier zum Markieren:`, h("pre", {}, cfg.guide)); }
   };
   const create = async () => {
-    try { await api("/api/tasks", {}); cfg = await api("/api/config"); drawTasks(); }
+    try { await api("/isaabench/api/tasks", {}); cfg = await api("/isaabench/api/config"); drawTasks(); }
     catch (e) { note.textContent = e.message; }
   };
   $("own").replaceChildren(...own ? [note, h("div", {class: "row"},
@@ -89,7 +89,7 @@ function drawBox() {
     : mark("crit", "✗", cfg.docker.why));
 }
 async function init() {
-  cfg = await api("/api/config");
+  cfg = await api("/isaabench/api/config");
   const names = cfg.providers.join(", ") || T`keine, API-Schlüssel fehlt`;
   $("mhint").textContent = T`Mit Anbieter davor, z. B. openrouter/… Anbieter: ${names}`;
   $("known").replaceChildren(...cfg.models.map(m => h("option", {value: m})));
@@ -113,7 +113,7 @@ $("form").onsubmit = async e => {
   const only = [...$("only").querySelectorAll(":checked")].map(x => x.value);
   if (!only.length) return void ($("formerr").textContent = T`Keine Aufgabe ausgewählt`);
   try {
-    const d = await api("/api/runs", {models, tasks: $("tasks").value, only, sandbox: $("sandbox").value, prompt: $("prompt").value, parallel: $("parallel").checked, repeat: Number($("repeat").value),
+    const d = await api("/isaabench/api/runs", {models, tasks: $("tasks").value, only, sandbox: $("sandbox").value, prompt: $("prompt").value, parallel: $("parallel").checked, repeat: Number($("repeat").value),
       timeout: $("timeout").value ? $("timeout").value * 60 : null, adapters: [...$("adapters").querySelectorAll(":checked")].map(x => x.value)});
     open_(d.id); $("run").scrollIntoView({behavior: "smooth"});
   } catch (err) { $("formerr").textContent = err.message; }
@@ -121,13 +121,16 @@ $("form").onsubmit = async e => {
 const show = tabs({new: T`Neuer Lauf`, run: T`Lauf`, history: T`Läufe`}, current ? "run" : "new");
 function open_(id) { current = id; location.hash = id; show("run"); refresh(); }
 
+// Macht nur, was in einem Lauf fehlt. Was nicht geht, steht im Tab „Lauf“
+const resume = r => { runerr = {}; api(`/isaabench/api/runs/${r.id}/retry`, {}).catch(e => { runerr = {[r.id]: e.message}; }).then(() => open_(r.id)); };
+const waiting = r => r.missing > 0 && !["läuft", "wartet"].includes(r.status);
 function drawRun(r) {
-  const busy = ["läuft", "wartet"].includes(r.status), has = r.jobs.some(j => j.report), u = `/api/runs/${r.id}/`;
+  const busy = ["läuft", "wartet"].includes(r.status), has = r.jobs.some(j => j.report), u = `/isaabench/api/runs/${r.id}/`;
   $("run").hidden = false;
   $("run").replaceChildren(h("div", {class: "row"}, h("h2", {style: "margin:0"}, T`Lauf ${r.id}`), state(r.status), box(r.sandbox),
       busy && h("button", {type: "button", onclick: () => api(u + "cancel", {}).then(refresh)}, T`Abbrechen`),
-      !busy && r.missing > 0 && h("button", {type: "button", title: T`Nicht gelaufen, technischer Fehler oder nicht bewertet. Fertiges bleibt.`,
-        onclick: () => { runerr = {}; api(u + "retry", {}).catch(e => { runerr = {[r.id]: e.message}; }).then(refresh); }}, T`Fehlende nachholen (${r.missing})`),
+      waiting(r) && h("button", {type: "button", title: T`Nicht gelaufen, technischer Fehler oder nicht bewertet. Fertiges bleibt.`,
+        onclick: () => resume(r)}, T`Fortsetzen (${r.missing})`),
       has && h("a", {href: u + "dashboard.html", target: "_blank"}, T`Bericht öffnen`),
       has && h("a", {href: u + "dashboard.html?laden=1"}, T`HTML laden`), has && h("a", {href: u + "reports.zip"}, T`ZIP laden`)),
     h("p", {class: "err", role: "alert"}, runerr[r.id]),
@@ -135,7 +138,7 @@ function drawRun(r) {
       h("tbody", {}, r.jobs.map(j => h("tr", {"data-job": j.model_id},
         h("td", {}, h("strong", {}, j.model_id), h("div", {class: "muted small"}, [j.adapter, pair(j.model, j.complex), j.prompt === "poor" && T`schlechter Prompt`, r.repeat > 1 && T`${r.repeat} Durchgänge`].filter(Boolean).join(" · "))),
         h("td", {}, state(j.status), j.error && h("div", {class: "err small"}, j.error),
-          j.aborted && h("div", {class: "err small"}, T`nach Fehlern in Folge gestoppt`),
+          j.aborted && h("div", {class: "err small"}, T`gestoppt: ${j.aborted}`),
           j.errors > 0 && h("div", {class: "muted small"}, T`${j.errors} × technischer Fehler`),
           j.ungraded > 0 && h("div", {class: "muted small"}, T`${j.ungraded} × nicht bewertet`)),
         h("td", {class: "num"}, `${j.done}/${j.total || "?"}`),
@@ -146,7 +149,7 @@ function drawRun(r) {
         h("td", {}, h("a", {href: u + "log/" + j.job_id, target: "_blank", class: "small"}, T`Log`)))))))));
 }
 function drawCompare() {
-  const url = "/api/compare.html?jobs=" + [...picked].join(","), few = picked.size < 2;
+  const url = "/isaabench/api/compare.html?jobs=" + [...picked].join(","), few = picked.size < 2;
   $("compare").replaceChildren(...[
     h("button", {type: "button", class: "main", disabled: few, onclick: () => window.open(url, "_blank")}, T`Vergleich öffnen (${picked.size})`),
     !few && h("a", {href: url + "&laden=1"}, T`HTML laden`),
@@ -157,11 +160,12 @@ const pick = (r, j) => { const key = r.id + "/" + j.job_id; return h("label", {}
     onchange: e => { e.target.checked ? picked.add(key) : picked.delete(key); drawCompare(); }}), `${j.model_id} ${pct(j.score)}`,
   j.legacy && h("span", {class: "muted small"}, " " + T`altes Format`)); };
 async function refresh() {
-  const {runs} = await api("/api/runs");
+  const {runs} = await api("/isaabench/api/runs");
   if (!current && runs.length) current = runs[0].id;
   $("runs").replaceChildren(runs.length ? h("table", {class: "cards"}, h("tbody", {}, runs.map(r => h("tr", {},
     h("td", {}, h("button", {type: "button", "aria-pressed": String(r.id === current), onclick: () => open_(r.id)}, r.created.replace("T", " "))),
-    h("td", {}, state(r.status)), h("td", {}, box(r.sandbox)), h("td", {class: "small"}, h("div", {class: "row"}, r.jobs.map(j => !j.report ? h("span", {class: "muted"}, j.model_id) : pick(r, j)))))))) : h("p", {class: "muted"}, T`Noch keine.`));
+    h("td", {}, state(r.status), waiting(r) && h("div", {}, h("button", {type: "button", "data-resume": r.id, title: T`Nicht gelaufen, technischer Fehler oder nicht bewertet. Fertiges bleibt.`,
+      onclick: () => resume(r)}, T`Fortsetzen (${r.missing})`))), h("td", {}, box(r.sandbox)), h("td", {class: "small"}, h("div", {class: "row"}, r.jobs.map(j => !j.report ? h("span", {class: "muted"}, j.model_id) : pick(r, j)))))))) : h("p", {class: "muted"}, T`Noch keine.`));
   drawCompare();
   const r = runs.find(x => x.id === current);
   if (r) drawRun(r);

@@ -28,6 +28,7 @@ def grade(task: Task, work: Path, kind: str, key: str, session: dict | None = No
         if task.tools == "web":
             (tools / "session.json").write_text(json.dumps(session or {"answer": "", "requests": []}), encoding="utf-8")
         start.restore(task.origin, work, task.restore)
+        start.add_git(task.origin, work)
         box = sandbox.open_box(kind, key, work, LIMIT, tools)
         try:
             r = box.run(["{grader}/bench_grade.py"], LIMIT)

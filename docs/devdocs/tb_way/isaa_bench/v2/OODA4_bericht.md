@@ -60,4 +60,4 @@ fällt im alten Stand genauso, wenn isaa vorher im selben Prozess lief.
 | F3 | `[Finalize] commit_run_slow failed: '>' not supported between 'int' and 'str'` nach jedem Agenten-Lauf | nur im Log gesehen, Folge ungeklärt |
 | **F4** | **`mv` im VFS meldet Erfolg, ändert in eingehängten Ordnern auf der Platte aber nichts. Ein `rm -r` am neuen Ort löscht danach die Originaldatei** | Datenverlust möglich |
 
-F4 steht im Umgebungstext als Hinweis an alle Agenten, sonst wäre die VFS-Aufgabe unfair. Nach einer Reparatur die Zeile in `umgebung.md` streichen.
+F4 ist seit G72 behoben, der Hinweis im Umgebungstext gestrichen.

@@ -132,3 +132,30 @@ def fit_history(messages: list, keeps: frozenset) -> list:
                                          for c in calls]}
         out.append(m)
     return out
+
+
+def late_system_as_user(messages: list) -> list:
+    """For providers with one system prompt in front of everything: system messages behind the first other message
+    stay where they are and become user messages. Moved to the front they would change the start of every request,
+    and the provider's prompt cache would find nothing.
+
+    Results of one group of tool calls stay together: a text between them comes after the last one."""
+    out: list = []
+    waiting: list = []
+    leading = True
+    for m in messages:
+        role = m.get("role") if isinstance(m, dict) else None
+        leading = leading and role == "system"
+        if role != "tool":
+            out += waiting
+            waiting = []
+        if role != "system" or leading:
+            out.append(m)
+            continue
+        content = m.get("content")
+        if isinstance(content, list):
+            content = "\n".join(p if isinstance(p, str) else p.get("text") or "" for p in content)
+        if content and str(content).strip():
+            m = {**m, "role": "user", "content": f"[System]\n{str(content).strip()}"}
+            (waiting if out and out[-1].get("role") == "tool" else out).append(m)
+    return out + waiting

@@ -1,0 +1,3 @@
+- Lassen: Skonto für 2027 anfragen (buero@holzhandel-lassen.de)
+- Kruse: führen die auch Glasbeschläge?
+- Petersen macht vom 21.12. bis 8.1. zu, Sägeblätter vorher hinbringen

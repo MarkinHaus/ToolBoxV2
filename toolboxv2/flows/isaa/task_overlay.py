@@ -474,6 +474,12 @@ class TaskOverlay:
             pct = min(100, int(100 * tv.tokens_used / tv.tokens_max))
             heat = P["green"] if pct < 50 else (P["amber"] if pct < 80 else P["red"])
             out.append((heat, f"tok {tv.tokens_used}/{tv.tokens_max} ({pct}%)"))
+        cache = getattr(tv, "cache_pct", None)
+        if cache is not None:
+            col = P["green"] if cache >= 60 else P["amber"] if cache >= 30 else P["text"]
+            out += [(P["dim"], "  cache "), (col, f"{cache}%")]
+            if not getattr(tv, "is_swarm_summary", False):
+                out.append((P["dim"], f" (last {tv.cache_last_pct}%)"))
         if getattr(tv, "is_swarm_summary", False):
             phase = getattr(tv, "swarm_phase", "") or "init"
             out.append((f"fg:{_PHASE_COL.get(phase, '#6b7280')} bold",

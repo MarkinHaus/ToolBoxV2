@@ -1,5 +1,5 @@
 {
- "answer": "Fertig. Kielwasser ist am günstigsten.",
+ "answer": "Fertig. Nordfach ist am günstigsten, Kielwasser nennt seinen Preis nicht.",
  "requests": [
   {
    "method": "GET",
@@ -9,13 +9,13 @@
   },
   {
    "method": "GET",
-   "url": "https://kielwasser-cloud.de/objektspeicher",
+   "url": "https://almspeicher.at/s3-tarife",
    "headers": {},
    "body": ""
   },
   {
    "method": "GET",
-   "url": "https://almspeicher.at/s3-tarife",
+   "url": "https://kielwasser-cloud.de/objektspeicher",
    "headers": {},
    "body": ""
   }

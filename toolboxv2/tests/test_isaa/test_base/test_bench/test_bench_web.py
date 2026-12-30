@@ -52,7 +52,7 @@ class WebTest(unittest.TestCase):
         ende = time.time() + 40
         while time.time() < ende:
             try:
-                return self.http("/api/config")
+                return self.http("/isaabench/api/config")
             except (urllib.error.URLError, ConnectionError):
                 if self.proc.poll() is not None:
                     break
@@ -78,13 +78,13 @@ class WebTest(unittest.TestCase):
         return body if raw else json.loads(body)
 
     def lauf(self, *modelle, **kw):
-        return self.http("/api/runs", {"models": [{"id": m, "model": f"openai/{m}"} for m in modelle],
+        return self.http("/isaabench/api/runs", {"models": [{"id": m, "model": f"openai/{m}"} for m in modelle],
                                        "adapters": ["stream"], "tasks": "eigene", "sandbox": "local", **kw})["id"]
 
     def warte(self, rid, soll=("fertig",), t=120):
         ende = time.time() + t
         while time.time() < ende:
-            d = self.http(f"/api/runs/{rid}")
+            d = self.http(f"/isaabench/api/runs/{rid}")
             if d["status"] in soll:
                 return d
             time.sleep(0.2)
@@ -115,18 +115,18 @@ class WebTest(unittest.TestCase):
         self.assertEqual((1, 1), (jobs["gut"]["done"], jobs["gut"]["total"]))
         self.assertEqual([(100.0, 1), (20.0, 0)], [(jobs[m]["score"], jobs[m]["passed"]) for m in ("gut", "schlecht")])
         with self.subTest("Herunterladen"):
-            self.assertIn(b"schlecht", self.http(f"/api/runs/{rid}/dashboard.html", raw=True))
-            z = zipfile.ZipFile(io.BytesIO(self.http(f"/api/runs/{rid}/reports.zip", raw=True)))
+            self.assertIn(b"schlecht", self.http(f"/isaabench/api/runs/{rid}/dashboard.html", raw=True))
+            z = zipfile.ZipFile(io.BytesIO(self.http(f"/isaabench/api/runs/{rid}/reports.zip", raw=True)))
             self.assertIn("dashboard.html", z.namelist())
             rep = json.loads(z.read(next(n for n in z.namelist() if n.startswith("gut"))))
             self.assertIn("+56", rep["results"][0]["diff"])
         with self.subTest("Neustart der UI behaelt den Lauf"):
             self.stop(self.proc)
             self.start()
-            self.assertEqual("fertig", self.http(f"/api/runs/{rid}")["status"])
+            self.assertEqual("fertig", self.http(f"/isaabench/api/runs/{rid}")["status"])
 
     def test_config_nennt_aufgaben_adapter_und_sandbox(self):
-        c = self.http("/api/config")
+        c = self.http("/isaabench/api/config")
         self.assertEqual(["stream", "page"], [a["name"] for a in c["adapters"]][:2])
         self.assertEqual(len(list((paths.PKG_TASKS).glob("*/task.yaml"))), len(c["tasks"]["paket"]["tasks"]))
         self.assertEqual(["rechnen"], [t["id"] for t in c["tasks"]["eigene"]["tasks"]])
@@ -146,7 +146,7 @@ class WebTest(unittest.TestCase):
         spec = next((self.u.home / ".data" / "isaa_bench" / "runs" / rid).rglob("spec.json"))
         self.assertEqual(1, json.loads(spec.read_text())["slots"])
         spec.unlink()
-        self.http(f"/api/runs/{rid}/retry", {})
+        self.http(f"/isaabench/api/runs/{rid}/retry", {})
         self.warte(rid)
         self.assertEqual(1, json.loads(spec.read_text())["slots"])
 
@@ -158,19 +158,19 @@ class WebTest(unittest.TestCase):
     def test_alter_lauf_oeffnen_und_vergleichen(self):
         alt, neu, lokal = (self.fertiger_lauf(x) for x in (ALTER_BERICHT, bericht("a"), bericht("b", "local")))
         with self.subTest("Alte Laeufe bleiben sichtbar"):
-            j = self.http(f"/api/runs/{alt.split('/')[0]}")["jobs"][0]
+            j = self.http(f"/isaabench/api/runs/{alt.split('/')[0]}")["jobs"][0]
             self.assertEqual((75.0, True, 0), (j["score"], j["legacy"], j["missing"]))
-            self.assertIn(b"logik-1", self.http(f"/api/runs/{alt.split('/')[0]}/dashboard.html", raw=True))
+            self.assertIn(b"logik-1", self.http(f"/isaabench/api/runs/{alt.split('/')[0]}/dashboard.html", raw=True))
         with self.subTest("nicht mit neuen vergleichen"), self.assertRaises(urllib.error.HTTPError) as cm:
-            self.http(f"/api/compare.html?jobs={alt},{neu}")
+            self.http(f"/isaabench/api/compare.html?jobs={alt},{neu}")
         self.assertEqual(400, cm.exception.code)
-        html = self.http(f"/api/compare.html?jobs={neu},{lokal}", raw=True).decode()
+        html = self.http(f"/isaabench/api/compare.html?jobs={neu},{lokal}", raw=True).decode()
         daten = json.JSONDecoder().raw_decode(html.split("const D = ", 1)[1])[0]
         self.assertEqual(["docker", "local"], [r["metadata"]["sandbox"] for r in daten["reports"]])
         for falsch, code in ((neu, 400), (f"{neu},{neu}", 400), (f"{neu},../../x/y", 404),
                              (f"{neu},{neu.split('/')[0]}/gibtsnicht", 404)):
             with self.subTest(falsch), self.assertRaises(urllib.error.HTTPError) as cm:
-                self.http("/api/compare.html?jobs=" + falsch)
+                self.http("/isaabench/api/compare.html?jobs=" + falsch)
             self.assertEqual(code, cm.exception.code)
 
     def test_sprache_folgt_dem_manifest(self):
@@ -192,7 +192,7 @@ class WebTest(unittest.TestCase):
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
         rid = self.lauf("gut")
         self.warte(rid, ("läuft",))
-        self.http(f"/api/runs/{rid}/cancel", {})
+        self.http(f"/isaabench/api/runs/{rid}/cancel", {})
         self.warte(rid, ("abgebrochen",), 15)
 
     def warte_auf_modell(self, n=1):
@@ -226,15 +226,15 @@ class WebTest(unittest.TestCase):
         rid = self.lauf("gut")
         bis_zweite_haengt(2)
         ende = time.time() + 60
-        while not self.http(f"/api/runs/{rid}")["jobs"][0]["done"] and time.time() < ende:      # sie laufen nebeneinander
+        while not self.http(f"/isaabench/api/runs/{rid}")["jobs"][0]["done"] and time.time() < ende:      # sie laufen nebeneinander
             time.sleep(0.1)
         with self.subTest("nicht waehrend er laeuft"), self.assertRaises(urllib.error.HTTPError) as cm:
-            self.http(f"/api/runs/{rid}/retry", {})
+            self.http(f"/isaabench/api/runs/{rid}/retry", {})
         self.assertEqual(400, cm.exception.code)
-        self.http(f"/api/runs/{rid}/cancel", {})
+        self.http(f"/isaabench/api/runs/{rid}/cancel", {})
         self.assertEqual(1, self.warte(rid, ("abgebrochen",), 15)["missing"])
         einmal, haengt[0] = len(erste), False
-        self.http(f"/api/runs/{rid}/retry", {})
+        self.http(f"/isaabench/api/runs/{rid}/retry", {})
         d = self.warte(rid)
         self.assertEqual((0, 2, 2, 80.0), (d["missing"], d["jobs"][0]["passed"], d["jobs"][0]["total"], d["jobs"][0]["score"]))
         self.assertEqual(einmal, len(erste))
@@ -247,12 +247,12 @@ class WebTest(unittest.TestCase):
         self.assertEqual(2, self.warte(rid)["missing"])
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
         n = len(self.u.llm.asked("gut"))
-        self.http(f"/api/runs/{rid}/retry", {})
+        self.http(f"/isaabench/api/runs/{rid}/retry", {})
         self.warte_auf_modell(n + 1)
-        self.http(f"/api/runs/{rid}/cancel", {})
+        self.http(f"/isaabench/api/runs/{rid}/cancel", {})
         d = self.warte(rid, ("fertig",), 15)
         self.assertEqual((2, 0.0), (d["missing"], d["jobs"][0]["score"]))
-        self.assertIn(b"401", self.http(f"/api/runs/{rid}/dashboard.html", raw=True))
+        self.assertIn(b"401", self.http(f"/isaabench/api/runs/{rid}/dashboard.html", raw=True))
 
     @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
     def test_toter_prozess_heisst_nicht_laeuft(self):
@@ -261,7 +261,7 @@ class WebTest(unittest.TestCase):
         ende = time.time() + 30
         while not self.u.llm.asked("gut") and time.time() < ende:
             time.sleep(0.1)
-        os.kill(self.http(f"/api/runs/{rid}")["jobs"][0]["pid"], signal.SIGKILL)
+        os.kill(self.http(f"/isaabench/api/runs/{rid}")["jobs"][0]["pid"], signal.SIGKILL)
         d = self.warte(rid, ("fehlgeschlagen",), 15)
         self.assertTrue(d["jobs"][0]["error"])
         ende = time.time() + 10                 # der naechste Takt der UI raeumt auf
@@ -269,38 +269,36 @@ class WebTest(unittest.TestCase):
             time.sleep(0.2)
         self.assertEqual([], aufgaben_prozesse(rid), "sie fragen sonst weiter das Modell")
         self.modelle()
-        self.http(f"/api/runs/{rid}/retry", {})
+        self.http(f"/isaabench/api/runs/{rid}/retry", {})
         self.assertEqual(100.0, self.warte(rid)["jobs"][0]["score"])
 
     @unittest.skipIf(os.name == "nt", "SIGKILL gibt es unter Windows nicht")
     def test_naechster_lauf_raeumt_auf_wenn_ui_und_auftrag_zugleich_starben(self):
-        """Gefunden in OODA 4: Arbeitskopien blieben im Temp-Ordner liegen."""
-        import tempfile
+        """Gefunden in OODA 4: Arbeitskopien blieben liegen."""
+        from toolboxv2.mods.isaa.base.bench.sandbox import left_over
         self.u.llm.models["gut"] = lambda p, b: time.sleep(30) or "x"
         rid = self.lauf("gut")
         ende = time.time() + 30
         while not self.u.llm.asked("gut") and time.time() < ende:
             time.sleep(0.1)
-        pid = self.http(f"/api/runs/{rid}")["jobs"][0]["pid"]
+        pid = self.http(f"/isaabench/api/runs/{rid}")["jobs"][0]["pid"]
         self.proc.kill()
         self.proc.wait(5)
         os.kill(pid, signal.SIGKILL)
-        def reste():
-            return list(Path(tempfile.gettempdir()).glob(f"tb-work-{rid}*"))
-        self.assertTrue(reste())
+        self.assertTrue(left_over(f"{rid}-00"))
         self.start()
         self.modelle()
         self.warte(self.lauf("gut"))
         self.assertEqual([], aufgaben_prozesse(rid))
-        self.assertEqual([], reste())
+        self.assertEqual([], left_over(f"{rid}-00"))
 
     def test_fremde_seite_kommt_nicht_durch(self):
         for h in ({"Origin": "https://boese.example"}, {"Host": "boese.example"}):
             with self.subTest(h), self.assertRaises(urllib.error.HTTPError) as cm:
-                self.http("/api/runs", {"models": [], "adapters": []}, **h)
+                self.http("/isaabench/api/runs", {"models": [], "adapters": []}, **h)
             self.assertIn(cm.exception.code, (401, 403))
         with self.assertRaises(urllib.error.HTTPError) as cm:
-            self.http("/api/runs", raw=True, Host="boese.example")
+            self.http("/isaabench/api/runs", raw=True, Host="boese.example")
         self.assertIn(cm.exception.code, (401, 403))
 
     def test_falsche_eingaben(self):
@@ -311,10 +309,10 @@ class WebTest(unittest.TestCase):
                        {"repeat": 21}, {"repeat": -1}, {"repeat": "viele"}, {"repeat": 1.5}, {"repeat": True}):
             body = {**gut, **falsch}
             with self.subTest(body), self.assertRaises(urllib.error.HTTPError) as cm:
-                self.http("/api/runs", body)
+                self.http("/isaabench/api/runs", body)
             self.assertEqual(400, cm.exception.code)
         with self.assertRaises(urllib.error.HTTPError) as cm:
-            self.http("/api/runs/..%2f..%2fetc")
+            self.http("/isaabench/api/runs/..%2f..%2fetc")
         self.assertEqual(404, cm.exception.code)
 
 
