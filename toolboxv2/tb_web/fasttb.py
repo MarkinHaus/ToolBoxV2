@@ -600,6 +600,10 @@ connect();
             return False
         return fn(conn_id, payload)
 
+    def ws_join_channel(self, conn_id: str, channel: str):
+        """Let a WS connection receive what ws_broadcast(channel, …) sends. Await it."""
+        return self._ws_bridge_target().ws_join_channel(conn_id, channel)
+
     # =========================================================================
     # One-Port-Collective: mount / unmount sibling FastTB apps (Modell A)
     # =========================================================================

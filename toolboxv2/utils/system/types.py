@@ -1838,7 +1838,6 @@ class AppType:
     sto = None
 
     websocket_handlers: dict[str, dict[str, Callable]] = {}
-    _rust_ws_bridge: Any = None
 
     ip: str | None
     location: str | None

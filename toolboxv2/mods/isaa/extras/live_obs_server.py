@@ -31,6 +31,7 @@ from typing import Any, TypeVar
 
 from toolboxv2 import get_logger, get_app
 from toolboxv2.mods.isaa.extras.obs_viewer import _TEMPLATE as _VIEWER_TEMPLATE
+from toolboxv2.tb_core.lang import T
 from toolboxv2.tb_web import FastTB
 
 
@@ -47,6 +48,20 @@ _VIEWER_CSS = _css_m.group(1) if _css_m else ""
 # =============================================================================
 # HUB — patches registered ObservabilityLayers to broadcast over WS
 # =============================================================================
+
+
+def _without_prompt(step: dict) -> dict:
+    """The prompt grows with the run; the page fetches it with get_prompt when it is opened."""
+    llm = step.get("llm")
+    if not llm:
+        return step
+    msgs = llm.get("input_messages")
+    return {**step, "llm": {**{k: v for k, v in llm.items() if k != "input_messages"},
+                            "prompt_count": len(msgs) if isinstance(msgs, list) else 0}}
+
+
+def _slim(run: dict) -> dict:
+    return {**run, "steps": [_without_prompt(s) for s in run.get("steps", [])]}
 
 
 class LiveObsHub:
@@ -90,7 +105,7 @@ class LiveObsHub:
         prev_on_step = obs.on_step
 
         async def hub_on_step(step_dict: dict) -> None:
-            await self._broadcast({"type": "step", "agent_name": agent, **step_dict})
+            await self._broadcast({"type": "step", "agent_name": agent, **_without_prompt(step_dict)})
             if prev_on_step:
                 try:
                     await prev_on_step(step_dict)
@@ -133,16 +148,16 @@ class LiveObsHub:
             prev_end(success, final_answer, **kwargs)
             final_dict = None
             if rid:
-                reloaded = obs.get_run(rid)
+                reloaded = obs.get_run(rid, prompts=False)
                 if reloaded:
-                    final_dict = reloaded.to_dict()
+                    final_dict = reloaded.summary()
             self._fire({
                 "type": "run_end",
                 "agent_name": agent,
                 "success": success,
                 "parent_run_id": parent_rid,
                 "is_sub_agent": bool(parent_rid),
-                "run": final_dict or {"run_id": rid, "success": success, "steps": []},
+                "run": final_dict or {"run_id": rid, "success": success},
             })
 
         obs.end_run = hub_end
@@ -162,7 +177,7 @@ class LiveObsHub:
                 # Active runs: with parallel sub-agents there can be several.
                 # Expose the top-level run as active_run (back-compat) and the
                 # full set as active_runs so the UI can nest sub-agents.
-                active_all = obs.active_run_dicts()
+                active_all = [_slim(r) for r in obs.active_run_dicts()]
                 active = next((r for r in active_all if not r["parent_run_id"]), None)
             except Exception as e:
                 logger.warning(f"[LiveObsHub] snapshot {name} failed: {e}")
@@ -294,6 +309,16 @@ class LiveObsHub:
                 out[name] = obs_dir
         return out
 
+    def layer(self, name: str) -> ObservabilityLayer | None:
+        """Runs of an agent; one of another process may not have been seen by the scanner yet."""
+        if name in self._registered:
+            return self._registered[name]
+        from toolboxv2.mods.isaa.base.Agent.observability import ObservabilityLayer
+        for root in self._scan_roots:
+            if obs_dir := self._discover_agents(root).get(name):
+                return ObservabilityLayer(agent_name=name, obs_dir=obs_dir)
+        return None
+
     def _count_jsonl_lines(self, path: str) -> int:
         try:
             with open(path, "rb") as f:
@@ -404,7 +429,7 @@ class LiveObsHub:
                             "type": "step",
                             "agent_name": name,
                             "run_id": run_id,
-                            **sd,
+                            **_without_prompt(sd),
                         })
 
             # 3) Detect completions: run_*.json that wasn't in completed set
@@ -430,7 +455,7 @@ class LiveObsHub:
                     "success": run_dict.get("success", False),
                     "parent_run_id": _prid,
                     "is_sub_agent": bool(_prid),
-                    "run": run_dict,
+                    "run": {k: v for k, v in run_dict.items() if k != "steps"},
                 })
 
             # 4) Live files that vanished without a run_*.json — agent crashed / cleared
@@ -489,7 +514,7 @@ class LiveHandler:
         except RuntimeError:
             pass
         hub._ensure_scanner()
-        return {"type": "snapshot", **hub.snapshot()}
+        await app.ws_join_channel(conn_id, hub.CHANNEL)
 
     async def on_message(self, payload, conn_id, session, request=None):
         t = payload.get("type")
@@ -506,7 +531,7 @@ class LiveHandler:
         if t == "get_run":
             agent = payload.get("agent_name", "")
             rid = payload.get("run_id", "")
-            obs = hub._registered.get(agent)
+            obs = hub.layer(agent)
             if obs is None:
                 return {"type": "error", "message": f"agent not registered: {agent}"}
             run = obs.get_run(rid)
@@ -518,14 +543,24 @@ class LiveHandler:
                 return {
                     "type": "run_detail",
                     "agent_name": agent,
-                    "run": run.to_dict(),
+                    "run": _slim(run.to_dict()),
                 }
             return {"type": "error", "message": f"run not found: {rid}"}
+        if t == "get_prompt":
+            return self._prompt(hub, payload)
         if t == "search":
             return self._do_search(hub, payload.get("q", ""))
         if t == "revert":
             return self._do_revert(hub, payload)
         return {"type": "ack"}
+
+    def _prompt(self, hub, payload: dict) -> dict:
+        ask = {k: payload.get(k) for k in ("agent_name", "run_id", "step_id", "t_start")}
+        obs = hub.layer(ask["agent_name"])
+        found = obs.get_resumable_run(str(ask["run_id"])) if obs else None
+        step = next((s for s in found[0].steps if (s.step_id, s.t_start) == (ask["step_id"], ask["t_start"])),
+                    None) if found else None
+        return {"type": "prompt", **ask, "input_messages": step.llm.input_messages if step and step.llm else None}
 
     def _do_search(self, hub, q: str) -> dict:
         q = (q or "").strip().lower()
@@ -691,6 +726,7 @@ def ensure_started() -> None:
 async def index():
     ensure_started()
     return _HTML_TEMPLATE.replace("__VIEWER_CSS__", _VIEWER_CSS) \
+                         .replace("__PROMPT_LOADING__", json.dumps(T("{0} Nachrichten, Prompt wird geladen …"))) \
                          .replace("__HOT_RELOAD__", app.hot_reload_script())
 
 
@@ -979,7 +1015,7 @@ function renderStep(step, idPrefix){
     const llmId=stepEid+'-llm';
     const ttftNote=a.ttftMissing?' <span style="color:var(--warning)">▲ not captured</span>':'';
     h+=`<div class="step-sec"><div class="step-sec-l">LLM</div>
-      <div class="llm-toggle" onclick="event.stopPropagation();toggleDetail('${llmId}')" title="click to show input/output">
+      <div class="llm-toggle" onclick="event.stopPropagation();toggleDetail('${llmId}');loadPrompt('${llmId}',${step.step_id},${step.t_start})" title="click to show input/output">
       <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:11px;color:var(--fg1)">
         <span class="kv"><span class="k">model </span><span class="v">${esc(l.model||'?')}</span></span>
         <span class="kv"><span class="k">ttft </span><span class="v" style="color:var(--primary)">${a.ttft>0?F.dur(a.ttft):'—'}</span>${ttftNote}</span>
@@ -993,7 +1029,7 @@ function renderStep(step, idPrefix){
           <button class="llm-detail-tab active" onclick="event.stopPropagation();switchLlmTab('${llmId}','input')">Input</button>
           <button class="llm-detail-tab" onclick="event.stopPropagation();switchLlmTab('${llmId}','output')">Output</button>
         </div>
-        <div class="llm-detail-content" id="${llmId}-input">${renderLlmMessages(l.input_messages||l.messages||l.input)}</div>
+        <div class="llm-detail-content" id="${llmId}-input">${l.input_messages!==undefined?renderLlmMessages(l.input_messages):esc(PROMPT_LOADING.replace('{0}',l.prompt_count||0))}</div>
         <div class="llm-detail-content" id="${llmId}-output" style="display:none">${renderLlmOutput(l.output||l.response||l.output_text)}</div>
       </div></div>`;
   }
@@ -1222,6 +1258,19 @@ function selectRun(agent, runId, kind){
   wsSend({type:'get_run',agent_name:agent,run_id:runId});
 }
 
+const PROMPT_LOADING=__PROMPT_LOADING__;
+function sameStep(a,b){return a.step_id===b.step_id && a.t_start===b.t_start}
+function loadPrompt(llmId, stepId, tStart){
+  const box=document.getElementById(llmId+'-input');
+  if(!box || box.dataset.asked) return;
+  box.dataset.asked='1';
+  wsSend({type:'get_prompt',agent_name:STATE.selected.agent,run_id:STATE.selected.run_id,step_id:stepId,t_start:tStart});
+}
+function onPrompt(msg){
+  if(!STATE.selected||STATE.selected.agent!==msg.agent_name||STATE.selected.run_id!==msg.run_id) return;
+  const box=document.getElementById(msg.agent_name+'-'+msg.run_id+'-step-'+msg.step_id+'-llm-input');
+  if(box) box.innerHTML=renderLlmMessages(msg.input_messages);
+}
 function renderMain(run, isLive){
   document.getElementById('content').innerHTML=renderRun(run, isLive);
 }
@@ -1232,11 +1281,17 @@ function renderMain(run, isLive){
 function onRunStart(msg){
   const agent=msg.agent_name;
   const key=agent+'::'+msg.run_id;
+  // two sources tell the same run: tb_com and the disk scanner
+  if(!msg.is_resume && isFinished(agent,msg.run_id)) return;
   STATE.liveActivity[key]=Date.now();
-
-  // Beim Resume die bisherigen Schritte im UI behalten!
   const existing = STATE.liveRuns[key];
-  const keepSteps = (msg.is_resume && existing) ? existing.steps : [];
+  if(existing){
+    for(const k of ['persona','skills_matched','session_id','parent_run_id'])
+      if(!(existing[k]||'').length && msg[k]) existing[k]=msg[k];
+    if((!existing.query||/^\(.*\)$/.test(existing.query)) && msg.query) existing.query=msg.query;
+    renderSidebar();
+    return;
+  }
 
   STATE.liveRuns[key]={
     run_id:msg.run_id, agent_name:agent,
@@ -1244,14 +1299,17 @@ function onRunStart(msg){
     skills_matched:msg.skills_matched||[], session_id:msg.session_id||'',
     t_start:msg.t_start||Date.now()/1000,
     parent_run_id:msg.parent_run_id||'', is_sub_agent:!!msg.parent_run_id,
-    steps:keepSteps, _agent:agent, _live:true,
+    steps:[], _agent:agent, _live:true,
   };
   if(!STATE.agents[agent]) STATE.agents[agent]={agent_name:agent,runs:[],interrupted:[],active_run:null};
   renderSidebar();
 }
 
+function isFinished(agent, runId){return !!STATE.agents[agent]?.runs?.some(r=>r.run_id===runId)}
 function appendStepLive(agent, runId, stepDict){
   const key=agent+'::'+runId;
+  if(!STATE.liveRuns[key] && isFinished(agent,runId)) return;
+  if(STATE.liveRuns[key]?.steps.some(s=>sameStep(s,stepDict))) return;
   STATE.liveActivity[key]=Date.now();  // mark fresh
   let run=STATE.liveRuns[key];
   if(!run){
@@ -1293,6 +1351,7 @@ function onRunEnd(msg){
   const agent=msg.agent_name;
   const rid=msg.run.run_id;
   const key=agent+'::'+rid;
+  const wasLive=key in STATE.liveRuns;   // the second source tells it again: do not render twice
   delete STATE.liveRuns[key];
   delete STATE.liveActivity[key];
   const ag=STATE.agents[agent]||(STATE.agents[agent]={agent_name:agent,runs:[],interrupted:[],active_run:null});
@@ -1300,10 +1359,10 @@ function onRunEnd(msg){
   const summary={...msg.run}; delete summary.steps;
   ag.runs=[summary, ...(ag.runs||[]).filter(r=>r.run_id!==rid)];
   renderSidebar();
-  if(STATE.selected && STATE.selected.agent===agent && STATE.selected.run_id===rid){
+  if(STATE.selected && STATE.selected.agent===agent && STATE.selected.run_id===rid && (wasLive || STATE.selected.kind!=='complete')){
     STATE.selected.kind='complete';
     document.getElementById('live-ind').innerHTML='';
-    renderMain(msg.run, false);
+    wsSend({type:'get_run',agent_name:agent,run_id:rid});
   }
 }
 
@@ -1372,6 +1431,7 @@ function handleMsg(msg){
       };
       renderSidebar();
       break;
+    case 'prompt': onPrompt(msg); break;
     case 'run_detail':
       if(STATE.selected && STATE.selected.agent===msg.agent_name && STATE.selected.run_id===msg.run.run_id){
         renderMain(msg.run, false);

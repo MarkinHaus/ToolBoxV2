@@ -35,7 +35,7 @@ Stand 2026-12-29. Die Phasen 1–9 sind fertig, nichts hier verhindert den Einsa
 |---|---|
 | `validate_session` ohne Token antwortet mit 500 statt 401 | `mods/CloudM/auth/api_session.py` |
 | Hängt der Vermittler von tb_com, kommen Rundrufe an andere Worker erst nach seinem Ende wieder an | `tb_com` |
-| Code für die alte Rust-Brücke wird nicht mehr benutzt | `utils/toolbox.py`, `_set_rust_ws_bridge` |
+| Senden mehrere Fäden eines Prozesses gleichzeitig auf **denselben** Kanal, verwirft der Empfänger überholte Nachrichten als Wiederholung. `web.push` sendet deshalb einzeln, andere Kanäle sind betroffen | `tb_com/client.py`, `send` und `_enqueue` |
 | `flows/isaa/atomic_icli.json` nennt alte Pfade | erzeugte Datei, neu erzeugen |
 | `mods/icli_web/voice.py` ist nirgends angeschlossen | anschließen oder löschen |
 | Schutz gegen fremde Seiten greift im LAN ohne HTTPS nur teilweise | mit HTTPS vollständig |

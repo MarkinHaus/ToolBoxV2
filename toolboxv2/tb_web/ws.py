@@ -8,7 +8,9 @@ import asyncio
 import collections
 import functools
 import inspect
+import io
 import json
+import re
 import threading
 import time
 import uuid
@@ -92,6 +94,17 @@ class WSConnection:
 RETRY_S = 5
 MAX_WAITING = 32 * 1024 * 1024                      # characters per connection
 STUCK_S = 10
+PARKED_S = 60                                       # a large message whose announcement never came
+BIG_WAIT_S = 30                                     # for processes that hang
+
+
+def _describe(m: dict) -> str:
+    """For the log: what it was and how large, never the content."""
+    text = m.get("data") or ""
+    kind = re.search(r'"type": "([\w.-]{1,40})"', text[:200])
+    where = m.get("conn") or m.get("channel") or ("session" if m.get("session") else None)
+    return (f"{m['op']} to {where or 'all'!r}" + (f", type {kind[1]!r}" if kind else "")
+            + (f", {len(text)} characters" if text else ""))
 
 
 class ConnectionManager:
@@ -173,16 +186,20 @@ class ConnectionManager:
 class Hub:
     """All WS connections of this process, and the way to those of the others (specs.md §4).
 
-    A message to a foreign connection or a broadcast goes over the tb_com channel `web.push`.
+    A message to a foreign connection or a broadcast goes over the tb_com channel `web.push`,
+    one too large for it as the stream `web.push.big` (docs/devdocs/tb_way/tb_web_push/specs.md).
     """
 
     CHANNEL = "web.push"
+    BIG = "web.push.big"                                # stream: b"<id>\n" + text, see _big_to_others
 
     def __init__(self):
         self.conns = ConnectionManager()
         self._opened, self._others = False, 0
         self._seen = collections.deque(maxlen=200)      # ids of the last messages
         self._lock = threading.Lock()
+        self._sending = threading.Lock()
+        self._parked: Dict[str, str] = {}               # id -> text of a large message
 
     def connect(self) -> None:
         """Listen for messages of the other processes."""
@@ -190,6 +207,7 @@ class Hub:
             if not self._opened:
                 com = _wire.com()
                 self._own = com.get_address()
+                com.on_stream(self.BIG, self._park)
                 com.openchannel(self.CHANNEL, self._from_others)
                 self._opened = True
 
@@ -208,8 +226,25 @@ class Hub:
         with self._lock:
             known = m.data["id"] in self._seen
             self._seen.append(m.data["id"])
-        if m.sender != self._own and not known:
-            self._local(m.data)
+        if m.sender == self._own or known:
+            return
+        if m.data.get("big"):
+            text = self._parked.pop(m.data["id"], None)
+            if text is None:
+                logger.error(f"web.push {_describe(m.data)}: announced, but the content never arrived "
+                             f"(id {m.data['id']})")
+                return
+            m.data["data"] = text
+        self._local(m.data)
+
+    def _park(self, stream) -> None:
+        """Keep a large message until its announcement on the channel comes: that keeps the order."""
+        head, _, body = stream.read().partition(b"\n")
+        key = head.decode()
+        self._parked[key] = body.decode()
+        t = threading.Timer(PARKED_S, self._parked.pop, (key, None))    # nobody announced it
+        t.daemon = True
+        t.start()
 
     def _local(self, m: dict) -> int:
         op, conn_id, channel = m["op"], m.get("conn"), m.get("channel")
@@ -238,7 +273,7 @@ class Hub:
         try:
             others = await asyncio.to_thread(self._to_others, m)
         except Exception as e:
-            logger.error(f"web.push to the other workers failed: {type(e).__name__}: {e}")
+            self._failed(m, e)
             return n > 0
         return n + others > 0
 
@@ -251,7 +286,11 @@ class Hub:
         try:
             self._to_others(m)
         except Exception as e:
-            logger.error(f"web.push {m['op']} to the other workers failed: {type(e).__name__}: {e}")
+            self._failed(m, e)
+
+    @staticmethod
+    def _failed(m: dict, e: Exception, where: str = "the other workers") -> None:
+        logger.error(f"web.push {_describe(m)} to {where} failed: {type(e).__name__}: {e}")
 
     def _to_others(self, m: dict) -> int:
         """-> how many other processes got it. When a process dies that was the hub of tb_com, the rest
@@ -262,15 +301,48 @@ class Hub:
         for left in (3, 2, 1, 0):
             began = time.monotonic()
             try:
-                n = _wire.com().send(self.CHANNEL, m) - 1       # the own channel counts too
+                # one at a time: tb_com numbers the messages of a channel before it hands them over, and the
+                # receiver takes one that was overtaken for a repetition and drops it
+                with self._sending:
+                    n = _wire.com().send(self.CHANNEL, m) - 1   # the own channel counts too
                 if n >= self._others or not left:
                     self._others = n
                     return n
             except Exception as e:
-                # too large stays too large, and a hub that was silent for seconds will stay silent
-                if not left or type(e).__name__ == "MessageTooLarge" or time.monotonic() - began > 1:
+                if type(e).__name__ == "MessageTooLarge":
+                    return self._big_to_others(m)
+                # a hub that was silent for seconds will stay silent
+                if not left or time.monotonic() - began > 1:
                     raise
             time.sleep(0.4)
+
+    def _big_to_others(self, m: dict) -> int:
+        """First the text as a stream, then the announcement on the channel, for each process on its own:
+        one that hangs does not hold up the others."""
+        if len(m["data"]) > MAX_WAITING:
+            raise ValueError(f"more than {MAX_WAITING} characters are not passed on")
+        com, head = _wire.com(), {**m, "big": True}
+        body = f"{m['id']}\n{head.pop('data')}".encode()
+        reached = []
+
+        def one(address):
+            try:
+                com.send_stream(address, self.BIG, io.BytesIO(body))
+                com.send(self.CHANNEL, head, to=address)
+                reached.append(address)
+            except Exception as e:
+                if type(e.__context__).__name__ != "NoWorker":      # that one has no web connections
+                    self._failed(m, e, address)
+        ways = [threading.Thread(target=one, args=(p["address"],), daemon=True, name="web.push.big")
+                for p in com.status()["processes"] if p["address"] != self._own]
+        for t in ways:
+            t.start()
+        end = time.monotonic() + BIG_WAIT_S
+        for t in ways:
+            t.join(max(0.0, end - time.monotonic()))
+        if late := sum(t.is_alive() for t in ways):
+            logger.error(f"web.push {_describe(m)}: {late} process(es) did not take it within {BIG_WAIT_S} s")
+        return len(reached)
 
     def install(self, app) -> None:
         """Give the ToolBox app its ws_* methods (same names as ever)."""

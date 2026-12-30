@@ -54,7 +54,7 @@ Das Original ist seit Phase 8 gelöscht.
 | Zeitlimit | FastTB-Routen 15 s wie heute, `/api/<Mod>/…` nach `workers.http.timeout` (30 s); der Fehlertext verweist auf `background`. SSE und WS sind ausgenommen |
 | SSE | `@app.sse` wie heute, dazu `/sse/<Mod>/<Funktion>` (B6). Schließt der Browser, endet der Generator |
 | WS-Nachrichten | je Verbindung der Reihe nach, genau einmal bearbeitet (B2) |
-| WS senden | `app.ws_send`, `ws_broadcast`, `ws_broadcast_all`, `ws_join_channel`, `ws_leave_channel` bleiben gleich. Eigene Verbindung direkt, fremde über tb_com-Kanal `web.push`. Geht auch aus dem bg-Worker |
+| WS senden | `app.ws_send`, `ws_broadcast`, `ws_broadcast_all`, `ws_join_channel`, `ws_leave_channel` bleiben gleich. Eigene Verbindung direkt, fremde über tb_com-Kanal `web.push`, über 1 MiB als Strom ([tb_web_push](../../../docs/devdocs/tb_way/tb_web_push/specs.md)). Geht auch aus dem bg-Worker |
 | Import | öffnet nie einen Port. Nur `serve()` startet etwas (B7) |
 | `as_wsgi_app()` | bleibt für heutige Aufrufer, ohne WS. `enable_ws=True` → klarer Fehler mit Verweis auf `serve()` |
 | Port belegt | Rollen wie heute (Besitzer, beitreten, warten, nächster Port) |
