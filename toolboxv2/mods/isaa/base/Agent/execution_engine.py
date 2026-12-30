@@ -681,7 +681,9 @@ class PersonaProfile:
 
 from toolboxv2.mods.isaa.base.Agent.default_personas import (
     _BUILTIN_PERSONAS,
+    _FALLBACK_PERSONAS,
     _PERSONA_KEYWORDS,
+    keyword_hits,
 )
 
 
@@ -737,8 +739,8 @@ class PersonaRouter:
         if matched_skills:
             for skill in matched_skills:
                 name_lower = skill.name.lower()
-                for persona_key, keywords in _PERSONA_KEYWORDS.items():
-                    hit_kw = next((kw for kw in keywords if kw in name_lower), None)
+                for persona_key in _PERSONA_KEYWORDS:
+                    hit_kw = next(iter(keyword_hits(persona_key, name_lower)), None)
                     if hit_kw:
                         return (
                             dataclasses.replace(
@@ -749,23 +751,12 @@ class PersonaRouter:
                         )
 
         # 3. Keyword classification
-        scores: dict[str, int] = {}
-        best_kw_per_persona: dict[str, str] = {}
-        for persona_key, keywords in _PERSONA_KEYWORDS.items():
-            for kw in keywords:
-                if kw in query_lower:
-                    scores[persona_key] = scores.get(persona_key, 0) + 1
-                    if persona_key not in best_kw_per_persona:
-                        best_kw_per_persona[persona_key] = kw
-
-        if scores:
-            best = max(scores, key=scores.get)
-            if scores[best] >= 1 and best in self.personas:
-                return (
-                    dataclasses.replace(self.personas[best], source="matched"),
-                    best_kw_per_persona.get(best),
-                    None,
-                )
+        hits = {key: found for key in _PERSONA_KEYWORDS if (found := keyword_hits(key, query_lower))}
+        if hits:
+            # most hits; on a tie a specific persona beats a fallback, then the more specific (longer) keywords win
+            best = max(hits, key=lambda k: (len(hits[k]), k not in _FALLBACK_PERSONAS, sum(map(len, hits[k]))))
+            if best in self.personas:
+                return dataclasses.replace(self.personas[best], source="matched"), hits[best][0], None
 
         # 4. Default
         return PersonaProfile(), None, None
@@ -773,7 +764,7 @@ class PersonaRouter:
     def _match_intent_to_persona(self, intent_key: str) -> PersonaProfile | None:
         intent_lower = intent_key.lower()
         for persona_key, keywords in _PERSONA_KEYWORDS.items():
-            if any(kw in intent_lower for kw in keywords[:3]):
+            if any(kw in keywords[:3] for kw in keyword_hits(persona_key, intent_lower)):
                 return PersonaProfile(
                     **{
                         k: getattr(self.personas[persona_key], k)

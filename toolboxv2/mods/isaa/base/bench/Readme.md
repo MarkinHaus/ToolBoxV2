@@ -75,7 +75,7 @@ python -m toolboxv2.mods.isaa.base.bench multirun paar=ollama/qwen3:8b,openroute
 ```
 
 Wann er welches nimmt, entscheidet er wie im Betrieb: `stream` nach der Persona, die isaa zum Auftrag wählt, `page` immer Fast.
-**Bei den mitgelieferten Aufgaben ist das zurzeit immer Fast** (Stand 2026-12-30), Complex kommt nur bei eigenen Aufgaben mit passenden Stichworten dran.
+Bei den mitgelieferten Aufgaben arbeitet mit `stream` Complex, nur `vfs-ordnen` läuft auf Fast (Stand 2026-12-30).
 Der Bericht zeigt je Aufgabe, welches gearbeitet hat. In der Web-UI sind die Modelle aus `FASTMODEL` und `COMPLEXMODEL` vorbelegt.
 
 ## Sandbox

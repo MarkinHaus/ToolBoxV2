@@ -340,7 +340,8 @@ class ZweiModelleTest(_Lauf):
         self.assertEqual([], self.u.llm.requests)
 
     def test_umgebungstext_beeinflusst_die_wahl_nicht(self):
-        """Die Persona haengt an Stichworten im Text. „schreibt“ im Umgebungstext machte aus jeder Aufgabe eine fuer den communicator."""
+        """Die Persona haengt an Stichworten im Text. „schreibt“ im Umgebungstext machte aus jeder Aufgabe eine fuer den communicator,
+        „python“ eine fuer den developer."""
         from toolboxv2.mods.isaa.base.Agent.execution_engine import PersonaRouter
         from toolboxv2.mods.isaa.base.bench.adapters import ENVIRONMENT
         self.assertEqual("default", PersonaRouter().route(ENVIRONMENT.read_text(encoding="utf-8"))[0].name)

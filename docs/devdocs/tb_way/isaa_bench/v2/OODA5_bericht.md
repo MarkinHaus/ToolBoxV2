@@ -45,8 +45,11 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 
 - Über den echten Befehl und im Browser mit zwei Schein-Modellen: Der Agent wählt je nach Auftrag Fast oder Complex, `page` immer Fast.
 - **Fund im Bench, behoben:** Das Wort „schreibt“ im Umgebungstext gab neutralen Aufträgen die Persona `communicator`. Betrifft alle Berichte davor.
-- **Fund außerhalb:** Alle acht mitgelieferten Aufgaben laufen auf Fast, mit gutem und schlechtem Prompt. Die Persona hängt an Wortteilen:
-  „mod“ (auch in „Mods“, „Modul“) wählt `moderator`, „schreib“ wählt `communicator`, beide nehmen Fast. Nicht behoben.
+- **Fund in isaa, auf Wunsch des Owners behoben:** Alle acht mitgelieferten Aufgaben liefen auf Fast, weil „mod“ den Discord-Moderator
+  und „schreib“ den Texter wählte. Jetzt gibt es die Persona `developer` (Complex), und Stichworte bis 5 Zeichen treffen nur noch ganze
+  Wörter. Sieben Aufgaben laufen auf Complex, `vfs-ordnen` auf Fast. Das gilt für isaa überall, nicht nur im Bench. Berichte davor sind
+  mit neuen nicht vergleichbar.
+- „python“ löst nun `developer` aus und steht deshalb nicht mehr im Umgebungstext.
 
 ## Blockiert (nicht geprüft)
 
