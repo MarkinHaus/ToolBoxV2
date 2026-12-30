@@ -1,0 +1,233 @@
+diff --git a/toolboxv2/mods/isaa/base/Agent/agent_session_v2.py b/toolboxv2/mods/isaa/base/Agent/agent_session_v2.py
+index 341f991..4ab0397 100644
+--- a/toolboxv2/mods/isaa/base/Agent/agent_session_v2.py
++++ b/toolboxv2/mods/isaa/base/Agent/agent_session_v2.py
+@@ -525,14 +525,16 @@ class AgentSessionV2:
+         """Get LSP diagnostics for a file"""
+         return await self.vfs.get_diagnostics(path)
+ 
+-    def build_vfs_context(self, exclude: set | None = None, max_chars: int | None = None) -> str:
++    def build_vfs_context(self, exclude: set | None = None, max_chars: int | None = None,
++                          known: Callable[[str, str], bool] | None = None) -> str:
+         """Build VFS context for LLM.
+ 
+         exclude: Pfade auslassen, die anderswo schon in der Prompt stehen.
+         max_chars: ab hier schneidet der Aufrufer ab (siehe build_context_string).
++        known: Dateitext, den der Agent schon vor sich hat (siehe build_context_string).
+         """
+         self._sync_ruleset_to_vfs()
+-        return self.vfs.build_context_string(exclude=exclude, max_chars=max_chars)
++        return self.vfs.build_context_string(exclude=exclude, max_chars=max_chars, known=known)
+ 
+     # =========================================================================
+     # DOCKER METHODS
+diff --git a/toolboxv2/mods/isaa/base/Agent/execution_engine.py b/toolboxv2/mods/isaa/base/Agent/execution_engine.py
+index cd6e9c9..449dc58 100644
+--- a/toolboxv2/mods/isaa/base/Agent/execution_engine.py
++++ b/toolboxv2/mods/isaa/base/Agent/execution_engine.py
+@@ -394,6 +394,22 @@ def clip_to_lines(text: str, max_chars: int, source_hint: str) -> str:
+     return cut + f"\n[truncated, open {source_hint} with vfs_view for the rest]"
+ 
+ 
++def shown_in_results(history: List[dict]) -> Callable[[str, str], bool]:
++    """Prueft, ob das letzte vfs_view-Ergebnis im Verlauf genau diesen Text dieser Datei zeigt.
++
++    Bewusst ohne Buchfuehrung: Wird das Ergebnis ausgelagert, zusammengefasst oder
++    nach einem Neustart nicht mehr geladen, gilt der Text sofort wieder als unbekannt."""
++    results = [m["content"] for m in reversed(history)
++               if m.get("role") == "tool" and isinstance(m.get("content"), str) and "'content': " in m["content"]]
++
++    def known(path: str, text: str) -> bool:
++        if len(text) < 200:                             # kaum laenger als der Hinweis
++            return False
++        last = next((r for r in results if f"'path': {path!r}, 'content': " in r), "")
++        return f"'content': {text!r}, " in last
++    return known
++
++
+ def tool_categories(t_entry) -> set:
+     """Kategorien eines ToolEntry als Menge. Toleriert str, list und None."""
+     if t_entry is None:
+@@ -6356,9 +6372,12 @@ BEISPIELE:
+                 lines.append(f"  ... and {len(items) - 10} more")
+         return "\n".join(lines)
+ 
+-    def _build_vfs_state_block(self) -> str:
++    def _build_vfs_state_block(self, history: List[dict] | None = None) -> str:
+         """VFS-Baum, active_rules.md und offene Dateien, gedeckelt.
+ 
++        history: Offene Dateien, deren aktueller Inhalt dort in einem Tool-Ergebnis
++        steht, werden nur genannt statt bei jedem Aufruf noch einmal gesendet.
++
+         Nutzt self._current_session (in _setup_ctx gesetzt, also vor jedem
+         Prompt-Bau vorhanden), damit die Signatur von
+         _build_dynamic_system_prompt unveraendert bleibt.
+@@ -6370,7 +6389,8 @@ BEISPIELE:
+         if session is None:
+             return ""
+         try:
+-            raw = session.build_vfs_context(exclude={VFS_GUIDE_PATH}, max_chars=cap)
++            known = {"known": shown_in_results(history)} if history else {}
++            raw = session.build_vfs_context(exclude={VFS_GUIDE_PATH}, max_chars=cap, **known)
+         except Exception as e:
+             self.live.log(f"vfs state not delivered: {e}", logging.DEBUG)
+             return ""
+@@ -6421,7 +6441,7 @@ BEISPIELE:
+         # Inhalt mit jedem vfs_view / vfs_shell aendert und ein wechselnder
+         # statischer Praefix das Provider-Caching aushebelt.
+         # /vfs_guide.md wird ausgelassen, es steht bereits im statischen Teil.
+-        vfs_state = self._build_vfs_state_block()
++        vfs_state = self._build_vfs_state_block(ctx.working_history)
+         if vfs_state:
+             dynamic_parts.append(vfs_state)
+ 
+diff --git a/toolboxv2/mods/isaa/base/Agent/vfs_v2.py b/toolboxv2/mods/isaa/base/Agent/vfs_v2.py
+index be90fe2..6655b8c 100644
+--- a/toolboxv2/mods/isaa/base/Agent/vfs_v2.py
++++ b/toolboxv2/mods/isaa/base/Agent/vfs_v2.py
+@@ -3476,7 +3476,8 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
+         open_ = files.own_items("open")
+         return open_, len(files) - len(open_)
+ 
+-    def build_context_string(self, exclude: set | None = None, max_chars: int | None = None) -> str:
++    def build_context_string(self, exclude: set | None = None, max_chars: int | None = None,
++                             known: Callable[[str, str], bool] | None = None) -> str:
+         """Build VFS context string for LLM.
+ 
+         Args:
+@@ -3489,8 +3490,11 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
+             max_chars: Der Aufrufer schneidet ohnehin nach so vielen Zeichen ab -
+                 was dahinter kaeme, wird nicht mehr erzeugt. Die ersten
+                 max_chars Zeichen sind dieselben wie ohne Angabe.
++            known: known(Pfad, Text) - hat der Agent diesen Text der Datei schon vor
++                sich? Dann stehen hier nur Name und Zeilenbereich. /active_rules.md
++                kommt immer ganz.
+         """
+-        cacheable = exclude is None and max_chars is None
++        cacheable = exclude is None and max_chars is None and known is None
+         if cacheable and not self._dirty and hasattr(self, '_context_cache'):
+             return self._context_cache
+         if cacheable:
+@@ -3518,6 +3522,14 @@ Nutzen für: ToolBox-Verwaltung, System-Config, Git-Operationen auf dem Host.
+                 # Dirty indicator
+                 dirty = " [MODIFIED]" if isinstance(f, VFSFile) and f.is_dirty else ""
+ 
++                if known is not None and path != "/active_rules.md":
++                    full = getattr(f, "show_full", False)
++                    if known(path, "\n".join(lines if full else visible)):
++                        first, last = (1, total) if full else (f.view_start + 1, end)
++                        parts.append(f"\n{icon} [{path}]{dirty} (lines {first}-{last}, {total=}): "
++                                     "open, unchanged since your last vfs_view above")
++                        continue
++
+                 if getattr(f, "show_full", False):
+                     parts.append(
+                         f"\n{icon} [{path}]{dirty} (full content, {total=}):"
+diff --git a/toolboxv2/tests/test_isaa/test_base/test_agent/test_open_files_in_prompt.py b/toolboxv2/tests/test_isaa/test_base/test_agent/test_open_files_in_prompt.py
+new file mode 100644
+index 0000000..4b28a77
+--- /dev/null
++++ b/toolboxv2/tests/test_isaa/test_base/test_agent/test_open_files_in_prompt.py
+@@ -0,0 +1,102 @@
++"""An open file is sent in full only while the agent does not have its current text in front of it.
++
++Real FlowAgent, engine, VFS, router and adapter; only the HTTP session is replaced (see test_context_load).
++
++Run: python -m pytest toolboxv2/tests/test_isaa/test_base/test_agent/test_open_files_in_prompt.py -v
++"""
++import asyncio
++
++from toolboxv2.mods.isaa.base.llm_router.adapters.openai_compat import OpenAICompatAdapter
++from toolboxv2.tests.test_isaa.test_base.test_agent.test_context_load import (
++    FINAL, TEST_TIMEOUT_S, FakeProviderHttp, _ContextLoadBase, oai,
++)
++
++FILE = "/global/notiz.py"
++TEXT = "\n".join(f"zeile_{i} = \"it's\" + 'ä\\n\\t'  # {i}" for i in range(20))
++SHORT = f"[{FILE}] (lines 1-20, total=20): open, unchanged since your last vfs_view above"
++
++
++class OpenFiles(_ContextLoadBase):
++
++    async def asyncSetUp(self):
++        await super().asyncSetUp()
++        self.http = FakeProviderHttp([])
++        self.agent = self.make_agent("tstopen", OpenAICompatAdapter("http://provider.invalid/v1"), self.http)
++        self.session = await self.agent.session_manager.get_or_create(self._testMethodName)
++        self.session.vfs.write(FILE, TEXT)
++        self.calls = 0
++
++    def call(self, tool, **args):
++        self.calls += 1
++        return oai(tool_calls=[{"id": f"c{self.calls}", "name": tool, "args": args}])
++
++    def view(self, **args):
++        return self.call("vfs_view", path=FILE, **args)
++
++    def ls(self):
++        return self.call("vfs_shell", reason="test", command="ls /global")
++
++    async def run_steps(self, *steps):
++        """Plays the steps. -> the changing block of every request"""
++        self.http.scripted = [*steps, oai(tool_calls=[FINAL])]
++
++        async def collect():
++            return [c async for c in self.agent.a_stream("los", session_id=self._testMethodName)]
++        await asyncio.wait_for(collect(), TEST_TIMEOUT_S)
++        return [next(m["content"] for m in reversed(p["messages"])
++                     if m["role"] == "system" and m["content"].startswith("--- DYNAMIC TOOL SLOTS"))
++                for p in self.http.loop_payloads if "final_answer" in str(p["tools"])]
++
++    async def test_only_the_name_while_the_result_is_there(self):
++        blocks = await self.run_steps(self.view(), self.ls())
++        self.assertEqual([SHORT in b for b in blocks], [False, True, True])
++        self.assertEqual([TEXT in b for b in blocks], [False, False, False])
++
++    async def test_changed_file_comes_in_full_until_it_is_read_again(self):
++        def change(streaming):
++            self.session.vfs.write(FILE, TEXT.replace("zeile_7", "neu_7"))
++            return self.ls()(streaming)
++        blocks = await self.run_steps(self.view(), change, self.ls(), self.view(), self.ls())
++        self.assertEqual(["neu_7" in b for b in blocks], [False, False, True, True, False, False])
++        self.assertEqual([SHORT in b for b in blocks], [False, True, False, False, True, True])
++
++    async def test_lost_last_lines_are_a_change(self):
++        def change(streaming):
++            self.session.vfs.write(FILE, "\n".join(TEXT.split("\n")[:12]))
++            return self.ls()(streaming)
++        blocks = await self.run_steps(self.view(), change)
++        self.assertIn(f"[{FILE}]", blocks[-1])
++        self.assertIn("zeile_11", blocks[-1])
++
++    async def test_back_to_an_older_text_is_a_change_too(self):
++        def write(text):
++            def step(streaming):
++                self.session.vfs.write(FILE, text)
++                return self.view()(streaming) if text != TEXT else self.ls()(streaming)
++            return step
++        blocks = await self.run_steps(self.view(), write(TEXT.replace("zeile_7", "neu_7")), write(TEXT))
++        self.assertNotIn(SHORT, blocks[-1])
++        self.assertIn(TEXT, blocks[-1])
++
++    async def test_a_part_of_the_file(self):
++        blocks = await self.run_steps(self.view(line_start=3, line_end=9))
++        self.assertIn("(lines 3-9, total=20): open, unchanged", blocks[-1])
++
++    async def test_in_full_when_the_result_is_gone(self):
++        """After compaction, offloading, a restart, or when somebody else opened the file."""
++        engine = self.agent._get_execution_engine()
++        engine._current_session = self.session
++        self.session.vfs.open(FILE)
++        shown = {"success": True, "path": FILE, "content": TEXT, "showing": "lines 1–20 of 20"}
++        history = [{"role": "user", "content": "los"}, {"role": "tool", "tool_call_id": "a", "content": str(shown)}]
++        self.assertIn(SHORT, engine._build_vfs_state_block(history))
++        for other in ([], history[:1], [history[0], {**history[1], "content": "[offloaded: /notes/x.md]"}],
++                      [{**history[1], "role": "user"}]):
++            self.assertIn(TEXT, engine._build_vfs_state_block(other))
++
++    async def test_rules_always_in_full(self):
++        rules = "\n".join(f"Regel {i}: immer genau nachsehen, dann erst antworten" for i in range(9))
++        vfs = self.session.vfs
++        vfs.files["/active_rules.md"].content = rules
++        text = vfs.build_context_string(known=lambda path, content: True)
++        self.assertIn(rules, text)

@@ -1,0 +1,1150 @@
+diff --git a/toolboxv2/flows/isaa/icli.py b/toolboxv2/flows/isaa/icli.py
+index 5f03ee5..2a5fb02 100644
+--- a/toolboxv2/flows/isaa/icli.py
++++ b/toolboxv2/flows/isaa/icli.py
+@@ -137,6 +137,11 @@ def _bar(cur: int, total: int, w: int = 8) -> str:
+     return SYM["bar_fill"] * f + SYM["bar_empty"] * (w - f)
+ 
+ 
++def _cache_color(pct: int) -> str:
++    """Farbe in C. Wenig Treffer ist kein Fehler: der erste Aufruf fuellt den Cache erst."""
++    return "green" if pct >= 60 else "amber" if pct >= 30 else "white"
++
++
+ def _fmt_elapsed(secs: float) -> str:
+     s = int(secs)
+     if s < 60:
+@@ -238,6 +243,10 @@ class TaskView:
+     max_iter: int = 0
+     tokens_used: int = 0
+     tokens_max: int = 0
++    # Prompt-Cache des Laufs in Tokens; cache_total 0: der Anbieter hat nichts gemeldet
++    cache_read: int = 0
++    cache_total: int = 0
++    cache_last_pct: int = 0
+     phase: str = "running"
+     last_tool: str = ""
+     last_tool_ok: bool = True
+@@ -257,6 +266,10 @@ class TaskView:
+ 
+     final_answer: str = ""
+ 
++    @property
++    def cache_pct(self) -> Optional[int]:
++        return round(100 * self.cache_read / self.cache_total) if self.cache_total else None
++
+     def _get_iter(self, n: int) -> IterView:
+         if n not in self._iter_map:
+             iv = IterView(n=n)
+@@ -297,6 +310,9 @@ def ingest_chunk(tv: TaskView, chunk: dict) -> None:
+     sub_id = chunk.get("_sub_agent_id", "")
+     if sub_id:
+         tv._sub_color(sub_id)
++    if chunk.get("cache_total") and not sub_id:    # Sub-Agenten haben ihren eigenen Cache
++        tv.cache_read, tv.cache_total = chunk["cache_read"], chunk["cache_total"]
++        tv.cache_last_pct = chunk["cache_last_pct"]
+ 
+     t = chunk.get("type", "")
+     iv = tv._get_iter(tv.iteration) if tv.iteration > 0 else None
+@@ -541,6 +557,9 @@ def _append_task_line(out: list, tv: TaskView, focused: bool, pad: str = " " * 1
+     bar = _bar(tv.tokens_used, tv.tokens_max, 8)
+     out.append((bg + "bg:#67e8f9", bar))
+     out.append((bg + fg_dim, f" {ctx_pct:3d}% "))
++    if tv.cache_pct is not None and not tv.is_swarm_sub:
++        out.append((bg + fg_dim, "cache "))
++        out.append((bg + f"bg:{C[_cache_color(tv.cache_pct)]}", f"{tv.cache_pct:3d}% "))
+ 
+     # Persona (nur auf Non-Summary, Non-Sub)
+     if tv.persona and tv.persona != "default" and not tv.is_swarm_sub and not tv.is_swarm_summary:
+@@ -1678,6 +1697,17 @@ def show_xray_v3(data: dict):
+     ))
+     c_print(HTML(""))
+ 
++    # ── PROMPT-CACHE ──
++    cache = data.get("cache") or {}
++    if cache:
++        pct, last = cache["cache_pct"], cache["cache_last_pct"]
++        c_print(HTML(
++            f"  <style fg='{C[_cache_color(pct)]}'>◈ Prompt-Cache:</style> <style fg='{PTColors.WHITE}'>{pct}% aus dem Cache gelesen</style>"
++            f"<style fg='{PTColors.GREY}'>   ·   letzter Aufruf {last}%"
++            f"   ·   {cache['cache_read']:,} von {cache['cache_total']:,} gelesenen Token</style>"
++        ))
++        c_print(HTML(""))
++
+     # ── TRIGGER ANZEIGE ──
+     c_print(HTML(
+         f"  <style fg='{PTColors.ZEN_CYAN}'>⧉ Offload-Trigger:</style> <style fg='{PTColors.WHITE}'>{int(limit * offload_pct):,} ({offload_pct * 100:.0f}%)</style>  "
+@@ -4808,6 +4838,7 @@ class ISAA_Host:
+                         max_iter=chunk.get("max_iter", -1),
+                         tokens_used=chunk.get("tokens_used", 0),
+                         tokens_max=chunk.get("tokens_max", 0),
++                        cache_pct=chunk.get("cache_pct"),
+                     )))
+ 
+                 # -- Context step (page engine: action / fold / validate) ----------
+@@ -12464,6 +12495,8 @@ class ISAA_Host:
+                                 parent_tv.max_iter = sum(s.max_iter for s in sub_tvs)
+                                 parent_tv.tokens_used = sum(s.tokens_used for s in sub_tvs)
+                                 parent_tv.tokens_max = sum(s.tokens_max for s in sub_tvs)
++                                parent_tv.cache_read = sum(s.cache_read for s in sub_tvs)
++                                parent_tv.cache_total = sum(s.cache_total for s in sub_tvs)
+ 
+                                 # Phase/Tool vom aktivsten Sub übernehmen
+                                 active = next((s for s in sub_tvs if s.status == "running"), None)
+diff --git a/toolboxv2/flows/isaa/task_overlay.py b/toolboxv2/flows/isaa/task_overlay.py
+index b5d2bcb..b9e6334 100644
+--- a/toolboxv2/flows/isaa/task_overlay.py
++++ b/toolboxv2/flows/isaa/task_overlay.py
+@@ -474,6 +474,12 @@ class TaskOverlay:
+             pct = min(100, int(100 * tv.tokens_used / tv.tokens_max))
+             heat = P["green"] if pct < 50 else (P["amber"] if pct < 80 else P["red"])
+             out.append((heat, f"tok {tv.tokens_used}/{tv.tokens_max} ({pct}%)"))
++        cache = getattr(tv, "cache_pct", None)
++        if cache is not None:
++            col = P["green"] if cache >= 60 else P["amber"] if cache >= 30 else P["text"]
++            out += [(P["dim"], "  cache "), (col, f"{cache}%")]
++            if not getattr(tv, "is_swarm_summary", False):
++                out.append((P["dim"], f" (last {tv.cache_last_pct}%)"))
+         if getattr(tv, "is_swarm_summary", False):
+             phase = getattr(tv, "swarm_phase", "") or "init"
+             out.append((f"fg:{_PHASE_COL.get(phase, '#6b7280')} bold",
+diff --git a/toolboxv2/mods/isaa/base/Agent/execution_engine.py b/toolboxv2/mods/isaa/base/Agent/execution_engine.py
+index cd6e9c9..5d67483 100644
+--- a/toolboxv2/mods/isaa/base/Agent/execution_engine.py
++++ b/toolboxv2/mods/isaa/base/Agent/execution_engine.py
+@@ -909,6 +909,9 @@ class ContextLoadTracker:
+         self._pending: Optional[tuple] = None
+         self._anchor_tokens = 0
+         self._anchor_chars = 0
++        self._cache_read = 0
++        self._cache_total = 0
++        self._cache_last: Optional[int] = None
+         self.estimated_messages = 0  # Anzahl Einzel-Schaetzungen (Diagnose)
+ 
+     # -- Eingaben der Engine ------------------------------------------------
+@@ -950,6 +953,7 @@ class ContextLoadTracker:
+     def end_request(self, usage: Any) -> None:
+         """Nach der Antwort: usage des Aufrufs als Anker uebernehmen (falls vorhanden)."""
+         pending, self._pending = self._pending, None
++        self._count_cache(usage)
+         tokens = self._context_tokens(usage)
+         if pending is None or tokens <= 0:
+             return
+@@ -965,8 +969,23 @@ class ContextLoadTracker:
+         self._anchor_chars = sent_chars
+         self._overhead_dirty = False
+ 
++    def _count_cache(self, usage: Any) -> None:
++        total = usage.get("cache_total", 0) if isinstance(usage, dict) else 0
++        if total > 0:
++            self._cache_read += usage["cache_read"]
++            self._cache_total += total
++            self._cache_last = round(100 * usage["cache_read"] / total)
++
+     # -- Ergebnis -------------------------------------------------------------
+ 
++    def cache_fields(self) -> dict:
++        """Trefferquote des Prompt-Caches fuer die Oberflaechen: Anteil in % ueber den Lauf und beim letzten Aufruf.
++        Leer, solange der Anbieter dazu nichts gemeldet hat."""
++        if self._cache_last is None:
++            return {}
++        return {"cache_pct": round(100 * self._cache_read / self._cache_total), "cache_last_pct": self._cache_last,
++                "cache_read": self._cache_read, "cache_total": self._cache_total}
++
+     def load(self, history: List[dict]) -> int:
+         self._sync(history)
+         overhead = self._overhead_chars()
+@@ -2605,6 +2624,8 @@ BEISPIELE:
+                 except Exception:
+                     chunk.setdefault("tokens_used", 0)
+                 chunk.setdefault("tokens_max", self._get_max_context_tokens(ctx))
++                for key, value in ctx.context_load.cache_fields().items():
++                    chunk.setdefault(key, value)
+                 chunk.setdefault("narrator_msg", self.live.narrator_msg)
+                 chunk.setdefault("narrator_mini_plan", self._narrator._mini.plan_summary)
+                 chunk.setdefault("status_msg", self.live.status_msg)
+@@ -3167,6 +3188,8 @@ BEISPIELE:
+             except Exception:
+                 chunk.setdefault("tokens_used", 0)
+             chunk.setdefault("tokens_max", self._get_max_context_tokens(ctx))
++            for key, value in ctx.context_load.cache_fields().items():
++                chunk.setdefault(key, value)
+             chunk.setdefault("narrator_msg", self.live.narrator_msg)
+             chunk.setdefault("narrator_mini_plan", self._narrator._mini.plan_summary)
+             chunk.setdefault("status_msg", self.live.status_msg)
+diff --git a/toolboxv2/mods/isaa/base/Agent/flow_agent.py b/toolboxv2/mods/isaa/base/Agent/flow_agent.py
+index e39a714..2e85367 100644
+--- a/toolboxv2/mods/isaa/base/Agent/flow_agent.py
++++ b/toolboxv2/mods/isaa/base/Agent/flow_agent.py
+@@ -284,11 +284,13 @@ def _merge_stream_usage(acc: Any, chunk_usage: Any) -> Any:
+     fields = ("prompt_tokens", "completion_tokens", "total_tokens",
+               "cache_read_tokens", "cache_creation_tokens")
+     if acc is None:
+-        return _Usage(**{f: int(getattr(chunk_usage, f, 0) or 0) for f in fields})
++        return _Usage(**{f: int(getattr(chunk_usage, f, 0) or 0) for f in fields},
++                      cache_reported=bool(getattr(chunk_usage, "cache_reported", False)))
+     for f in fields:
+         val = int(getattr(chunk_usage, f, 0) or 0)
+         if val > getattr(acc, f):
+             setattr(acc, f, val)
++    acc.cache_reported = acc.cache_reported or bool(getattr(chunk_usage, "cache_reported", False))
+     return acc
+ 
+ 
+@@ -1087,6 +1089,7 @@ class FlowAgent:
+                 # Kontextgroesse laut Provider fuer GENAU die gesendeten Nachrichten
+                 # (erste Runde; Continuations senden zusaetzlich Teil-Output).
+                 first_context_tokens = None
++                cache_usage: dict[str, int] = {}        # bleibt leer, wenn der Anbieter nichts zum Cache meldet
+                 len_final_text_content = 0
+ 
+                 active_cut_off_tool = None
+@@ -1188,6 +1191,11 @@ class FlowAgent:
+                         first_context_tokens = self._usage_context_tokens(
+                             llm_kwargs["model"], current_usage
+                         )
++                    if getattr(current_usage, "cache_reported", False):
++                        cache_usage["cache_read"] = cache_usage.get("cache_read", 0) + current_usage.cache_read_tokens
++                        cache_usage["cache_total"] = cache_usage.get("cache_total", 0) + self._usage_context_tokens(
++                            llm_kwargs["model"], current_usage
++                        )
+                     if current_usage:
+                         if accumulated_usage is None:
+                             accumulated_usage = current_usage
+@@ -1330,6 +1338,7 @@ class FlowAgent:
+                     usage={
+                         "context_tokens": first_context_tokens or 0,
+                         "completion_tokens": getattr(accumulated_usage, "completion_tokens", 0) or 0,
++                        **cache_usage,
+                     },
+                 )
+ 
+@@ -2474,6 +2483,7 @@ class FlowAgent:
+                         max_iter=chunk.get("max_iter", max_iterations),
+                         tokens_used=chunk.get("tokens_used", 0),
+                         tokens_max=chunk.get("tokens_max", 0),
++                        cache_pct=chunk.get("cache_pct"),
+                     )
+ 
+                 # -- Done / Complete -----------------------------------------------
+@@ -4553,6 +4563,7 @@ class FlowAgent:
+             "immediate_offload_ratio": immediate_offload_ratio,
+             "media_tokens": media_tokens,
+             "media_count": media_count,
++            "cache": ctx.context_load.cache_fields() if hasattr(ctx, "context_load") else {},
+             "breakdown": {
+                 "System Prompt Total": t_sys_total,
+                 "Active Tools": t_tools,
+diff --git a/toolboxv2/mods/isaa/base/llm_router/adapter.py b/toolboxv2/mods/isaa/base/llm_router/adapter.py
+index 0039928..e6e41f4 100644
+--- a/toolboxv2/mods/isaa/base/llm_router/adapter.py
++++ b/toolboxv2/mods/isaa/base/llm_router/adapter.py
+@@ -211,11 +211,16 @@ class ProviderAdapter(ABC):
+         """Parse OpenAI-format usage dict."""
+         if not raw_usage:
+             return UsageData()
++        details = raw_usage.get("prompt_tokens_details") or {}
++        cached = [n for n in (raw_usage.get("cache_read_tokens"), details.get("cached_tokens"),
++                              raw_usage.get("cached_tokens"),               # Moonshot
++                              raw_usage.get("prompt_cache_hit_tokens"))     # DeepSeek
++                  if n is not None]
+         return UsageData(
+             prompt_tokens=raw_usage.get("prompt_tokens") or 0,          # null kommt vor
+             completion_tokens=raw_usage.get("completion_tokens") or 0,
+             total_tokens=raw_usage.get("total_tokens") or 0,
+-            cache_read_tokens=raw_usage.get("cache_read_tokens")
+-                              or (raw_usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0,
++            cache_read_tokens=max(cached, default=0),
+             cache_creation_tokens=raw_usage.get("cache_creation_tokens") or 0,
++            cache_reported=bool(cached),
+         )
+diff --git a/toolboxv2/mods/isaa/base/llm_router/adapters/anthropic.py b/toolboxv2/mods/isaa/base/llm_router/adapters/anthropic.py
+index 2a1a0f8..889c597 100644
+--- a/toolboxv2/mods/isaa/base/llm_router/adapters/anthropic.py
++++ b/toolboxv2/mods/isaa/base/llm_router/adapters/anthropic.py
+@@ -10,6 +10,7 @@ from ..types import (
+     ToolCallData, ToolCallDelta, UsageData,
+ )
+ from ..stream_metrics import StreamMetrics
++from ..tool_calls import late_system_as_user
+ 
+ if TYPE_CHECKING:
+     import aiohttp
+@@ -114,20 +115,24 @@ class AnthropicAdapter(ProviderAdapter):
+     # --- Message conversion ---
+ 
+     def _convert_messages(self, messages: list) -> tuple[list | str, list]:
+-        """OpenAI messages → (system, anthropic_messages)."""
++        """OpenAI messages → (system, anthropic_messages).
++
++        `cache_control` on a message goes to its last content block."""
+         system_parts: list[str] = []
+         result: list[dict] = []
+ 
+-        for msg in messages:
++        for msg in late_system_as_user(messages):
++            marker = msg.get("cache_control")
+             role = msg.get("role", "")
+             content = msg.get("content")
+ 
+             if role == "system":
+                 if isinstance(content, str) and content.strip():
+-                    system_parts.append(content.strip())
++                    text = content.strip()
++                    system_parts.append([{"type": "text", "text": text, "cache_control": marker}] if marker else text)
+                 elif isinstance(content, list):
+                     # Pass through structured system content (for cache_control)
+-                    system_parts.append(content)
++                    system_parts.append(self._marked(content, marker))
+                 continue
+ 
+             if role == "assistant":
+@@ -157,7 +162,7 @@ class AnthropicAdapter(ProviderAdapter):
+                     blocks.append(block)
+ 
+                 if blocks:
+-                    result.append({"role": "assistant", "content": blocks})
++                    result.append({"role": "assistant", "content": self._marked(blocks, marker)})
+                 else:
+                     result.append({"role": "assistant", "content": ""})
+                 continue
+@@ -170,6 +175,8 @@ class AnthropicAdapter(ProviderAdapter):
+                     "tool_use_id": msg.get("tool_call_id", ""),
+                     "content": tool_result_content,
+                 }
++                if marker:
++                    block["cache_control"] = marker
+                 # Merge into existing user message or create new one
+                 if result and result[-1]["role"] == "user":
+                     if isinstance(result[-1]["content"], list):
+@@ -186,13 +193,7 @@ class AnthropicAdapter(ProviderAdapter):
+                 continue
+ 
+             if role == "user":
+-                anthropic_content = self._convert_user_content(content)
+-                # Check for cache_control on the message level
+-                if isinstance(msg.get("cache_control"), dict):
+-                    # Apply cache_control to the last content block
+-                    if isinstance(anthropic_content, list) and anthropic_content:
+-                        anthropic_content[-1]["cache_control"] = msg["cache_control"]
+-                result.append({"role": "user", "content": anthropic_content})
++                result.append({"role": "user", "content": self._marked(self._convert_user_content(content), marker)})
+ 
+         # Build system — if structured content with cache_control, keep as list
+         system: list | str = ""
+@@ -209,6 +210,17 @@ class AnthropicAdapter(ProviderAdapter):
+ 
+         return system, result
+ 
++    @staticmethod
++    def _marked(content: str | list, marker: dict | None) -> str | list:
++        """Content with the cache marker on its last block. Anthropic rejects a marker on empty text."""
++        if not marker or not content:
++            return content
++        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else list(content)
++        last = blocks[-1]
++        if isinstance(last, dict) and (last.get("type") != "text" or (last.get("text") or "").strip()):
++            blocks[-1] = {**last, "cache_control": marker}
++        return blocks
++
+     def _convert_user_content(self, content) -> str | list:
+         """Convert user message content to Anthropic format."""
+         if content is None:
+@@ -370,6 +382,7 @@ class AnthropicAdapter(ProviderAdapter):
+                     prompt_tokens=usage_raw.get("input_tokens", 0),
+                     cache_read_tokens=usage_raw.get("cache_read_input_tokens", 0),
+                     cache_creation_tokens=usage_raw.get("cache_creation_input_tokens", 0),
++                    cache_reported="cache_read_input_tokens" in usage_raw,
+                 ),
+             )
+ 
+@@ -457,6 +470,7 @@ class AnthropicAdapter(ProviderAdapter):
+                 total_tokens=usage_raw.get("input_tokens", 0) + usage_raw.get("output_tokens", 0),
+                 cache_read_tokens=usage_raw.get("cache_read_input_tokens", 0),
+                 cache_creation_tokens=usage_raw.get("cache_creation_input_tokens", 0),
++                cache_reported="cache_read_input_tokens" in usage_raw,
+             ),
+             model=raw.get("model", model),
+             raw=raw,
+diff --git a/toolboxv2/mods/isaa/base/llm_router/adapters/minimax.py b/toolboxv2/mods/isaa/base/llm_router/adapters/minimax.py
+index a953091..3448ac9 100644
+--- a/toolboxv2/mods/isaa/base/llm_router/adapters/minimax.py
++++ b/toolboxv2/mods/isaa/base/llm_router/adapters/minimax.py
+@@ -4,6 +4,7 @@ import re
+ from typing import TYPE_CHECKING
+ 
+ from .openai_compat import OpenAICompatAdapter
++from ..tool_calls import late_system_as_user
+ from ..types import CompletionResult
+ 
+ if TYPE_CHECKING:
+@@ -66,13 +67,11 @@ class MiniMaxAdapter(OpenAICompatAdapter):
+         return payload
+ 
+     def _sanitize_messages(self, messages: list) -> list:
+-        """Sanitize messages for MiniMax: merge system, normalize content, fix tool sequences."""
++        """Sanitize messages for MiniMax: merge leading system, normalize content, fix tool sequences."""
+         system_parts: list[str] = []
+         non_system: list[dict] = []
+ 
+-        for msg in messages:
+-            if not isinstance(msg, dict):
+-                continue
++        for msg in late_system_as_user([m for m in messages if isinstance(m, dict)]):
+             role = msg.get("role", "")
+             content = msg.get("content")
+ 
+diff --git a/toolboxv2/mods/isaa/base/llm_router/cache_control.py b/toolboxv2/mods/isaa/base/llm_router/cache_control.py
+index bf4f978..61d8ae9 100644
+--- a/toolboxv2/mods/isaa/base/llm_router/cache_control.py
++++ b/toolboxv2/mods/isaa/base/llm_router/cache_control.py
+@@ -24,6 +24,32 @@ def supports_implicit_cache(prefix: str) -> bool:
+     }
+ 
+ 
++def _stable_end(messages: list[dict]) -> int | None:
++    """Index behind the last message that the next request repeats, None if nothing changes per request.
++
++    The engine puts one system message with changing content (tools, time, open files) at the very end or
++    directly before the last user message. All later requests drop it, so nothing behind it can be reused."""
++    for i in (len(messages) - 1, len(messages) - 2):
++        if i > 0 and messages[i].get("role") == "system":
++            in_front = any(m.get("role") != "system" for m in messages[:i])
++            return i if in_front and (i == len(messages) - 1 or messages[-1].get("role") == "user") else None
++    return None
++
++
++def _history_marks(messages: list[dict]) -> list[int]:
++    """Messages (at most 2) up to which the conversation is cached."""
++    end = _stable_end(messages)
++    if end is None:
++        asked = [i for i, m in enumerate(messages) if m.get("role") in ("user", "tool")]
++        return asked[-2:-1] if len(messages) >= 4 else []
++    marks = [end - 1]
++    # Where the previous request ended: Anthropic looks only 20 blocks back, many parallel tool calls are more.
++    before = next((i for i in range(end - 1, 0, -1) if messages[i].get("role") == "assistant"), 0) - 1
++    if before >= 0 and messages[before].get("role") != "system":
++        marks.append(before)
++    return marks
++
++
+ def inject_cache_breakpoints(
+     messages: list[dict],
+     tools: list[dict] | None,
+@@ -32,72 +58,30 @@ def inject_cache_breakpoints(
+ ) -> tuple[list[dict], list[dict] | None]:
+     """Adds cache_control markers for Anthropic. No-op for others.
+ 
+-    Anthropic supports up to 4 breakpoints. Strategy:
+-      1. Last `system` message       → caches the static system prompt
+-      2. Last tool definition         → caches the tool schema
+-      3. Last message before final user → caches the conversation history
++    Anthropic supports up to 4 breakpoints and orders tools, system, messages:
++      1. Last tool definition         -> the tool schemas
++      2. First system message         -> the static system prompt
++      3. Last message of the history in front of the block that changes with every request
++      4. The same position of the request before, so that its cache is found again
+ 
++    Markers sit on the message or tool itself, the adapter moves them to the last content block.
+     Returns (new_messages, new_tools). Originals are not mutated.
+     """
+     if not supports_explicit_cache(prefix):
+         return messages, tools
+ 
+-    cache_marker = {"type": "ephemeral"}
+-    if ttl == "1h":
+-        cache_marker = {"type": "ephemeral", "ttl": "1h"}
+-
+-    new_messages = [dict(m) for m in messages]
+-    new_tools = [dict(t) for t in tools] if tools else None
+-    breakpoints_used = 0
+-    MAX_BREAKPOINTS = 4
+-
+-    # 1. System message → structured content with cache_control on last block
+-    total_chars = sum(len(str(m.get("content", ""))) for m in new_messages
+-                       if m.get("role") == "system")
+-    if total_chars >= _MIN_CHARS_FOR_CACHE["anthropic"]:
+-        for m in reversed(new_messages):
+-            if m.get("role") == "system":
+-                content = m.get("content")
+-                if isinstance(content, str):
+-                    m["content"] = [{
+-                        "type": "text",
+-                        "text": content,
+-                        "cache_control": cache_marker,
+-                    }]
+-                elif isinstance(content, list) and content:
+-                    last = dict(content[-1])
+-                    last["cache_control"] = cache_marker
+-                    m["content"] = content[:-1] + [last]
+-                breakpoints_used += 1
+-                break
+-
+-    # 2. Last tool definition → tool-schema cache
+-    if new_tools and breakpoints_used < MAX_BREAKPOINTS:
+-        tools_chars = sum(len(str(t)) for t in new_tools)
+-        if tools_chars >= _MIN_CHARS_FOR_CACHE["anthropic"]:
+-            new_tools[-1]["cache_control"] = cache_marker
+-            breakpoints_used += 1
+-
+-    # 3. History breakpoint — cache everything up to last user/tool turn
+-    if breakpoints_used < MAX_BREAKPOINTS and len(new_messages) >= 4:
+-        # Find second-to-last user message → cache the conversation up to that point
+-        user_indices = [i for i, m in enumerate(new_messages)
+-                        if m.get("role") in ("user", "tool")]
+-        if len(user_indices) >= 2:
+-            cache_at = user_indices[-2]
+-            target = new_messages[cache_at]
+-            content = target.get("content")
+-            if isinstance(content, str):
+-                target["content"] = [{
+-                    "type": "text",
+-                    "text": content,
+-                    "cache_control": cache_marker,
+-                }]
+-            elif isinstance(content, list) and content:
+-                last = dict(content[-1])
+-                last["cache_control"] = cache_marker
+-                target["content"] = content[:-1] + [last]
+-            new_messages[cache_at] = target
+-            breakpoints_used += 1
++    marker = {"type": "ephemeral", "ttl": "1h"} if ttl == "1h" else {"type": "ephemeral"}
++    enough = _MIN_CHARS_FOR_CACHE["anthropic"]
++    new_messages = list(messages)
++    new_tools = list(tools) if tools else None
++
++    if new_tools and sum(len(str(t)) for t in new_tools) >= enough:
++        new_tools[-1] = {**new_tools[-1], "cache_control": marker}
++
++    marks = _history_marks(messages)
++    if messages and messages[0].get("role") == "system" and len(str(messages[0].get("content", ""))) >= enough:
++        marks.append(0)
++    for i in marks:
++        new_messages[i] = {**new_messages[i], "cache_control": marker}
+ 
+     return new_messages, new_tools
+diff --git a/toolboxv2/mods/isaa/base/llm_router/compat.py b/toolboxv2/mods/isaa/base/llm_router/compat.py
+index 0342fa1..6e5755a 100644
+--- a/toolboxv2/mods/isaa/base/llm_router/compat.py
++++ b/toolboxv2/mods/isaa/base/llm_router/compat.py
+@@ -65,6 +65,7 @@ class _Usage:
+     # (bei Anthropic ist der Cache nicht in prompt_tokens enthalten).
+     cache_read_tokens: int = 0
+     cache_creation_tokens: int = 0
++    cache_reported: bool = False
+ 
+     def _asdict(self):
+         return {
+@@ -126,6 +127,7 @@ def completion_result_to_model_response(result: CompletionResult) -> _ModelRespo
+             total_tokens=result.usage.total_tokens,
+             cache_read_tokens=result.usage.cache_read_tokens,
+             cache_creation_tokens=result.usage.cache_creation_tokens,
++            cache_reported=result.usage.cache_reported,
+         ),
+         model=result.model,
+     )
+@@ -138,6 +140,7 @@ def usage_to_shim(u: UsageData) -> _Usage:
+         total_tokens=u.total_tokens,
+         cache_read_tokens=u.cache_read_tokens,
+         cache_creation_tokens=u.cache_creation_tokens,
++        cache_reported=u.cache_reported,
+     )
+ 
+ 
+diff --git a/toolboxv2/mods/isaa/base/llm_router/tool_calls.py b/toolboxv2/mods/isaa/base/llm_router/tool_calls.py
+index 2827ecf..0f684e6 100644
+--- a/toolboxv2/mods/isaa/base/llm_router/tool_calls.py
++++ b/toolboxv2/mods/isaa/base/llm_router/tool_calls.py
+@@ -132,3 +132,30 @@ def fit_history(messages: list, keeps: frozenset) -> list:
+                                          for c in calls]}
+         out.append(m)
+     return out
++
++
++def late_system_as_user(messages: list) -> list:
++    """For providers with one system prompt in front of everything: system messages behind the first other message
++    stay where they are and become user messages. Moved to the front they would change the start of every request,
++    and the provider's prompt cache would find nothing.
++
++    Results of one group of tool calls stay together: a text between them comes after the last one."""
++    out: list = []
++    waiting: list = []
++    leading = True
++    for m in messages:
++        role = m.get("role") if isinstance(m, dict) else None
++        leading = leading and role == "system"
++        if role != "tool":
++            out += waiting
++            waiting = []
++        if role != "system" or leading:
++            out.append(m)
++            continue
++        content = m.get("content")
++        if isinstance(content, list):
++            content = "\n".join(p if isinstance(p, str) else p.get("text") or "" for p in content)
++        if content and str(content).strip():
++            m = {**m, "role": "user", "content": f"[System]\n{str(content).strip()}"}
++            (waiting if out and out[-1].get("role") == "tool" else out).append(m)
++    return out + waiting
+diff --git a/toolboxv2/mods/isaa/base/llm_router/types.py b/toolboxv2/mods/isaa/base/llm_router/types.py
+index 88fd8b4..2ba67c2 100644
+--- a/toolboxv2/mods/isaa/base/llm_router/types.py
++++ b/toolboxv2/mods/isaa/base/llm_router/types.py
+@@ -10,6 +10,7 @@ class UsageData:
+     total_tokens: int = 0
+     cache_read_tokens: int = 0
+     cache_creation_tokens: int = 0
++    cache_reported: bool = False    # the provider says how much came from its cache, 0 included
+ 
+ 
+ @dataclass
+diff --git a/toolboxv2/mods/isaa/extras/icli2/app.py b/toolboxv2/mods/isaa/extras/icli2/app.py
+index 90cb37f..d25451c 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/app.py
++++ b/toolboxv2/mods/isaa/extras/icli2/app.py
+@@ -420,6 +420,7 @@ class ICli2(App):
+         self.completions: list[tuple[str, str, str]] = []
+         self._complete_pos = 0
+         self.tokens: tuple[int, int] | None = None
++        self.cache_pct: int | None = None                # Prompt-Cache-Treffer des letzten Laufs
+         self._tick = 0
+         self._stall = False                          # Wachhund hat die aktuelle Blockade schon gesehen
+         self._stall_seen: set[str] = set()           # gemeldete Stellen: jede nur einmal
+@@ -528,6 +529,7 @@ class ICli2(App):
+                 view.iter = (d["iter"], d.get("max_iter") or 0)
+             if d.get("tokens") is not None and d.get("tokens_max") and not d.get("sub"):
+                 self.tokens = (d["tokens"], d["tokens_max"])
++                self.cache_pct = d.get("cache")
+         elif ev.kind == P.RUN_START:
+             view = self.pending.pop(d.get("tag", ""), None)
+             if view is None:                             # von der Engine gestartet (Job, Resume, …)
+@@ -788,6 +790,8 @@ class ICli2(App):
+             left = f"[{G.L3_MID}]{SYM['done']}[/] bereit"
+         if self.tokens:
+             left += f" · {self.tokens[0] / 1000:.1f}k/{self.tokens[1] / 1000:.0f}k tok"
++        if self.cache_pct is not None:
++            left += f" · Cache [{G.L3_MID if self.cache_pct >= 60 else DIM}]{self.cache_pct} %[/]"
+         omni = omni_line(self.omni, spin)
+         if omni:
+             left = f"{omni}  [{DIM}]│[/] {left}"
+diff --git a/toolboxv2/mods/isaa/extras/icli2/backend.py b/toolboxv2/mods/isaa/extras/icli2/backend.py
+index 0ccffef..0f7d8d7 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/backend.py
++++ b/toolboxv2/mods/isaa/extras/icli2/backend.py
+@@ -491,6 +491,10 @@ class IsaaBackend(WidgetToolsMixin, WatchMixin, SelfToolMixin, SelfOrchestratorM
+ 
+         lines = [f"{bar(used, limit, 20)} {100 * used / limit:.1f} %",
+                  f"{used / 1000:.1f}k von {limit / 1000:.0f}k · {data.get('model', '?')}"]
++        if cache := data.get("cache"):
++            lines += ["", "Prompt-Cache", f"{bar(cache['cache_pct'], 100, 20)} {cache['cache_pct']} % aus dem Cache gelesen",
++                      f"letzter Aufruf {cache['cache_last_pct']} %",
++                      f"{cache['cache_read'] / 1000:.1f}k von {cache['cache_total'] / 1000:.1f}k gelesenen Tokens"]
+         for title, part in (("Aufteilung", data.get("breakdown") or {}),
+                             ("System im Detail", data.get("system_details") or {})):
+             top = max([int(v or 0) for v in part.values()] or [1]) or 1
+diff --git a/toolboxv2/mods/isaa/extras/icli2/engine.py b/toolboxv2/mods/isaa/extras/icli2/engine.py
+index 0dd4a28..b3ea29c 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/engine.py
++++ b/toolboxv2/mods/isaa/extras/icli2/engine.py
+@@ -464,7 +464,8 @@ class Engine:
+                 if not sub and (chunk.get("status_msg") or chunk.get("iter") is not None):
+                     self._emit(P.STATUS, run.id, msg=chunk.get("status_msg", ""),
+                                iter=chunk.get("iter"), max_iter=chunk.get("max_iter"),
+-                               tokens=chunk.get("tokens_used"), tokens_max=chunk.get("tokens_max"))
++                               tokens=chunk.get("tokens_used"), tokens_max=chunk.get("tokens_max"),
++                               cache=chunk.get("cache_pct"))
+         except asyncio.CancelledError:
+             status = run.ended or "stopped"
+             try:
+diff --git a/toolboxv2/mods/isaa/extras/icli2/protocol.py b/toolboxv2/mods/isaa/extras/icli2/protocol.py
+index 5eaafd1..55e03df 100644
+--- a/toolboxv2/mods/isaa/extras/icli2/protocol.py
++++ b/toolboxv2/mods/isaa/extras/icli2/protocol.py
+@@ -24,7 +24,7 @@ TEXT = "text"              # data: text            (gebuendelte Content-Deltas)
+ THINK = "think"            # data: text            (gebuendeltes Reasoning)
+ TOOL_START = "tool_start"  # data: id, name, summary, reason, detail
+ TOOL_END = "tool_end"      # data: id, name, ok, summary, detail, secs
+-STATUS = "status"          # data: msg, iter, max_iter, tokens, tokens_max
++STATUS = "status"          # data: msg, iter, max_iter, tokens, tokens_max, cache (Treffer in % oder None)
+ RUN_END = "run_end"        # data: status (done|failed|stopped|paused|limit), answer, error (roh, letzter),
+                            #       errors (bis zu 3 roh), traceback, iter, max_iter
+ SUB = "sub"                # data: sub (id), task (voll), status, iter, max_iter, tokens, budget, timeout,
+diff --git a/toolboxv2/mods/isaa/extras/zen/zen_renderer.py b/toolboxv2/mods/isaa/extras/zen/zen_renderer.py
+index 116751f..f704eca 100644
+--- a/toolboxv2/mods/isaa/extras/zen/zen_renderer.py
++++ b/toolboxv2/mods/isaa/extras/zen/zen_renderer.py
+@@ -1866,7 +1866,8 @@ class ZenRenderer:
+         return "\n".join(lines)
+ 
+     def render_iteration_start(self, iteration: int, max_iter: int,
+-                               tokens_used: int = 0, tokens_max: int = 0) -> str:
++                               tokens_used: int = 0, tokens_max: int = 0,
++                               cache_pct: int | None = None) -> str:
+         """Iteration header. Der Meter zeigt die ECHTE Context-Fuelle
+         (was ans Modell geht), nicht mehr den Iterations-Fortschritt.
+         Die Iterationszahl bleibt als Label erhalten."""
+@@ -1889,7 +1890,9 @@ class ZenRenderer:
+             meter = UI.meter(iteration, max_iter, width=40)
+             fill_lbl = Style().fg(*T.FG_MUTED).text("ctx n/a")
+         elapsed = Style().fg(*T.FG_MUTED).text(f"elapsed: {self._elapsed()}")
+-        lines.append(f"  {meter}  {fill_lbl}  {elapsed}")
++        cache = "" if cache_pct is None else "  " + Style().fg(*T.FG_MUTED).text("cache ") \
++            + Style().fg(*(T.SUCCESS if cache_pct >= 60 else T.WARNING if cache_pct >= 30 else T.FG_DIM)).text(f"{cache_pct}%")
++        lines.append(f"  {meter}  {fill_lbl}{cache}  {elapsed}")
+ 
+         return "\n".join(lines)
+ 
+diff --git a/toolboxv2/mods/isaa/ui/static/app.js b/toolboxv2/mods/isaa/ui/static/app.js
+index 97280f1..788e722 100644
+--- a/toolboxv2/mods/isaa/ui/static/app.js
++++ b/toolboxv2/mods/isaa/ui/static/app.js
+@@ -20,6 +20,10 @@
+     'Läuft': 'Running',
+     'Schritt {0}/{1}': 'Step {0}/{1}',
+     'Kontext-Füllstand': 'Context used',
++    'Kontext': 'Context',
++    'Cache {0} %': 'Cache {0}%',
++    'Prompt-Cache: {0} % der Eingabe dieses Laufs kamen aus dem Cache des Anbieters, beim letzten Aufruf {1} %.':
++      'Prompt cache: {0}% of this run’s input came from the provider’s cache, {1}% in the last call.',
+     'Laufzeit': 'Running time',
+     'pausiert nach diesem Schritt': 'pauses after this step',
+     'Hinweis wartet auf den nächsten Schritt': 'Hint waits for the next step',
+@@ -226,7 +230,8 @@
+         <button type="button" class="rb-thought" aria-expanded="false"></button>
+         <span class="rb-meta">
+           <span class="rb-step"></span>
+-          <span class="rb-ctx" title="${escape(T`Kontext-Füllstand`)}"><span class="rb-ctx-bar"><i></i></span><span class="rb-ctx-pct"></span></span>
++          <span class="rb-ctx" title="${escape(T`Kontext-Füllstand`)}"><span class="rb-ctx-name">${escape(T`Kontext`)}</span><span class="rb-ctx-bar"><i></i></span><span class="rb-ctx-pct"></span></span>
++          <span class="rb-cache" hidden></span>
+           <span class="rb-time" title="${escape(T`Laufzeit`)}"></span>
+         </span>
+       </div>
+@@ -290,6 +295,14 @@
+       q('.rb-ctx').dataset.full = pct >= 80 ? 'true' : 'false';
+       setText(q('.rb-ctx-pct'), `${pct > 0 && pct < 10 ? Math.round(pct * 10) / 10 : Math.round(pct)} %`);
+     }
++    const cache = q('.rb-cache');
++    const hits = live && typeof live.cache_pct === 'number' ? live.cache_pct : null;
++    cache.hidden = hits === null;
++    if (hits !== null) {
++      setText(cache, T`Cache ${hits} %`);
++      const about = T`Prompt-Cache: ${hits} % der Eingabe dieses Laufs kamen aus dem Cache des Anbieters, beim letzten Aufruf ${live.cache_last_pct} %.`;
++      if (cache.title !== about) cache.title = about;
++    }
+     setText(q('.rb-time'), live ? duration(live.started_at) : '');
+ 
+     const pausing = Store.isRunning && (Store.pausing || !!(live && live.pausing));
+diff --git a/toolboxv2/mods/isaa/ui/static/chat.js b/toolboxv2/mods/isaa/ui/static/chat.js
+index 2de502f..59ab9ef 100644
+--- a/toolboxv2/mods/isaa/ui/static/chat.js
++++ b/toolboxv2/mods/isaa/ui/static/chat.js
+@@ -15,6 +15,8 @@
+   'use strict';
+ 
+   window.ISAA.texts({
++    'Prompt-Cache': 'Prompt cache',
++    '{0} % bei diesem Aufruf · {1} % im ganzen Lauf': '{0}% in this call · {1}% over the whole run',
+     'Hinweis': 'Hint',
+     'Fortgesetzt': 'Resumed',
+     'Pausiert': 'Paused',
+@@ -343,7 +345,7 @@
+   }
+ 
+ function extractStepMeta(step) {
+-    const m = { iter: null, max_iter: null, tokens_used: null, tokens_max: null,
++    const m = { iter: null, max_iter: null, tokens_used: null, tokens_max: null, cache_pct: null, cache_last_pct: null,
+                 persona_model: null, narrator_msg: '', narrator_mini_plan: '' };
+     const skills = new Set();
+     for (const f of step.rawFrames) {
+@@ -351,6 +353,7 @@ function extractStepMeta(step) {
+       if (typeof f.max_iter === 'number') m.max_iter = f.max_iter;
+       if (typeof f.tokens_used === 'number') m.tokens_used = f.tokens_used;
+       if (typeof f.tokens_max === 'number') m.tokens_max = f.tokens_max;
++      if (typeof f.cache_pct === 'number') { m.cache_pct = f.cache_pct; m.cache_last_pct = f.cache_last_pct; }
+       if (typeof f.persona_model === 'string' && f.persona_model) m.persona_model = f.persona_model;
+       if (typeof f.narrator_msg === 'string' && f.narrator_msg.trim()) m.narrator_msg = f.narrator_msg;
+       if (typeof f.narrator_mini_plan === 'string' && f.narrator_mini_plan.trim()) m.narrator_mini_plan = f.narrator_mini_plan;
+@@ -373,10 +376,9 @@ function extractStepMeta(step) {
+ 
+   function renderStepMeta(step) {
+     const m = extractStepMeta(step);
+-    const kStyle = 'min-width:130px;flex-shrink:0';
+     const row = (k, v, dim) =>
+       `<div class="l2-meta-row" style="display:flex;gap:8px;font-size:12px${dim ? ';opacity:.55' : ''}">
+-        <span class="k" style="${kStyle}">${k}</span><span class="v">${v}</span></div>`;
++        <span class="k">${k}</span><span class="v">${v}</span></div>`;
+     let html = '<div class="step-l2-section l2-meta" style="display:flex;flex-direction:column;gap:4px">';
+     if (m.narrator_msg) html += row('Narrator', escape(m.narrator_msg));
+     if (m.narrator_mini_plan) html += row('Plan', escape(m.narrator_mini_plan));
+@@ -387,6 +389,7 @@ function extractStepMeta(step) {
+       ctx.push(`Tokens ${m.tokens_used.toLocaleString()}${m.tokens_max != null ? ' / ' + m.tokens_max.toLocaleString() : ''}${pct != null ? ' (' + pct + '%)' : ''}`);
+     }
+     if (ctx.length) html += row('Kontext &amp; Zustand', escape(ctx.join(' · ')));
++    if (m.cache_pct != null) html += row(T`Prompt-Cache`, escape(T`${m.cache_last_pct} % bei diesem Aufruf · ${m.cache_pct} % im ganzen Lauf`));
+     const mod = [];
+     if (m.skills && m.skills.length) mod.push('Skills: ' + m.skills.map(escape).join(', '));
+     if (m.persona_model) mod.push('Model: ' + escape(m.persona_model));
+diff --git a/toolboxv2/mods/isaa/ui/static/isaa.css b/toolboxv2/mods/isaa/ui/static/isaa.css
+index 9600d3c..ca19ccf 100644
+--- a/toolboxv2/mods/isaa/ui/static/isaa.css
++++ b/toolboxv2/mods/isaa/ui/static/isaa.css
+@@ -650,6 +650,10 @@ body.is-running .isa-logo,
+ .step-l2 .kv-tree > li { padding-left: 0; }
+ .step-l2 pre { font-size: var(--text-xs, 9px); margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 400px; overflow-y: auto; }
+ 
++.l2-meta-row .k { width: 130px; flex: none; }
++@media (max-width: 767px) { .l2-meta-row .k { width: 92px; } }
++.l2-content .k, .l2-tool-head { font-size: 12px; }
++.l2-content pre { margin-top: 4px; }
+ .step-l2-section { margin-bottom: var(--space-3, 12px); }
+ .step-l2-section h4 {
+   margin: 0 0 var(--space-2, 8px) 0;
+@@ -1311,15 +1315,26 @@ button.rf-item:hover .rf-agent { text-decoration: underline; }
+ .rb-thought[aria-expanded="true"] { white-space: normal; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
+ .rb-meta { display: flex; align-items: center; gap: var(--space-3, 12px); margin-left: auto; flex: none; font-variant-numeric: tabular-nums; opacity: 0.75; font-size: 12px; white-space: nowrap; }
+ .rb-ctx { display: flex; align-items: center; gap: 6px; }
++.rb-ctx-name { display: none; }
+ .rb-ctx-bar { display: block; width: 48px; height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, currentColor 22%, transparent); }
+ .rb-ctx-bar i { display: block; height: 100%; background: var(--primary, #4a9eff); }
+ .rb-ctx[data-full="true"] .rb-ctx-bar i { background: var(--warning, #ffb454); }
+ .rb-notes { display: flex; flex-wrap: wrap; gap: 4px var(--space-3, 12px); margin-top: 4px; font-size: 12px; opacity: 0.8; }
+ /* narrow: the thought gets its own line instead of three letters between phase and step */
+ @container (max-width: 560px) {
+-  .rb-run { flex-wrap: wrap; row-gap: 4px; }
++  .rb-run { flex-wrap: wrap; row-gap: 6px; }
++  .rb-phase { flex: 1 1 0; max-width: none; }
++  .rb-meta { display: contents; }
++  .rb-meta > * { font-size: 12px; white-space: nowrap; color: color-mix(in srgb, currentColor 75%, transparent); }
+   .rb-thought { order: 1; flex-basis: 100%; }
+-}
++  .rb-run::after { content: ""; order: 2; flex-basis: 100%; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); }
++  /* step left, context in the middle, cache right */
++  .rb-step, .rb-ctx, .rb-cache { order: 3; }
++  .rb-ctx { margin: 0 auto; }
++  .rb-ctx-name { display: inline; }
++}
++/* very narrow: the number is enough */
++@container (max-width: 310px) { .rb-ctx-bar { display: none; } }
+ .rb-stopped { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3, 12px); }
+ .rb-resume:disabled { opacity: 0.5; cursor: default; }
+ 
+diff --git a/toolboxv2/mods/isaa/ui/stream_bridge.py b/toolboxv2/mods/isaa/ui/stream_bridge.py
+index 3065d88..3df47e0 100644
+--- a/toolboxv2/mods/isaa/ui/stream_bridge.py
++++ b/toolboxv2/mods/isaa/ui/stream_bridge.py
+@@ -99,12 +99,15 @@ class RunningStream:
+     max_iter: int = 0
+     tokens_used: int = 0
+     tokens_max: int = 0
++    cache_pct: int | None = None  # prompt cache hits of the run, None: the provider reports nothing
++    cache_last_pct: int | None = None
+     skills: list[str] = field(default_factory=list)
+     persona: str = "default"
+ 
+     def observe(self, ctype: str, chunk: dict) -> None:
+         for key, attr in (("status_msg", "status_msg"), ("narrator_mini_plan", "plan"), ("max_iter", "max_iter"),
+                           ("tokens_used", "tokens_used"), ("tokens_max", "tokens_max"), ("skills", "skills"),
++                          ("cache_pct", "cache_pct"), ("cache_last_pct", "cache_last_pct"),
+                           ("persona", "persona")):
+             if key in chunk:
+                 setattr(self, attr, chunk[key])
+@@ -375,6 +378,7 @@ class StreamBridge:
+             "iteration": rs.current_iter, "max_iterations": rs.max_iter,
+             "tokens_used": rs.tokens_used, "tokens_max": rs.tokens_max,
+             "context_pct": round(100 * rs.tokens_used / rs.tokens_max, 1) if rs.tokens_max else 0.0,
++            "cache_pct": rs.cache_pct, "cache_last_pct": rs.cache_last_pct,
+             "skills": list(rs.skills), "persona": rs.persona,
+             "started_at": rs.started_at, "pausing": rs.pausing, "steering_waiting": rs.waiting(),
+         }
+diff --git a/toolboxv2/tests/test_isaa/test_base/test_agent/test_prompt_cache.py b/toolboxv2/tests/test_isaa/test_base/test_agent/test_prompt_cache.py
+new file mode 100644
+index 0000000..3f8806a
+--- /dev/null
++++ b/toolboxv2/tests/test_isaa/test_base/test_agent/test_prompt_cache.py
+@@ -0,0 +1,286 @@
++"""The start of every request stays the same, so that the provider's prompt cache is used,
++and the hit rate reaches icli, icli2 and the Isaa UI.
++
++Real FlowAgent, engine, router and adapters; only the HTTP session is replaced (see test_context_load).
++
++Run: python -m pytest toolboxv2/tests/test_isaa/test_base/test_agent/test_prompt_cache.py -v
++"""
++import asyncio
++import json
++import unittest
++from types import SimpleNamespace
++
++from toolboxv2.mods.isaa.base.llm_router.adapters.anthropic import AnthropicAdapter
++from toolboxv2.mods.isaa.base.llm_router.adapters.minimax import MiniMaxAdapter
++from toolboxv2.mods.isaa.base.llm_router.adapters.openai_compat import OpenAICompatAdapter
++from toolboxv2.mods.isaa.base.llm_router.cache_control import inject_cache_breakpoints
++from toolboxv2.mods.isaa.base.llm_router.tool_calls import late_system_as_user
++from toolboxv2.tests.test_isaa.test_base.test_agent.test_context_load import (
++    FINAL, TEST_TIMEOUT_S, FakeProviderHttp, _anthropic_side, _ContextLoadBase, anthropic_sse, oai, oai_sse,
++)
++
++CHANGING = "--- DYNAMIC TOOL SLOTS"
++
++
++def _write(i):
++    return {"id": f"call_w{i}", "name": "vfs_shell", "args": {"reason": "test", "command": f"write /global/n{i}.md Notiz {i}"}}
++
++
++class Http(FakeProviderHttp):
++    """Structured side calls also send a tool to Anthropic; they must not take the agent's answers."""
++
++    def __init__(self, scripted, side):
++        super().__init__(scripted, side)
++        self.agent_calls = []
++
++    def post(self, url, json=None, headers=None):
++        if "final_answer" in str(json.get("tools")):
++            self.agent_calls.append(json)
++            return super().post(url, json, headers)
++        return super().post(url, {**json, "tools": None}, headers)
++
++
++def _blocks(payload):
++    """[(text without marker, marked?)] in the order Anthropic caches: tools, system, messages."""
++    system = payload.get("system") or []
++    parts = [("tool", t) for t in payload.get("tools", [])]
++    parts += [("system", b) for b in ([{"type": "text", "text": system}] if isinstance(system, str) else system)]
++    for m in payload["messages"]:
++        content = m["content"]
++        parts += [(m["role"], b) for b in ([{"type": "text", "text": content}] if isinstance(content, str) else content)]
++    return [(role + json.dumps({k: v for k, v in b.items() if k != "cache_control"}, sort_keys=True), "cache_control" in b)
++            for role, b in parts]
++
++
++class PromptCacheRun(_ContextLoadBase):
++
++    async def run_agent(self, prefix, adapter, answers, side=None):
++        http = Http(answers, side)
++        agent = self.make_agent(prefix, adapter, http)
++
++        async def collect():
++            return [c async for c in agent.a_stream("Schreibe Notizen", session_id=self._testMethodName)]
++        chunks = await asyncio.wait_for(collect(), TEST_TIMEOUT_S)
++        return http.agent_calls, chunks
++
++    async def test_anthropic_finds_the_history_of_the_request_before(self):
++        answers = [lambda _s, i=i: anthropic_sse([_write(i)], 100, 900, 0) for i in range(4)]
++        answers.append(lambda _s: anthropic_sse([FINAL], 100, 900, 0))
++        sent, _ = await self.run_agent("anthropic", AnthropicAdapter(base_url="http://provider.invalid"),
++                                       answers, side=_anthropic_side)
++        self.assertEqual(len(sent), 5)
++        requests = [_blocks(p) for p in sent]
++        for n, blocks in enumerate(requests):
++            marks = [i for i, (_, marked) in enumerate(blocks) if marked]
++            self.assertLessEqual(len(marks), 4)
++            changing = [i for i, (text, _) in enumerate(blocks) if CHANGING in text and not text.startswith("tool")]
++            self.assertLess(marks[-1], changing[-1], "the changing block must not be cached")
++        for before, now in zip(requests[1:], requests[2:]):
++            end = max(i for i, (_, marked) in enumerate(before) if marked) + 1
++            self.assertEqual([t for t, _ in before[:end]], [t for t, _ in now[:end]])
++            self.assertTrue(now[end - 1][1], "a marker where the request before ended")
++            self.assertIn("tool_result", before[end - 1][0])
++
++    async def test_anthropic_gets_tool_results_first(self):
++        sent, _ = await self.run_agent("anthropic", AnthropicAdapter(base_url="http://provider.invalid"), [
++            lambda _s: anthropic_sse([_write(1), _write(2)], 100, 0, 0),
++            lambda _s: anthropic_sse([FINAL], 100, 0, 0)], side=_anthropic_side)
++        messages = sent[1]["messages"]
++        at = next(i for i, m in enumerate(messages) if m["role"] == "assistant" and any(
++            b["type"] == "tool_use" for b in m["content"]))
++        self.assertEqual([b["type"] for b in messages[at + 1]["content"]], ["tool_result", "tool_result"])
++        self.assertTrue(messages[-1]["content"].startswith("[System]\n" + CHANGING))
++
++    async def test_minimax_keeps_the_start_of_the_request(self):
++        sent, _ = await self.run_agent("minimax", MiniMaxAdapter("http://provider.invalid/v1"),
++                                       [oai(tool_calls=[_write(i)]) for i in range(3)] + [oai(tool_calls=[FINAL])])
++        self.assertEqual(len(sent), 4)
++        for before, now in zip(sent[1:], sent[2:]):
++            self.assertEqual([m["role"] for m in now["messages"]].count("system"), 1)
++            self.assertIn(CHANGING, before["messages"][-1]["content"])
++            self.assertEqual(before["messages"][:-1], now["messages"][:len(before["messages"]) - 1])
++
++    async def test_hit_rate_of_run_and_last_call(self):
++        _, chunks = await self.run_agent("anthropic", AnthropicAdapter(base_url="http://provider.invalid"), [
++            lambda _s: anthropic_sse([_write(1)], 200, 0, 800),
++            lambda _s: anthropic_sse([_write(2)], 100, 900, 0),
++            lambda _s: anthropic_sse([FINAL], 100, 900, 0)], side=_anthropic_side)
++        rates = {c["iter"]: (c["cache_pct"], c["cache_last_pct"]) for c in chunks if c["type"] == "tool_result"}
++        self.assertEqual({k: rates[k] for k in (1, 2)}, {1: (0, 0), 2: (45, 90)})
++        overview = await self._agents[0].context_overview(self._testMethodName, print_visual=False)
++        self.assertEqual(overview["cache"]["cache_pct"], 60)
++        self.assertEqual({k: v for k, v in chunks[-1].items() if k.startswith("cache_")},
++                         {"cache_pct": 60, "cache_last_pct": 90, "cache_read": 1800, "cache_total": 3000})
++
++    async def test_cached_tokens_are_part_of_the_prompt_at_openai(self):
++        def answer(_s):
++            kind, lines = oai_sse(tool_calls=[FINAL])
++            usage = {"prompt_tokens": 1000, "completion_tokens": 5, "total_tokens": 1005,
++                     "prompt_tokens_details": {"cached_tokens": 750}}
++            return kind, [*lines[:-1], "data: " + json.dumps({"choices": [], "usage": usage}), lines[-1]]
++        _, chunks = await self.run_agent("tstoai", OpenAICompatAdapter("http://provider.invalid/v1"), [answer])
++        self.assertEqual((chunks[-1]["cache_pct"], chunks[-1]["cache_total"]), (75, 1000))
++
++    async def test_nothing_reported_is_not_zero(self):
++        _, chunks = await self.run_agent("tstoai", OpenAICompatAdapter("http://provider.invalid/v1"),
++                                         [oai(tool_calls=[FINAL], usage=(1000, 5))])
++        self.assertFalse([c for c in chunks if "cache_pct" in c])
++
++    async def test_continued_answers_count_too(self):
++        def cut(_s):
++            kind, lines = oai_sse(content="Teil eins ist noch nicht fertig ")
++            usage = {"prompt_tokens": 1000, "completion_tokens": 5, "total_tokens": 1005,
++                     "prompt_tokens_details": {"cached_tokens": 0}}
++            lines = [ln.replace('"stop"', '"length"') for ln in lines]
++            return kind, [*lines[:-1], "data: " + json.dumps({"choices": [], "usage": usage}), lines[-1]]
++
++        def rest(_s):
++            kind, lines = oai_sse(tool_calls=[FINAL])
++            usage = {"prompt_tokens": 1000, "completion_tokens": 5, "total_tokens": 1005,
++                     "prompt_tokens_details": {"cached_tokens": 1000}}
++            return kind, [*lines[:-1], "data: " + json.dumps({"choices": [], "usage": usage}), lines[-1]]
++        _, chunks = await self.run_agent("tstoai", OpenAICompatAdapter("http://provider.invalid/v1"), [cut, rest])
++        self.assertEqual((chunks[-1]["cache_pct"], chunks[-1]["cache_total"]), (50, 2000))
++
++
++class Messages(unittest.TestCase):
++
++    def test_text_between_parallel_results_comes_after_them(self):
++        call = {"role": "assistant", "content": None, "tool_calls": [
++            {"id": i, "function": {"name": "f", "arguments": "{}"}} for i in "ab"]}
++        messages = [{"role": "system", "content": "fest"}, {"role": "system", "content": "auch fest"},
++                    {"role": "user", "content": "los"}, call,
++                    {"role": "tool", "tool_call_id": "a", "content": "1"}, {"role": "system", "content": "Achtung"},
++                    {"role": "tool", "tool_call_id": "b", "content": "2"}, {"role": "system", "content": " "},
++                    {"role": "assistant", "content": "gut"}]
++        self.assertEqual([(m["role"], m["content"]) for m in late_system_as_user(messages)], [
++            ("system", "fest"), ("system", "auch fest"), ("user", "los"), ("assistant", None),
++            ("tool", "1"), ("tool", "2"), ("user", "[System]\nAchtung"), ("assistant", "gut")])
++        self.assertEqual([m["role"] for m in MiniMaxAdapter()._sanitize_messages(messages)],
++                         ["system", "user", "assistant", "tool", "tool", "user", "assistant"])
++
++    def test_markers_change_neither_the_input_nor_other_providers(self):
++        messages = [{"role": "system", "content": "x" * 4000}, {"role": "user", "content": "a"},
++                    {"role": "assistant", "content": "b"}, {"role": "system", "content": "neu"},
++                    {"role": "user", "content": "c"}]
++        copy = json.loads(json.dumps(messages))
++        marked, _ = inject_cache_breakpoints(messages, None, "anthropic")
++        self.assertEqual(messages, copy)
++        self.assertEqual([i for i, m in enumerate(marked) if "cache_control" in m], [0, 1, 2])
++        self.assertIs(inject_cache_breakpoints(messages, None, "openrouter")[0], messages)
++
++    def test_no_marker_on_empty_text(self):
++        for content in ("", " ", None):
++            payload = AnthropicAdapter().build_payload("m", [
++                {"role": "user", "content": content, "cache_control": {"type": "ephemeral"}}], None)
++            self.assertNotIn("cache_control", json.dumps(payload))
++
++
++class Displays(unittest.TestCase):
++    CHUNK = {"type": "status", "agent": "self", "iter": 2, "max_iter": 9, "tokens_used": 10, "tokens_max": 100,
++             "cache_pct": 74, "cache_last_pct": 91, "cache_read": 740, "cache_total": 1000}
++
++    def _view(self, *chunks):
++        from toolboxv2.flows.isaa.icli import TaskView, ingest_chunk
++        view = TaskView(task_id="t1", agent_name="self", query="q")
++        for c in chunks:
++            ingest_chunk(view, c)
++        return view
++
++    @staticmethod
++    def _toolbar(view):
++        from toolboxv2.flows.isaa.icli import render_footer_toolbar
++        return "".join(part[1] for part in render_footer_toolbar({"t1": view}, "t1"))
++
++    def test_icli(self):
++        self.assertIn(" 10% cache  74% ", self._toolbar(self._view(self.CHUNK)))
++        sub = {**self.CHUNK, "_sub_agent_id": "sub_1", "cache_read": 10}
++        self.assertIn("cache  74%", self._toolbar(self._view(self.CHUNK, sub)))
++        silent = {k: v for k, v in self.CHUNK.items() if not k.startswith("cache")}
++        self.assertNotIn("cache", self._toolbar(self._view(silent)))
++
++    def test_icli_overlay(self):
++        from toolboxv2.flows.isaa.task_overlay import TaskOverlay
++        view = self._view(self.CHUNK)
++        text = "".join(p[1] for p in TaskOverlay._render_stats(type("O", (), {"_depth": 1})(), view))
++        self.assertIn("tok 10/100 (10%)  cache 74% (last 91%)", text)
++
++    def test_isaa_ui(self):
++        from toolboxv2.mods.isaa.ui.stream_bridge import RunningStream, StreamBridge
++        run = RunningStream(chat_id="c", agent_name="self")
++        self.assertIsNone(run.cache_pct)
++        run.observe("status", self.CHUNK)
++        bridge = SimpleNamespace(_running={"c": run}, is_running=lambda _c: True)
++        live = StreamBridge.live(bridge, "c")
++        self.assertEqual((live["cache_pct"], live["cache_last_pct"]), (74, 91))
++
++    def test_icli2_footer(self):
++        from toolboxv2.mods.isaa.extras.icli2.app import ICli2
++        from toolboxv2.mods.isaa.extras.icli2.engine import Engine
++        cached = self.CHUNK
++
++        class Backend:
++            def attach(self, spawn):
++                pass
++
++            async def boot(self):
++                return {"agent": "self", "session": "s", "model": "m", "complex_model": "m", "mounts": 0, "user": "",
++                        "features": [], "history": []}
++
++            async def is_running(self, *_):
++                return False
++
++            async def stream(self, agent, session, query):
++                yield {**cached, "_sub_agent_id": "sub_1", "cache_pct": 1}
++                yield cached if query == "mit" else {k: v for k, v in cached.items() if not k.startswith("cache")}
++                yield {"type": "done", "success": True}
++
++            def __getattr__(self, name):
++                async def nothing(*a, **k):
++                    return {}
++                return nothing
++
++        async def run():
++            engine = Engine(Backend())
++            engine.start()
++            app = ICli2(engine)
++            seen = []
++            async with app.run_test(size=(120, 24)) as pilot:
++                await wait(pilot, lambda: app.ready)
++                for word, sign in (("mit", lambda: app.cache_pct == 74), ("ohne", lambda: app.cache_pct is None)):
++                    await pilot.press(*word, "enter")
++                    await wait(pilot, sign)
++                    await pilot.pause(0.3)
++                    seen.append(app.w_foot.render().plain)
++            return seen
++
++        async def wait(pilot, ready):
++            for _ in range(100):
++                if ready():
++                    return
++                await pilot.pause(0.05)
++            self.fail("nothing arrived")
++        with_cache, without = asyncio.run(run())
++        self.assertIn("tok · Cache 74 %", with_cache)
++        self.assertIn(" tok", without)
++        self.assertNotIn("Cache", without)
++
++    def test_icli2_context_list(self):
++        from toolboxv2.mods.isaa.extras.icli2.backend import IsaaBackend
++        overview = {"t_effective": 10, "limit": 100, "cache": {k: v for k, v in self.CHUNK.items() if k.startswith("cache")}}
++
++        async def agent():
++            async def context_overview(*a, **k):
++                return overview
++            return SimpleNamespace(context_overview=context_overview)
++        host = SimpleNamespace(_agent=agent, session="s")
++        _, rows = asyncio.run(IsaaBackend._rows_context(host))
++        text = "\n".join(r["label"] for r in rows)
++        self.assertIn("74 % aus dem Cache gelesen\nletzter Aufruf 91 %\n0.7k von 1.0k gelesenen Tokens", text)
++        overview["cache"] = {}
++        _, rows = asyncio.run(IsaaBackend._rows_context(host))
++        self.assertNotIn("Cache", str(rows))
++
++
++if __name__ == "__main__":
++    unittest.main()
