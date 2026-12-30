@@ -1,6 +1,6 @@
 # Specs: code_review (Phase 4)
 
-> **Source of Truth**, freigegeben am 2026-12-30. Lesezeit: 6 Minuten.
+> **Source of Truth**, freigegeben am 2026-12-30, geändert mit deiner Antwort auf Phase 5 (S14a, S22, S46–S50, S54, S56). Lesezeit: 6 Minuten.
 > Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md), Entscheidungen E1–E16 in [`P3_entscheidungen.md`](P3_entscheidungen.md).
 
 ## 1. Grenzen
@@ -8,7 +8,7 @@
 | # | Regel |
 |---|---|
 | S1 | Er committet nie, pusht nie und ändert den Index nicht |
-| S2 | Dein Projektordner wird nur gelesen. Einzige Ausnahme: Du übernimmst einen Fix (§8) |
+| S2 | Dein Projektordner wird nur gelesen. Ein Fix ist immer nur eine Patch-Datei (§8) |
 | S3 | Jeder Agent hier wird mit dem `FlowAgentBuilder` eigens gebaut, nur mit den genannten Werkzeugen. Nie `self`, nie in isaa registriert |
 | S4 | Was nicht geprüft wurde, steht mit Grund als „nicht geprüft“ da. Nie „0 Funde“ |
 
@@ -30,7 +30,9 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 | `model=`, `fast=`, `complex=` | Modelle für diesen Lauf | Einstellungen, sonst Manifest |
 | `settings=true` | interaktive Einstellungen, danach Ende | – |
 | `local=true` | ohne Docker ausführen (§3) | aus |
-| `fix=F1,F3` | Funde des letzten Laufs beheben (§8) | – |
+| `project=ordner` | welches Projekt geprüft wird | das, aus dem `tb` läuft |
+| `run=3 fix=F1` | Fund F1 aus Lauf 3 beheben, Ergebnis ist ein Patch (§8) | `run`: der letzte Lauf |
+| `run=3 reject=F1` | „Das ist kein Fehler“: Fund F1 nie wieder melden | `run`: der letzte Lauf |
 
 | # | Regel |
 |---|---|
@@ -49,6 +51,7 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 | S12 | Die Pakete der ToolBox fehlen dort. Darum ein eigenes Image auf Basis der isaa-Sandbox, einmal gebaut und wiederverwendet. Dafür bekommt `with_sandbox` die Angabe `image` |
 | S13 | Docker fehlt: Fakten ohne Ausführung (Vergleich, Lint, Regeln) und Lesen laufen, Tests nicht. Oben im Bericht: „ohne Ausführung“, dazu der Hinweis auf `local=true` |
 | S14 | `local=true`: eigener Ordner im Temp-Verzeichnis, eigenes `TB_HOME`. Vorher eine deutliche Warnung: **kein Schutz**, der Code läuft mit deinen Rechten |
+| S14a | Meldungen gehen nur über eigene, flache Werkzeuge (Texte und Zahlen, keine Verschachtelung). Der Auftrag erklärt jedem Agent, wie und wann er sie benutzt. Ein Werkzeug prüft sofort und sagt, was fehlt |
 | S15 | In seiner Kopie darf der Agent alles ändern, in der Sandbox und lokal. Etwa Fehler einbauen, um zu sehen, ob die Tests sie finden |
 | S16 | Am Ende, bei Abbruch und nach einem Absturz beim nächsten Start werden Container und Ordner entfernt |
 
@@ -65,7 +68,7 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 
 | # | Regel |
 |---|---|
-| S17 | Automatisch „voll“ bei Anmeldung, Verschlüsselung, `tb_data`, `tb_manifest`, `specs.md`, eingefrorenen Tests, neuem `api=True` oder über 400 geänderten Zeilen |
+| S17 | Automatisch „voll“ bei Anmeldung, Verschlüsselung, `tb_data`, `tb_manifest`, `specs.md`, geänderten bestehenden Tests, neuem `api=True` oder über 400 geänderten Zeilen |
 | S18 | Zeit um: Es wird berichtet, was fertig ist, der Rest steht als „nicht geprüft“ da |
 
 ## 5. Fakten (Programm, ohne LLM, alles parallel)
@@ -75,10 +78,10 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 | S19 | Tests der betroffenen Bereiche in `old` und `new` über `tb --test` | „neu rot“, erst nach zweitem Lauf. `old` wird je Commit gemerkt |
 | S20 | `tb analyze diff old new` | nur Neues: Lint, Sicherheit, Komplexität, toter Code |
 | S21 | Verlustliste | verschwundene öffentliche Funktionen, Routen, `tb`-Befehle, Manifest-Felder, Tests |
-| S22 | Aufgeweichte Tests | neue `skip`, entfernte Prüfungen, höhere Zeitlimits, geänderte eingefrorene Tests |
+| S22 | Aufgeweichte Tests | neue `skip`, entfernte Prüfungen, höhere Zeitlimits, geänderte bestehende Tests. Dauerhaft ist das nie erlaubt, zur Probe in der Kopie schon |
 | S23 | TB-Regeln | Regel 16 (Importe), Regel 15 (`T()`, `en.json` vollständig **und lesbar**), neues `except: pass`, Pfade am Manifest vorbei |
 | S24 | Unfertig | neue `TODO`, `NotImplementedError`, leere Rümpfe, neue Funktionen ohne Aufrufer |
-| S25 | Sicherheit | Schlüssel im Diff (vor dem Senden an das LLM geschwärzt), neue `api=True`, neue Abhängigkeiten |
+| S25 | Sicherheit | Schlüssel im Diff (vor dem Senden an das LLM geschwärzt, auch wenn der Agent die Datei selbst liest), neue `api=True`, neue Abhängigkeiten |
 
 S26 Fällt eine Prüfung aus, läuft der Rest weiter (S4).
 S27 Der Agent bekommt das Faktenblatt und kann `tb analyze` selbst aufrufen, auch für Laufzeit und Speicher.
@@ -115,11 +118,12 @@ S27 Der Agent bekommt das Faktenblatt und kann `tb analyze` selbst aufrufen, auc
 | # | Regel |
 |---|---|
 | S45 | Jeder Fund trägt einen konkreten **Verbesserungsvorschlag**: was, wo, warum |
-| S46 | Nach dem Bericht fragt der Flow im Terminal, welche Funde behoben werden sollen. Enter = keine. Ohne Terminal wird nicht gefragt |
+| S46 | Der Lauf fragt nichts. Jeder Lauf hat eine Nummer. Der Bericht nennt den fertigen Befehl zum Beheben: `run=3 fix=F1`. In der UI ist das ein Knopf (Phase 8) |
 | S47 | Je Fund ein eigens gebauter Agent. Er bekommt: Fund, Beweisbefehl, betroffene Dateien, alle Aufrufer, zugehörige Tests, Spec-Regel und Auftrag. Sonst nichts |
-| S48 | Er arbeitet in einer Kopie nach dem Arbeitsprotokoll: roter Test, kleinster Eingriff. Tests aufweichen ist verboten, das prüft S22 |
-| S49 | Fertig ist er, wenn der Beweisbefehl bestanden ist und „neu rot: 0“ gilt. Sonst: „nicht behoben“ mit Grund |
-| S50 | Ergebnis ist ein **Patch**, den du siehst. Erst nach deinem Ja kommt er in deine Dateien. Hast du eine davon inzwischen geändert, bricht es ab |
+| S48 | Er arbeitet in einer eigenen Arbeitskopie nach dem Arbeitsprotokoll: roter Test, kleinster Eingriff. Bestehende Tests ändern ist verboten, neue sind erlaubt |
+| S49 | Behoben ist der Fund, wenn der Beweisbefehl bestanden ist, „neu rot: 0“ gilt und kein bestehender Test geändert wurde. Sonst: „nicht behoben“ mit Grund und **ohne** Patch |
+| S50 | Ergebnis ist immer eine **Patch-Datei** neben dem Bericht. Der Flow spielt sie nie selbst ein |
+| S56 | Der Patch geht automatisch wieder durch den Review. Ganz oben steht das Urteil: **in Ordnung**, **unsicher** (etwas ließ sich nicht prüfen) oder **defekt** mit den Funden |
 
 ## 9. Ergebnis
 
@@ -128,11 +132,11 @@ S27 Der Agent bekommt das Faktenblatt und kann `tb analyze` selbst aufrufen, auc
 | S51 | Bericht im Terminal und als `bericht.md`, dazu `bericht.json` mit allem. Ablage im Datenordner der ToolBox, nicht im Projekt |
 | S52 | Höchstens 10 Funde im Bericht, 🔴 zuerst. Der Rest als Zahl mit Verweis auf das JSON |
 | S53 | Rückgabe des Flows: `{"status", "reliable", "findings", "not_checked", "report"}`. `status`: `clean`, `findings` oder `incomplete` |
-| S54 | Du kannst einen Fund ablehnen. Derselbe Fund (Klasse, Datei, Zeilentext) kommt dann nicht wieder |
+| S54 | Mit `run=3 reject=F1` lehnst du einen Fund ab. Derselbe Fund (Klasse, Datei, Zeilentext) kommt dann nicht wieder |
 | S55 | Alle Texte deutsch und englisch |
 
 ```
-Code-Review · 14 Dateien · voll · 9 min · PRÜFUNG VERLÄSSLICH (3 von 3 versteckten Fehlern gefunden)
+Code-Review · Lauf 3 · 14 Dateien · voll · 9 min · PRÜFUNG VERLÄSSLICH (3 von 3 versteckten Fehlern gefunden)
 
 F1 🔴 Verlust     tb_data/cli.py:88    `tb data export --json` gibt es nicht mehr
       Beleg       alt Exit 0, neu Exit 2
@@ -142,7 +146,7 @@ F2 🟡 Sicherheit  mods/X/api.py:41     Dateiname aus der Anfrage ungeprüft im
 
 Geprüft: Spec 12 Regeln · Tests data, manifest neu rot 0 · Analyse 2 neu
 Nicht geprüft: Auftrag (keiner angegeben) · 1 unversionierte Datei: notizen.py
-Beheben? Nummern oder Enter für keine:
+Beheben: tb -m review --kwargs run=3 fix=F1
 ```
 
 (Beispiel, keine echten Funde.)
@@ -152,7 +156,7 @@ Beheben? Nummern oder Enter für keine:
 | Datei | Inhalt |
 |---|---|
 | `flows/isaa/code_review.py` | Angaben, Ablauf, Bericht |
-| `mods/isaa/extras/review/` | `facts.py` (§5), `agents.py` (A, B, C, Fix), `seeds.py` (§7) |
+| `mods/isaa/extras/review/` | `facts.py` (§5), `states.py` (Kopien, Patch), `places.py` (Docker und lokal), `agents.py` (A, B, C, Fix), `seeds.py` (§7), `report.py` |
 | aus `mods/IsaaLoop` wiederverwendet | Kopie des Projekts (`source.py`), Geduld mit dem Modell, Werkzeuge für die Sandbox |
 | `utils/extras/code_analyzer` | `tb analyze diff` |
 
@@ -169,7 +173,7 @@ Beheben? Nummern oder Enter für keine:
 | ein versteckter Fehler im Bericht oder in `new` auftaucht | S41, S42 |
 | ein übersehener versteckter Fehler trotzdem „verlässlich“ ergibt | S43 |
 | ohne Docker und ohne `local` Code läuft | S13 |
-| ein Fix ohne dein Ja in den Dateien landet | S50 |
+| ein Fix in deinen Dateien landet statt in einem Patch | S50 |
 
 **Fester Testsatz (Phase 7, echte Modelle):** die 10 `wrong`-Patches des Bench, dazu F1–F8 aus P1 §3 und der `en.json`-Fehler als echte alte Fehler, dazu saubere Änderungen für Fehlalarme.
 
@@ -188,6 +192,5 @@ Beheben? Nummern oder Enter für keine:
 | Regel | Warum |
 |---|---|
 | S12 eigenes Image | sonst laufen die Tests der ToolBox in der isaa-Sandbox nicht |
-| S50 Patch mit Rückfrage | E12 erlaubt das Beheben, E8 verbietet das Committen. So bleibt beides wahr |
-| S46 eine Frage nach dem Bericht | es ist die einzige Frage im Lauf, Enter überspringt sie |
+| S50 nur ein Patch | E12 erlaubt das Beheben, E8 verbietet das Committen. So bleibt beides wahr |
 | S9 unversionierte Dateien nur nennen | passt zu `auto_git_commit`: geprüft wird, was committet würde |

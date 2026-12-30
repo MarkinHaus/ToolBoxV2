@@ -77,7 +77,7 @@ class Lost(Compare):
         self.expect("lost", "command", "--json", MOD, {MOD: cli}, {MOD: "sub.add_parser('export')\n"})
 
     def test_manifest_field(self):
-        self.expect("lost", "field", "ShopConfig.port", SCHEMA, {SCHEMA: FIELD}, {SCHEMA: FIELD.replace("port", "address")})
+        self.expect("lost", "field", "ShopConfig.port", SCHEMA, {SCHEMA: FIELD}, {SCHEMA: FIELD.replace("port:", "address:")})
 
     def test_test(self):
         new = TEST[:TEST.index("    def test_other")]
@@ -109,10 +109,12 @@ class Weakened(Compare):
     def test_time_limit(self):
         self.expect("weakened", "timeout", "ShopTest.test_other", TESTS, {TESTS: TEST}, {TESTS: TEST.replace("timeout=5", "timeout=50")})
 
-    def test_frozen_test(self):
-        """A test that lies next to a specs.md is frozen (tb_way): any change of it is shown."""
-        self.expect("weakened", "frozen", "ShopTest.test_other", TESTS, {TESTS: TEST, SPECS: "x"},
-                    {TESTS: TEST.replace("Equal(2, 2)", "Equal(3, 3)"), SPECS: "x"})
+    def test_existing_test_changed(self):
+        """Never allowed for good (owner, 30.12.2026), with or without a specs.md beside it: any change of it is shown."""
+        for beside in ({}, {SPECS: "x"}):
+            with self.subTest(beside):
+                self.expect("weakened", "changed", "ShopTest.test_other", TESTS, {TESTS: TEST, **beside},
+                            {TESTS: TEST.replace("Equal(2, 2)", "Equal(3, 3)"), **beside})
 
     def test_more_tests_are_fine(self):
         more = TEST + "\n    def test_new(self):\n        self.assertTrue(1)\n"
@@ -214,7 +216,7 @@ class Stage(Compare):
                 ("tb_data", {}, {"toolboxv2/tb_data/crypto.py": "X = 2\n"}),
                 ("manifest", {}, {SCHEMA: "X = 2\n"}),
                 ("specs", {SPECS: "a\n"}, {SPECS: "b\n"}),
-                ("frozen test", {TESTS: TEST, SPECS: "x"}, {TESTS: TEST.replace("Equal(2, 2)", "Equal(3, 3)"), SPECS: "x"}),
+                ("changed test", {TESTS: TEST}, {TESTS: TEST.replace("Equal(2, 2)", "Equal(3, 3)")}),
                 ("route", {}, {MOD: ROUTE.format("price", "price")}),
                 ("401 lines", {MOD: ""}, {MOD: "X = 1\n" * 401})):
             with self.subTest(name):
