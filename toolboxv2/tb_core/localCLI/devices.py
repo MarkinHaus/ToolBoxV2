@@ -178,3 +178,6 @@ def main(argv):
     except ToolError as e:                  # 3x Ctrl+C
         print(e, file=sys.stderr)
         return 130
+    finally:
+        from . import tunnels
+        tunnels.close()

@@ -8,13 +8,17 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
+import sys
+import threading
 import time
 import unittest
 from unittest import mock
 from urllib.parse import urlsplit
 
+from toolboxv2.tb_core.localCLI import tunnels
 from toolboxv2.tb_core.localCLI.tests._terminal import (DOWN, ENTER, ESC, F5, F6, F7, NO_PTY, CLICase, SSHServer, Terminal,
                                                         marked)
 from toolboxv2.tb_core.localUI import tunnel
@@ -43,7 +47,7 @@ class GateTest(unittest.TestCase):
         return gate({"PATH_INFO": path, "QUERY_STRING": query, "HTTP_COOKIE": cookie})
 
     def test_a_key_is_good_once_and_for_two_minutes(self):
-        gate = tunnel.Gate()
+        gate = tunnel.Gate(1)
         key, late, wrong_place = gate.key(), gate.key(), gate.key()
         self.assertEqual(403, self.ask(gate)[0])
         self.assertEqual(403, self.ask(gate, query="key=x")[0])
@@ -55,7 +59,7 @@ class GateTest(unittest.TestCase):
         self.assertNotIn(key, cookie)
         self.assertIsNone(self.ask(gate, "/api/local/ping", cookie=f"a=b; {cookie}"))
         self.assertEqual(403, self.ask(gate, query=f"key={key}")[0])
-        for bad in ("tb_tunnel=", "tb_tunnel=ä", "tb_tunnel", cookie[:-1], "=;;\x00"):
+        for bad in ("tb_tunnel_1=", "tb_tunnel_1=ä", "tb_tunnel_1", cookie[:-1], cookie.replace("_1=", "_2="), "=;;\x00"):
             self.assertEqual(403, self.ask(gate, cookie=bad)[0], bad)
         now = time.monotonic()
         with mock.patch.object(tunnel.time, "monotonic", lambda: now + 121):
@@ -74,6 +78,68 @@ class GateTest(unittest.TestCase):
 
 
 @NO_PTY
+class DoorTest(unittest.TestCase):
+    """The device answers whatever it wants. It must not get out of the name it has in the browser."""
+
+    def setUp(self):
+        self.door = tunnels.Door("c0")
+        self.addCleanup(self.door.close)
+        self.got = []
+        behind = socket.socket(socket.AF_UNIX)
+        self.addCleanup(behind.close)
+        behind.bind(self.door.behind)
+        behind.listen()
+
+        def device():
+            while True:
+                try:
+                    c = behind.accept()[0]
+                except OSError:
+                    return
+                self.got.append(c.recv(9999))
+                c.sendall(b"HTTP/1.1 302 Found\r\nLocation: http://localhost:%d/\r\nContent-Length: 0\r\n\r\n" % self.door.port)
+                c.close()
+        threading.Thread(target=device, daemon=True).start()
+
+    def send(self, text, address="127.0.0.1"):
+        with socket.create_connection((address, self.door.port), timeout=10) as s:
+            s.sendall(text.encode())
+            return s.makefile("rb").read().decode().split("\r\n")[0]
+
+    def test_only_the_name_of_the_device_gets_through(self):
+        port = self.door.port
+        self.assertIn("302", self.send(f"GET / HTTP/1.1\r\nHost: c0.localhost:{port}\r\n\r\n"))
+        self.assertEqual(1, len(self.got))
+        for head in (f"GET / HTTP/1.1\r\nHost: localhost:{port}\r\nCookie: tb_session=x", f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}",
+                     f"GET / HTTP/1.1\r\nHost: [::1]:{port}", f"GET / HTTP/1.1\r\nHost: nas.localhost:{port}", "GET / HTTP/1.1",
+                     f"GET / HTTP/1.1\r\nHost: c0.localhost:{port}\r\nHost: localhost:{port}", "\r\nx",
+                     f"GET http://localhost:{port}/ HTTP/1.1\r\nHost: c0.localhost:{port}"):
+            self.assertIn("421", self.send(head + "\r\n\r\n"), head)
+        self.assertEqual(1, len(self.got), "the device has seen something of localhost")
+
+    def test_nobody_else_sits_on_the_other_loopback_address(self):
+        try:
+            probe = socket.socket(socket.AF_INET6)
+            probe.bind(("::1", 0))
+        except OSError:
+            self.skipTest("no IPv6 here")
+        probe.close()
+        self.assertIn("302", self.send(f"GET / HTTP/1.1\r\nHost: c0.localhost:{self.door.port}\r\n\r\n", "::1"))
+
+    def test_close_leaves_nothing(self):
+        folder = self.door.folder
+        self.assertEqual(0o700, os.stat(folder).st_mode & 0o777)
+        self.door.close()
+        self.assertFalse(os.path.exists(folder))
+        with self.assertRaises(OSError):
+            self.send("x")
+
+    def test_two_devices_are_two_names(self):
+        self.assertEqual("c0", tunnel.name("c0"))
+        self.assertEqual(4, len({tunnel.name(n) for n in ("nas-1", "nas_1", "a" * 60 + "1", "a" * 60 + "2")}))
+
+
+@NO_PTY
 class TunnelCase(CLICase):
 
     def setUp(self):
@@ -84,7 +150,8 @@ class TunnelCase(CLICase):
         browser = self.home.root / "browser"
         browser.write_text(BROWSER.format(shlex.quote(str(self.seen))))
         browser.chmod(0o755)
-        self.home.extra.update(BROWSER=f"{browser} %s", DISPLAY=":99")
+        self.home.extra.update(BROWSER=f"{browser} %s", DISPLAY=":99", TMPDIR=str(self.home.root / "t"))
+        (self.home.root / "t").mkdir()
 
     def device(self, name="web1", tb="tb"):
         self.home.python(f"from toolboxv2.tb_core.localCLI import devices\n"
@@ -143,7 +210,7 @@ class TunnelTest(TunnelCase):
         self.assertIn("F7 Browser", t.text())
         t.press(F7)
         url = self.opened(t=t)
-        self.assertRegex(url, r"^http://web-1\.localhost:\d+/\?key=[\w-]{43}$")
+        self.assertRegex(url, r"^http://web-1-[0-9a-f]{6}\.localhost:\d+/\?key=[\w-]{43}$")
         t.until("web_1 im Browser geöffnet")
         self.assertNotIn(urlsplit(url).query[4:], t.raw)         # the key is nobody's business
         for path in ("/", "/api/local/ping", "/api/local/catalog", "/static/shell.js", "/ws/any", "/account"):
@@ -166,6 +233,7 @@ class TunnelTest(TunnelCase):
         self.assertEqual(0, t.exit())
         self.closed(url)
         wait_for(lambda: not self.processes(there), 15, "localUI over there ends")
+        self.assertEqual([], list((self.home.root / "t").glob("tb-f7-*")))
 
     def test_from_the_list_and_f6_leads_back(self):
         self.other("a1")
@@ -203,9 +271,8 @@ class TunnelTest(TunnelCase):
         url = self.opened(t=t)
         t.press(ENTER)
         t.until("SSH", 40)
-        for _ in range(3):
-            t.press("\x03")
-            time.sleep(.1)
+        t.settle()
+        t.press("\x03")                                         # ends the CLI over there
         t.until("⇄ web1", 30)
         self.assertEqual(403, ask(url)[0])
 
@@ -337,7 +404,113 @@ class BrowserTest(TunnelCase):
             self.assertEqual(([], []), (errors, refused))
             page.context.clear_cookies()
             self.assertEqual(403, page.goto(url).status)
+            with self.assertRaisesRegex(Exception, "HTTP_RESPONSE_CODE_FAILURE"):       # 421: only under its own name
+                page.goto(f"http://localhost:{urlsplit(url).port}/")
         self.assertTrue(self.processes(there))
+
+
+PROGRAM = """#!{python}
+import os, signal, sys, time
+if "--tunnel" in sys.argv:
+    {tunnel}
+if "status" in sys.argv:
+    sys.exit("no")
+import tty
+signal.signal(signal.SIGINT, lambda *_: print("STRG-C", flush=True))
+tty.setcbreak(0)
+print("BEREIT", flush=True)
+while True:
+    b = os.read(0, 99)
+    print("TASTE", ascii(b), flush=True)
+    if b == b"q":
+        break
+"""
+
+
+class SessionTest(TunnelCase):
+    """The keys in the CLI of a device; a small program stands in for that CLI, `ssh` is real."""
+
+    def start(self, tunnel, menu=False, **size):
+        self.device(tb=self.sshd.program("prog", PROGRAM.format(python=sys.executable, tunnel=tunnel)))
+        t = self.open(*[] if menu else ["@web1"], ready="F8" if menu else "BEREIT", **size)
+        if menu:
+            t.press(F5)
+            t.until(marked("web1"))
+            t.press(ENTER)
+            t.until("BEREIT")
+        return t
+
+    def test_three_ctrl_c_belong_to_the_device_six_end_the_connection(self):
+        t = self.start("pass")
+        self.assertIn("6× Strg+C", t.text())
+        for n in (1, 2, 3):
+            t.press("\x03")
+            t.until(lambda s: s.count("STRG-C") == n, 5)
+        time.sleep(2.2)
+        t.press("a")
+        t.until("TASTE b'a'", 5)
+        for _ in range(6):
+            t.press("\x03")
+            time.sleep(.1)
+        self.assertEqual(130, t.exit())
+        t = self.start("pass")
+        t.press("q")
+        self.assertEqual(0, t.exit())
+
+    def test_the_whole_reason_even_if_one_goes_back_to_the_menu(self):
+        why = '{"tunnel": 1, "error": "' + "lang " * 30 + 'ENDE-DER-MELDUNG"}'
+        t = self.start(f"time.sleep(2); print({why!r}); sys.exit(1)", menu=True, cols=100)
+        t.press(F7)
+        t.until("ENDE-DER-MELDUNG", 15)
+        t.until("Strg+C", 1)
+        time.sleep(.5)
+        t.press(F7)
+        time.sleep(.5)
+        t.press(F6)
+        t.until("● web1 läuft")
+        t.settle(1, 6)
+        t.press("\x1b[20~")                                     # F9: all messages
+        t.until("web1: lang", 10)
+
+    def test_a_flood_of_f7_is_one_tab_and_shift_f7_goes_on(self):
+        t = self.start("time.sleep(2); print('{\"tunnel\": 1, \"error\": \"NEIN\"}'); "
+                       f"open({str(self.home.root / 'calls')!r}, 'a').write('x'); sys.exit(1)")
+        for _ in range(5):
+            t.press(F7)
+            time.sleep(.1)
+        t.press(SHIFT_F7)
+        t.until("TASTE b'\\x1b[18~'", 5)
+        t.until("NEIN", 15)
+        time.sleep(3)
+        self.assertEqual("x", (self.home.root / "calls").read_text())
+
+    def test_permission_denied_over_there_is_not_the_key(self):
+        t = self.start("sys.exit('PermissionError: Permission denied')")
+        t.press(F7)
+        t.until("Exit-Code 1", 20)
+        self.assertNotIn("SSH-Schlüssel", t.text())
+
+
+class RepairTest(TunnelCase):
+
+    def test_ssh_config_with_forward_and_terminal(self):
+        self.other()
+        config = self.sshd.root / "client"
+        config.write_text(config.read_text() + f"  LocalForward 127.0.0.1:{free_port()} 127.0.0.1:1\n  RequestTTY force\n")
+        t = self.open("@web1")
+        t.press(F7)
+        self.enter(self.opened(t=t))
+
+    def test_one_that_hangs_is_replaced(self):
+        there = self.other()
+        t = self.open("@web1")
+        t.press(F7)
+        self.enter(self.opened(t=t))
+        t.gone("im Browser geöffnet", 15)
+        for pid in self.processes(there):
+            os.kill(pid, signal.SIGSTOP)
+        t.press(F7)
+        self.enter(self.opened(2, t=t))
 
 
 class HostTest(CLICase):

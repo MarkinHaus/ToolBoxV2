@@ -206,12 +206,13 @@ Manifest `app.language`: `de` (Vorgabe) oder `en`. Beschrieben in [`lang/README.
 | Interaktives HTML | `hx-get`, `hx-post`, `hx-target`, `hx-swap`, `hx-trigger`, `hx-vals` laufen über `frame.js`. Erlaubt sind nur Funktionen **desselben** Mods (`/api/<Mod>/<fn>`) bzw. derselbe Flow (`/api/flow/<name>` oder leer) |
 | Geheimfelder | Parameter mit `password`, `token`, `secret`, `key` im Namen: verdeckte Eingabe, nie im Verlauf |
 | Erreichbar | nur von diesem Rechner: `127.0.0.1`. `services.manager.live_ui_host` im Manifest (Vorgabe `127.0.0.1`) ist die Stelle, an der es später geöffnet wird. Heute hat localUI keine Anmeldung, und jeder, der sie erreicht, gilt als Besitzer. Deshalb wird jeder andere Wert mit **CRITICAL SECURITY FAILURE** gemeldet und nicht benutzt |
+| **CRITICAL SECURITY FAILURE** (offen) | localUI nimmt Schreibzugriffe von jedem Port auf `localhost` an (`tb_web.access.is_allowed_origin`). Ein anderer Webserver auf diesem Rechner, der fremde Seiten zeigt, könnte sie damit bedienen. F7 umgeht das mit eigenen Namen |
 | **CRITICAL SECURITY FAILURE** (offen) | Auf einem Rechner mit mehreren Betriebssystem-Konten erreicht jedes davon `127.0.0.1`, also auch die normale localUI. Der Tunnel (§6a) ist davor geschützt, `tb local-ui` nicht |
 
 ## 6a. Für den Browser eines anderen Geräts (F7)
 
 `tb local-ui --tunnel --port N [--account NAME]`, gestartet vom `ssh` der anderen CLI (localCLI/specs.md §4). Eine eigene Instanz;
-eine laufende localUI wird weder benutzt noch geändert, `local_ui.json` nicht geschrieben.
+eine laufende localUI wird weder benutzt noch geändert, `local_ui.json` nicht geschrieben. Zeitpläne führt sie nicht aus.
 
 | Punkt | Regel |
 |---|---|

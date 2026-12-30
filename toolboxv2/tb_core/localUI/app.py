@@ -60,9 +60,9 @@ def _mount(item):
     return r["prefix"]
 
 
-def create_app(prefix="main", tb_app=None):
+def create_app(prefix="main", tb_app=None, schedule=True):
     """(FastTB-App, Service). Zeitplaene laufen, solange der Service offen ist."""
-    app, svc = FastTB(title=T("ToolBox lokal"), app_instance=tb_app), Service(prefix, schedule=True)
+    app, svc = FastTB(title=T("ToolBox lokal"), app_instance=tb_app), Service(prefix, schedule)
     app.hot_reload = app.inject_style = False
     app.require_device_account = False
     app.serving_port = None
@@ -396,14 +396,14 @@ def free_port(wanted):
     raise OSError(T("Kein freier Port ab {0}", wanted))
 
 
-def build(prefix="main", tb_app=None):
+def build(prefix="main", tb_app=None, schedule=True):
     """(FastTB-App, Service) samt Tray-Schnittstelle, fuer `tb local-ui`, `tb workers` und den Desktop."""
     from . import own_apps, tray_api
     from .account_sync import AccountSync
     if tb_app is None:
         from toolboxv2 import get_app
         tb_app = get_app(from_="localui")
-    app, svc = create_app(prefix, tb_app)
+    app, svc = create_app(prefix, tb_app, schedule)
     svc.account_sync = AccountSync(tb_app)
     tray_api.mount_tray_api(app)
     tray_api.register_collective_commands(app)

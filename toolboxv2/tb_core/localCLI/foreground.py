@@ -17,12 +17,12 @@ from ..lang import T
 from ..cliAdapter import ToolError
 
 TIMES, WITHIN, KEEP = 3, 2.0, 1 << 18
+TIMES_THERE = 6                                     # the CLI of a device ends its own applications with 3
 WINDOWS = sys.platform == "win32"
 # Keys as bytes, also the way terminals send them once a program has switched on the kitty or xterm key protocol.
 _CTRL_C = re.compile(rb"\x03|\x1b\[99;5(?::1)?u|\x1b\[27;5;99~")
 _LEAVE = re.compile(rb"\x1b\[17(?:;1(?::1)?)?~|\x1b6|\x1b\[54;3(?::1)?u|\x1b\[27;3;54~")          # F6, Alt+6
 _BROWSER = re.compile(rb"\x1b\[18(?:;1(?::1)?)?~|\x1b7|\x1b\[55;3(?::1)?u|\x1b\[27;3;55~")        # F7, Alt+7
-_FOR_IT = re.compile(rb"\x1b\[(1[78]);2~")          # Shift+F6, Shift+F7: for the application (icli has them as well)
 # Switches of a terminal: taken back when the menu comes, set again on the way back.
 _MODE = re.compile(rb"\x1b\[(?:\?([\d;]+)([hl])|>(\d+)u|(<)\d*u|>4;?(\d*)m)")
 _SCREEN = ("47", "1047", "1049")
@@ -39,8 +39,8 @@ class Code(int):
 
 
 class _Presses:
-    def __init__(self):
-        self.at = []
+    def __init__(self, times=TIMES):
+        self.at, self.times = [], times
 
     def add(self, count=1):
         now = time.monotonic()
@@ -48,7 +48,7 @@ class _Presses:
 
     @property
     def enough(self):
-        return len(self.at) >= TIMES
+        return len(self.at) >= self.times
 
 
 # ---------------------------------------------------------------- the one application
@@ -77,7 +77,7 @@ def run(argv, env, name, browser=None, leave=True, done=None):
     if WINDOWS and not _has_winpty():
         return _shared(argv, env, name)
     keys = [T("F6 zurück ins Menü, es läuft weiter")] * leave + [T("F7 Browser")] * bool(browser)
-    print("── " + " · ".join([name, *keys, T("{0}× Strg+C beendet", TIMES)]) + " ──", flush=True)
+    print("── " + " · ".join([name, *keys, T("{0}× Strg+C beendet", TIMES_THERE if done else TIMES)]) + " ──", flush=True)
     _current = Session(argv, env, name, browser, leave, done)
     return attach()
 
@@ -114,7 +114,7 @@ def close():
 
 class Session:
     def __init__(self, argv, env, name, browser=None, leave=True, done=None):
-        self.browser, self.leave, self.done = browser, leave, done
+        self.browser, self.leave, self.done, self.opening = browser, leave, done, False
         self.name, self.code, self.aborted, self.early = name, None, False, False
         self.lock, self.shown, self.modes, self.kept, self.cut, self.half = threading.Lock(), False, {}, b"", False, b""
         self.keys_mode, self.seen = b"", False
@@ -185,17 +185,26 @@ class Session:
     def _redraw(self):
         """A new size makes every program with a screen of its own draw again."""
         rows, columns = self.side.size()
-        self.side.resize((max(1, rows - 1), columns))
-        time.sleep(0.05)
-        self.side.resize((rows, columns))
+        try:
+            self.side.resize((max(1, rows - 1), columns))
+            time.sleep(0.05)
+            self.side.resize((rows, columns))
+        except OSError:                             # it has just ended
+            pass
 
     def _say(self, text, seconds=0):
-        """In the last line, over the picture of the application; after some seconds it draws itself again."""
+        """In the last lines, over the picture of the application; after some seconds it draws itself again."""
         rows, columns = self.side.size()
-        text = "".join(c for c in text if c.isprintable())
+        text, lines = "".join(c for c in text if c.isprintable()), []
+        while text and len(lines) < rows:
+            lines.append(_fit(text, columns - 1))
+            text = text[len(lines[-1]):]
         with self.lock:
             if self.shown:
-                self.side.put(b"\x1b7\x1b[%d;1H\x1b[0;7m%s\x1b[0m\x1b[K\x1b8" % (rows, _fit(text, columns - 1).encode()))
+                self.side.put(b"\x1b7" + b"".join(b"\x1b[%d;1H\x1b[0;7m%s\x1b[0m\x1b[K" % (n, line.encode())
+                                                 for n, line in enumerate(lines, rows - len(lines) + 1)) + b"\x1b8")
+            elif seconds:
+                print(" ".join(lines), flush=True)  # left meanwhile: the menu shows it with its other messages
         if seconds:
             time.sleep(seconds)
             if self.shown and self.code is None:
@@ -207,11 +216,12 @@ class Session:
             text = self.browser()
         except Exception as e:                      # the connection itself goes on
             text = str(e) or type(e).__name__
-        self._say(text, 6)
+        self.opening = False
+        self._say(text, 6 if len(text) < 100 else 15)
 
     def show(self):
         """-> True when it was left and goes on."""
-        again, presses, left = self.seen, _Presses(), False
+        again, presses, left = self.seen, _Presses(TIMES_THERE if self.done else TIMES), False
         self.seen = True
         with self.side.raw():
             self._front(again)
@@ -228,14 +238,20 @@ class Session:
                         break
                     if self.browser and _BROWSER.search(keys):
                         keys = _BROWSER.sub(b"", keys)
-                        threading.Thread(target=self._open, daemon=True).start()
+                        if not self.opening:
+                            self.opening = True
+                            threading.Thread(target=self._open, daemon=True).start()
                     if self.leave and (m := _LEAVE.search(keys)):
                         keys, left = keys[:m.start()], True
                     presses.add(len(_CTRL_C.findall(keys)))
                     if presses.enough:
                         self.aborted, left = True, False
                         break
-                    self.side.write(_FOR_IT.sub(b"\x1b[\\1~", keys))
+                    if self.leave:
+                        keys = keys.replace(b"\x1b[17;2~", b"\x1b[17~")
+                    if self.browser:
+                        keys = keys.replace(b"\x1b[18;2~", b"\x1b[18~")
+                    self.side.write(keys)
                 if self.aborted:
                     self.end()
                     while self.side.keys(0.5):

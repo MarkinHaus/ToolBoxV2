@@ -122,20 +122,22 @@ localUI des Geräts erscheint im Browser dieses Rechners, durch einen SSH-Tunnel
 |---|---|
 | CLI des Geräts, geöffnet mit F5 oder `tb @c0` | der Browser öffnet sich, die CLI bleibt offen. Die letzte Zeile sagt kurz, was geschieht |
 | F5, Gerät markiert | dasselbe, ohne dessen CLI zu öffnen |
-| CLI auf einem Rechner ohne Desktop, auf den man mit `ssh c0` kam | zeigt den fertigen Befehl für den eigenen PC; er nennt dort den Link |
+| CLI auf einem Rechner ohne Desktop, auf den man mit `ssh c0` kam | zeigt den fertigen Befehl für den eigenen PC; er nennt dort den Link. **CRITICAL SECURITY FAILURE**, falls man dem Gerät nicht traut: Hier fehlt der Schutz vor dem Gerät (unten), weil nur `ssh` dazwischen ist |
 
 | Punkt | Regel |
 |---|---|
 | Wer löst aus | Nur die eigene CLI liest die Taste. Was das Gerät schickt, kann hier nie einen Browser öffnen |
 | Verbindung | **ein** zusätzliches `ssh`: Es trägt den Tunnel und startet dort `tb local-ui --tunnel` (localUI/specs.md §6a). Nur `127.0.0.1` auf beiden Seiten. Host-Schlüssel-Prüfung bleibt an |
 | Anmeldung bei SSH | Schlüssel, der nichts fragt. Mit Passwort: Meldung |
-| Adresse | `http://<gerät>.localhost:<port>`, ab Port 8468; `_` wird `-`. Ein eigener Name je Gerät, weil localUI hier jedem Port von `localhost` traut: Seiten des Geräts bleiben so Fremde |
-| Noch einmal F7 | derselbe Tunnel, neuer Schlüssel |
+| Adresse | `http://<gerät>.localhost:<port>`, ab Port 8468. Namen, die nicht in eine Adresse passen (`nas_1`), bekommen einen Zusatz, damit keine zwei Geräte sich Cookies teilen |
+| Schutz vor dem Gerät | localUI hier traut jedem Port von `localhost`. Deshalb nimmt die CLI die Verbindung des Browsers selbst an (`127.0.0.1` und `::1`) und lässt nur den eigenen Namen des Geräts durch, alles andere bekommt 421. Ein gekapertes Gerät kann seine Seite so nicht nach `localhost` umleiten. Dahinter liegt keine Adresse, der hier jemand traut: ein Socket in einem Ordner mit Rechten 0700, unter Windows `127.x.y.z` |
+| Noch einmal F7 | derselbe Tunnel, neuer Schlüssel. Antwortet er nicht mehr, entsteht ein neuer. Während es noch öffnet, zählt F7 nicht |
+| 3× Strg+C | gehört der CLI des Geräts: Es beendet dort die hängende Anwendung. **6×** innerhalb von 2 s beendet die Verbindung |
 | Konto | §6a: gleiches Konto oder dort freigegeben |
 | Offen | oben steht `⇄ c0` |
-| Ende | mit der CLI, auch wenn sie abstürzt: Dann schließt sich die Verbindung, und localUI dort endet. Strg+C beendet den Tunnel nicht |
+| Ende | mit der CLI, auch wenn sie abstürzt: Dann schließt sich die Verbindung, und localUI dort endet. Strg+C beendet den Tunnel nicht. Wird das Gerät in F5 geändert oder gelöscht, endet er auch |
 | Fehler | in Klartext: kein Schlüssel, ToolBox dort zu alt, anderes Konto, `AllowTcpForwarding` aus, kein Desktop hier |
-| Grenzen | Das Gerät braucht diese Version. Windows ohne `pywinpty`: F7 nur in F5. Safari kennt `*.localhost` erst in neuen Versionen (nicht geprüft) |
+| Grenzen | Das Gerät braucht diese Version. Windows ohne `pywinpty`: F7 nur in F5. Safari kennt `*.localhost` erst in neuen Versionen (nicht geprüft). Wird die CLI hart beendet, bleibt ein leerer Ordner `tb-f7-…` im Temp-Verzeichnis |
 
 ## 5. Tray (nur Desktop)
 

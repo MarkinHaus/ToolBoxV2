@@ -97,6 +97,19 @@ Tests: `tests/test_localui/test_cli_tunnel.py`, mit echtem `sshd`, zweiter ToolB
 |---|---|
 | Windows: Ein `Include /pfad` in der SSH-Konfiguration ließ F5 mit „Non-relative patterns are unsupported“ ausfallen | ja |
 
+Danach haben zwei Prüf-Agenten (Sicherheit, Fehler) den Stand unabhängig geprüft. Was sie fanden und was jetzt behoben ist:
+
+| Fund | Test |
+|---|---|
+| **Kritisch:** Ein gekapertes Gerät konnte seine Seite nach `localhost` umleiten und die localUI des PCs bedienen | `DoorTest`, `BrowserTest` |
+| Ein anderes Konto auf dem PC konnte über `::1` den Schlüssel abfangen | `DoorTest`, hier übersprungen (kein IPv6 im Testrechner) |
+| 3× Strg+C trennte die Verbindung, statt die Anwendung auf dem Gerät zu beenden | `SessionTest` |
+| Hängender Tunnel blieb für immer; danach kam stets der vorige Schlüssel | `RepairTest` |
+| `LocalForward` oder `RequestTTY` in der SSH-Konfiguration verhinderte F7 | `RepairTest` |
+| Zwei CLIs zum selben Gerät warfen sich gegenseitig aus dem Browser | `GateTest` |
+| Mehrere Tabs bei schnellem F7; lange Meldung abgeschnitten; Meldung weg nach F6; falscher Grund „Schlüssel“ | `SessionTest` |
+| Text des Browsers im Bild; Zeitpläne liefen in der Tunnel-Instanz | durchgesehen, ohne eigenen Test |
+
 | Windows (Windows-Python 3.12 unter Wine) | Stand |
 |---|---|
 | Ganze CLI: F5, Zustand über echtes `ssh.exe` (OpenSSH 9.8, MSYS2), F7, Browser-Aufruf, Eintritt mit Schlüssel | geht |

@@ -87,7 +87,7 @@ def _away():
     there = "".join(f" ⇄ {n}" for n in tunnels.names())
     if s is None:
         return there and there + " "
-    return there + T(" ● {0} läuft · F6 ", s.name) if s.code is None else T(" {0} ist fertig · F6 zeigt es ", s.name)
+    return (T(" ● {0} läuft · F6 ", s.name) if s.code is None else T(" {0} ist fertig · F6 zeigt es ", s.name)) + there
 
 
 def _leave():
@@ -727,6 +727,7 @@ class Devices(Local):
             devices.save(name.strip(), target.strip(), port.strip() or 22, tb.strip() or "tb", old)
         except ValueError as e:
             raise ToolError(str(e)) from None
+        tunnels.end(old)
         return T("{0} gespeichert", name.strip())
 
     def _delete(self, path, name):
@@ -734,6 +735,7 @@ class Devices(Local):
         if "file" in d:
             raise ToolError(T("Das ist nur ein Vorschlag aus {0}, dort wird nichts geändert", d["file"]))
         devices.remove(name)
+        tunnels.end(name)
         return T("Gelöscht, die Adresse war {0}", devices.address(d))
 
     def _again(self, path, row):
@@ -852,6 +854,7 @@ def _main(tool, out):
                 "Einfacher: das Gerät auf dem PC unter F5 eintragen, dann öffnet F7 den Browser von selbst.\n",
                 tunnels.by_hand()))), screen.place)
         elif isinstance(tool := screen.place.tool, Devices):
+            screen.place.message = ""
             screen._row(lambda name: screen.do(lambda: tool.browser(name), T("Browser wird geöffnet")))
         else:
             screen.do(open_browser, "Browser")
@@ -871,5 +874,6 @@ def _main(tool, out):
         code = asyncio.run(screen.run())
     finally:
         foreground.close()
+        tunnels.close()
     tb_logger.flush(2)
     return code

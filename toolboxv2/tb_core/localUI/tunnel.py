@@ -3,6 +3,7 @@
 Whoever has an account on this machine can reach every port on 127.0.0.1. So this localUI answers only to the browser
 that brought a key: made here, handed over through ssh, good once and for two minutes. It ends with the connection.
 """
+import hashlib
 import json
 import secrets
 import socket
@@ -14,13 +15,14 @@ from urllib.parse import parse_qs
 
 from ..lang import T
 
-COOKIE, KEY_S = "tb_tunnel", 120
+KEY_S = 120
 
 
 class Gate:
     """In front of every route, file and WebSocket (tb_web/server.py: app.gate)."""
 
-    def __init__(self):
+    def __init__(self, port):
+        self.cookie = f"tb_tunnel_{port}"           # ports of one name share their cookies: two CLIs, two tabs
         self._keys, self._cookies, self._lock = {}, set(), threading.Lock()
 
     def key(self):
@@ -35,7 +37,7 @@ class Gate:
 
     def _known(self, environ):
         try:
-            got = SimpleCookie(environ.get("HTTP_COOKIE", "")).get(COOKIE)
+            got = SimpleCookie(environ.get("HTTP_COOKIE", "")).get(self.cookie)
         except CookieError:
             return False
         return bool(got) and any(secrets.compare_digest(got.value.encode(), c.encode()) for c in list(self._cookies))
@@ -46,7 +48,7 @@ class Gate:
             cookie = secrets.token_urlsafe(32)
             self._cookies.add(cookie)
             return 302, {"Location": "/", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
-                         "Set-Cookie": f"{COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict"}, b""
+                         "Set-Cookie": f"{self.cookie}={cookie}; Path=/; HttpOnly; SameSite=Strict"}, b""
         if self._known(environ):
             return None
         return 403, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"}, \
@@ -97,8 +99,8 @@ def serve(port, account=""):
         tell(error=T("Port {0} ist belegt.", port), again=True)
         return 1
     _wire.wire(device_owner=_owner_too(_wire._hooks["device_owner"]))
-    app, svc = build(tb_app=get_app("localUI"))
-    app.gate = gate = Gate()
+    app, svc = build(tb_app=get_app("localUI"), schedule=False)      # time plans belong to the one that stays
+    app.gate = gate = Gate(port)
     try:
         server = app.serve(host=HOST, port=port, blocking=False, allow_specialist=False)
     except OSError as e:
@@ -118,5 +120,7 @@ def serve(port, account=""):
 
 
 def name(text):
-    """A host name below .localhost."""
-    return "".join(c if c.isascii() and c.isalnum() else "-" for c in text.lower()).strip("-")[:60] or "toolbox"
+    """A host name below .localhost. nas_1 and nas-1 stay two: they would share their cookies."""
+    text = text.lower()
+    out = "".join(c if c.isascii() and c.isalnum() else "-" for c in text).strip("-")[:50] or "toolbox"
+    return out if out == text else f"{out}-{hashlib.sha256(text.encode()).hexdigest()[:6]}"

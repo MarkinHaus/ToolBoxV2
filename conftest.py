@@ -182,6 +182,8 @@ SLOW = frozenset({
     'toolboxv2/tests/test_localui/test_cli_tunnel.py::TunnelTest',
     'toolboxv2/tests/test_localui/test_cli_tunnel.py::RefusedTest',
     'toolboxv2/tests/test_localui/test_cli_tunnel.py::HostTest',
+    'toolboxv2/tests/test_localui/test_cli_tunnel.py::SessionTest',
+    'toolboxv2/tests/test_localui/test_cli_tunnel.py::RepairTest',
     # localCLI, cliAdapter: `tb` im Pseudo-Terminal, Auftraege als echte Prozesse
     'toolboxv2/tb_core/localCLI/tests/test_calls.py',
     'toolboxv2/tb_core/localCLI/tests/test_jobs.py',
