@@ -4,7 +4,8 @@ Einziges Double: der LLM-Anbieter, als OpenAI-kompatibler HTTP-Server (Prozessgr
 Agent, Shell, Sandbox, Grader, CLI und Web-UI laufen echt, die Arbeitskopie ist ein echter Stand der ToolBox (HEAD).
 
 Je Modellname ein Verhalten: `llm.models["gut"] = lambda prompt, body: "Antwort"`.
-Rueckgabe: str = Text, int = HTTP-Fehlercode, ("CALL", name, args) = Tool-Aufruf, ("DENKT", text, rueckgabe) = Gedanken davor.
+Rueckgabe: str = Text, int = HTTP-Fehlercode, ("CALL", name, args) = Tool-Aufruf, ("DENKT", text, rueckgabe) = Gedanken davor,
+("HTTP", code, body) = Fehler mit diesem Wortlaut, ("ABRISS", text) = der Stream bricht nach diesem Text mit einem Fehler ab.
 """
 from __future__ import annotations
 
@@ -57,6 +58,16 @@ class FakeAnbieter:
             def _antwort(self, body, out):
                 if isinstance(out, int):
                     return self._json(out, {"error": {"message": f"fake {out}"}})
+                if out[:1] == ("HTTP",):
+                    return self._json(*out[1:])
+                if out[:1] == ("ABRISS",):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    for ev in ({"choices": [{"index": 0, "delta": {"content": out[1]}, "finish_reason": None}]},
+                               {"error": {"message": "Provider returned error", "code": 502}}):
+                        self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+                    return
                 gedacht = ""
                 if isinstance(out, tuple) and out[0] == "DENKT":
                     _, gedacht, out = out
@@ -170,7 +181,7 @@ class Umgebung:
                     XDG_CONFIG_HOME=str(self.root / "appdata"), APPDATA=str(self.root / "appdata"),
                     TB_HOME=str(self.home), BLITZMODEL="openai/speed", FASTMODEL="openai/fast",
                     COMPLEXMODEL="openai/complex", SUMMARYMODEL="openai/fast", ISAA_AUTO_PACK="0",
-                    TB_EMBED_LOCAL="0", TB_EMBED_AUTOINSTALL="0", ISAA_LLM_RETRIES="1",
+                    TB_EMBED_LOCAL="0", TB_EMBED_AUTOINSTALL="0", ISAA_LLM_RETRIES="1", ISAA_LLM_PATIENCE="0",
                     PYTHONPATH=os.pathsep.join([str(self.block), str(REPO)]), PYTHONIOENCODING="utf-8")
 
     def use(self, case):

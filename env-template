@@ -114,6 +114,7 @@ NARRATOR_MAX_OUTPUT_TPM=1000   # output tokens per minute
 # --- ISAA Agent Configuration ---
 DEFAULT_MAX_ITERATIONS=100                   # Max LLM iterations per task
 DEFAULT_MAX_HISTORY_LENGTH=100               # Max history turns
+ISAA_LLM_PATIENCE=60                         # Seconds a call keeps trying when the provider is down or limits the rate
 AGENT_VERBOSE="false"                        # Debug output for agents
 A2A_AVAILABLE="false"                        # Agent-to-Agent protocol
 ISAA_MCP_AVAILABLE="true"                    # MCP protocol availability

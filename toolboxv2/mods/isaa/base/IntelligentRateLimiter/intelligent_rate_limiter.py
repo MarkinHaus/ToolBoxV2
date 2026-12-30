@@ -668,8 +668,19 @@ _TRANSIENT_TEXT = (
     "transferencodingerror", "eof occurred", "unexpected eof", "broken pipe",
     "cannot connect to host", "clientconnectorerror", "temporarily unavailable", "timed out",
     "readtimeout", "connecttimeout", "bad gateway", "service unavailable", "gateway timeout",
-    "apiconnectionerror", "internalservererror", "overloaded",
+    "apiconnectionerror", "internalservererror", "overloaded", "server_error", "internal server error",
+    "upstream request failed", "model is unavailable",
 )
+# Eindeutige Worte fuer einen Ausfall. Nur sie zaehlen bei einem Status wie 400: Zwischenhaendler verpacken darin auch
+# Fehler des Anbieters. Woerter wie "timed out" koennten dort aus der eigenen Anfrage stammen.
+_OUTAGE = re.compile(
+    r"\bserver_error\b|\boverloaded_error\b|upstream (?:request failed|error|unavailable)|internal server error|"
+    r"model is (?:currently |temporarily )?(?:unavailable|overloaded|at capacity)|temporarily unavailable|"
+    r"service unavailable|bad gateway|gateway time-?out", re.I)
+_INNER_STATUS = re.compile(r"\[([45]\d\d)\]:")           # "[429]: ..." in der Meldung eines Zwischenhaendlers
+_NO_CREDIT = ("insufficient_quota", "insufficient credits", "credit balance is too low")
+# diese Fehler sagen selbst, woran es liegt: Schluessel, Guthaben, Name, Groesse
+_CLEAR_STATUS = {401, 402, 403, 404, 413}
 
 
 def _transient_types() -> tuple:
@@ -694,14 +705,23 @@ def classify_error(error: BaseException) -> Optional[str]:
     """'rate_limit' | 'transient' | None (Wiederholen hilft nicht, z. B. 400/401/Schemafehler).
 
     Prueft auch eingepackte Ursachen (__cause__/__context__), z. B. "Agent crashed" ueber einem
-    aiohttp ServerDisconnectedError. Ein HTTP-Status entscheidet vor dem Text."""
+    aiohttp ServerDisconnectedError. Ein HTTP-Status entscheidet vor dem Text, ausser er ist nur die
+    Verpackung: 400 mit "server_error: Upstream request failed" darin ist ein Ausfall."""
     current, depth = error, 0
     while current is not None and depth < 6:
         status = getattr(current, "status_code", None)
         if isinstance(status, int) and status:
+            said = f"{current} {getattr(current, 'body', '') or ''}"
             if status == 429:
+                return None if any(part in said.lower() for part in _NO_CREDIT) else "rate_limit"
+            if status in TRANSIENT_STATUS:
+                return "transient"
+            if status in _CLEAR_STATUS:
+                return None
+            inner = {int(x) for x in _INNER_STATUS.findall(said)}
+            if 429 in inner:
                 return "rate_limit"
-            return "transient" if status in TRANSIENT_STATUS else None
+            return "transient" if inner & TRANSIENT_STATUS or _OUTAGE.search(said) else None
         if isinstance(current, _TRANSIENT_TYPES):
             return "transient"
         text = f"{type(current).__name__}: {current}".lower()
@@ -1067,53 +1087,26 @@ class IntelligentRateLimiter:
                 if key_info.custom_tpm:
                     limits.tokens_per_minute = key_info.custom_tpm
 
-        async with state.lock:
-            now = time.time()
-
-            # Check Backoff
-            if state.backoff_until > now:
-                wait_time = state.backoff_until - now
-                logger.info(f"[RateLimiter] In backoff for {key}, waiting {wait_time:.1f}s")
-                self.wait_time = wait_time
-                await asyncio.sleep(wait_time)
+        # Nie mit dem Lock schlafen, und nach dem Schlafen neu nachsehen: in der Zwischenzeit kann ein anderer Aufruf
+        # eine laengere Sperre bekommen haben. `slept` ist die Sperre, die schon abgewartet ist.
+        slept = 0.0
+        while True:
+            async with state.lock:
                 now = time.time()
-
-            self._cleanup_windows(state, now)
-
-            effective_rpm = int(limits.requests_per_minute * self.safety_margin)
-            effective_rps = (
-                int(limits.requests_per_second * self.safety_margin)
-                if limits.requests_per_second
-                else None
-            )
-
-            while True:
-                self._cleanup_windows(state, now)
-
-                rpm_ok = len(state.minute_window) < effective_rpm
-                rps_ok = effective_rps is None or len(state.second_window) < effective_rps
-
-                tpm_ok = True
-                if self.enable_token_tracking and limits.input_tokens_per_minute:
-                    current_tokens = sum(t[1] for t in state.tokens_minute_window)
-                    effective_tpm = int(limits.input_tokens_per_minute * self.safety_margin)
-                    tpm_ok = (current_tokens + estimated_input_tokens) < effective_tpm
-
-                if rpm_ok and rps_ok and tpm_ok:
+                if state.backoff_until > max(now, slept):
+                    slept = state.backoff_until
+                    self.wait_time = wait_time = slept - now
+                    logger.info(f"[RateLimiter] In backoff for {key}, waiting {wait_time:.1f}s")
+                elif not (wait_time := self._window_wait(state, limits, estimated_input_tokens, now)):
+                    state.minute_window.append(now)
+                    if limits.requests_per_second:
+                        state.second_window.append(now)
+                    if self.enable_token_tracking and estimated_input_tokens > 0:
+                        state.tokens_minute_window.append((now, estimated_input_tokens))
                     break
-
-                wait_time = self._calculate_wait_time(state, limits, now)
-                logger.debug(f"[RateLimiter] {key} rate limited, waiting {wait_time:.2f}s")
-                await asyncio.sleep(wait_time)
-                now = time.time()
-
-            # Register Request
-            state.minute_window.append(now)
-            if effective_rps:
-                state.second_window.append(now)
-
-            if self.enable_token_tracking and estimated_input_tokens > 0:
-                state.tokens_minute_window.append((now, estimated_input_tokens))
+                else:
+                    logger.debug(f"[RateLimiter] {key} rate limited, waiting {wait_time:.2f}s")
+            await asyncio.sleep(wait_time)
 
         return model, api_key
 
@@ -1125,35 +1118,27 @@ class IntelligentRateLimiter:
         state.tokens_minute_window = [(t, c) for t, c in state.tokens_minute_window if now - t < 60]
         state.tokens_day_window = [(t, c) for t, c in state.tokens_day_window if now - t < 86400]
 
-    def _calculate_wait_time(
-        self, state: RateLimitState, limits: ProviderModelLimits, now: float
-    ) -> float:
-        """Berechne die optimale Wartezeit"""
-        wait_times = []
+    def _effective(self, limit: Optional[int]) -> int:
+        """Grenze mit Sicherheitsabstand. Mindestens 1: aus "1 pro Minute" darf nicht "nie" werden."""
+        return max(1, int((limit or 0) * self.safety_margin))
 
-        effective_rpm = int(limits.requests_per_minute * self.safety_margin)
-        if len(state.minute_window) >= effective_rpm:
-            oldest = state.minute_window[0]
-            wait_times.append(60.0 - (now - oldest) + 0.1)
-
-        effective_rps = (
-            int(limits.requests_per_second * self.safety_margin)
-            if limits.requests_per_second else None
-        )
-        if effective_rps and len(state.second_window) >= effective_rps:
-            oldest = state.second_window[0]
-            wait_times.append(1.0 - (now - oldest) + 0.01)
-
-        if limits.input_tokens_per_minute and state.tokens_minute_window:
-            current_tokens = sum(t[1] for t in state.tokens_minute_window)
-            effective_tpm = int(limits.input_tokens_per_minute * self.safety_margin)
-            if current_tokens >= effective_tpm:
-                oldest = state.tokens_minute_window[0][0]
-                wait_times.append(60.0 - (now - oldest) + 0.1)
-
-        if wait_times:
-            return min(max(wait_times), 60.0)
-        return 0.1
+    def _window_wait(self, state: RateLimitState, limits: ProviderModelLimits, tokens: int, now: float) -> float:
+        """Sekunden, bis die eigenen Grenzen (pro Minute, pro Sekunde, Tokens) eine Anfrage zulassen. 0 = jetzt."""
+        self._cleanup_windows(state, now)
+        waits = [0.0]
+        rpm = self._effective(limits.requests_per_minute or self.default_rpm)
+        if len(state.minute_window) >= rpm:
+            waits.append(60.0 - (now - state.minute_window[-rpm]) + 0.1)
+        if limits.requests_per_second:
+            rps = self._effective(limits.requests_per_second)
+            if len(state.second_window) >= rps:
+                waits.append(1.0 - (now - state.second_window[-rps]) + 0.01)
+        if self.enable_token_tracking and limits.input_tokens_per_minute and state.tokens_minute_window:
+            # Ist das Fenster leer, darf auch eine Anfrage durch, die allein schon groesser ist: Warten machte sie nicht kleiner
+            used = sum(t[1] for t in state.tokens_minute_window)
+            if used + tokens >= self._effective(limits.input_tokens_per_minute):
+                waits.append(60.0 - (now - state.tokens_minute_window[0][0]) + 0.1)
+        return min(max(waits), 60.1)
 
     async def handle_rate_limit_error(
         self,
@@ -1180,16 +1165,22 @@ class IntelligentRateLimiter:
         if response_body:
             error_str += " " + response_body
 
-        retry_delay = self._extract_retry_delay(error_str)
+        retry_delay = getattr(error, "retry_after", None) or self._extract_retry_delay(error_str)
         quota_info = self._extract_quota_info(error_str)
 
         if quota_info:
             self._update_limits_from_quota(limits, quota_info)
 
-        # Calculate backoff
-        state.consecutive_failures += 1
-        backoff_time = self._calculate_backoff(retry_delay, state.consecutive_failures)
-        state.backoff_until = time.time() + backoff_time
+        # Calculate backoff. Absagen, waehrend schon gewartet wird, gehoeren zu derselben Welle gleichzeitiger
+        # Anfragen: sie verlaengern nur, wenn der Anbieter eine spaetere Zeit nennt.
+        now = time.time()
+        if state.backoff_until <= now:
+            state.consecutive_failures += 1
+            state.backoff_until = now + self._calculate_backoff(retry_delay, state.consecutive_failures)
+        elif retry_delay:
+            state.backoff_until = max(state.backoff_until,
+                                      now + self._calculate_backoff(retry_delay, state.consecutive_failures))
+        backoff_time = state.backoff_until - now
 
         if is_rate_limit:
             limits.rate_limit_hits += 1
@@ -1228,7 +1219,13 @@ class IntelligentRateLimiter:
         return backoff_time, fallback_model
 
     def _extract_retry_delay(self, error_str: str) -> Optional[float]:
-        """Extrahiere retry delay aus Fehlertext"""
+        """Extrahiere retry delay (Sekunden) aus Fehlertext"""
+        # "try again in 429ms", "in 1m2.5s", "in 2h3m0s"
+        m = re.search(r"(?:try again|retry) in\s+(?=\d)(?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+\.?\d*)\s*(ms|s\b))?",
+                      error_str, re.IGNORECASE)
+        if m and any(m.groups()):
+            h, minutes, sec, unit = m.groups()
+            return int(h or 0) * 3600 + int(minutes or 0) * 60 + float(sec or 0) / (1000 if (unit or "").lower() == "ms" else 1)
         patterns = [
             r"retry[_ ]?(?:in|after|delay)[:\s]*(\d+\.?\d*)\s*s",
             r'retryDelay["\s:]+(\d+)',
@@ -1263,7 +1260,7 @@ class IntelligentRateLimiter:
                                     quota_info["output_tokens_per_minute"] = int(value)
                                 elif "request" in metric.lower():
                                     quota_info["requests_per_minute"] = int(value)
-        except (json.JSONDecodeError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):   # fremder Text: jede Form ist moeglich
             pass
 
         patterns = {
@@ -1446,7 +1443,10 @@ class IntelligentRateLimiter:
                 data = json.load(f)
 
             for key, limit_data in data.get("limits", data).items():
-                self.limits[key] = ProviderModelLimits(**limit_data)
+                try:
+                    self.limits[key] = ProviderModelLimits(**limit_data)
+                except TypeError as e:          # ein fremder Eintrag nimmt die anderen nicht mit
+                    logger.warning(f"[RateLimiter] Ignored limits of {key}: {e}")
 
         except Exception as e:
             logger.warning(f"[RateLimiter] Failed to load limits: {e}")
@@ -1474,8 +1474,9 @@ class IntelligentRateLimiter:
                     "successful_requests": limits.successful_requests,
                 }
 
-            with open(self.config_path, "w") as f:
-                json.dump(data, f, indent=2)
+            tmp = self.config_path.with_name(f"{self.config_path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            os.replace(tmp, self.config_path)       # mehrere Prozesse schreiben hier: nie eine halbe Datei
 
         except Exception as e:
             logger.warning(f"[RateLimiter] Failed to save limits: {e}")

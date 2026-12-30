@@ -2713,17 +2713,18 @@ BEISPIELE:
 
                     async def pump_stream():
                         # Sub-agents try again after an error or an empty reply; the main agent
-                        # has exactly one attempt, as before.
-                        delays = _sub.RETRY_DELAYS if self.is_sub_agent else ()
+                        # only when the provider broke off in the middle of the reply.
+                        delays = _sub.RETRY_DELAYS if self.is_sub_agent else _sub.BROKEN_REPLY_DELAYS
                         attempt_fn = stream_fn
                         for delay in (*delays, None):
                             try:
                                 last_tc = None
                                 last_usage = None
-                                text = False
+                                text = begun = False
                                 if attempt_fn is None:
                                     attempt_fn = await open_stream()
                                 async for item in attempt_fn():
+                                    begun = True
                                     await multiplex_queue.put({"_type": "chunk", "data": item})
                                     if hasattr(item, "tool_calls"):
                                         last_tc = item.tool_calls
@@ -2741,7 +2742,8 @@ BEISPIELE:
                                 await multiplex_queue.put({"_type": "tool_error", "error": err})
                                 return
                             except Exception as err:
-                                if delay is None or is_permanent_error(err):
+                                again = not is_permanent_error(err) if self.is_sub_agent else begun and _sub.is_outage(err)
+                                if delay is None or not again:
                                     await multiplex_queue.put({"_type": "error", "error": err})
                                     return
                                 await multiplex_queue.put({"_type": "retry", "error": err, "delay": delay})

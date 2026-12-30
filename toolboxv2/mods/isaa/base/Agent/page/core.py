@@ -122,6 +122,7 @@ class Config:
     code_run_default_timeout: float = 30    # code_run timeout when the agent omits one
     code_run_max_timeout: float = 300       # hard cap the agent cannot exceed
     decider_timeout: float = 0.15
+    broken_reply_delays: tuple = (1.0, 5.0)   # seconds before asking again when a reply broke off
     prep_timeout: float = 5
     vision: bool = True
     live_role: str = "system"         # some local chat templates need "user"
@@ -1062,15 +1063,28 @@ class PageEngine:
             # ---- streaming path: accumulate chunks, then hand the full text to the caller
             accumulated = ""
             interrupted = False
+            delays = iter(self.cfg.broken_reply_delays)
             try:
-                # stream() is an async generator -> iterate directly (no await on the call)
-                async for chunk in self.llm.stream(msgs, TOOL_SCHEMA):
-                    if isinstance(chunk, str) and chunk:
-                        accumulated += chunk
-                        chunks.append(chunk)
-                    if s.steer_pending:  # P5a: a steer arrived mid-stream -> stop here
-                        interrupted = True
+                while True:
+                    try:
+                        # stream() is an async generator -> iterate directly (no await on the call)
+                        async for chunk in self.llm.stream(msgs, TOOL_SCHEMA):
+                            if isinstance(chunk, str) and chunk:
+                                accumulated += chunk
+                                chunks.append(chunk)
+                            if s.steer_pending:  # P5a: a steer arrived mid-stream -> stop here
+                                interrupted = True
+                                break
                         break
+                    except Exception as e:
+                        # The provider broke off in the middle of the reply. Nothing of it was shown
+                        # yet: drop the half and ask again. The LLM port knows which errors are worth it.
+                        outage = getattr(self.llm, "is_outage", None)
+                        delay = next(delays, None) if accumulated and outage and outage(e) else None
+                        if delay is None:
+                            raise
+                        accumulated, chunks = "", []
+                        await asyncio.sleep(delay)
             except (AttributeError, NotImplementedError):
                 # LLM declares stream() but does not actually support it -> fall back.
                 chunks = []

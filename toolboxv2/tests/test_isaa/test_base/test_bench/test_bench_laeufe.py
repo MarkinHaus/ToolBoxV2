@@ -375,6 +375,39 @@ class VerhaltenTest(_Lauf):
         self.assertEqual(("unknown", True), (res["behavior"], bool(res["error"])))
 
 
+UPSTREAM = {"error": {"message": '[400]: {"error":{"type":"server_error","message":"Upstream request failed: '
+                                 'Model is unavailable."}}', "type": "invalid_request_error", "code": "bad_request"}}
+
+
+class AnbieterFaelltAusTest(_Lauf):
+    """Wortlaut aus dem Betrieb. Bisher endete der Agent damit, bei der ersten Absage und bei jedem halben Satz."""
+
+    def stoerung(self, modell, *stellen):
+        """Vor den Anfragen mit Werkzeugen, deren Nummer in `stellen` steht, kommt erst ein Ausfall."""
+        offen, n = dict(stellen), [0]
+
+        def fn(prompt, body):
+            if not body.get("tools"):
+                return "ok"
+            if (was := offen.pop(n[0], None)) is not None:
+                return was
+            n[0] += 1
+            return modell(prompt, body)
+        return fn
+
+    def test_beide_engines_ueberstehen_ausfall_und_abriss(self):
+        self.u.task()
+        for adapter in ("stream", "page"):
+            page = [("CALL", "code_run", {"code": "print(await tools('shell', command='echo 56 > antwort.txt'))"}),
+                    ("CALL", "final_answer", {"answer": "fertig"})]
+            modell = arbeiter("echo 56 > antwort.txt") if adapter == "stream" else lambda p, b, page=page: page.pop(0)
+            self.u.llm.models["gut"] = self.stoerung(modell, (0, ("HTTP", 400, UPSTREAM)), (1, ("ABRISS", "Ich sehe mir zuerst")))
+            with self.subTest(adapter):
+                res = self.ergebnis("gut", "--adapter", adapter)
+                self.assertEqual(("", True), (res["error"], res["passed"]), res["response"])
+                self.assertNotIn("Ich sehe mir zuerst", res["response"])
+
+
 class AbbruchVorDemModellTest(_Lauf):
     """Alles, was vorher auffallen kann, kostet keinen Modellaufruf."""
 

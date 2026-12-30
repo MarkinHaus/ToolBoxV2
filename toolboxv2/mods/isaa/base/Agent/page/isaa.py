@@ -126,6 +126,11 @@ class FlowAgentLLM:
         self.agent = agent
         self.pref = model_preference
 
+    @staticmethod
+    def is_outage(error: Exception) -> bool:
+        from toolboxv2.mods.isaa.base.Agent.sub_agent import is_outage
+        return is_outage(error)
+
     # ---- non-streaming path (Kontext-Schritte, Fallback)
     async def complete(self, messages: list[dict], tools: list[dict]) -> Reply:
         return await self._to_reply(messages, tools)

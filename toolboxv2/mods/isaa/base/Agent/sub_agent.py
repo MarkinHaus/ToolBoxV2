@@ -42,6 +42,9 @@ logger = get_logger()
 
 # Pauses between the attempts of one LLM call of a sub-agent (n pauses = n + 1 attempts)
 RETRY_DELAYS: tuple[float, ...] = (2.0, 10.0)
+# Main agent: the router already waits out a provider failure, except when half of the reply is there.
+# Only the engine can drop that half and ask again.
+BROKEN_REPLY_DELAYS: tuple[float, ...] = (1.0, 5.0)
 # Chunks of subs nobody is waiting for; beyond that the oldest go (never the end messages)
 CHUNK_QUEUE_MAX = 2000
 CONTEXT_ROOT = "/.sub"
@@ -62,8 +65,14 @@ class EmptyReplyError(RuntimeError):
 
 def is_permanent_error(err: BaseException) -> bool:
     """Errors that the same request will produce again (bad request, key, rights, model name)."""
-    return (getattr(err, "status_code", None) in (400, 401, 403, 404)
+    return (getattr(err, "status_code", None) in (400, 401, 403, 404) and not is_outage(err)
             or isinstance(err, (AttributeError, NotImplementedError, TypeError)))
+
+
+def is_outage(err: BaseException) -> bool:
+    """The provider failed (connection, overload, rate limit), not the request."""
+    from toolboxv2.mods.isaa.base.IntelligentRateLimiter.intelligent_rate_limiter import classify_error
+    return classify_error(err) is not None
 
 
 class RetryingLLM:

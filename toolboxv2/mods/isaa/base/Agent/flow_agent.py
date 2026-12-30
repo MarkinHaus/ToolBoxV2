@@ -366,6 +366,14 @@ def _remove_media_by_type(
     return cleaned, removed
 
 
+def _llm_patience() -> float:
+    """Sekunden, die ein Aufruf bei Ausfall oder Rate-Limit des Anbieters weiter versucht wird."""
+    try:
+        return max(0.0, float(os.getenv("ISAA_LLM_PATIENCE", "60")))
+    except ValueError:
+        return 60.0
+
+
 def _inject_media_notice(messages: list[dict], removed: list[dict]) -> list[dict]:
     """Fügt einen Hinweis über entfernte Medien ein"""
     if not removed:
@@ -588,6 +596,7 @@ class FlowAgent:
             self._router = CompletionRouter(
                 rate_limiter=rate_limiter,
                 strict_mode=False,  # fallback to litellm for unmapped providers
+                patience=_llm_patience(),
             )
             setup_default_adapters(self._router)
         return self._router
