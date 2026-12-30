@@ -1,0 +1,221 @@
+diff --git a/toolboxv2/tb_core/tray/md/P1_bestand.md b/toolboxv2/tb_core/tray/md/P1_bestand.md
+new file mode 100644
+index 0000000..de92ed8
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/md/P1_bestand.md
+@@ -0,0 +1,73 @@
++# tray — Phase 1: Bestand
++
++Stand: `ee87732` · 2026-12-30 · Nur Beobachtung, kein Produktcode geändert. Lesezeit: 4 Minuten.
++Phasenplan: 1 Bestand · 2 Analyse · 3 Entscheidungen (mit Owner) · 4 Specs · 5 Tests · 6 Bauen · 7 Validieren · 8 Umstellen · 9 Validieren.
++
++**Vorgabe Owner (29./30.12.):** Das Tray kommt nach `tb_core` in einen eigenen Ordner. Es verwaltet sich selbst und die TB-Prozesse, „Beenden“ stoppt alle. Es öffnet die CLI-Oberfläche, mit Tauri in der App. Anpassung an Tauri folgt später. Es läuft auf allen Desktops (Windows mit Wine getestet), auf Servern über eine Tray-CLI, die am cliAdapter hängt.
++
++## 1. Heute gibt es zwei Trays und eine Brücke
++
++| Teil | Datei (Zeilen) | Aufgabe |
++|---|---|---|
++| **Python-Tray** (`pystray`) | `utils/extras/fallback_tray.py` (521), `tray_icon.png` | Rückfall ohne Tauri; Dienst `tray`, Befehl `tb tray` |
++| **Tauri-Tray** (Rust) | `simple-core/src-tauri/src/lib.rs` 441–835 | eigenes, festes Menü in der Desktop-App |
++| **Tray-API** | `tb_core/localUI/tray_api.py` (554) | Zustand melden, Ereignisse, Befehle; dazu das Einhängen von Apps, das nichts mit dem Tray zu tun hat |
++| Befehle für Tauri | `tb_core/localUI/desktop.py` 21–59 | `start_worker`, `stop_worker`, `open_url`, `health` |
++
++`tb_core/tray/` gab es noch nicht. `tb_tauri/` ist leer, nur ein README mit der Rolle (Installation und Update der App).
++
++## 2. Menüs im Vergleich
++
++| Eintrag | Python-Tray | Tauri-Tray |
++|---|---|---|
++| Oberfläche öffnen | Tauri, sonst Browser | Fenster, sonst Browser |
++| Terminal-CLI | `tb` in eigenem Terminal | `tb local-cli` in eigenem Terminal |
++| Workers Network | `tb workers live` im Terminal | — |
++| Aufträge, Instanzen, Dienste | nur Anzeige | — (Zahl im Tooltip) |
++| App- und HUD-Modus | — | ja |
++| Dienst starten oder stoppen | **nein** | **nein** |
++| Beenden | nur das Tray, im Daemon auch den Daemon | nur die App |
++
++Die Texte im Python-Tray sind gemischt deutsch und englisch, ohne `T(…)`. Das verletzt Regel 15.
++
++## 3. So hängt es zusammen
++
++```
++ tb (localCLI) ──startet──▶ Dienst "tray" ─┐             Tauri-App ──▶ eigenes Tray (Rust)
++ Daemon (-bgr) ──Thread───▶ run_fallback_tray              ▲   │ GET /tray/events, /tray/state
++ tb -init web ───Thread───▶ run_fallback_tray              │   ▼
++                                   │ GET /tray/state   localUI :8467 (tray_api, /tray/command)
++                                   ├──────────────────────▶ ▲ POST /tray/status
++                                   │                        │ Daemon, localUI
++                                   ├─ .info/pids/*.pid ◀── ServiceManager, Daemon, jede App
++                                   └─ .info/jobs/ ◀─────── Aufträge der localCLI
++```
++
++## 4. Welche TB-Prozesse es gibt und wie man sie findet
++
++| Art | Spur | Sauberer Stopp heute |
++|---|---|---|
++| Dienste (`daemon`, `workers`, `icli`, `mcp`, …) | `.info/pids/<name>.pid` | `ServiceManager.stop_service` |
++| Web- und Hintergrund-Worker | Kinder von `workers`, `.info/tb_workers.json` | enden mit `workers` |
++| Daemon über `tb -bg` | `.info/pids/bg-<name>.pid` | `tb -bg --kill` |
++| localUI, von Hand oder vom Tray gestartet | `local_ui.json` mit PID | **keiner** |
++| Aufträge der localCLI | `.info/jobs/<id>/proc.json`, PID **und** Startzeit | `jobs.stop` |
++| Offene CLI, jede andere App | `.info/pids/<modus>-<name>.pid` | — |
++| Tauri-App mit Sidecar | — | Fenster schließen |
++| LLM-Gateway | `.info/pids/llm-gateway.pid` | eigener Befehl |
++
++## 5. Was schon passt und bleibt
++
++| Baustein | Nutzen |
++|---|---|
++| `cliAdapter` | Eine Datei `tools/tray.py` genügt: `tb tray`, Seite in localCLI (F8) und Formular in localUI entstehen daraus |
++| `ServiceManager` | starten, stoppen, Log, Grund bei Fehlstart |
++| `localCLI/jobs.py` | erkennt wiederverwendete PIDs über die Startzeit |
++| `local_only.py` | `/tray/command` nur von diesem Rechner |
++| `tb_core/lang` | deutsch und englisch |
++| Icon | liegt im Wheel |
++
++## 6. Tests (Baseline, Linux, Python 3.12, mit gebautem `tbjs`)
++
++`tb --test desktop`: **34 grün**. Ohne gebautes `tbjs` ist einer rot (`test_serve_local_ui_mountet_tray_api`), das ist kein Tray-Fehler.
++Weitere Tray-Tests: `localCLI/tests/test_tray.py`, `test_core/test_tray_daemon_integration.py`, `test_core/test_user_apps.py`, `test_web/test_open_doors.py` (hier nicht einzeln ausgeführt).
+diff --git a/toolboxv2/tb_core/tray/md/P2_analyse.md b/toolboxv2/tb_core/tray/md/P2_analyse.md
+new file mode 100644
+index 0000000..a254614
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/md/P2_analyse.md
+@@ -0,0 +1,66 @@
++# tray — Phase 2: Analyse
++
++Stand: `ee87732` · 2026-12-30 · Grundlage: [`P1_bestand.md`](P1_bestand.md). Lesezeit: 4 Minuten.
++✔ = hier ausgeführt · ◆ = im Code gelesen · ❓ = nicht geprüft
++
++## 1. Kernaussage
++
++Die Teile sind da, aber das Tray **zeigt nur an, und das teils falsch**. Es kann keinen Prozess steuern. Es fehlt eine Stelle, die alle TB-Prozesse kennt und sicher beendet. Darauf bauen Tray, `tb tray` und später Tauri auf.
++
++## 2. Befunde: Anzeige
++
++| # | Befund | Beleg |
++|---|---|---|
++| F1 | **„Instances“ zeigt Unsinn:** `○ workers (pid=?)` und `● summary (pid=?)` statt der Prozesse. Das Menü liest die Antwort von `/tray/state` eine Ebene zu hoch | ✔ mit echter Tray-API |
++| F2 | Die Tests dazu sind grün, weil sie eine Antwort erfinden, die der Server so nie liefert | ◆ `test_fallback_tray.py:64`, `TestTrayStateParsing` |
++| F3 | **Unter Windows veraltet das Menü:** pystray baut es beim Start und nach einem Klick, nicht beim Öffnen. Der Kommentar im Code behauptet das Gegenteil | ◆ `_win32.py`, ✔ in Wine: beim Öffnen kein Neubau |
++| F4 | „Services“ zeigt jede PID-Datei als Dienst, auch die offene CLI | ✔ |
++
++## 3. Befunde: Start
++
++| # | Befund | Beleg |
++|---|---|---|
++| F5 | **`pystray` steht in keiner Abhängigkeit** (`pyproject.toml`, Features, Installer). Nach normaler Installation gibt es kein Python-Tray | ◆ keine Fundstelle |
++| F6 | **Linux ohne GTK-Bindings: Icon ohne Menü** und ohne Meldungen | ✔ X11: `HAS_MENU False` |
++| F7 | Der Daemon sucht ein laufendes Tray unter dem Paketordner, der ServiceManager schreibt es nach `TB_HOME/.info`. Liegt `TB_HOME` woanders, gibt es zwei Trays | ✔ beide Pfade |
++| F8 | Das Tray im Daemon fragt Port 6587. Dort antwortet kein HTTP, jede Abfrage wartet 1,5 s | ✔ |
++| F9 | Beim Start prüft nichts, ob die Tauri-App schon ihr Tray zeigt: zwei Icons möglich | ◆ `wanted()` |
++| F10 | macOS verlangt das Tray im Hauptthread. Daemon und `tb -init web` starten es in einem Nebenthread | ◆ pystray-Doku, ❓ kein Mac |
++
++## 4. Befunde: Stoppen
++
++| # | Befund | Beleg |
++|---|---|---|
++| F11 | **`tb services stop` meldet „All services stopped“, die localUI läuft weiter** | ✔ echter Prozess |
++| F12 | Daemon über `tb -bg` bleibt ebenfalls am Leben | ✔ mit Stellvertreter-Prozess |
++| F13 | **Ein fremder Prozess wird beendet**, wenn seine Nummer noch in einer alten PID-Datei steht. Der ServiceManager prüft nur, ob die PID lebt | ✔ fremdes `sleep` beendet |
++| F14 | Gestoppt wird nacheinander, je Dienst bis zu 8 s | ◆ `stop_service` |
++| F15 | „Quit Application“ beendet nur das Tray. Alle Dienste laufen weiter | ◆ |
++
++F13 wiegt mit „Beenden stoppt alles“ schwerer als heute und muss vorher gelöst sein.
++
++## 5. Machbarkeit auf den Desktops
++
++| System | Ergebnis |
++|---|---|
++| **Windows** | ✔ Wine 9, Python 3.12 (Windows), pystray 0.19.5: Icon sichtbar, Menü per Rechtsklick-Nachricht, Mausklick auf einen Eintrag beendet einen echten Prozess, Tray endet sauber. Das war ein Probe-Skript, noch nicht das TB-Tray |
++| **Linux** | ✔ Icon unter X11, Menü fehlt (F6). ❓ GTK/AppIndicator und D-Bus. GNOME zeigt Trays nur mit Erweiterung |
++| **macOS** | ❓ hier nicht prüfbar. Braucht einen Mac oder einen macOS-Runner bei GitHub Actions |
++| **Server, SSH** | kein Icon möglich, dort gilt `tb tray` im Terminal |
++
++**Grenzen von Wine:** Es ersetzt kein echtes Windows. Taskleiste, Autostart, Meldungen und `pythonw` prüfen wir in Phase 9 einmal von Hand. Zwei Eigenheiten für das Testskript: saubere Umgebung (`env -i`), und stdin darf nicht `/dev/null` sein.
++
++## 6. „CLI-Oberfläche in der App“
++
++| Weg | Heute | Aufwand |
++|---|---|---|
++| localUI im Tauri-Fenster | ✔ vorhanden, `open_url` | klein |
++| Terminal im Tauri-Fenster | nichts da: kein `xterm.js`. Das Durchreichen eines Terminals gibt es in `localCLI/foreground.py`, aber nur für ein Terminal | groß. Dazu ein Sicherheitsthema, weil eine Webseite dann eine Shell hat |
++| Terminal außerhalb der App | ✔ vorhanden | keiner |
++
++## 7. Funde außerhalb des Auftrags (nur gemeldet)
++
++| Fund | Wohin |
++|---|---|
++| Autostart steht an zwei Stellen (Manifest, `services.json`) | bekannt als B11 |
++| `/tray/status` und `/tray/notify` haben in der Route keine Prüfung auf diesen Rechner, anders als `/tray/command` (◆, von außen nicht getestet) | Phase 4 |
+diff --git a/toolboxv2/tb_core/tray/md/P3_entscheidungen.md b/toolboxv2/tb_core/tray/md/P3_entscheidungen.md
+new file mode 100644
+index 0000000..8b02153
+--- /dev/null
++++ b/toolboxv2/tb_core/tray/md/P3_entscheidungen.md
+@@ -0,0 +1,64 @@
++# tray — Phase 3: Entscheidungen
++
++Stand: 2026-12-30 · Grundlage: [`P1_bestand.md`](P1_bestand.md), [`P2_analyse.md`](P2_analyse.md). Jede Antwort wird zu einer E-Nummer und geht in Phase 4 nach `specs.md`.
++**Gate: deine Antworten auf §3.**
++
++## 1. Entschieden
++
++| # | Entscheidung | Quelle |
++|---|---|---|
++| E1 | Das Tray wohnt in `tb_core/tray/` | Owner, 29.12. |
++| E2 | Vorgehen in 9 Phasen, Specs entstehen gemeinsam | Owner, 29.12. |
++| E3 | Es läuft auf allen Desktops: Windows, macOS, Linux | Owner, 30.12. |
++| E4 | Windows wird mit Wine getestet | Owner, 30.12. |
++| E5 | Auf Servern gibt es dieselbe Bedienung als Tray-CLI, über den cliAdapter in localCLI angebunden | Owner, 30.12. |
++| E6 | **Nur „Beenden“, kein „Alles stoppen“.** „Beenden“ stoppt alle TB-Prozesse und schließt dann das Tray | Owner, 30.12. |
++| E7 | Anpassung des Tauri-Trays kommt später; der Entwurf sieht sie vor | Owner, 29.12. |
++
++## 2. Vorschlag für den Schnitt
++
++| Datei in `tb_core/tray/` | Inhalt | Wer nutzt es |
++|---|---|---|
++| `processes.py` | alle TB-Prozesse finden (P1 §4), prüfen, starten, stoppen | alle |
++| `menu.py` | das Menü als Daten: Einträge, Zustand, Aktion. Kein pystray darin | Icon, später Tauri |
++| `icon.py` | Icon je Betriebssystem, zeichnet `menu.py` | Desktop |
++| `api.py` | `/tray/*`, aus `localUI/tray_api.py` | Tauri, Worker |
++| `../cliAdapter/tools/tray.py` | `tb tray` als Befehl und Seite | Server, localCLI, localUI |
++
++```
++ToolBox · 3 Prozesse laufen
++──────────────
++ToolBox öffnen            → App, sonst Browser
++Terminal öffnen           → tb in eigenem Fenster
++Prozesse ▸                ● workers ▸ Neu starten · Stoppen · Log
++                          ○ mcp     ▸ Starten
++Aufträge (1 läuft) ▸      ● build all ▸ Stoppen
++──────────────
++Beenden                   → stoppt alle Prozesse, schließt das Tray
++```
++
++## 3. Fragen
++
++| # | Frage | Empfehlung |
++|---|---|---|
++| Q1 | **Was heißt „CLI-Oberfläche in der App“?** (a) localUI im Tauri-Fenster, Terminal bleibt eigenes Fenster · (b) echtes Terminal im Tauri-Fenster | **a** jetzt, b als eigener Auftrag mit Tauri. b gibt einer Webseite eine Shell |
++| Q2 | **Was stoppt „Beenden“ mit?** Immer: Dienste, Worker, Daemon, localUI. Dazu (a) auch laufende Aufträge und Tauri-App · (b) beides läuft weiter | **a**, aber mit Rückfrage, wenn ein Auftrag läuft. Eine offene CLI bleibt immer offen |
++| Q3 | **Linux:** (a) pystray mit GTK-Bindings aus dem System · (b) eigenes kleines Modul über D-Bus, ohne Systempakete | **b**, wenn die Probe vor Phase 4 gelingt, sonst a. Ohne Tray-Leiste: Hinweis auf `tb tray` |
++| Q4 | **Wann startet es?** (a) wie heute mit der CLI · (b) mit der Anmeldung am Rechner · (c) beides | **a**, b als Schalter, Vorgabe aus |
++| Q5 | **Tauri-App läuft schon:** zweites Icon? | Nein. Das Python-Tray startet nicht und beendet sich, sobald die App ihr Tray zeigt |
++| Q6 | **`tb tray` ohne Unterbefehl:** heute startet es das Icon | Desktop: startet das Icon. Server: öffnet die Seite. Dazu `status`, `start`, `stop`, `restart`, `quit`, je mit `--json` bei `status` |
++| Q7 | **`tb tray quit` auf dem Server** beendet auch `workers`, also die Webseite | Admin und abgetippte Bestätigung, wie bei Löschbefehlen. `--yes` für Skripte |
++| Q8 | **Fremde PIDs (F13):** wo beheben? | Im ServiceManager: Startzeit neben der PID speichern, wie `jobs.py`. Hilft auch `tb services stop` |
++| Q9 | **`fallback_tray.py` und `tray_api.py`** | löschen, Aufrufer umstellen. In bestehenden Tests ändert sich der Importpfad; die erfundene Antwort (F2) wird korrigiert |
++| Q10 | **Einhängen von Apps** steht heute in `tray_api.py` | bleibt bei localUI, eigene Datei. Es gehört nicht zum Tray |
++| Q11 | **Abhängigkeit** (F5): `pystray` und `Pillow` | nur Windows und macOS, im Feature `desktop`. Server bleiben schlank |
++| Q12 | **macOS testen:** GitHub Actions mit macOS-Runner oder dein Gerät? | Runner für Start, Menü und Ende. Ansehen einmal von Hand |
++
++## 4. Fertig ist v1, wenn
++
++1. Windows (Wine), macOS und Linux zeigen Icon und Menü. Ein Dienst lässt sich starten und stoppen, und der Zustand stimmt nach spätestens 3 s.
++2. „Beenden“ mit laufendem Daemon, `workers`, localUI und Auftrag lässt keinen TB-Prozess zurück und trifft keinen fremden.
++3. `tb tray` kann über SSH dasselbe, als Befehl und als Seite in localCLI.
++4. Es gibt nie zwei Icons.
++5. Tauri kann `menu.py` später übernehmen, ohne dass sich Python ändert.
++6. Alle Texte gibt es deutsch und englisch, und die Restliste der Importregel ist um `utils.extras.fallback_tray` kürzer.
