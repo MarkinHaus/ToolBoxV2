@@ -47,14 +47,16 @@ class Models(LoopTest):
         self.assertIn("openai/eins (Fast)", out)
         self.assertIn("openai/zwei (Complex)", out)
         self.assertEqual("openai/eins,openai/zwei", self.e.status()["model"])
-        self.assertGreater(self.asked["eins"] + self.asked["zwei"], 1)
+        self.assertTrue(all(self.asked.values()), self.asked)
 
     def test_one_for_everything(self):
         self.played("eins")
+        wrong = []                                          # those of the environment stay out of it
         for name in ("fast", "complex"):
-            self.e.llm.models[name] = lambda p, b: 500      # those of the environment stay out of it
+            self.e.llm.models[name] = lambda p, b: wrong.append(b) or 500
         self.e.loop("start", self.e.package(self.e.project()), "--model", "openai/eins")
         self.assertEqual(("openai/eins", "keep"), (self.e.status()["model"], self.e.results()[-1]["decision"]))
+        self.assertEqual([], wrong)
 
     def test_others_when_it_goes_on(self):
         self.played("eins", "zwei")
