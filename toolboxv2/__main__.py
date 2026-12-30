@@ -2140,7 +2140,7 @@ def runner_setup():
 
         parser = argparse.ArgumentParser(
             prog="tb login",
-            description="Anmelden (--status: wer ist angemeldet)",
+            description="Sign in (--status: who is signed in)",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""
     ╔════════════════════════════════════════════════════════════════════════════╗
@@ -2156,7 +2156,7 @@ def runner_setup():
 
         parser.add_argument(
             "--status",
-            help="Zeigt nur, wer angemeldet ist",
+            help="Only show who is signed in",
             action="store_true",
             default=False,
         )

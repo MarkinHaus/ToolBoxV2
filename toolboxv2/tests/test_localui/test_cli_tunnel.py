@@ -286,6 +286,7 @@ class TunnelTest(TunnelCase):
         url = self.opened(t=t)
         self.assertIn("//b2.localhost:", url)
         t.until("⇄ b2", 15)
+        t.until("b2 im Browser geöffnet")
         t.press(ENTER)                                          # its CLI, with the same tunnel
         t.until("SSH", 40)
         t.press(F7)
@@ -307,6 +308,7 @@ class TunnelTest(TunnelCase):
         t.until(marked("web1"))
         t.press(F7)
         url = self.opened(t=t)
+        t.until("web1 im Browser geöffnet")
         t.press(ENTER)
         t.until("SSH", 40)
         t.settle()

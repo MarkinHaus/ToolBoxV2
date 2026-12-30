@@ -18,7 +18,7 @@ from pathlib import Path
 
 from toolboxv2.tb_logger import get_logger
 
-from ..lang import N_, T
+from ..lang import N_, T, language
 from . import catalog as C
 from .problem import Problem
 from .store import new_id
@@ -80,10 +80,11 @@ _lock, _cache = threading.Lock(), {}
 def definitions():
     """[{name, parser, doc, help, feature}] as the CLI defines it right now."""
     with _lock:
-        stamp = _stamp()
+        stamp = (language(), _stamp())
         if _cache.get("stamp") != stamp:
             with tempfile.TemporaryDirectory(prefix="tb-cli-") as home:
-                p = subprocess.run(_python("from toolboxv2.tb_core.localUI.cli_probe import main; main()"),
+                p = subprocess.run(_python("from toolboxv2.tb_core import lang; lang.use(sys.argv[1]); "
+                                           "from toolboxv2.tb_core.localUI.cli_probe import main; main()", stamp[0]),
                                    stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
                                    timeout=120, cwd=home,
                                    env={**os.environ, "TB_HOME": home, "PYTHONIOENCODING": "utf-8", "CI": "1"})
