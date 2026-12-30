@@ -270,6 +270,12 @@ class Talking(WebCase):
         left = subprocess.run(["pgrep", "-f", f"IsaaLoop new {self.e.root}"], capture_output=True, text=True).stdout
         self.assertEqual(("", []), (left, self.e.containers()))
 
+    def test_limits_have_to_be_numbers(self):
+        package = str(self.e.package(self.e.project()))
+        for d in ({"rounds": "0"}, {"rounds": "2.5"}, {"rounds": "--x"}, {"minutes": "nan"}, {"minutes": "-1"}):
+            self.assertIn("positive", self.refused(400, "/api/runs", {"package": package, **d}).get("error"))
+        self.assertEqual([], self.http("/api/runs")["starts"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -88,5 +88,14 @@
  "Bild, das der Agent angesehen hat": "Picture that the agent looked at",
  "Kein Protokoll": "No log",
  "Helfer {0}": "Helper {0}",
- "Keine Verbindung zur UI: {0}": "No connection to the UI: {0}"
+ "Keine Verbindung zur UI: {0}": "No connection to the UI: {0}",
+ "Runden insgesamt": "Rounds in total",
+ "Mehr Runden laufen lassen": "Run more rounds",
+ "Minuten je Runde": "Minutes per round",
+ "wie im Paket": "as in the package",
+ "Bereiche": "Sections",
+ "Neu": "New",
+ "Details": "Details",
+ "Protokoll": "Log",
+ "Unterschied": "Difference"
 }

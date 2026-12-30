@@ -143,7 +143,7 @@ Ergebnis: `{"pass": true, "score": 1.18, "metrics": {…}, "notes": "…"}`
 | ✅ | CPU-/RAM-Limit, Port nur an `127.0.0.1`, sicherer Parallelstart |
 | ✅ | `with_docker()`, `with_lsp()`, `with_sub_agents()` wirken |
 | offen | Netz aus für den Agent-Container: `--network none` trennt auch die Sandbox-API, braucht eine eigene Lösung |
-| offen, S5 | Sub-Agents im selben Sandbox-Ordner |
+| erledigt, S5 | Sub-Agents im selben Sandbox-Ordner: `AIOSandboxBackend.beside(name)`, eigene Shells im selben Container |
 
 ## 10. Reihenfolge
 
@@ -237,3 +237,31 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T46 | Scheitert ein Helfer, erfährt es der Agent und macht weiter. Ist das Modell tot, pausiert der Lauf wie sonst |
 | T47 | Rundenende beendet auch die Helfer und ihre Shell-Jobs, bevor das Ergebnis geholt wird |
 | T48 | Geht in beiden Modi: bei n Agents hat jeder sein eigenes Team |
+
+## 16. Runden einstellen, Mobilansicht (Wünsche nach Schritt 5)
+
+`tests/test_limits.py`, dazu je ein Test in `test_web.py` und zwei in `test_web_browser.py`.
+
+| # | Festlegung |
+|---|---|
+| T49 | `start` und `resume` nehmen `--rounds N` (insgesamt) und `--minutes M` (je Runde). Geändert wird nur die Kopie des Pakets im Lauf |
+| T50 | `resume --rounds` setzt auch einen fertigen Lauf fort. Der Zähler „so lange nichts verbessert“ beginnt dann neu |
+| T51 | Ist eine andere Grenze erreicht (Score, Tokens, Stunden), bleibt der Lauf beendet und der Befehl sagt welche. Mit `stop` beendet heißt endgültig |
+| T52 | Dieselben Einstellungen im Browser: beim Start und neben „Weiter“ |
+| T53 | Bis 760 px Breite zeigt die Seite **einen** Bereich, die Reiter liegen unten. Tabellen werden zu Karten, nichts ragt seitlich hinaus. Breiter bleibt alles wie vorher |
+
+## 17. Festlegungen aus der Gegenprüfung
+
+`tests/test_findings.py`. Ein Prüfer ohne Vorwissen hat Schritt 1 bis 3 untersucht.
+
+| # | Festlegung |
+|---|---|
+| T54 | Dateien des Loops in der Sandbox liegen neben dem Projekt, nie darin. Caches und `.git`-artige Namen kommen nie zurück; waren sie committet, bleiben sie, wie sie waren |
+| T55 | Kein Weg führt über einen Link: `edit` und `forbid` müssen echte Pfade sein, beim Zurückholen wird nie durch einen Link geschrieben oder gelöscht |
+| T56 | Bytes bleiben Bytes: Git-Attribute und Git-Einstellungen des Nutzers ändern im Lauf nichts |
+| T57 | Besteht dreimal nacheinander kein Stand, wird der Anfang nachgemessen. Fällt auch er durch, pausiert der Lauf |
+| T58 | Nur einmal gemessene Stände werden nachgemessen, bevor sie weitergegeben werden, auch nach einem Rückfall |
+| T59 | Dateien, die kein Projekt haben kann, sind `discard` mit Grund, kein Abbruch |
+| T60 | SIGTERM und ein geschlossenes Terminal pausieren wie Strg+C |
+| T61 | `holdout/` im Projekt, für die Agents sichtbar → das Paket wird abgelehnt |
+| T62 | `check` prüft auch das Image der Sandbox (und holt es) und ob `limits.cpus` zum Rechner passt |

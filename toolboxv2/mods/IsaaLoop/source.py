@@ -1,5 +1,6 @@
 """The repository of a run: taken from the project, changed by the agents, given back by `apply` (specs §2)."""
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -13,6 +14,8 @@ from .package import Package, git_root
 
 MAX_BYTES = 200 * 1024 ** 2
 JUNK = {"__pycache__", ".pytest_cache", ".git"}
+# The run compares bytes: no attribute of the project may change files on their way in or out
+ATTRIBUTES = "* -text !eol !working-tree-encoding !filter !ident\n"
 PEERS = ".peers"                                        # here an agent finds the state of another one
 
 
@@ -32,6 +35,7 @@ def git(folder, *args, env=None, input=None, text=True):
     """No hooks, no signing, no lock files in a repository that is only read."""
     r = subprocess.run(["git", "--no-optional-locks", "-c", f"core.hooksPath={os.devnull}", "-c", "commit.gpgsign=false",
                         "-c", "core.autocrlf=false", "-c", "core.quotepath=false", "-c", "protocol.file.allow=always",
+                        "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.relative=false",
                         *map(str, args)],
                        cwd=folder, capture_output=True, input=input, env={**os.environ, **(env or {})})
     if r.returncode:
@@ -39,7 +43,6 @@ def git(folder, *args, env=None, input=None, text=True):
     return r.stdout.decode(errors="surrogateescape").strip() if text else r.stdout
 
 
-EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"        # the empty tree, git knows it without storing it
 AUTHOR = ("-c", "user.name=isaa loop", "-c", "user.email=isaa-loop@localhost")
 
 
@@ -48,6 +51,19 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path)
     else:
         path.unlink(missing_ok=True)
+
+
+def _junk(path: PurePosixPath) -> bool:
+    """Also every name that git takes for .git on some system."""
+    return any(p in JUNK or re.fullmatch(r"\.git[ .]*|git~\d", p, re.I) for p in path.parts)
+
+
+def _place(tree: Path, name: str) -> Path:
+    """tree/name; never through a link, that could lead into the real project."""
+    path = tree / name
+    if path != tree and path.parent.resolve() != tree.resolve() / PurePosixPath(name).parent:
+        raise SourceError(T("{0} führt über einen Link", name))
+    return path
 
 
 def _inside(path: PurePosixPath, folders) -> bool:
@@ -83,8 +99,10 @@ class Workspace:
                 raise Undecided(T("In {0} sind {1} Änderungen nicht committet. Mit --with-changes gehören sie zum "
                                   "Ausgangsstand, mit --only-committed nicht.", root, len(changed)))
         self.repo.mkdir(parents=True)
-        git(self.repo, "init", "-q")
+        git(self.repo, "init", "-q", f"--object-format={git(root, 'rev-parse', '--show-object-format') if is_git else 'sha1'}")
         git(self.repo, "config", "gc.auto", "0")
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/attributes").write_text(ATTRIBUTES)
         if is_git:
             if head:
                 git(self.repo, "fetch", "-q", "--no-tags", "--depth", "1", root.as_uri(), "HEAD")
@@ -93,19 +111,38 @@ class Workspace:
                 self._commit(self.repo, "start")
             if changed and with_changes:
                 for name in changed:
+                    if (root / name).is_dir() and not (root / name).is_symlink():
+                        continue                        # another repository in it, e.g. a submodule
                     _remove(self.repo / name)
-                    if os.path.lexists(root / name) and not (root / name).is_dir():
+                    if os.path.lexists(root / name):
                         (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(root / name, self.repo / name, follow_symlinks=False)
                 self._commit(self.repo, "changes that were not committed")
         else:
             if root.is_dir():                           # without a project, `start` may be missing: from nothing
-                shutil.copytree(root, self.repo, symlinks=True, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
+                data = self.folder.parent.parent        # the project may contain the folder with the runs
+                shutil.copytree(root, self.repo, symlinks=True, dirs_exist_ok=True,
+                                ignore=lambda d, names: [n for n in names if n in JUNK or Path(d, n) == data])
             self._commit(self.repo, "start")
         base = git(self.repo, "rev-parse", "HEAD")
         git(self.repo, "update-ref", "refs/loop/base", base)
         git(self.repo, "worktree", "add", "-q", "--detach", self.tree, base)
-        return {"base": base, "head": head}
+        size = sum(f.lstat().st_size for name in self.package.source.edit for f in [_place(self.tree, name)]
+                   for f in ([f] if not f.is_dir() else f.rglob("*")) if not f.is_dir() and ".git" not in f.parts)
+        if size > MAX_BYTES:
+            raise TooLarge(T("Was die Agents ändern dürfen (edit), ist zusammen größer als {0} MB. Grenze es ein.",
+                             MAX_BYTES // 1024 ** 2))
+        return {"base": base, "head": head, "submodules": [n for mode, n in self._entries(base) if mode == "160000"]}
+
+    def _entries(self, commit: str) -> list[tuple[str, str]]:
+        """(mode, path) of every file"""
+        lines = git(self.repo, "ls-tree", "-r", "-z", commit).split("\0")
+        return [(x.split(" ", 1)[0], x.partition("\t")[2]) for x in lines if x]
+
+    def unlock(self) -> None:
+        """A process that was killed leaves its lock files behind. Only for the one process that works on the run."""
+        for lock in (self.repo / ".git").rglob("*.lock"):
+            lock.unlink()
 
     @staticmethod
     def _commit(tree: Path, message: str) -> str:
@@ -155,7 +192,7 @@ class Workspace:
         with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
             links = self._unpack(archive, Path(tmp))
             for name in source.edit:
-                target, new = tree / name, Path(tmp) / name
+                target, new = _place(tree, name), Path(tmp) / name
                 if PurePosixPath(name) == PurePosixPath("."):
                     for old in tree.iterdir():
                         if old.name != ".git":
@@ -168,13 +205,17 @@ class Workspace:
                 elif new.exists():
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(new, target)
-        for line in git(tree, "ls-tree", "-r", "-z", commit).split("\0"):       # links that were there before
-            mode, _, rest = line.partition(" ")
-            name = rest.partition("\t")[2]
-            if mode == "120000" and links.get(name) == git(tree, "show", f"{commit}:{name}"):
+        for mode, name in self._entries(commit):        # what never comes back from the sandbox
+            path = PurePosixPath(name)
+            if not _inside(path, source.edit):
+                continue
+            if mode == "160000":                        # a submodule: an empty folder means "unchanged"
+                _remove(_place(tree, name))
+                (tree / name).mkdir(parents=True)
+            elif _junk(path) or mode == "120000" and links.get(name) == git(tree, "show", f"{commit}:{name}"):
                 git(tree, "checkout", "-q", commit, "--", name)
         for name in (*source.forbid, PEERS):
-            _remove(tree / name)
+            _remove(_place(tree, name))
             if git(tree, "ls-tree", base, "--", name):
                 git(tree, "checkout", "-q", base, "--", name)
         new = self._commit(tree, message)
@@ -185,7 +226,7 @@ class Workspace:
         with tarfile.open(archive, "r:") as tar:
             for member in tar:
                 path = PurePosixPath(member.name)
-                if path.is_absolute() or ".." in path.parts or JUNK & {*path.parts} \
+                if path.is_absolute() or ".." in path.parts or _junk(path) \
                         or not _inside(path, source.edit) or _inside(path, source.forbid):
                     continue
                 target = folder / path
@@ -193,13 +234,15 @@ class Workspace:
                     links[path.as_posix()] = member.linkname
                 elif member.isdir():
                     target.mkdir(parents=True, exist_ok=True)
-                elif member.isreg():
-                    total += member.size
+                elif member.isreg() or member.islnk():
+                    data = tar.extractfile(member)      # of a hard link: the file it stands for
+                    total += data.seek(0, os.SEEK_END)
+                    data.seek(0)
                     if total > MAX_BYTES:
                         raise TooLarge(T("Das Ergebnis ist größer als {0} MB", MAX_BYTES // 1024 ** 2))
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with target.open("wb") as f:
-                        shutil.copyfileobj(tar.extractfile(member), f)
+                        shutil.copyfileobj(data, f)
                     target.chmod(0o755 if member.mode & 0o100 else 0o644)
         return links
 
@@ -210,7 +253,7 @@ class Workspace:
         git(tree, "clean", "-qfdx")
         for file, content in files.items():
             path, target = PurePosixPath(file), tree / file
-            if path.is_absolute() or ".." in path.parts or JUNK & {*path.parts} or not _inside(path, source.edit) \
+            if path.is_absolute() or ".." in path.parts or _junk(path) or not _inside(path, source.edit) \
                     or _inside(path, source.forbid) or not target.resolve().is_relative_to(tree.resolve()):
                 raise SourceError(f"{name}: {file} is not below source.edit")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -234,7 +277,8 @@ class Workspace:
     def to_branch(self, head: str, best: str, message: str) -> str:
         """One commit on top of the commit the run started from ("" = the first one). Neither the files nor HEAD of the project change."""
         root, branch = self.package.root, f"loop/{self.package.name}"
-        patch = git(self.repo, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-color", head or EMPTY, best, text=False)
+        patch = git(self.repo, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-color",
+                    head or git(self.repo, "hash-object", "-t", "tree", "--stdin", input=b""), best, text=False)
         with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
             index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
             git(root, "read-tree", *([head] if head else ["--empty"]), env=index)
@@ -245,7 +289,11 @@ class Workspace:
                      *(["-p", head] if head else []), "-m", message)
         try:
             git(root, "update-ref", f"refs/heads/{branch}", commit, "0" * len(commit))      # only if it is new
-        except SourceError:
+        except SourceError as e:
+            try:
+                git(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+            except SourceError:
+                raise SourceError(T("Der Branch {0} lässt sich nicht anlegen: {1}", branch, e)) from None
             raise SourceError(T("Den Branch {0} gibt es schon. Benenne ihn um oder lösche ihn, dann noch einmal.",
                                 branch)) from None
         return branch
@@ -258,32 +306,46 @@ class Workspace:
             return False
 
     def _blob(self, commit: str, name: str):
-        """(content, mode) or None"""
-        line = git(self.repo, "ls-tree", commit, "--", name)
-        return (git(self.repo, "show", f"{commit}:{name}", text=False), line.split(" ")[0]) if line else None
+        """(content, mode) or None. The content of a link is where it leads."""
+        mode, kind, *_ = (git(self.repo, "ls-tree", "-z", commit, "--", name) or "- -").split(None, 2)
+        return (git(self.repo, "show", f"{commit}:{name}", text=False), mode) if kind == "blob" else None
 
     def to_folder(self, base: str, best: str) -> list[str]:
         """Copy the changes into a project without git. Files that changed since the start stop everything."""
         root, names = self.package.root, self.changed(base, best)
-        moved = []
-        for name in names:
+        new = {n: self._blob(best, n) for n in names}
+        gone = {n for n in names if new[n] is None}
+
+        def untouched(name: str) -> bool:
             now, old = root / name, self._blob(base, name)
-            if not now.parent.resolve().is_relative_to(root) or now.is_symlink():
-                same = False
-            else:
-                same = (now.is_file() and now.read_bytes() == old[0]) if old else not now.exists()
-            if not same:
-                moved.append(name)
-        if moved:
+            if not now.parent.resolve().is_relative_to(root):
+                return False
+            if old is None:                             # a folder may stand there, if nothing of it stays
+                return not os.path.lexists(now) or now.is_dir() and not now.is_symlink() and all(
+                    f.relative_to(root).as_posix() in gone for f in now.rglob("*") if f.is_symlink() or not f.is_dir())
+            if now.is_symlink():
+                return old[1] == "120000" and os.fsencode(os.readlink(now)) == old[0]
+            return old[1] != "120000" and now.is_file() and now.read_bytes() == old[0]
+        if moved := [n for n in names if not untouched(n)]:
             raise SourceError(T("Seit dem Start geändert, nichts wurde kopiert: {0}", ", ".join(moved)))
+        for name in gone:
+            (root / name).unlink()
         for name in names:
-            new = self._blob(best, name)
-            if new is None:
-                (root / name).unlink()
+            if new[name] is None:
                 continue
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_bytes(new[0])
-            (root / name).chmod(0o755 if new[1] == "100755" else 0o644)
+            content, mode = new[name]
+            target = root / name
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)                   # only empty folders are left in it
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_symlink() or mode == "120000":
+                target.unlink(missing_ok=True)
+            if mode == "120000":
+                target.symlink_to(os.fsdecode(content))
+                continue
+            target.write_bytes(content)
+            rights = target.stat().st_mode & 0o777
+            target.chmod(rights | 0o111 if mode == "100755" else rights & ~0o111)
         return names
 
     def to_new(self, best: str, folder: Path) -> None:

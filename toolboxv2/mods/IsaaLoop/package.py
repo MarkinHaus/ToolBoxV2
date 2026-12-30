@@ -24,7 +24,7 @@ class Strict(BaseModel):
 
 class Source(Strict):
     path: Optional[str] = None                  # None: the folder start/ of the package
-    edit: Annotated[list[str], Field(min_length=1)]
+    edit: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1)]
     forbid: list[str] = []
 
 
@@ -118,11 +118,24 @@ def _paths(package: Package) -> list[str]:
                 out.append(T("source.{0}: {1} gibt es in {2} nicht", field, name, root))
             elif not (root / path).resolve().is_relative_to(root):
                 out.append(T("source.{0}: {1} ist ein Link nach außerhalb", field, name))
+            elif (root / path).resolve() != root / path and (field == "edit" or (root / path).parent.resolve() != (root / path).parent):
+                out.append(T("source.{0}: {1} führt über einen Link. Nenne den echten Pfad", field, name))
+    hidden = package.folder / "holdout"
+    if package.source.path is not None and hidden.is_dir() and hidden.is_relative_to(root) and _visible(root, hidden):
+        out.append(T("holdout/ liegt im Projekt, die Agents könnten es lesen. Leg das Paket außerhalb von {0} ab", root))
     return out
 
 
-def load(folder, draft: bool = False) -> Package:
-    """Read and check a package. PackageError names every problem at once."""
+def _visible(root: Path, folder: Path) -> bool:
+    """Would it be part of the state that the agents get?"""
+    if git_root(root) is None:
+        return True
+    return bool(subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "--", folder.relative_to(root)], cwd=root,
+                               capture_output=True).stdout)
+
+
+def load(folder, draft: bool = False, project: bool = True) -> Package:
+    """Read and check a package. PackageError names every problem at once. project: it has to be there too"""
     folder = Path(folder).expanduser().resolve()
     if not folder.is_dir():
         raise PackageError(T("Paket-Ordner {0} gibt es nicht", folder))
@@ -133,13 +146,14 @@ def load(folder, draft: bool = False) -> Package:
     if (folder / "env.yaml").is_file():
         try:
             package = Package.model_validate(yaml.safe_load((folder / "env.yaml").read_text(encoding="utf-8")) or {})
-        except yaml.YAMLError as e:
+        except (yaml.YAMLError, UnicodeDecodeError) as e:
             problems.append(f"env.yaml: {e}")
         except ValidationError as e:
             problems += [f"env.yaml: {'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()]
     if package:
         package._folder = folder
-        problems += _paths(package)
+        if project:
+            problems += _paths(package)
         if not package.stop.model_dump(exclude_none=True):
             problems.append(T("stop: mindestens ein Ende angeben (rounds, plateau, score, tokens oder hours)"))
         if not package.network:

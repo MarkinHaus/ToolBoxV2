@@ -12,11 +12,32 @@ svg text{fill:var(--ink2);font:12px system-ui,sans-serif}svg .strong{fill:var(--
 .say.note{font:13px ui-monospace,monospace;color:var(--ink2);max-width:none;margin:2px 0;padding:2px 0}.big{font-size:26px;font-weight:600}.add{color:var(--good)}.del{color:var(--crit)}
 #talkbox,#log{max-height:460px;overflow:auto}#log{margin-top:10px}#log img{max-width:100%;border-radius:8px}
 tr.pick{cursor:pointer}tr.pick:hover{background:var(--bg)}
+input.count{width:90px}#tabs,.phone{display:none}
+@media(max-width:760px){
+ body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}h1+p{display:none}
+ #tabs{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+ #tabs button{flex:1;min-width:0;min-height:52px;padding:4px 2px;border:0;background:none;color:var(--ink2);font-size:13px;border-radius:10px}
+ #tabs button[aria-current=page]{color:var(--ink);background:var(--track);font-weight:600}#tabs button:disabled{opacity:.4}
+ #tabs .dot::after{content:" ●";color:var(--s2)}
+ main:not([data-tab=new]) [data-in~=new],main:not([data-tab=runs]) [data-in~=runs],main:not([data-tab=run]) [data-in=run],main:not([data-tab=rounds]) [data-in=rounds],
+ main:not([data-tab=run]):not([data-tab=rounds]) #run,main:not([data-tab=detail]) #detail{display:none!important}
+ #detail[data-part=log] .diff,#detail[data-part=diff] .log{display:none!important}
+ main[data-tab=rounds] #head>:is(button,input,label){display:none}main[data-tab=runs]{display:flex;flex-direction:column}main[data-tab=runs]>*{flex:none}main[data-tab=runs] #runlist{order:1}main[data-tab=runs] #startbox{order:2}#rows .cell{min-width:40px}
+ .phone{display:flex}.phone button{flex:1}
+ button{min-height:44px}button.cell{min-height:0}input,textarea,select{font-size:16px}
+ #head button,#head input.count,#startbuttons button,#saybuttons button{flex:1 1 40%}#head h2{flex-basis:100%;overflow-wrap:anywhere;font-size:17px}
+ #tiles{display:grid;grid-template-columns:1fr 1fr;gap:14px!important}#tiles>*{min-width:0;overflow-wrap:anywhere}
+ #talkbox,#log{max-height:none}#rows{max-height:none!important}.say{max-width:94%}
+ #runs thead,#rows thead{display:none}#runs table,#rows table,#runs tbody,#rows tbody{display:block;width:100%}
+ #runs tr,#rows tr{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
+ #runs td,#rows td{border:0;padding:0;text-align:left}td[data-name]::before{content:attr(data-name) " ";color:var(--ink2);font-size:13px}
+ #runs td:first-child,#rows td.idea{flex-basis:100%;overflow-wrap:anywhere}#runs td:first-child button{width:100%;text-align:left;overflow-wrap:anywhere}
+}
 </style></head>
-<body><main>
+<body><main data-tab="runs">
 <h1>isaa loop</h1><p class="muted">{{Agents verbessern ein Projekt Runde für Runde. Ein festes Eval entscheidet, was bleibt.}}</p>
 <p class="err" id="alert" role="alert"></p>
-<section class="card"><h2>{{Neues Paket}}</h2>
+<section class="card" data-in="new"><h2>{{Neues Paket}}</h2>
 <p class="muted small">{{Im Gespräch entstehen Aufgabe und Eval. Ein Entwurf mit demselben Namen geht weiter.}}</p>
 <form id="new"><div class="grid">
  <div><label class="f" for="nname">{{Name oder ganzer Pfad}}</label><input id="nname" required autocomplete="off" placeholder="mein-paket"></div>
@@ -26,23 +47,26 @@ tr.pick{cursor:pointer}tr.pick:hover{background:var(--bg)}
 <div id="talk" hidden><h3 id="talkname"></h3><div id="talkbox" aria-live="polite"></div>
  <form id="say"><label class="f" for="text" id="saylabel"></label><textarea id="text" rows="3"></textarea>
  <div class="row" style="margin-top:8px" id="saybuttons"></div></form></div></section>
-<section class="card"><h2>{{Lauf starten}}</h2>
+<section class="card" data-in="runs" id="startbox"><h2>{{Lauf starten}}</h2>
 <form id="start"><div class="grid">
  <div><label class="f" for="package">{{Paket}}</label><input id="package" list="packages" required autocomplete="off"><datalist id="packages"></datalist></div>
- <div><label class="f" for="model">{{Modell}}</label><input id="model" placeholder="openrouter/…"></div></div>
+ <div><label class="f" for="model">{{Modell}}</label><input id="model" placeholder="openrouter/…"></div>
+ <div><label class="f" for="rounds">{{Runden}}</label><input id="rounds" type="number" min="1" step="1" inputmode="numeric" placeholder="{{wie im Paket}}"></div>
+ <div><label class="f" for="minutes">{{Minuten je Runde}}</label><input id="minutes" type="number" min="0" step="any" inputmode="decimal" placeholder="{{wie im Paket}}"></div></div>
 <p class="small" id="dockerhint" role="status"></p><p class="err" id="starterr" role="alert"></p>
 <div class="row" id="startbuttons"></div></form><div id="starts"></div></section>
-<section class="card"><h2>{{Läufe}}</h2><div class="scroll" id="runs"></div></section>
+<section class="card" data-in="runs" id="runlist"><h2>{{Läufe}}</h2><div class="scroll" id="runs"></div></section>
 <section class="card" id="run" hidden>
  <div class="row" id="head"></div><p class="err" id="runerr" role="alert"></p><p id="runsay" role="status" style="white-space:pre-wrap;max-height:220px;overflow:auto"></p>
- <div class="row" id="tiles" style="gap:36px;align-items:flex-start"></div>
- <h3 style="margin-top:18px">{{Score je Agent}}</h3><div id="legend" class="row small"></div><div class="scroll" id="chart"></div>
- <div id="treebox"><h3 style="margin-top:18px">{{Wer hat was bekommen}}</h3><div class="scroll" id="tree"></div></div>
- <h3 style="margin-top:18px">{{Runden}}</h3><div class="scroll" id="rows" style="max-height:420px;overflow:auto"></div>
+ <div class="row" id="tiles" data-in="run" style="gap:36px;align-items:flex-start"></div>
+ <div data-in="run"><h3 style="margin-top:18px">{{Score je Agent}}</h3><div id="legend" class="row small"></div><div class="scroll" id="chart"></div></div>
+ <div id="treebox" data-in="run"><h3 style="margin-top:18px">{{Wer hat was bekommen}}</h3><div class="scroll" id="tree"></div></div>
+ <div data-in="rounds"><h3 style="margin-top:18px">{{Runden}}</h3><div class="scroll" id="rows" style="max-height:420px;overflow:auto"></div></div>
 </section>
-<section class="card" id="detail" hidden><div class="row" id="dhead"></div><div class="scroll" id="diff"></div>
- <h3 style="margin-top:18px">{{Was der Agent getan hat}}</h3><div class="row" id="logpick"></div><div id="log" aria-live="off"></div></section>
-</main>
+<section class="card" id="detail" data-part="log" hidden><div class="row" id="dhead"></div>
+ <div class="row phone" id="parts" style="margin-top:8px"></div><div class="row diff" id="against" style="margin-top:8px"></div><div class="scroll diff" id="diff"></div>
+ <div class="log"><h3 style="margin-top:18px">{{Was der Agent getan hat}}</h3><div class="row" id="logpick"></div><div id="log" aria-live="off"></div></div></section>
+</main><nav id="tabs" aria-label="{{Bereiche}}"></nav>
 <script>{{COMMON}}</script>
 <script>
 const $ = id => document.getElementById(id);
@@ -79,6 +103,23 @@ function hint(node, make) {
   return node;
 }
 
+// -- tabs: on a narrow screen one part at a time ------------------------------------
+const TABS = [["new", T`Neu`], ["runs", T`Läufe`], ["run", T`Lauf`], ["rounds", T`Runden`], ["detail", T`Details`]], main = document.querySelector("main"), narrow = matchMedia("(max-width:760px)");
+$("tabs").replaceChildren(...TABS.map(([id, text]) => button(text, () => show(id), {id: "tab-" + id})));
+function show(tab) {
+  main.dataset.tab = tab; tip?.remove(); tip = null; drawTabs();
+  if (narrow.matches) scrollTo(0, 0);
+  if (tab === "run" && run) drawRun();                    // the chart takes the width it has now
+}
+function drawTabs() {
+  for (const [id] of TABS) { const b = $("tab-" + id);
+    if (main.dataset.tab === id) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    b.disabled = ["run", "rounds"].includes(id) && $("run").hidden || id === "detail" && $("detail").hidden; }
+  if ($("tab-" + main.dataset.tab).disabled) show("runs");
+}
+function part(name) { $("detail").dataset.part = name; $("parts").replaceChildren(...[["log", T`Protokoll`], ["diff", T`Unterschied`]].map(([k, t]) => button(t, () => part(k), {"aria-pressed": String(k === name)}))); }
+narrow.addEventListener("change", () => run && drawRun());
+
 // -- generator --------------------------------------------------------------------
 $("new").onsubmit = async e => {
   e.preventDefault(); $("alert").textContent = "";
@@ -102,6 +143,7 @@ async function hear() {
   const box = $("talkbox"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   box.append(...t.events.filter(x => x.text).map(x => h("div", {class: "say " + (x.who === "program" && /^\s/.test(x.text) ? "note" : x.who)}, x.text.replace(/^\n+/, ""))));
   if (end || t.events.length) box.scrollTop = box.scrollHeight;
+  $("tab-new").classList.toggle("dot", ["asks", "approve"].includes(t.state));
   const state = t.state + t.approved, open = ["asks", "approve"].includes(t.state);
   if ($("say").dataset.state !== id + state) {
     $("say").dataset.state = id + state;
@@ -126,7 +168,7 @@ async function configure() {
 }
 function startbuttons(undecided) {
   const go = changes => async () => { $("starterr").textContent = "";
-    try { await api("/api/runs", {package: $("package").value, model: $("model").value, changes}); startbuttons(); refresh(); }
+    try { await api("/api/runs", {package: $("package").value, model: $("model").value, rounds: $("rounds").value, minutes: $("minutes").value, changes}); startbuttons(); refresh(); }
     catch (e) { $("starterr").textContent = e.message; startbuttons(e.undecided); } };
   $("start").onsubmit = e => { e.preventDefault(); if (!undecided) go(null)(); };
   $("startbuttons").replaceChildren(...undecided ? [button(T`Mit diesen Änderungen starten`, go(true)), button(T`Nur mit dem letzten Commit starten`, go(false)), button(T`Abbrechen`, () => { $("starterr").textContent = ""; startbuttons(); })]
@@ -135,13 +177,14 @@ function startbuttons(undecided) {
 $("package").oninput = () => { $("starterr").textContent = ""; startbuttons(); };
 
 // -- runs ---------------------------------------------------------------------------
-function choose(id) { current = id; location.hash = id; shown = ""; run = null; detail = null; follow = true; $("detail").hidden = true; for (const x of ["runerr", "runsay"]) $(x).textContent = ""; refresh(); }
+let wanted = null;                                         // the tab to open as soon as the run is there
+function choose(id) { current = id; location.hash = id; shown = ""; run = null; detail = null; follow = true; $("detail").hidden = true; for (const x of ["runerr", "runsay"]) $(x).textContent = ""; show("runs"); wanted = "run"; refresh(); }
 function drawRuns(d) {
   $("starts").replaceChildren(...d.starts.map(x => h("div", {}, h("div", {class: "row"}, x.failed ? mark("crit", "✗", T`${x.label} startet nicht`) : mark("", "●", T`${x.label}: Ausgangsstand wird gemessen`),
     x.failed && button(T`Weg damit`, () => api(`/api/starts/${x.id}/forget`, {}).then(refresh))), x.failed && h("pre", {}, x.text))));
   $("runs").replaceChildren(d.runs.length ? h("table", {}, h("thead", {}, h("tr", {}, [T`Lauf`, T`Status`, T`Runde`, T`Score`, T`Anfang`].map((t, i) => h("th", {scope: "col", class: i > 1 && "num"}, t)))),
     h("tbody", {}, d.runs.map(r => h("tr", {}, h("td", {}, button(r.id, () => choose(r.id), {"aria-pressed": String(r.id === current)})), h("td", {}, mark(...STATE[r.state])),
-      h("td", {class: "num"}, r.rounds ? `${r.round}/${r.rounds}` : r.round), h("td", {class: "num"}, num(r.best.score)), h("td", {class: "num"}, num(r.base.score)))))) : h("p", {class: "muted"}, T`Noch kein Lauf`));
+      h("td", {class: "num", "data-name": T`Runde`}, r.rounds ? `${r.round}/${r.rounds}` : r.round), h("td", {class: "num", "data-name": T`Score`}, num(r.best.score)), h("td", {class: "num", "data-name": T`Anfang`}, num(r.base.score)))))) : h("p", {class: "muted"}, T`Noch kein Lauf`));
 }
 let busy = false;
 async function act(name, body) {
@@ -151,10 +194,14 @@ async function act(name, body) {
   busy = false; shown = ""; refresh();
 }
 function drawHead() {
-  const r = run, works = ["läuft", "wartet"].includes(r.state), over = ["fertig", "abgebrochen"].includes(r.state), better = r.best.commit !== r.base.commit;
+  const r = run, works = ["läuft", "wartet"].includes(r.state), over = ["fertig", "abgebrochen"].includes(r.state), goes = !works && r.state !== "abgebrochen", better = r.best.commit !== r.base.commit;
   const to = h("input", {id: "to", "aria-label": T`Zielordner`, placeholder: T`Zielordner`, style: "width:260px"});
+  const count = h("input", {id: "more", class: "count", type: "number", min: r.round + 1, step: 1, inputmode: "numeric", "aria-label": T`Runden insgesamt`, title: T`Runden insgesamt`,
+    value: over ? r.round + (r.rounds || r.round || 1) : r.rounds || ""});
+  const on = () => act("resume", count.value === String(r.rounds || "") ? {} : {rounds: count.value});
   $("head").replaceChildren(...[h("h2", {style: "margin:0"}, r.id), mark(...STATE[r.state]), h("span", {class: "muted"}, REASON[r.reason] || r.reason),
-    works && button(T`Pause nach der Runde`, () => act("pause"), {disabled: busy}), !works && !over && button(T`Weiter`, () => act("resume"), {disabled: busy, class: "main"}),
+    works && button(T`Pause nach der Runde`, () => act("pause"), {disabled: busy}), goes && h("label", {class: "small muted", for: "more"}, T`Runden insgesamt`), goes && count,
+    goes && button(over ? T`Mehr Runden laufen lassen` : T`Weiter`, on, {disabled: busy, class: over ? null : "main"}),
     !over && button(T`Beenden`, () => confirm(T`Endgültig beenden? Der beste Stand bleibt.`) && act("stop"), {disabled: busy}),
     better && r.kind === "none" && to,
     better && button(T`Besten Stand übernehmen`, () => { const x = r.kind === "none" ? to.value.trim() : "";
@@ -211,17 +258,17 @@ function drawRows() {
   const many = run.count > 1;
   $("rows").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, [T`Runde`, many && T`Agent`, T`Ergebnis`, T`Score`, T`Idee`, T`Dauer`, T`Tokens`].filter(Boolean).map(t => h("th", {scope: "col"}, t)))),
     h("tbody", {}, [...run.rows].reverse().map(r => { const got = run.exchange.find(e => e.round === r.round && e.to.includes(r.agent));
-      return h("tr", {class: "pick", "data-row": `${r.round}-${r.agent}`, onclick: () => open_(r)}, h("td", {}, button(r.round, e => { e.stopPropagation(); open_(r); }, {class: "cell"})), many && h("td", {}, r.agent || ""), h("td", {}, mark(...DECISION[r.decision])),
-        h("td", {class: "num"}, num(r.score)), h("td", {class: "small"}, r.idea, r.notes && h("div", {class: "muted"}, r.notes.slice(-300)), got && h("div", {class: "muted"}, T`bekam den Stand von Agent ${got.from} (${num(got.score)})`)),
-        h("td", {class: "num"}, secs(r.seconds)), h("td", {class: "num"}, int(r.tokens))); }))));
+      return h("tr", {class: "pick", "data-row": `${r.round}-${r.agent}`, onclick: () => open_(r)}, h("td", {"data-name": T`Runde`}, button(r.round, e => { e.stopPropagation(); open_(r); }, {class: "cell"})), many && h("td", {"data-name": r.agent ? T`Agent` : null}, r.agent || ""), h("td", {}, mark(...DECISION[r.decision])),
+        h("td", {class: "num", "data-name": T`Score`}, num(r.score)), h("td", {class: "small idea"}, r.idea, r.notes && h("div", {class: "muted"}, r.notes.slice(-300)), got && h("div", {class: "muted"}, T`bekam den Stand von Agent ${got.from} (${num(got.score)})`)),
+        h("td", {class: "num", "data-name": T`Dauer`}, secs(r.seconds)), h("td", {class: "num", "data-name": T`Tokens`}, int(r.tokens))); }))));
 }
 
 // -- one round ------------------------------------------------------------------------
-async function open_(r) { detail = r; follow = false; live = {agent: r.agent || 1, number: r.round, count: 0}; drawDetail(r, r.agent && r.decision !== "adopted" ? "before" : "start"); $("log").replaceChildren(); drawPick(); hearLog(); $("detail").scrollIntoView({behavior: "smooth"}); }
+async function open_(r) { detail = r; follow = false; live = {agent: r.agent || 1, number: r.round, count: 0}; drawDetail(r, r.agent && r.decision !== "adopted" ? "before" : "start"); $("log").replaceChildren(); drawPick(); hearLog(); part("diff"); show("detail"); if (!narrow.matches) $("detail").scrollIntoView({behavior: "smooth"}); }
 async function drawDetail(r, to) {
   $("detail").hidden = false;
-  $("dhead").replaceChildren(h("h2", {style: "margin:0"}, r.agent && run.count > 1 ? T`Runde ${r.round}, Agent ${r.agent}` : T`Runde ${r.round}`), mark(...DECISION[r.decision]),
-    button(T`Unterschied zum Stand davor`, () => drawDetail(r, "before"), {"aria-pressed": String(to === "before")}), button(T`Unterschied zum Anfang`, () => drawDetail(r, "start"), {"aria-pressed": String(to === "start")}));
+  $("dhead").replaceChildren(h("h2", {style: "margin:0"}, r.agent && run.count > 1 ? T`Runde ${r.round}, Agent ${r.agent}` : T`Runde ${r.round}`), mark(...DECISION[r.decision]));
+  $("against").replaceChildren(button(T`Unterschied zum Stand davor`, () => drawDetail(r, "before"), {"aria-pressed": String(to === "before")}), button(T`Unterschied zum Anfang`, () => drawDetail(r, "start"), {"aria-pressed": String(to === "start")}));
   try { const d = await api(`/api/runs/${current}/diff?commit=${r.commit}&to=${to}`);
     $("diff").replaceChildren(h("pre", {}, d.diff ? d.diff.split("\n").map(x => h("div", {class: /^\+(?!\+\+ )/.test(x) ? "add" : /^-(?!-- )/.test(x) ? "del" : null}, x || " ")) : T`kein Unterschied`), ...d.cut ? [h("p", {class: "muted"}, T`Der Rest ist zu lang für den Browser.`)] : []);
   } catch (e) { $("diff").replaceChildren(h("p", {class: "err"}, e.message)); }
@@ -234,7 +281,7 @@ function watch() {                                        // the round that is r
   if (!follow || !run) return;
   const works = run.state === "läuft", n = works ? run.round + 1 : run.round;
   if (live.number === n && live.works === works || (!works && !n)) return;
-  live = {agent: live.agent, number: n, count: 0, works}; $("log").replaceChildren(); $("detail").hidden = false; $("diff").replaceChildren();
+  live = {agent: live.agent, number: n, count: 0, works}; $("log").replaceChildren(); $("detail").hidden = false; $("diff").replaceChildren(); $("against").replaceChildren(); part("log");
   $("dhead").replaceChildren(h("h2", {style: "margin:0"}, works ? T`Laufende Runde ${n}` : T`Letzte Runde ${n}`)); drawPick();
 }
 async function hearLog() {
@@ -256,15 +303,17 @@ async function refresh() {
   if (!talk) { const t = d.talks.find(x => x.state !== "over"); if (t) { talk = t.id; seen = 0; hear(); } }
   drawRuns(d);
   const r = d.runs.find(x => x.id === current), mine = current;
-  if (!r) return void ($("run").hidden = $("detail").hidden = true);
+  if (!r) { $("run").hidden = $("detail").hidden = true; return drawTabs(); }
   const key = JSON.stringify([r.id, r.state, r.round, r.reason, r.best]);
   if (key !== shown && !busy) { const got = await api("/api/runs/" + r.id); if (mine !== current) return; run = got; shown = key; drawRun(); if (!follow) drawPick(); }
-  watch(); await hearLog();
+  watch(); if (wanted) { const tab = wanted; wanted = null; show(tab); } else drawTabs();
+  await hearLog();
 }
 async function poll() {
   try { await refresh(); if ($("alert").dataset.off) { $("alert").textContent = ""; delete $("alert").dataset.off; } }
   catch (e) { $("alert").textContent = T`Keine Verbindung zur UI: ${e.message}`; $("alert").dataset.off = 1; }
   setTimeout(poll, 1000);
 }
-startbuttons(); configure().catch(fail("alert")); poll();
+if (current) wanted = "run";
+part("log"); drawTabs(); startbuttons(); configure().catch(fail("alert")); poll();
 </script></body></html>

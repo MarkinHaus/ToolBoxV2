@@ -44,6 +44,21 @@ def alive() -> None:
         raise DockerError(T("docker läuft nicht: {0}", r.stderr.strip()[-500:]))
 
 
+def sandbox_image() -> None:
+    """The image the agents work in; pulled when it is missing."""
+    from toolboxv2.mods.isaa.base.patch.sandbox_backend import AIO_IMAGE
+    if docker("image", "inspect", AIO_IMAGE).returncode:
+        r = docker("pull", AIO_IMAGE, timeout=3600)
+        if r.returncode:
+            raise DockerError(T("Image {0} lässt sich nicht bereitstellen: {1}", AIO_IMAGE, r.stderr.strip()[-1500:]))
+
+
+def processors() -> int | None:
+    """How many docker can give; None = it does not say."""
+    out = docker("info", "--format", "{{.NCPU}}").stdout.strip()
+    return int(out) if out.isdigit() else None
+
+
 def image(package: Package) -> str:
     """The image of the eval with its setup steps in it, built or pulled when it is missing."""
     name = package.image
@@ -63,6 +78,7 @@ class Eval:
     def __init__(self, folder: Path, package: Package, space: Workspace, run_id: str, base: str):
         self.folder, self.package, self.space, self.base = Path(folder) / "eval", package, space, base
         self.container = f"tb-loop-{run_id}-eval"
+        self.failed = 0                                 # states in a row that did not pass
 
     def measure(self, commit: str) -> Verdict:
         """Blocks until the container is gone."""
@@ -87,7 +103,7 @@ class Eval:
         for host, name, ro in ((new, "new", ":ro"), (base, "base", ":ro"), (code, "eval", ":ro"),
                                (holdout, "holdout", ":ro"), (out, "out", "")):
             args += ["-v", f"{host}:{IN}/{name}{ro}", "-e", f"LOOP_{name.upper()}={IN}/{name}"]
-        args += ["-e", f"LOOP_REPEAT={p.score.repeat}", "--entrypoint=",
+        args += ["-e", f"LOOP_REPEAT={p.score.repeat}", "-e", f"LOOP_FORBID={json.dumps(p.source.forbid)}", "--entrypoint=",
                  image(p), "python3", f"{IN}/eval/loop_eval.py"]
         log = self.folder / "log.txt"
         limit = p.time.eval_min * 60

@@ -1,6 +1,6 @@
-# OODA 4: Bauen (isaa loop, Schritt 1 bis 4)
+# OODA 4: Bauen (isaa loop, Schritt 1 bis 5)
 
-Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mods/IsaaLoop/README.md). Fertig sind **ein Agent, ein Lauf, Kommandozeile** (Schritt 1), der **Generator** (Schritt 2), **mehrere Agents mit Austausch** (Schritt 3) und die **Web-UI** (Schritt 4). Es fehlt: Team.
+Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mods/IsaaLoop/README.md). Fertig sind **ein Agent, ein Lauf, Kommandozeile** (Schritt 1), der **Generator** (Schritt 2), **mehrere Agents mit Austausch** (Schritt 3), die **Web-UI** (Schritt 4) und **Helfer für einen Agent** (Schritt 5).
 
 ## Was wo liegt (`toolboxv2/mods/IsaaLoop/`)
 
@@ -43,7 +43,7 @@ Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mo
 |---|---|
 | Echtes AIO-Sandbox-Image, echtes Modell | hier nicht geprüft: Das Image war nicht erreichbar, das Modell war ein Schein-Server. Der erste Lauf bei dir ist der Test |
 | Windows | nicht geprüft |
-| `network: false` für den Agent, `mode.agents > 1`, `team` | werden mit klarer Meldung abgelehnt |
+| `network: false` für den Agent | wird mit klarer Meldung abgelehnt |
 | Kosten | `stop.tokens` wird nach jeder Runde geprüft, nicht mitten darin |
 | Container des Agents ist während der Messung pausiert | geht es nicht, steht nur eine Warnung im Log |
 | Normales `/global` in isaa (ohne `with_private_global`) | folgt Symlinks nach außen; `vfs_shell` mit `exec` läuft auf dem Host. Betrifft den Loop nicht |
@@ -134,3 +134,31 @@ Specs: [`specs.md`](specs.md). Bedienung: [`README.md`](../../../../toolboxv2/mo
 |---|---|
 | Windows | hier nicht prüfbar. Das Unterbrechen eines Gesprächs nutzt dort `CTRL_BREAK` |
 | Frischer Klon ohne gebautes `tb_web/tbjs/dist/tbjs.css` | FastTB startet dann gar nicht, auch der bench nicht. Nicht geändert. Bauen: `npm ci && npm run build` in `toolboxv2/tb_web/tbjs` |
+
+# Schritt 5: Team, dazu Runden und Mobilansicht
+
+| Datei | Änderung |
+|---|---|
+| `agent.py` | Werkzeug `team`, Helfer als eigene, nicht registrierte Agents im selben Container |
+| isaa `sandbox_backend.py` | `beside(name)`: derselbe Ordner, eigene Shells |
+| `loop.py`, `cli.py`, `web.py` | `--rounds`, `--minutes`, fertige Läufe fortsetzen |
+| `webapp/index.html` | Reiter und Karten auf schmalen Bildschirmen |
+
+| Prüfung | Ergebnis |
+|---|---|
+| `test_team.py` | 8, grün |
+| `test_limits.py` | 6, grün |
+| `test_web_browser.py` (`--online`) | 7, grün, zwei davon neu |
+
+# Gegenprüfung
+
+Ein Prüfer ohne Vorwissen meldete für Schritt 1 bis 3 **21 Fehler, alle behoben**, Tests in `test_findings.py`. Die schwersten:
+
+| Fund | Lösung |
+|---|---|
+| Mit `edit: ["."]` verschwand ein Ordner `out/` des Projekts | eigene Dateien liegen neben dem Projekt |
+| Ein Link in `edit` oder `forbid` konnte das echte Projekt treffen | echte Pfade verlangt, beim Schreiben geprüft |
+| `apply` in Ordner ohne Git brach bei Datei ↔ Ordner mitten im Kopieren ab | erst alles prüfen, dann löschen, dann schreiben |
+| Nach einem Absturz sperrten liegen gebliebene `*.lock` den Lauf | werden beim Fortsetzen entfernt |
+| Strg+C beim Start des Containers ließ ihn liegen | der Start bricht ab und räumt auf |
+| Gestarteter Code konnte `eval.py` Dateien unterschieben | nach jedem `run(…)` wiederhergestellt |

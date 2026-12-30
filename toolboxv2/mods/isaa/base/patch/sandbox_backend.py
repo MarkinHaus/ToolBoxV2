@@ -465,13 +465,13 @@ class AIOSandboxBackend:
         self._emit_fn = obs_emit
         self._shell_session = "tb-" + re.sub(r"[^A-Za-z0-9_-]", "-", workdir.strip("/").replace("/", "-"))[:48]
         self._shell_ready = False
-        self._jobs = ".shell"
+        self.jobs = f"{workdir.rstrip('/')}/.shell"      # logs and scripts of the shell sessions
 
     def beside(self, name: str) -> "AIOSandboxBackend":
         """The same folder for a second worker, with shells of its own: neither sees nor stops the jobs of the other."""
         other = copy.copy(self)
         other._shell_session = f"{self._shell_session}-{safe_name(name)}"
-        other._shell_ready, other._shell_cursors, other._jobs = False, {}, f".shell/{safe_name(name)}"
+        other._shell_ready, other._shell_cursors, other.jobs = False, {}, f"{self.jobs}/{safe_name(name)}"
         return other
 
     # -- obs (Phase 5 choke point) --------------------------------------------
@@ -584,7 +584,7 @@ class AIOSandboxBackend:
     SESSION_LABELS = ("A", "B", "C")
 
     def _job_paths(self, label: str) -> dict:
-        base = f"{self.workdir.rstrip('/')}/{self._jobs}"
+        base = self.jobs
         return {"dir": base, "log": f"{base}/{label}.log", "pid": f"{base}/{label}.pid",
                 "exit": f"{base}/{label}.exit", "script": f"{base}/{label}.cmd.sh"}
 
@@ -998,6 +998,7 @@ class SandboxRegistry:
         self.settings = (options, private_global)
         self.lifecycle = DockerLifecycle(agent_name, options, private_global)
         self._base_url: str | None = None
+        self._stops = 0                                 # shutdown() calls: a start that is under way gives up
 
     @classmethod
     def for_agent(cls, agent_name: str, options: SandboxOptions | None = None,
@@ -1012,11 +1013,15 @@ class SandboxRegistry:
         if unavailable:  # vor dem Docker-Start: kein Image-Pull fuer eine unbenutzbare Sandbox
             return _err(unavailable)
         if self._base_url is None:
+            stops = self._stops
             r = self.lifecycle.ensure()
             if not r["success"]:
                 return r  # error dict — caller surfaces it to the agent
             self._base_url = r["base_url"]
-            self._wait_ready(self._base_url)
+            self._wait_ready(self._base_url, stopped=lambda: self._stops != stops)
+            if self._stops != stops:
+                self.shutdown()
+                return _err("the sandbox was shut down while it started")
         be = AIOSandboxBackend(
             base_url=self._base_url,
             workdir=f"/work/{session_id}",
@@ -1040,10 +1045,10 @@ class SandboxRegistry:
         return be
 
     @staticmethod
-    def _wait_ready(base_url: str, timeout: float = 60.0) -> None:
+    def _wait_ready(base_url: str, timeout: float = 60.0, stopped: Callable[[], bool] = lambda: False) -> None:
         import urllib.request
         t0 = time.time()
-        while time.time() - t0 < timeout:
+        while time.time() - t0 < timeout and not stopped():
             try:
                 urllib.request.urlopen(base_url + "/v1/sandbox", timeout=2)
                 return
@@ -1052,4 +1057,5 @@ class SandboxRegistry:
 
     def shutdown(self) -> dict:
         self._base_url = None
+        self._stops += 1
         return self.lifecycle.stop()

@@ -17,6 +17,7 @@ from .source import MAX_BYTES, PEERS, TooLarge
 
 BUILT_IN = ["sandbox_shell", "sandbox_edit", "sandbox_view", "sandbox_code", "sandbox_browser"]
 HINT_AT = 0.8
+EVAL_CHARS = 20_000                                     # of eval.py in the prompt
 SHOWN = 2000                                            # characters of a call that the log keeps
 PICTURES = 30                                           # per round
 HELPERS = 4                                             # at the same time, they share one container
@@ -43,7 +44,7 @@ class SandboxDead(RuntimeError):
 
 @dataclass
 class Work:
-    archive: Path
+    archive: Path | None                                # None: too large, notes say so
     idea: str
     tokens: int
     notes: str = ""
@@ -155,7 +156,8 @@ def instructions(package: Package, state: dict, rows: list[dict], number: int, p
            f"{package.score.min_delta:g} difference on.",
            f"- You have {package.time.round_min:g} minutes. Call submit(idea) when you are done; when the time is up, "
            "the state of your files counts as it is.",
-           "- The evaluation runs afterwards in a fresh container without network."]
+           "- The evaluation runs afterwards in a fresh container without network. What is off limits is put back there "
+           "after every program that it starts."]
     if package.mode.team != "off":
         out += [f"- You have helpers: team(tasks) gives each task to one of them, up to {HELPERS} at a time, and returns "
                 "their answers. A helper knows the project task and what you write to it, nothing else. Use them for parts "
@@ -166,6 +168,8 @@ def instructions(package: Package, state: dict, rows: list[dict], number: int, p
     if package.setup:
         out += ["- It is prepared with these commands; run them in your sandbox if you need the same tools:",
                 *(f"    {s}" for s in package.setup)]
+    text = (package.folder / "eval.py").read_text(encoding="utf-8", errors="replace").strip()
+    out += ["", "# The evaluation: eval.py", "", "```python", text[:EVAL_CHARS] + ("\n…" if len(text) > EVAL_CHARS else ""), "```"]
     if peer:
         out += ["", "# The state of another agent", "",
                 f"- {PEERS}/best/ holds the files you may change as they are in the best state of all agents. "
@@ -381,31 +385,40 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
             if failed:
                 get_logger().error(f"IsaaLoop: round {number} broke off", exc_info=failed)
             target = self.folder / "result.tar"
-            await self._sandbox(self._collect, box, target)
+            notes = T("Rundenzeit war zu Ende") if late else ""
+            try:
+                await self._sandbox(self._collect, box, target)
+            except TooLarge as e:
+                target, notes = None, str(e)
             idea = said[-1] if said else answer
-            return Work(target, idea[:2000], sum(a.total_tokens_in + a.total_tokens_out for a in agents.values()),
-                        T("Rundenzeit war zu Ende") if late else "", failed)
+            return Work(target, idea[:2000], sum(a.total_tokens_in + a.total_tokens_out for a in agents.values()), notes, failed)
         finally:
             if running:
                 await self._end(running, *helpers)
             for one in agents.values():
                 await one.close(no_save=True)
 
-    def _threaded(self, fn):
-        def guarded(done, kw):
+    async def _thread(self, fn, *args, **kw):
+        """In a thread that clean() waits for: a cancelled round leaves it behind."""
+        def run():
             try:
-                if self.closed:
-                    return "Error: the round is over"
-                out = fn(**kw)                          # isaa makes a coroutine of every tool: run it here, to its end
-                return asyncio.run(out) if asyncio.iscoroutine(out) else out
+                return fn(*args, **kw)
             finally:
-                done.set_result(None)
                 self.busy.discard(done)
+                done.set_result(None)
+        done = Future()
+        self.busy.add(done)
+        return await asyncio.to_thread(run)
+
+    def _threaded(self, fn):
+        def guarded(**kw):
+            if self.closed:
+                return "Error: the round is over"
+            out = fn(**kw)                              # isaa makes a coroutine of every tool: run it here, to its end
+            return asyncio.run(out) if asyncio.iscoroutine(out) else out
 
         async def call(**kw):
-            done = Future()                             # a cancelled round leaves its thread behind
-            self.busy.add(done)
-            return await asyncio.to_thread(guarded, done, kw)
+            return await self._thread(guarded, **kw)
         return call
 
     @staticmethod
@@ -414,11 +427,10 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
             task.cancel()
         await asyncio.wait(tasks, timeout=20)
 
-    @staticmethod
-    async def _sandbox(fn, *args):
+    async def _sandbox(self, fn, *args):
         """A sandbox that is gone says nothing about the agent."""
         try:
-            return await asyncio.to_thread(fn, *args)
+            return await self._thread(fn, *args)
         except (SandboxDead, TooLarge):
             raise
         except Exception as e:
@@ -434,10 +446,14 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
         box = _backend(session)
         if isinstance(box, dict):
             raise SandboxDead(box.get("stderr") or str(box))
+        if self.closed:
+            raise SandboxDead(T("Der Lauf ist schon zu Ende"))
         if self.box is not None:                        # only the state of this round is there
-            box.exec("rm -rf " + " ".join(f"'{x}'" for x in {b.workdir for b in self.boxes}))
+            box.exec("rm -rf " + " ".join(f"'{x}'" for b in self.boxes for x in (b.workdir, b.jobs)))
         self.box, self.boxes = box, [box]
-        for r in (box.upload(str(archive), ".in.tar"), box.exec("tar -xf .in.tar && rm -f .in.tar", timeout=600)):
+        box.jobs = f"{box.workdir}.jobs"                # nothing of ours lies in the project
+        for r in (box.exec(f"mkdir -p '{box.jobs}'"), box.upload(str(archive), f"{box.jobs}/in.tar"),
+                  box.exec(f"rmdir out; tar -xf '{box.jobs}/in.tar' && rm -f '{box.jobs}/in.tar'", timeout=600)):
             if not r["success"] or r["returncode"]:
                 raise SandboxDead(T("Der Stand kommt nicht in die Sandbox: {0}", r["stderr"]))
         return box
@@ -453,7 +469,8 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
                 raise SandboxDead(new.get("stderr") or str(new))
         self.boxes.append(new)
         if new.workdir != box.workdir:
-            r = box.exec(f"tar -cf - --exclude=./.shell . | tar -xf - -C '{new.workdir}'", timeout=600)
+            new.jobs = f"{new.workdir}.jobs"
+            r = box.exec(f"mkdir -p '{new.jobs}'; rmdir '{new.workdir}/out'; tar -cf - . | tar -xf - -C '{new.workdir}'", timeout=600)
             if not r["success"] or r["returncode"]:
                 raise SandboxDead(T("Der Stand kommt nicht in die Sandbox: {0}", r["stderr"]))
         return new
@@ -464,12 +481,14 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
             for label in one.SESSION_LABELS:
                 one.exec_session(label=label, reset=True)
         names = " ".join(shlex.quote(f"./{n}" if n.startswith("-") else n) for n in self.package.source.edit)
-        r = box.exec(f"rm -f .out.tar; set --; for f in {names}; do if [ -e \"$f\" ] || [ -L \"$f\" ]; then set -- \"$@\" \"$f\"; "
-                     "fi; done; if [ $# = 0 ]; then tar -cf .out.tar -T /dev/null; else "
-                     f"tar -cf .out.tar --exclude=./.shell --exclude=./out --exclude=./.out.tar --exclude=./{PEERS} \"$@\"; fi", timeout=600)
+        out = f"{box.jobs}/out.tar"
+        # Exit 1 of tar: a file changed meanwhile, some process of the agent still writes
+        r = box.exec(f"rm -f '{out}'; set --; for f in {names}; do if [ -e \"$f\" ] || [ -L \"$f\" ]; then set -- \"$@\" \"$f\"; "
+                     f"fi; done; if [ $# = 0 ]; then tar -cf '{out}' -T /dev/null; else "
+                     f"tar -cf '{out}' --hard-dereference --exclude=./{PEERS} \"$@\" || [ $? = 1 ]; fi", timeout=600)
         if not r["success"] or r["returncode"]:
             raise SandboxDead(T("Das Ergebnis kommt nicht aus der Sandbox: {0}", r["stderr"]))
-        self._fetch(box, ".out.tar", target, MAX_BYTES + 20 * 1024 ** 2)
+        self._fetch(box, out, target, MAX_BYTES + 20 * 1024 ** 2)
 
     @staticmethod
     def _fetch(box, path: str, target: Path, most: int) -> None:

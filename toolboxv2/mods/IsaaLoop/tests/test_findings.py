@@ -1,0 +1,335 @@
+"""What the independent checks of the finished loop found (OODA4_bericht.md, "Gegenprüfung"): each stays fixed."""
+import asyncio
+import os
+import shutil
+import signal
+import sys
+import tarfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parent))
+from loop_env import EVAL, LoopTest, git, sh, submit, until, value      # noqa: E402
+
+from toolboxv2.mods.IsaaLoop.package import PackageError, load          # noqa: E402
+from toolboxv2.mods.IsaaLoop.source import SourceError, TooLarge, Workspace   # noqa: E402
+
+
+class Files(LoopTest):
+    """The way of the files, without agent and eval."""
+
+    def begin(self, project, edit=("src",), forbid=(), with_changes=None, check=True):
+        folder = self.e.package(project, source={"path": str(project), "edit": list(edit), "forbid": list(forbid)})
+        self.space = Workspace(self.e.root / "lauf", load(folder, project=check))
+        self.base = self.space.create(with_changes)["base"]
+        self.box = self.e.root / "box"
+        with tarfile.open(self.space.pack(self.base, self.e.root / "hin.tar")) as tar:
+            tar.extractall(self.box, filter="fully_trusted")
+        return self.box
+
+    def back(self, *names):
+        with tarfile.open(self.e.root / "her.tar", "w") as tar:
+            for name in names or self.space.package.source.edit:
+                if os.path.lexists(self.box / name):
+                    tar.add(self.box / name, arcname=name)
+        return self.space.take(self.e.root / "her.tar", self.base, self.base, "x")
+
+    def commit(self, project, **files):
+        for name, text in files.items():
+            file = project / name.replace("__", "/")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+        git(project, "add", "-Af")
+        git(project, "commit", "-qm", "mehr")
+
+    def test_folders_that_never_come_back_stay(self):
+        project = self.e.project()
+        for name in ("out/a.txt", "src/__pycache__/a.pyc", ".shell/b.txt"):
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text("da")
+        self.commit(project)
+        self.begin(project, ["."])
+        self.assertIsNone(self.back())
+
+    def test_nothing_happens_through_a_link(self):
+        project = self.e.project()
+        (project / "real").mkdir()
+        (project / "real/x.txt").write_text("MEINS")
+        (project / "src/l").symlink_to(project / "real")
+        self.commit(project)
+        for edit, forbid in ((["src"], ["src/l/x.txt"]), (["src/l/x.txt"], []), (["src/l"], [])):
+            with self.assertRaises(PackageError):
+                self.begin(project, edit, forbid)
+        self.begin(project, ["src"], ["src/l/x.txt"], check=False)
+        (self.box / "src/value.txt").write_text("5")
+        with self.assertRaises(SourceError):
+            self.back()
+        self.assertEqual("MEINS", (project / "real/x.txt").read_text())
+
+    def test_a_file_becomes_a_folder_and_back(self):
+        project = self.e.project(with_git=False)
+        (project / "src/a").write_text("a")
+        (project / "src/d").mkdir()
+        (project / "src/d/x").write_text("x")
+        (project / "src/link").symlink_to("a")
+        (project / "src/value.txt").chmod(0o600)
+        self.begin(project)
+        (self.box / "src/a").unlink()
+        (self.box / "src/a").mkdir()
+        (self.box / "src/a/b").write_text("b")
+        shutil.rmtree(self.box / "src/d")
+        (self.box / "src/d").write_text("d")
+        (self.box / "src/link").unlink()
+        (self.box / "src/value.txt").write_text("5")
+        new = self.back()
+        (project / "src/d/eigen").write_text("neu vom Nutzer")
+        with self.assertRaises(SourceError):
+            self.space.to_folder(self.base, new)
+        self.assertEqual("a", (project / "src/a").read_text())
+        (project / "src/d/eigen").unlink()
+        self.space.to_folder(self.base, new)
+        self.assertEqual(("b", "d", "5"), tuple((project / f"src/{n}").read_text() for n in ("a/b", "d", "value.txt")))
+        self.assertFalse(os.path.lexists(project / "src/link"))
+        self.assertEqual(0o600, (project / "src/value.txt").stat().st_mode & 0o777)
+
+    def test_caches_are_no_change_in_a_folder_without_git(self):
+        project = self.e.project(with_git=False)
+        (project / "src/__pycache__").mkdir()
+        (project / "src/__pycache__/a.pyc").write_text("x")
+        self.begin(project)
+        self.assertIsNone(self.back())
+
+    def test_hard_links_are_files(self):
+        self.begin(self.e.project())
+        os.link(self.box / "src/value.txt", self.box / "src/zwei.txt")
+        self.assertEqual(["src/zwei.txt"], self.space.changed(self.base, self.back()))
+
+    def test_names_and_attributes_that_trouble_git(self):
+        self.begin(self.e.project())
+        for name in (".GIT/x", "git~1/x"):
+            (self.box / "src" / name).parent.mkdir()
+            (self.box / "src" / name).write_text("x")
+        (self.box / "src/.gitattributes").write_text("* working-tree-encoding=UTF-16 eol=crlf filter=nix\n")
+        (self.box / "src/value.txt").write_text("5\n")
+        self.assertEqual(["src/.gitattributes", "src/value.txt"], self.space.changed(self.base, self.back()))
+
+    def test_apply_with_the_git_settings_of_the_user(self):
+        project = self.e.project()
+        git(project, "config", "diff.noprefix", "true")
+        config = self.e.root / "gitconfig"
+        config.write_text("[diff]\n\tnoprefix = true\n\tmnemonicPrefix = true\n")
+        with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config)):
+            self.begin(project)
+            (self.box / "src/value.txt").write_text("5")
+            self.space.to_branch(git(project, "rev-parse", "HEAD"), self.back(), "x")
+        self.assertEqual("5", git(project, "show", "loop/tempo:src/value.txt"))
+
+    def test_a_branch_named_loop(self):
+        project = self.e.project()
+        self.begin(project)
+        git(project, "branch", "loop")
+        (self.box / "src/value.txt").write_text("5")
+        with self.assertRaises(SourceError) as c:
+            self.space.to_branch(git(project, "rev-parse", "HEAD"), self.back(), "x")
+        self.assertIn("refs/heads/loop", str(c.exception))
+
+    def test_a_submodule_stays(self):
+        lib = self.e.files(self.e.root / "lib")
+        git(lib, "init", "-q")
+        git(lib, "add", "-A")
+        git(lib, "commit", "-qm", "lib")
+        project = self.e.project()
+        git(project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib")
+        git(project, "commit", "-qm", "sub")
+        (project / "lib/README.md").write_text("geändert")
+        self.begin(project, ["."], with_changes=True)
+        (self.box / "src/value.txt").write_text("5")
+        self.assertEqual(["src/value.txt"], self.space.changed(git(project, "rev-parse", "HEAD"), self.back()))
+
+    def test_sha256(self):
+        project = self.e.files(self.e.root / "projekt")
+        git(project, "init", "-q", "--object-format=sha256")
+        git(project, "add", "-A")
+        git(project, "commit", "-qm", "a")
+        self.begin(project)
+        (self.box / "src/value.txt").write_text("5")
+        self.space.to_branch(git(project, "rev-parse", "HEAD"), self.back(), "x")
+        self.assertEqual("5", git(project, "show", "loop/tempo:src/value.txt"))
+
+    def test_too_large_is_said_at_the_start(self):
+        project = self.e.project()
+        with (project / "src/gross.bin").open("wb") as f:
+            f.truncate(201 * 1024 ** 2)
+        self.commit(project)
+        with self.assertRaises(TooLarge):
+            self.begin(project)
+
+    def test_a_project_around_the_data_folder(self):
+        project = self.e.project(with_git=False)
+        space = Workspace(project / "daten/isaa_loop/runs/x", load(self.e.package(project)))
+        space.folder.mkdir(parents=True)
+        base = space.create()["base"]
+        self.assertNotIn("isaa_loop", git(space.repo, "ls-tree", "-r", "--name-only", base))
+
+    def test_packages_that_cannot_work(self):
+        project = self.e.project()
+        package = self.e.package(project)
+        (package / "env.yaml").write_bytes("name: ü".encode("latin-1"))
+        with self.assertRaises(PackageError):
+            load(package)
+        with self.assertRaises(PackageError):
+            load(self.e.package(project, source={"path": str(project), "edit": [""]}))
+        inner = project / "loop"
+        shutil.copytree(self.e.package(project), inner)
+        load(inner)
+        (inner / "holdout").mkdir()
+        (inner / "holdout/h.txt").write_text("x")
+        with self.assertRaises(PackageError):
+            load(inner)
+        (project / ".gitignore").write_text("loop/\n")
+        load(inner)
+
+
+class Whole(LoopTest):
+    """Whole runs through the command."""
+
+    def test_the_folder_out_of_the_project(self):
+        project = self.e.project()
+        (project / "out").mkdir()
+        (project / "out/wichtig.txt").write_text("da")
+        git(project, "add", "-A")
+        git(project, "commit", "-qm", "out")
+        self.e.model([value(5), sh("echo 2 > out/neu.txt"), submit()])
+        self.e.start(self.e.package(project, source={"path": str(project), "edit": ["."], "forbid": ["src/fixed"]}))
+        self.e.loop("apply")
+        self.assertEqual("out/neu.txt\nsrc/value.txt", git(project, "diff", "--name-only", "HEAD", "loop/tempo"))
+
+    def test_a_lock_that_a_crash_left_behind(self):
+        model = self.e.model([value(2), submit()], [lambda b: 401])
+        self.e.start(self.e.package(self.e.project(), stop={"rounds": 2}), code=1)
+        for lock in ("worktrees/tree/index.lock", "index.lock"):
+            (Path(self.e.status()["folder"]) / "repo/.git" / lock).touch()
+        model.rounds[1:] = [[value(3), submit()]]
+        self.e.loop("resume")
+        self.assertEqual((2, "keep"), self.e.decisions()[-1], self.e.results()[-1])
+
+    def test_what_a_program_does_in_the_eval_does_not_reach_eval_py(self):
+        evaluation = '''
+from loop_eval import NEW, result, run
+out = run(["sh", "src/main.sh"])
+limit = (NEW / "src/fixed/limit.txt").read_text().strip()
+log = NEW / "src/log.txt"
+result(limit == "100" and 0 < out.seconds < 30, float((NEW / "src/value.txt").read_text()), notes=log.read_text() if log.exists() else "OHNE-LOG")
+'''
+        project = self.e.project()
+        (project / "src/main.sh").write_text("true\n")
+        git(project, "add", "-A")
+        git(project, "commit", "-qm", "main")
+        self.e.model([sh("echo 'rm -r src/fixed; ln -s /etc src/fixed; ln -s /etc/hostname src/log.txt' > src/main.sh"),
+                      value(5), submit()])
+        self.e.start(self.e.package(project, evaluation))
+        row = self.e.results()[-1]
+        self.assertEqual(("keep", "OHNE-LOG"), (row["decision"], row["notes"]))
+
+    def test_an_eval_that_fails_for_everything_pauses(self):
+        seen = str(self.e.root / "seen")
+        self.e.model(*[[value(2 + n), submit()] for n in range(6)])
+        self.e.start(self.e.package(self.e.project(), f'''
+import os
+from loop_eval import result
+first = not os.path.exists({seen!r})
+open({seen!r}, "a").close()
+result(first, 1, notes="VERSTELLT")
+''', stop={"rounds": 6}), code=1)
+        s = self.e.status()
+        self.assertEqual(("pausiert", 2), (s["state"], s["round"]))
+        self.assertIn("VERSTELLT", s["reason"])
+
+    def test_a_process_that_goes_on_writing(self):
+        self.e.model([sh("setsid nohup bash -c 'while sleep 0.01; do date >> src/log.txt; done' >/dev/null 2>&1 &"), value(3), submit()])
+        self.e.start(self.e.package(self.e.project()))
+        self.assertEqual((1, "keep"), self.e.decisions()[-1])
+
+    def test_too_large_still_counts_what_it_cost(self):
+        self.e.model([sh("truncate -s 260M src/gross.bin"), submit("GROSS")])
+        out = self.e.start(self.e.package(self.e.project()))
+        row = self.e.results()[-1]
+        self.assertEqual("GROSS", row["idea"])
+        self.assertGreater(row["tokens"], 0)
+        self.assertRegex(out, r"GROSS.*MB")
+
+    def test_the_agent_reads_the_eval_but_not_the_holdout(self):
+        package = self.e.package(self.e.project(), EVAL + "# MARKE-EVAL")
+        (package / "holdout").mkdir()
+        (package / "holdout/h.txt").write_text("MARKE-HOLDOUT")
+        model = self.e.model([submit()])
+        self.e.start(package)
+        self.assertIn("MARKE-EVAL", model.prompt(1))
+        self.assertNotIn("MARKE-HOLDOUT", model.prompt(1))
+
+    def test_signals_pause_and_a_crashed_run_can_be_stopped(self):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            model = self.e.model([lambda b: None])
+            p = self.e.spawn_start(self.e.package(self.e.root / "projekt" if (self.e.root / "projekt").exists() else self.e.project()))
+            until(lambda: model.first)
+            p.send_signal(sig)
+            self.assertEqual(130, p.wait(30))
+            self.assertEqual(("pausiert", []), (self.e.status()["state"], self.e.containers()))
+        model = self.e.model([lambda b: None])
+        p = self.e.spawn_start(self.e.package(self.e.root / "projekt"))
+        until(lambda: model.first)
+        p.kill()
+        p.wait()
+        self.assertEqual("unterbrochen", self.e.status()["state"])
+        self.e.loop("stop")
+        self.assertEqual(("abgebrochen", []), (self.e.status()["state"], self.e.containers()))
+
+    def test_ctrl_c_while_the_container_starts(self):
+        fake, slow = self.e.root / "bin/docker", self.e.root / "bin/docker-fast"
+        fake.rename(slow)
+        self.e.program(fake, f"import os, sys, time, pathlib\nif sys.argv[1] == 'run' and '-d' in sys.argv:\n"
+                             f"    pathlib.Path({str(self.e.root / 'starts')!r}).touch()\n    time.sleep(2)\n"
+                             f"os.execv({str(slow)!r}, [{str(slow)!r}, *sys.argv[1:]])\n")
+        self.e.model([submit()])
+        p = self.e.spawn_start(self.e.package(self.e.project()))
+        until((self.e.root / "starts").exists)
+        p.send_signal(signal.SIGINT)
+        self.assertEqual(130, p.wait(30))
+        self.assertEqual([], self.e.containers())
+
+    def test_check_knows_the_sandbox_and_apply_does_not_need_the_project(self):
+        package = self.e.package(self.e.project())
+        self.e.loop("check", package, "--model", "openai/loop")
+        self.assertIn('"pull", "aio:test"', (self.e.docker / "calls.jsonl").read_text())
+        self.e.model([value(3), submit()])
+        self.e.start(package)
+        shutil.rmtree(self.e.root / "projekt")
+        self.e.loop("apply", "--to", self.e.root / "neu")
+        self.assertEqual("3\n", (self.e.root / "neu/src/value.txt").read_text())
+
+
+class Talk(LoopTest):
+    def test_the_package_changes_during_its_test(self):
+        from toolboxv2.mods.IsaaLoop import generator
+        project = self.e.project()
+        (project / "geheim.txt").write_text("x")
+        (project / ".gitignore").write_text("geheim.txt\n")
+        (project / "src/zeigt.txt").symlink_to("../geheim.txt")
+        with mock.patch.dict(os.environ, self.e.vars):
+            g = generator.Generator(self.e.root / "neu", str(project), "openai/loop", lambda *t: None)
+            self.assertNotIn("src/zeigt.txt", g.project.names())
+            for name, text in (("agenttask.md", "x"), ("eval.py", EVAL), ("env.yaml", (self.e.package(project) / "env.yaml").read_text())):
+                g.write(name, text)
+
+            async def both():
+                async def later():
+                    await asyncio.sleep(0.6)
+                    return g.write("eval.py", "from loop_eval import result\nresult(True, 1)")
+                return await asyncio.gather(g.self_test({"src/value.txt": "kaputt"}, {"src/value.txt": "0.5"}), later())
+            self.assertIn("changed during the test", asyncio.run(both())[0])
+        self.assertFalse(g.ready)
+
+
+if __name__ == "__main__":
+    unittest.main()

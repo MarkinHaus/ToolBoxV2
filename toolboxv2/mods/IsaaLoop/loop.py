@@ -8,9 +8,11 @@ import json
 import os
 import random
 import shutil
+import tarfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -19,11 +21,12 @@ from toolboxv2.mods.isaa.base.bench.core import write_atomic
 from toolboxv2.tb_web import runs
 
 from .agent import Agent, ModelDead, SandboxDead, Work
-from .evalrun import DockerError, Eval, Verdict, alive, image
+from .evalrun import DockerError, Eval, Verdict, alive, image, processors, sandbox_image
 from .package import Package, load
-from .source import TooLarge, Workspace
+from .source import SourceError, TooLarge, Workspace
 
 JOB = "isaa_loop"
+SUSPICIOUS = 3                                          # so many states in a row that do not pass: look at the start again
 
 
 class LoopError(RuntimeError):
@@ -71,7 +74,11 @@ def missing(package: Package, model: str) -> list[str]:
             out.append(T("limits.memory: {0} mal {1} Agent(s) ist mehr als dieser Rechner hat", memory, package.mode.agents))
     try:
         alive()
+        cpus, most = package.limits.cpus, processors()
+        if cpus and most and cpus > most:
+            out.append(T("limits.cpus: {0} ist mehr als docker hat ({1})", f"{cpus:g}", most))
         image(package)
+        sandbox_image()
     except DockerError as e:
         out.append(str(e))
     return out
@@ -88,8 +95,7 @@ class Run:
     # -- files ----------------------------------------------------------------------
     @property
     def package(self) -> Package:
-        package = load(self.folder / "package")
-        return package
+        return load(self.folder / "package", project=False)     # the run has its own copy of the project
 
     @property
     def state(self) -> dict:
@@ -137,7 +143,7 @@ class Run:
         if job is None:
             return state["ended"] or runs.PAUSED
         if job.status in (runs.RUNS, runs.WAITS) and not self.working:
-            return "unterbrochen"
+            return state["ended"] or "unterbrochen"
         return job.status
 
     def summary(self) -> dict:
@@ -177,7 +183,46 @@ def _lines(rows: list[dict]) -> str:
 
 
 # -- start and go on ------------------------------------------------------------------
-def create(folder, model: str, with_changes: bool | None = None) -> Run:
+def _adjust(folder: Path, rounds: int | None, minutes: float | None) -> None:
+    """Other limits for the package of a run; the one of the user stays as it is."""
+    import yaml
+    file = folder / "env.yaml"
+    before = file.read_text(encoding="utf-8")
+    env = yaml.safe_load(before)
+    if rounds is not None:
+        env["stop"]["rounds"] = rounds
+    if minutes is not None:
+        env["time"]["round_min"] = minutes
+    file.write_text(yaml.safe_dump(env, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    try:
+        load(folder, project=False)
+    except PackageError:
+        file.write_text(before, encoding="utf-8")
+        raise
+
+
+def _more(run: Run, rounds: int | None, minutes: float | None) -> None:
+    """Go on with other limits, also when the run came to its end."""
+    state = run.state
+    if rounds is not None and rounds <= state["round"]:
+        raise LoopError(T("{0} Runden sind schon gelaufen. Gib mit --rounds an, wie viele es insgesamt werden sollen", state["round"]))
+    if state["ended"] == runs.CANCELLED or run.status == runs.CANCELLED:
+        raise LoopError(T("{0} ist beendet", run.id))
+    before = run.package
+    _adjust(run.folder / "package", rounds, minutes)
+    if rounds is not None:                              # wanted: so many rounds more, improvement or not
+        state["idle"] = 0
+    if state["ended"]:
+        if reason := _over(run.package, state):
+            _adjust(run.folder / "package", before.stop.rounds, before.time.round_min)
+            raise LoopError(T("{0} bleibt beendet, die Grenze {1} ist erreicht", run.id, reason))
+        run.info["job"] = ""                            # the old one is done, it gets a new one
+    run.info["stop"] = run.package.stop.model_dump(exclude_none=True)
+    run._write("run.json", run.info)
+    run._write("state.json", state | {"ended": "", "reason": ""})
+
+
+def create(folder, model: str, with_changes: bool | None = None, rounds: int | None = None, minutes: float | None = None) -> Run:
     """Copy the package, take the source, measure where it starts. Blocks as long as the eval takes."""
     package = load(folder)
     if problems := missing(package, model):
@@ -194,6 +239,7 @@ def create(folder, model: str, with_changes: bool | None = None) -> Run:
             env["source"]["path"] = str(package.root)
             (own / "env.yaml").write_text(yaml.safe_dump(env, allow_unicode=True, sort_keys=False), encoding="utf-8")
         start = package.root
+        _adjust(own, rounds, minutes)
         package = load(own)
         space = Workspace(target, package)
         commits = space.create(with_changes)
@@ -220,8 +266,32 @@ def create(folder, model: str, with_changes: bool | None = None) -> Run:
     return Run(id_)
 
 
-def begin(run: Run) -> runs.Run:
-    """Let this process work on the run, also after a pause or a crash. A Runner has to be started for it."""
+def begin(run: Run, rounds: int | None = None, minutes: float | None = None) -> runs.Run:
+    """Let this process work on the run, also after a pause or a crash. A Runner has to be started for it.
+    rounds: how many there will be in total, with it a run that is done goes on; minutes: the time of a round"""
+    with _claim(run):
+        if (rounds or minutes) and not run.working:
+            _more(run, rounds, minutes)
+        return _begin(run)
+
+
+@contextmanager
+def _claim(run: Run):
+    """Two processes at the same moment: only one of them may look and sign in."""
+    door = run.folder / "claim"
+    if door.exists() and time.time() - door.stat().st_mtime > 30:       # left behind by a crash
+        door.rmdir()
+    try:
+        door.mkdir()
+    except FileExistsError:
+        raise LoopError(T("{0} läuft schon", run.id)) from None
+    try:
+        yield
+    finally:
+        door.rmdir()
+
+
+def _begin(run: Run) -> runs.Run:
     if run.working:
         raise LoopError(T("{0} läuft schon", run.id))
     if run.state["ended"] or run.status in (runs.DONE, runs.CANCELLED):
@@ -306,6 +376,7 @@ async def _job(active, id: str) -> dict:
     space = Workspace(run.folder, package)
     test = Eval(run.folder, package, space, run.id, run.info["base"])
     agents = _agents(run, package)
+    space.unlock()
     for agent in agents:
         agent.folder.mkdir(exist_ok=True)
     for name in ("results.jsonl", "exchange.jsonl"):    # without the lines of a round that was cut off
@@ -365,10 +436,7 @@ async def _round(run: Run, package: Package, space: Workspace, test: Eval, agent
     async def one(agent: Agent, mine: dict):
         start, given = time.monotonic(), peer if mine["agent"] in to else None
         archive = await asyncio.to_thread(space.pack, mine["commit"], agent.folder / "state.tar", given and given["commit"])
-        try:
-            work = await agent.work(archive, mine, [r for r in rows if r["agent"] == mine["agent"]], number, given)
-        except TooLarge as e:
-            work = e
+        work = await agent.work(archive, mine, [r for r in rows if r["agent"] == mine["agent"]], number, given)
         return work, time.monotonic() - start
     works = await _all([one(*x) for x in zip(agents, state["agents"])])
     for agent in agents:
@@ -383,7 +451,7 @@ async def _round(run: Run, package: Package, space: Workspace, test: Eval, agent
         mine["idle"] += 1
         if row["decision"] in ("keep", "adopted"):
             other = known.get(space.same(row["commit"])) if row["decision"] == "adopted" else None
-            before = {k: mine[k] for k in ("round", "score", "commit", "idea", "idle")}
+            before = {k: mine[k] for k in ("round", "score", "commit", "idea", "idle", "sure")}
             mine.update(round=number, score=row["score"], commit=row["commit"], idea=other["idea"] if other else row["idea"],
                         sure=bool(other and other["sure"]), before=before)
             if not other:
@@ -426,12 +494,14 @@ async def _exchange(package: Package, space: Workspace, test: Eval, state: dict,
         if owner["sure"]:
             break
         verdict = await _measured(test, best["commit"])
-        if not verdict.passed or not package.better(verdict.score, owner["before"]["score"]):
-            owner.update(owner["before"])               # it was luck: back to the state before
+        before = owner["before"]
+        if not verdict.passed or before and not package.better(verdict.score, before["score"]):
+            # It was luck: back to the state before, or to the start if that one was luck too
+            back = before or {**{k: state["base"][k] for k in ("round", "score", "commit")}, "idea": "", "sure": True}
+            owner.update({"sure": False, **back}, before=None)
         else:
             worse = min if package.score.direction == "max" else max
-            owner["score"] = worse(owner["score"], verdict.score)
-        owner["sure"] = True
+            owner.update(score=worse(owner["score"], verdict.score), sure=True)
         state["best"] = _best(package, state["base"], state["agents"])
     chance = random.Random(f"{package.seed}-{number}")
     others.sort(key=lambda a: (-a["idle"], chance.random()))
@@ -444,16 +514,18 @@ async def _judge(run: Run, package: Package, space: Workspace, test: Eval, mine:
     many = package.mode.agents > 1
 
     def row(commit, verdict, decision):
-        done = isinstance(work, Work)
-        return _row(number, mine["agent"], commit, verdict, decision, work.idea if done else "", work.tokens if done else 0, 0)
-    if isinstance(work, TooLarge):
-        return row(mine["commit"], Verdict(False, None, notes=str(work)), "discard")
+        return _row(number, mine["agent"], commit, verdict, decision, work.idea, work.tokens, 0)
+    if work.archive is None:
+        return row(mine["commit"], Verdict(False, None, notes=work.notes), "discard")
     who = f"round {number}, agent {mine['agent']}" if many else f"round {number}"
     try:
         new = await asyncio.to_thread(space.take, work.archive, mine["commit"], run.info["base"],
                                       f"{who}: {work.idea or 'no idea given'}"[:500])
-    except TooLarge as e:
-        return row(mine["commit"], Verdict(False, None, notes=str(e)), "discard")
+    except (SourceError, tarfile.TarError, KeyError, FileExistsError, NotADirectoryError, IsADirectoryError, shutil.Error) as e:
+        # Files that no project can have. Anything else that git reports is not the fault of the agent
+        if type(e) is SourceError and "invalid path" not in str(e):
+            raise
+        return row(mine["commit"], Verdict(False, None, notes=f"{type(e).__name__}: {e}"), "discard")
     if new is None and work.failed:                     # would fail the same way in every round
         raise Broken(T("Der Agent bricht ab: {0}", f"{type(work.failed).__name__}: {work.failed}"))
     if new is None:
@@ -471,9 +543,11 @@ async def _judge(run: Run, package: Package, space: Workspace, test: Eval, mine:
 
 
 async def _measured(test: Eval, commit: str) -> Verdict:
-    """Without a result: its fault or that of the eval?"""
+    """Without a result, or failed again and again: its fault or that of the eval?"""
     verdict = await _measure(test, commit)
-    if verdict.crashed:
+    test.failed = 0 if verdict.passed else test.failed + 1
+    if verdict.crashed or test.failed == SUSPICIOUS:
+        test.failed = 0
         again = await _measure(test, test.base)
         if not again.passed:
             raise Broken(T("Das Eval ist kaputt, auch der Ausgangsstand besteht nicht mehr: {0}", again.notes))

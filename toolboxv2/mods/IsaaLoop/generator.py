@@ -67,10 +67,11 @@ env.yaml (unknown fields are errors):
 
 eval.py runs as root in a fresh container without network:
   from loop_eval import NEW, BASE, HOLDOUT, REPEAT, run, result
-  out = run(["python", "-m", "pytest", "-q"], cwd=NEW)      # code of the project only with run(), never by import
+  out = run(["python", "-m", "pytest", "-q"], cwd=NEW)      # code of the project only with run(), never by import;
+                                                            # out.seconds: how long that program took
   result(out.returncode == 0, score=1.0, metrics={}, notes=out.stdout[-500:])
 NEW is the changed state, BASE the start of the run, HOLDOUT the folder holdout/ of the package, which only eval.py can \
-read. Everything the project prints can be faked by the agent: check the behaviour, take the time in eval.py, compare \
+read. Everything the project prints can be faked by the agent: check the behaviour, take the time with run(...).seconds or in eval.py, compare \
 NEW with BASE where that takes out the noise of the machine. Tests of the project belong into source.forbid.
 
 Without a project the first files lie in start/ of the package. From nothing (edit: ["."], no start/) eval.py has to \
@@ -103,7 +104,7 @@ class Project:
     def _open(self, name: str) -> bool:
         path = self.root / name
         return not any(fnmatch.fnmatch(p.lower(), s) for p in PurePosixPath(name).parts for s in SECRET) \
-            and ".git" not in PurePosixPath(name).parts and path.is_file() and path.resolve().is_relative_to(self.root)
+            and ".git" not in PurePosixPath(name).parts and path.is_file() and path.resolve() == path
 
     def text(self, name: str) -> str | None:
         """None: not a text."""
@@ -314,6 +315,7 @@ class Generator:
         return f"Passed. min_delta is now {report['min_delta']:g}. Measured: {json.dumps(report)}"
 
     async def _try(self, package: Package, variants: dict) -> tuple[list[str], dict]:
+        tested = self.fingerprint()
         self.tell(T("Selbsttest: Eval-Image wird bereitgestellt …"))
         await asyncio.to_thread(image, package)
         eval_min, package.time.eval_min = package.time.eval_min, max(package.time.eval_min, LONGEST_MIN)
@@ -359,6 +361,8 @@ class Generator:
         if eval_min < need:
             problems.append(f"time.eval_min is {eval_min:g}, the eval took up to {max(seconds):.1f} s here. At least three "
                             f"times that: eval_min {_up(need):g}")
+        if self.fingerprint() != tested:
+            problems.append("the package changed during the test. Call self_test again, and nothing else at the same time")
         if not problems:
             file = self.folder / "env.yaml"
             env = yaml.safe_load(file.read_text(encoding="utf-8"))

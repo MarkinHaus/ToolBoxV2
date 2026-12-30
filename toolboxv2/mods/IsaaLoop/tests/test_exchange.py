@@ -42,7 +42,7 @@ class Exchange(unittest.TestCase):
         def measure(commit):
             measured.append(commit)
             return Verdict(again[commit] is not None, again[commit])
-        to = asyncio.run(asyncio.wait_for(loop._exchange(package, SimpleNamespace(same=str), SimpleNamespace(measure=measure),
+        to = asyncio.run(asyncio.wait_for(loop._exchange(package, SimpleNamespace(same=str), SimpleNamespace(measure=measure, failed=0),
                                                          state, number), 10))
         return to, measured
 
@@ -53,6 +53,14 @@ class Exchange(unittest.TestCase):
             self.assertEqual(([1, 3], ["c1", "c2"]), self.go(p, s, {"c1": second, "c2": 20}))
             self.assertEqual((0, 10, "base"), tuple(s["agents"][0][k] for k in ("round", "score", "commit")))
             self.assertEqual((2, 20), (s["best"]["agent"], s["best"]["score"]))
+
+    def test_what_was_measured_once_is_measured_before_it_goes_out(self):
+        p = self.package()
+        s = self.state(p, 50, None, None)
+        before = {"round": 1, "score": 30, "commit": "b1", "idea": "", "idle": 0, "sure": False}
+        s["agents"][0].update(round=2, before=before)
+        self.assertEqual(([2, 3], ["c1", "b1"]), self.go(p, s, {"c1": 12, "b1": 25}, 3))
+        self.assertEqual((25, "b1", True), tuple(s["agents"][0][k] for k in ("score", "commit", "sure")))
 
     def test_nobody_has_anything_left(self):
         p = self.package()

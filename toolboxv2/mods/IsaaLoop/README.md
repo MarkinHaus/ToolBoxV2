@@ -17,6 +17,8 @@ python -m toolboxv2.mods.IsaaLoop start <paket> --model <anbieter/modell>
 | `start <paket>` | misst den Ausgangsstand, dann laufen die Runden. Strg+C pausiert |
 | `status [lauf] [--json]` | alle Läufe oder einer |
 | `pause` · `resume` · `stop [lauf]` | nach der Runde anhalten · weiter · endgültig beenden |
+| `start`/`resume` mit `--rounds N` | so viele Runden **insgesamt**, statt der Zahl aus dem Paket. Mit `resume` geht so auch ein fertiger Lauf weiter |
+| `start`/`resume` mit `--minutes M` | so lange darf eine Runde dauern |
 | `apply [lauf]` | besten Stand übernehmen: Branch `loop/<name>`, Dateien nach Rückfrage, oder `--to <ordner>` |
 | `ui [--port 8792]` | alles davon im Browser, siehe unten |
 
@@ -41,6 +43,14 @@ Jeder Agent hat eigenen Container und eigenen Stand. Am Anfang einer Runde bekom
 
 Offene Änderungen im Git-Projekt: `start` verlangt `--with-changes` (sie gehören zum Ausgangsstand) oder `--only-committed` (sie bleiben außen vor).
 
+Helfer für einen Agent:
+
+```yaml
+mode: {team: shared}      # off, shared oder isolated
+```
+
+Der Agent verteilt dann Teilaufgaben an bis zu 4 Helfer gleichzeitig. `shared`: alle arbeiten im selben Ordner. `isolated`: jeder bekommt eine Kopie, der Agent übernimmt, was gut ist. Container, Rundenzeit und Tokens teilen sich alle.
+
 ## Im Browser
 
 ```bash
@@ -52,9 +62,11 @@ Dann `http://127.0.0.1:8792` öffnen. Nur dieser Rechner kommt darauf.
 | Bereich | Was du dort machst |
 |---|---|
 | Neues Paket | Gespräch mit dem Generator, am Ende `Freigeben`. `Unterbrechen` lässt den Entwurf liegen, derselbe Name setzt ihn fort |
-| Lauf starten | Paket wählen. Bei offenen Änderungen im Projekt fragt die Seite nach |
-| Lauf | Score je Agent, wer wessen Stand bekam, alle Runden. Pause, Weiter, Beenden, besten Stand übernehmen |
+| Lauf starten | Paket wählen, auf Wunsch andere Runden und Minuten. Bei offenen Änderungen im Projekt fragt die Seite nach |
+| Lauf | Score je Agent, wer wessen Stand bekam, alle Runden. Pause, Weiter, Beenden, mehr Runden, besten Stand übernehmen |
 | Runde anklicken | Unterschied zum Stand davor oder zum Anfang, dazu jeder Schritt des Agents und die Bilder, die er sich angesehen hat. Die laufende Runde siehst du live |
+
+Auf schmalen Bildschirmen liegen die Bereiche hinter Reitern am unteren Rand: Neu, Läufe, Lauf, Runden, Details.
 
 Läufe laufen weiter, wenn du die UI beendest. Ein offenes Gespräch endet mit ihr, der Entwurf bleibt. Neue Pakete liegen im Datenordner unter `isaa_loop/packages/`.
 
@@ -78,3 +90,11 @@ result(tests.returncode == 0, score=1.0, metrics={}, notes=tests.stdout[-500:])
 ```
 
 Projekt-Code immer über `run(…)` starten: Er läuft als anderer Nutzer und kann weder `holdout/` lesen noch das Ergebnis schreiben. Ein `import` des Projekts in `eval.py` hebt diesen Schutz auf.
+
+| Regel für `eval.py` | Grund |
+|---|---|
+| Nach jedem `run(…)` sind die Pfade aus `forbid` wieder wie im Original, und Links, die aus `NEW` hinausführen, sind weg | gestarteter Code darf sie nicht für `eval.py` verstellen |
+| Zeiten mit `run(…).seconds` messen | zählt nur das Programm, nicht das Aufräumen danach |
+| Der Agent liest `eval.py`, `holdout/` sieht er nicht | was er nicht wissen soll, gehört nach `holdout/`. Liegt das Paket im Projekt, muss `holdout/` von Git ignoriert sein |
+
+Submodule bleiben für Agents und Eval leer, `start` sagt es.

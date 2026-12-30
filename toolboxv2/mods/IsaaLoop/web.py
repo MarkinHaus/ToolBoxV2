@@ -187,6 +187,19 @@ def _text(d: dict, key: str) -> str:
     return str(d.get(key) or "").strip()
 
 
+def _limits(d: dict) -> list[str]:
+    """rounds and minutes as options of the command"""
+    out = []
+    for key, kind, name in (("rounds", int, T("Runden")), ("minutes", float, T("Minuten je Runde"))):
+        if text := _text(d, key):
+            try:
+                assert 0 < kind(text) < float("inf")
+            except (ValueError, AssertionError):
+                raise ValueError(T("{0}: {1} ist keine positive Zahl", name, text)) from None
+            out += [f"--{key}", text]
+    return out
+
+
 def build_app():
     from toolboxv2.tb_web import FastTB
     app = FastTB(title="isaa loop")
@@ -229,6 +242,7 @@ def build_app():
         d = _body(request)
         if not _text(d, "package"):
             raise ValueError(T("Kein Paket gewählt"))
+        limits = _limits(d)
         folder, with_changes = Path(_text(d, "package")).expanduser(), d.get("changes")
 
         def go():
@@ -237,7 +251,7 @@ def build_app():
                     and (count := len(changes(package.root))):
                 return 409, {"undecided": count, "error": T("{0} Änderungen in {1} sind nicht committet.", count, package.root)}
             flag = [] if with_changes is None else ["--with-changes" if with_changes else "--only-committed"]
-            s = Start(package.name, "start", folder, *(["--model", _text(d, "model")] if _text(d, "model") else []), *flag)
+            s = Start(package.name, "start", folder, *(["--model", _text(d, "model")] if _text(d, "model") else []), *flag, *limits)
             starts[s.id] = s
             return {"id": s.id}
         return await asyncio.to_thread(go)
@@ -269,7 +283,7 @@ def build_app():
     async def act(run_id: str, action: str, request):
         run = _run(run_id)
         if action == "resume":
-            s = Start(run.id, "resume", run.id)
+            s = Start(run.id, "resume", run.id, *_limits(_body(request)))
             for _ in range(150):
                 await asyncio.sleep(0.1)
                 if s.process.poll() is not None or run.working:

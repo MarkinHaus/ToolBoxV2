@@ -143,6 +143,56 @@ class Browser(WebCase):
         self.page.locator("#chart rect").nth(1).hover()
         self.sees(".tip", "Agent 2")
 
+    def test_more_rounds(self):
+        self.e.model([value(2), submit("EINS")], [value(3), submit("ZWEI")], [value(4), submit("DREI")])
+        self.page.fill("#rounds", "2")
+        self.page.fill("#minutes", "5")
+        self.begin(self.e.package(self.e.project(), stop={"rounds": 1}))
+        self.sees("#head", "fertig")
+        self.sees("#tiles", "2/2")
+        self.page.fill("#more", "3")
+        self.click("Mehr Runden laufen lassen")
+        self.sees("#tiles", "3/3")
+        self.sees("#head", "fertig")
+        self.sees("#rows", "DREI")
+
+    def test_on_a_phone_one_part_at_a_time(self):
+        self.page.set_viewport_size({"width": 375, "height": 740})
+        tab = lambda name: self.page.locator("#tabs").get_by_role("button", name=name, exact=True)      # noqa: E731
+
+        def seen():
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 375)
+            return [x for x in ("#new", "#start", "#runs", "#tiles", "#chart", "#rows", "#diff", "#log") if self.page.locator(x).is_visible()]
+        self.assertEqual(["#start", "#runs"], seen())
+        self.expect(tab("Runden")).to_be_disabled()
+        tab("Neu").click()
+        self.assertEqual(["#new"], seen())
+        tab("Läufe").click()
+        self.e.model([sh("echo MARKE-1"), value(3), submit("IDEE-1 " + "langesWort" * 12)], [value(2), submit("IDEE-2")])
+        self.begin(self.e.package(self.e.project(), stop={"rounds": 2}))
+        self.sees("#runs", "fertig")
+        self.page.locator("#runs button").click()
+        self.expect(self.page.locator("#tiles")).to_be_visible()
+        self.expect(tab("Lauf")).to_have_attribute("aria-current", "page")
+        self.assertEqual(["#tiles", "#chart"], seen())
+        tab("Runden").click()
+        self.assertEqual(["#rows"], seen())
+        self.page.locator("[data-row='1-1'] button").click()
+        self.sees("#diff .add", "3")
+        self.assertEqual(["#diff"], seen())
+        self.click("Protokoll")
+        self.sees("#log", "MARKE-1")
+        self.assertEqual(["#log"], seen())
+        self.page.reload()
+        self.expect(self.page.locator("#tiles")).to_be_visible()        # the run is in the address
+        self.page.set_viewport_size({"width": 1280, "height": 900})
+        self.assertFalse(self.page.locator("#tabs").is_visible())
+        self.assertTrue({"#new", "#start", "#runs", "#tiles", "#rows"} <= {*seen_all(self.page)})
+
+
+def seen_all(page):
+    return [x for x in ("#new", "#start", "#runs", "#tiles", "#rows") if page.locator(x).is_visible()]
+
 
 if __name__ == "__main__":
     unittest.main()

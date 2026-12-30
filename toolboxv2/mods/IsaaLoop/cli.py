@@ -44,6 +44,15 @@ def _ask(question: str) -> str:
     return sys.stdin.readline().strip().lower()
 
 
+def _positive(kind):
+    def number(text):
+        if not 0 < (value := kind(text)) < float("inf"):
+            raise ValueError
+        return value
+    number.__name__ = T("positive Zahl")                # argparse: "invalid ... value"
+    return number
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m toolboxv2.mods.IsaaLoop",
                                 description=T("Ein Agent verbessert ein Projekt Runde für Runde, ein festes Eval entscheidet."))
@@ -62,15 +71,19 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--source", type=Path, help=T("Projekt-Ordner; ohne: kein Projekt"))
     s.add_argument("--json", action="store_true", help=T("für Programme"))
     add("check", check, T("Paket und Rechner prüfen, nichts starten"), run=False)
+    def limits(s):
+        s.add_argument("--rounds", type=_positive(int), help=T("so viele Runden insgesamt, statt der Zahl aus dem Paket"))
+        s.add_argument("--minutes", type=_positive(float), help=T("so lange darf eine Runde dauern, statt der Zeit aus dem Paket"))
     s = add("start", start, T("Ausgangsstand messen und loslegen; Strg+C pausiert"), run=False)
     g = s.add_mutually_exclusive_group()
     g.add_argument("--with-changes", dest="changes", action="store_const", const=True,
                    help=T("Änderungen, die nicht committet sind, gehören zum Ausgangsstand"))
     g.add_argument("--only-committed", dest="changes", action="store_const", const=False,
                    help=T("Der Ausgangsstand ist der letzte Commit"))
+    limits(s)
     add("status", status, T("Läufe zeigen")).add_argument("--json", action="store_true", help=T("für Programme"))
     add("pause", pause, T("Nach der laufenden Runde anhalten"))
-    add("resume", resume, T("Nach der letzten fertigen Runde weitermachen"))
+    limits(add("resume", resume, T("Nach der letzten fertigen Runde weitermachen; mit --rounds auch, wenn alle Runden gelaufen sind")))
     add("stop", stop, T("Endgültig beenden, der beste Stand bleibt"))
     s = add("apply", apply, T("Den besten Stand übernehmen"))
     s.add_argument("--yes", action="store_true", help=T("nicht nachfragen"))
@@ -123,34 +136,40 @@ def check(a) -> int:
 def start(a) -> int:
     from . import loop
     say(T("Ausgangsstand wird gemessen …"))
-    return _follow(loop.create(a.package, a.model, a.changes))
+    return _follow(loop.create(a.package, a.model, a.changes, a.rounds, a.minutes))
 
 
 def resume(a) -> int:
     from . import loop
-    return _follow(loop.get(a.run))
+    return _follow(loop.get(a.run), a.rounds, a.minutes)
 
 
 def _line(row: dict, many: bool = False) -> str:
     score = "-" if row["score"] is None else f"{row['score']:g}"
-    text = " ".join((row["idea"] or row["notes"]).split())[:100]
+    text = " ".join(row["idea"].split())[:100]
+    if row["score"] is None or not text:                # why it does not count
+        text = " · ".join(x for x in (text, " ".join(row["notes"].split())[-160:]) if x)
     who = (f"Agent {row['agent']}" if row["agent"] else "").ljust(10) if many else ""
     return f"{row['round']:>4}  {who}{row['decision']:<8} {score:>10}  {text}"
 
 
-def _follow(run) -> int:
+def _follow(run, rounds=None, minutes=None) -> int:
     """Work on the run in this process until it is over or paused."""
     from toolboxv2.tb_web import runs
 
     from . import loop
-    job, pressed = loop.begin(run), []
+    job, pressed = loop.begin(run, rounds, minutes), []
     runner = runs.Runner()
 
     def ctrl_c(*_):
         pressed.append(1)
         loop.interrupted.set()
         runner._interrupt(job.id)
-    signal.signal(signal.SIGINT, ctrl_c)
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):        # the terminal closes: pause too
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), ctrl_c)
+    if links := run.info.get("submodules"):
+        say(T("Submodule bleiben für die Agents und das Eval leer: {0}", ", ".join(links)))
     say(T("Lauf {0}, Modell {1}. Strg+C pausiert.", run.id, run.info["model"]))
     shown, many = 0, len(run.state["agents"]) > 1
     runner.start()
