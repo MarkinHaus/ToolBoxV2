@@ -7,6 +7,7 @@ import signal
 import sys
 import time
 import traceback
+from contextlib import suppress
 from pathlib import Path
 
 from toolboxv2.tb_core.lang import T
@@ -272,8 +273,9 @@ def apply(a) -> int:
     if best["commit"] == info["base"]:
         raise loop.LoopError(T("Es gibt nichts zu übernehmen, der Ausgangsstand ist noch der beste"))
     if a.to:
-        space.to_new(best["commit"], a.to.expanduser().resolve())
-        say(T("Kopiert nach {0}", a.to))
+        to = a.to.expanduser().resolve()
+        space.to_new(best["commit"], to)
+        say(T("Kopiert nach {0}", to))
         return 0
     if package.source.path is None:
         raise SourceError(T("Der Lauf hat kein Projekt. Gib mit --to <ordner> an, wohin das Ergebnis soll."))
@@ -307,6 +309,7 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         return 130
     except Exception as e:
-        traceback.print_exc()
         say(T("Unerwarteter Fehler: {0}. Einzelheiten in {1}", f"{type(e).__name__}: {e}", log))
+        with suppress(OSError):                         # the disk with the log may be full
+            traceback.print_exc()
         return ERRORS

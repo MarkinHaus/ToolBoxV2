@@ -188,6 +188,7 @@ class Runs(WebCase):
         id_ = self.start(package)
         self.assertEqual("none", self.reaches(id_, "fertig")["kind"])
         self.assertTrue(self.refused(400, f"/api/runs/{id_}/apply", {})["error"])
+        self.assertIn("ergebnis", self.refused(400, f"/api/runs/{id_}/apply", {"to": "ergebnis"})["error"])
         to = self.e.root / "ergebnis"
         self.http(f"/api/runs/{id_}/apply", {"to": str(to)})
         self.assertEqual("4\n", (to / "a.txt").read_text())

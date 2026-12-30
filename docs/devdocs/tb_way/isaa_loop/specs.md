@@ -324,3 +324,12 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T87 | Der Loop arbeitet nur in dem Repo, das im Paket steht. Was ein Git-Alias oder Hook an Variablen (`GIT_DIR` und andere) mitgibt, gilt nicht |
 | T88 | Was der Nutzer gerade aus Git herausnimmt (`git rm --cached` und ignoriert, etwa `.env`), sieht kein Agent und steht nicht im Branch |
 | T89 | Der Generator schreibt nicht durch Links, die der Nutzer ins Paket gelegt hat |
+
+## 24. Festlegungen aus der achten Gegenprüfung
+
+| # | Festlegung |
+|---|---|
+| T90 | Kann Git ein Repo nicht lesen (fremder Besitzer, verschobener Worktree), startet nichts, und die Meldung von Git erscheint. Es gilt nie als Ordner ohne Git |
+| T91 | Volle Platte beim Übernehmen einer Runde: Pause, kein `discard`. Bei `apply` und `--to` bleibt alles Alte, und es lässt sich wiederholen |
+| T92 | Ein nie geladenes Submodul gilt als unverändert |
+| T93 | In der UI braucht „Übernehmen“ ohne Projekt einen ganzen Pfad; `--to` zeigt den ganzen Pfad |

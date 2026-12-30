@@ -9,6 +9,7 @@ import tempfile
 import uuid
 from pathlib import Path, PurePosixPath
 
+from toolboxv2.mods.isaa.base.bench.core import write_atomic
 from toolboxv2.tb_core.lang import T
 
 from .package import Package, git_env, git_root
@@ -171,6 +172,7 @@ class Workspace:
         status = _status(root)
         new = {n for how, n in status if how == "??"}
         subs = {x.partition("\t")[2] for x in git(root, "ls-files", "-s", "-z", env=env).split("\0") if x.startswith("160000")}
+        idle = {n for n in subs if (root / n).is_dir() and not any((root / n).iterdir())}      # never fetched: unchanged
         subs = {n for n in subs if os.path.lexists(root / n / ".git")}         # still a repository of its own
         dropped = {n for how, n in status if how == "D "}       # the user does not want them in git any more
 
@@ -179,7 +181,7 @@ class Workspace:
             return name in dropped and name not in new or not os.path.lexists(path) \
                 or any((root / p).is_symlink() for p in PurePosixPath(name).parents if p.name) \
                 or path.is_dir() and not path.is_symlink() and name not in subs
-        names = list(dict.fromkeys(n for _, n in status if not n.endswith("/")))    # "/": another repository, never added
+        names = list(dict.fromkeys(n for _, n in status if not n.endswith("/") and n not in idle))    # "/": another repository, never added
         for how, some in ((["--force-remove"], [n for n in names if gone(n)]),
                           (["--ignore-skip-worktree-entries", "--add", "--replace"], [n for n in names if not gone(n)])):
             git(root, *ask, "update-index", *how, "-z", "--stdin", input=b"".join(os.fsencode(n) + b"\0" for n in some), env=env)
@@ -416,8 +418,8 @@ class Workspace:
             return any(untouched(name, s) for s in states)
         if moved := [n for n in names if not ours(n)]:
             raise SourceError(T("Seit dem Start geändert, nichts wurde kopiert: {0}", ", ".join(moved)))
-        note.write_text("\n".join(dict.fromkeys(states[1:])))
         try:
+            write_atomic(note, "\n".join(dict.fromkeys(states[1:])))
             self._copy(root, new, gone)
         except OSError as e:
             raise SourceError(T("Nicht alles ließ sich kopieren: {0}. Behebe das, dann noch einmal übernehmen", e)) from None
@@ -438,15 +440,14 @@ class Workspace:
             if target.is_dir() and not target.is_symlink():
                 shutil.rmtree(target)                   # only empty folders are left in it
             target.parent.mkdir(parents=True, exist_ok=True)
-            if target.is_symlink() or mode == "120000":
-                target.unlink(missing_ok=True)
-            if mode == "120000":
-                target.symlink_to(os.fsdecode(content))
-                continue
-            part = target.with_name(f".{uuid.uuid4().hex}.part")    # a full disk must not cut off the old file
+            part = target.with_name(f".{uuid.uuid4().hex}.part")    # a full disk must not cost the old file
             try:
+                if mode == "120000":
+                    part.symlink_to(os.fsdecode(content))
+                    os.replace(part, target)
+                    continue
                 part.write_bytes(content)
-                rights = (target if target.exists() else part).stat().st_mode & 0o777
+                rights = (target if target.exists() and not target.is_symlink() else part).stat().st_mode & 0o777
                 part.chmod(rights | 0o111 if mode == "100755" else rights & ~0o111)
                 os.replace(part, target)
             except OSError:
@@ -457,4 +458,9 @@ class Workspace:
         if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
             raise SourceError(T("{0} ist nicht leer", folder))
         folder.mkdir(parents=True, exist_ok=True)       # an empty one stays, somebody may stand in it
-        self._fill(best, folder)
+        try:
+            self._fill(best, folder)
+        except BaseException:                           # a half copy would stand in the way of the next try
+            for part in folder.iterdir():
+                _remove(part)
+            raise

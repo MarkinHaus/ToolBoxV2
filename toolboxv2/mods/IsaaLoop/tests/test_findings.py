@@ -466,6 +466,79 @@ class Files(LoopTest):
             self.assertEqual(("dir", "vom Nutzer", number), (os.readlink(project / "src/l"), (project / "src/dir/f").read_text(),
                                                             (project / "src/value.txt").read_text()))
 
+    def test_a_repository_that_git_refuses_is_no_plain_folder(self):
+        from toolboxv2.mods.IsaaLoop.package import git_root
+        project = self.e.project()
+        with mock.patch.dict(os.environ, GIT_TEST_ASSUME_DIFFERENT_OWNER="1", GIT_CONFIG_GLOBAL=os.devnull):
+            for folder in (project, project / "src"):
+                with self.assertRaisesRegex(PackageError, "safe.directory"):
+                    git_root(folder)
+            with self.assertRaises(PackageError):
+                self.begin(project)
+        git(project, "worktree", "add", "-q", "../wt")
+        project.rename(self.e.root / "woanders")
+        with self.assertRaisesRegex(PackageError, "wt"):
+            git_root(self.e.root / "wt")
+        (self.e.root / "leer/.git").mkdir(parents=True)                 # git does not mind either
+        self.assertIsNone(git_root(self.e.root / "leer"))
+
+    def test_a_submodule_that_was_never_fetched(self):
+        project = self.e.project()
+        for id_ in ("1" * 40, "2" * 40):
+            git(project, "update-index", "--add", "--cacheinfo", f"160000,{id_},src/sub")
+            if id_[0] == "1":
+                git(project, "commit", "-qm", "sub")
+        (project / "src/sub").mkdir()
+        self.begin(project, with_changes=True)
+        self.assertIn("2" * 40, git(self.space.repo, "ls-tree", self.base, "src/sub"))
+
+    def test_a_full_disk_costs_nothing_that_was_there(self):
+        project = self.e.project(with_git=False)
+        (project / "src/daten").symlink_to("value.txt")
+        self.begin(project)
+        (self.box / "src/daten").unlink()
+        (self.box / "src/daten").write_text("neu")
+        new, full = self.back(), OSError(28, os.strerror(28))
+        with mock.patch.object(Path, "write_bytes", side_effect=full), self.assertRaises(SourceError):
+            self.space.to_folder(self.base, new)
+        self.assertEqual("value.txt", os.readlink(project / "src/daten"))
+
+        def empties(path, *_, **__):                    # that is what happens on a full disk
+            path.write_bytes(b"")
+            raise full
+        with mock.patch.object(Path, "write_text", empties), self.assertRaises(SourceError):
+            self.space.to_folder(self.base, new)
+        self.assertIn(new, (self.space.folder / "applied").read_text())
+        self.space.to_folder(self.base, new)
+        self.assertEqual("neu", (project / "src/daten").read_text())
+        self.assertFalse((project / "src/daten").is_symlink())
+        self.assertEqual("1\n", (project / "src/value.txt").read_text())
+
+    def test_a_full_disk_is_not_the_fault_of_the_agent(self):
+        from toolboxv2.mods.IsaaLoop import loop
+        self.begin(self.e.project())
+        run, work = mock.Mock(info={"base": self.base}), mock.Mock(idea="", tokens=0, notes="", failed=None)
+
+        def judge(text):
+            self.space.take = mock.Mock(side_effect=shutil.Error([("a", "b", text)]))
+            return asyncio.run(loop._judge(run, self.space.package, self.space, None, {"agent": 1, "commit": self.base}, {}, 1, work))
+        self.assertEqual("discard", judge("[Errno 36] File name too long")["decision"])
+        with self.assertRaisesRegex(loop.Broken, "No space"):
+            judge("[Errno 28] No space left on device")
+
+    def test_a_half_copy_goes_again(self):
+        self.begin(self.e.project())
+        target = self.e.root / "ziel"
+
+        def half(commit, folder):
+            (folder / "sub").mkdir()
+            (folder / "sub/x").write_text("halb")
+            raise SourceError("No space left on device")
+        with mock.patch.object(self.space, "_fill", half), self.assertRaises(SourceError):
+            self.space.to_new(self.base, target)
+        self.space.to_new(self.base, target)
+        self.assertEqual(["README.md", "src"], sorted(f.name for f in target.iterdir()))
+
     def test_an_empty_folder_stays_the_same(self):
         self.begin(self.e.project())
         target = self.e.root / "leer"

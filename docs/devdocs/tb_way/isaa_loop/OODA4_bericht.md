@@ -242,3 +242,15 @@ Auftrag: jede Stelle, die schreibt oder löscht. **8 Fehler (1 schwer, 2 mittel,
 Dazu ist `apply` ohne Git bei vielen Dateien schneller.
 
 **Bekannte Grenze:** Ein Klon mit `--filter` und zugleich sparse checkout geht nicht, weil dem Klon Dateien fehlen. `start` bricht dann mit der Meldung von Git ab.
+
+## Achte Gegenprüfung
+
+Auftrag: Geheimnisse, Datensicherheit, noch nicht geprüfte Abläufe. **7 Fehler (1 schwer, 3 mittel, 3 klein), alle behoben**. `apply` in einer laufenden Runde, vier Läufe zugleich und die Browser-Abläufe mit leerem Repo und ohne Projekt liefen richtig.
+
+| Fund | Lösung |
+|---|---|
+| **Schwer:** Konnte Git ein Repo nicht lesen, galt es als Ordner ohne Git. Ignorierte Dateien wie `.env` gingen ans Modell | startet nicht, sagt warum |
+| Nie geladenes Submodul mit geändertem Zeiger verschwand im Branch | bleibt |
+| Volle Platte beim Übernehmen einer Runde zählte als verworfen | Pause |
+| Volle Platte bei `apply` ohne Git sperrte jedes weitere | wiederholbar |
+| Klein: halbe Kopie bei `--to`, stummes Ende bei voller Platte, relativer Zielordner in der UI | behoben |

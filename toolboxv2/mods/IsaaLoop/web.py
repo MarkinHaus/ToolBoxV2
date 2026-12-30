@@ -309,6 +309,8 @@ def build_app():
         if action not in ("pause", "stop", "apply"):
             raise KeyError(action)
         to = _text(_body(request), "to") if action == "apply" else ""
+        if to and not Path(to).expanduser().is_absolute():
+            raise ValueError(T("{0}: gib den ganzen Pfad an", to))
         return {"text": await asyncio.to_thread(_command, action, run.id, *(["--yes"] if action == "apply" else []),
                                                 *(["--to", to] if to else []))}
 

@@ -4,6 +4,7 @@ A run is a folder `data_root()/isaa_loop/runs/<id>`: run.json (what was started)
 round), results.jsonl, exchange.jsonl, package/, repo/. tb_web.runs executes it and carries pause, stop and progress."""
 import asyncio
 import copy
+import errno
 import json
 import os
 import random
@@ -592,6 +593,8 @@ async def _judge(run: Run, package: Package, space: Workspace, test: Eval, mine:
         # Files that no project can have. Anything else that git reports is not the fault of the agent
         if type(e) is SourceError and "invalid path" not in str(e):
             raise
+        if any(os.strerror(n) in str(e) for n in (errno.ENOSPC, errno.EDQUOT, errno.EIO)):
+            raise Broken(str(e)) from None
         return row(mine["commit"], Verdict(False, None, notes=f"{type(e).__name__}: {e}"), "discard")
     if new is None and work.failed:                     # would fail the same way in every round
         raise Broken(T("Der Agent bricht ab: {0}", f"{type(work.failed).__name__}: {work.failed}"))

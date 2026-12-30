@@ -104,7 +104,13 @@ def git_env() -> dict:
 
 def git_root(folder: Path) -> Optional[Path]:
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, env=git_env(), capture_output=True, text=True)
-    return Path(r.stdout.strip()).resolve() if r.returncode == 0 else None
+    if r.returncode == 0:
+        return Path(r.stdout.strip()).resolve()
+    # Without git nothing is ignored, so a repository that git refuses must never pass for a plain folder
+    for place in (Path(folder).resolve(), *Path(folder).resolve().parents):
+        if (place / ".git").is_file() or (place / ".git/HEAD").exists():
+            raise PackageError(T("Git kann {0} nicht lesen: {1}", place, r.stderr.strip()))
+    return None
 
 
 def _paths(package: Package) -> list[str]:

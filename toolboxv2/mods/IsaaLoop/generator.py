@@ -369,7 +369,7 @@ class Generator:
             file = self.folder / "env.yaml"
             env = yaml.safe_load(file.read_text(encoding="utf-8"))
             env["score"]["min_delta"] = package.score.min_delta
-            file.write_text(yaml.safe_dump(env, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            write_atomic(file, yaml.safe_dump(env, allow_unicode=True, sort_keys=False))
         return problems, report
 
 
