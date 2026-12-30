@@ -69,7 +69,7 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 | # | Regel |
 |---|---|
 | S17 | Automatisch „voll“ bei Anmeldung, Verschlüsselung, `tb_data`, `tb_manifest`, `specs.md`, geänderten bestehenden Tests, neuem `api=True` oder über 400 geänderten Zeilen |
-| S18 | Zeit um: Es wird berichtet, was fertig ist, der Rest steht als „nicht geprüft“ da |
+| S18 | Obergrenze je Lauf: schnell 10 min, voll 40 min. Zeit um: Es wird berichtet, was fertig ist, der Rest steht als „nicht geprüft“ da |
 
 ## 5. Fakten (Programm, ohne LLM, alles parallel)
 
@@ -155,9 +155,9 @@ Beheben: tb -m review --kwargs run=3 fix=F1
 
 | Datei | Inhalt |
 |---|---|
-| `flows/isaa/code_review.py` | Angaben, Ablauf, Bericht |
-| `mods/isaa/extras/review/` | `facts.py` (§5), `states.py` (Kopien, Patch), `places.py` (Docker und lokal), `agents.py` (A, B, C, Fix), `seeds.py` (§7), `report.py` |
-| aus `mods/IsaaLoop` wiederverwendet | Kopie des Projekts (`source.py`), Geduld mit dem Modell, Werkzeuge für die Sandbox |
+| `flows/isaa/code_review.py` | Angaben, Ablauf, Beheben |
+| `mods/isaa/extras/review/` | `facts.py` (§5), `states.py` (Kopien, Patch), `places.py` (Docker und lokal), `agents.py` (A, B, C, Fix), `proof.py` (Tests, Belege), `seeds.py` (§7), `report.py`, `image/` (S12) |
+| aus `mods/IsaaLoop` wiederverwendet | Modellwahl, Geduld mit dem Modell, Sitzung des Agents |
 | `utils/extras/code_analyzer` | `tb analyze diff` |
 
 ## 11. Tests (Phase 5)

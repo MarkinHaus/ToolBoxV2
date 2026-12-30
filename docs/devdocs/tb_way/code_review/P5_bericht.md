@@ -1,6 +1,6 @@
 # Phase 5: Tests für den Code-Review
 
-> Stand: 2026-12-30, **wartet auf Freigabe**. Danach eingefroren. Lesezeit: 4 Minuten.
+> Stand: 2026-12-30, **freigegeben mit Änderungen** (T2, T4, T5, T6, siehe §3). Lesezeit: 4 Minuten.
 > Grundlage: [`specs.md`](specs.md) (freigegeben 2026-12-30). Tests: `toolboxv2/tests/test_isaa/test_review/`.
 
 ## 1. Ergebnis
@@ -12,10 +12,10 @@ tb --test isaa -- -k test_review
 | Datei | Tests | prüft | jetzt |
 |---|---|---|---|
 | `test_review_env.py` | 4 | den Testaufbau selbst | grün, soll so sein |
-| `test_review_facts.py` | 37 | Fakten ohne LLM: Verlust, aufgeweichte Tests, TB-Regeln, Unfertiges, Sicherheit, Stufe | rot |
+| `test_review_facts.py` | 32 | Fakten ohne LLM: Verlust, aufgeweichte Tests, TB-Regeln, Unfertiges, Sicherheit, Stufe | rot |
 | `test_review_run.py` | 22 | Grenzen, Angaben, Fakten im Lauf, Docker und lokal, Bericht | rot |
 | `test_review_proof.py` | 14 | Beweise, versteckte Fehler, „verlässlich“ | rot |
-| `test_review_fix.py` | 10 | Rückfrage, Patch, Ablehnen, Einstellungen im echten Terminal | rot |
+| `test_review_fix.py` | 10 | Patch und seine Prüfung, Ablehnen, Einstellungen im echten Terminal | rot |
 
 Rot, weil es den Flow noch nicht gibt (`[review] not found`, `No module named …extras.review`). Dauer: 1:19 min auf 4 Kernen, sie wird mit dem fertigen Flow länger.
 
@@ -32,12 +32,12 @@ Die Specs lassen das offen, die Tests legen es fest:
 
 | # | Festlegung |
 |---|---|
-| T1 | Agents melden nur über ein Werkzeug: A `suspect`, B `verdict`, C `seed`, Fix-Agent `fixed`. In ihrer Shell liegen `old/` und `new/` |
-| T2 | Ablehnen (S54): bei „Beheben?“ `-F1` eingeben |
+| T1 | Agents melden nur über eigene, flache Werkzeuge: A `suspect`, B `proof_command`, `proof_quote`, `proof_gap`, `reasoned`, `nothing_wrong`, C `seed`, Fix-Agent `fixed`. Der Auftrag erklärt sie mit Beispiel. In ihrer Shell liegen `old/` und `new/` |
+| T2 | Der Lauf fragt nichts. Beheben: `run=3 fix=F1`. „Das ist kein Fehler“: `run=3 reject=F1` |
 | T3 | „Neu rot“ und Verluste stehen auch dann als Fund im Bericht, wenn der Agent nichts sagt |
-| T4 | Eingefroren (S22) ist jeder Test, neben dessen Ordner eine `specs.md` liegt. Neue Tests dort sind erlaubt |
-| T5 | `fix=F1` ohne Terminal schreibt nur den Patch, deine Dateien bleiben |
-| T6 | Geprüft wird das Projekt, aus dem `tb` läuft, wie bei `auto_git_commit` |
+| T4 | Bestehende Tests dauerhaft ändern ist nie erlaubt, zur Probe in der Kopie schon. Neue Tests sind erlaubt |
+| T5 | `fix=F1` ergibt immer einen Patch aus einer Arbeitskopie. Er geht automatisch wieder durch den Review |
+| T6 | Geprüft wird das Projekt, aus dem `tb` läuft, oder der Ordner aus `project=` |
 | T7 | Ein Schlüssel im Code geht auch dann nicht an das LLM, wenn der Agent die Datei selbst liest |
 
 ## 4. Nicht geprüft

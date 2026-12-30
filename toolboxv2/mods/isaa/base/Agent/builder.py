@@ -792,16 +792,17 @@ class FlowAgentBuilder:
     def with_sandbox(self, *, import_dirs: list[str | Path] | None = None,
                      export_dirs: list[str | Path] | None = None,
                      memory: str | None = None, cpus: float | None = None,
-                     alone: bool = False) -> "FlowAgentBuilder":
+                     alone: bool = False, image: str | None = None) -> "FlowAgentBuilder":
         """Host folders the agent may copy into / out of its sandbox, and what its container may use.
 
         import_dirs, export_dirs: None = the default (TB_SANDBOX_*), [] = none at all.
         memory: as for docker, e.g. "4g"; cpus: e.g. 2 or 0.5.
-        alone: its container cannot reach other containers, the internet stays."""
+        alone: its container cannot reach other containers, the internet stays.
+        image: an image with more tools in it, built FROM the one of the sandbox (AIO_IMAGE)."""
         def paths(dirs):
             return None if dirs is None else [str(Path(d).expanduser().resolve()) for d in dirs]
         self.config.sandbox = {"import_dirs": paths(import_dirs), "export_dirs": paths(export_dirs),
-                               "memory": memory, "cpus": cpus, "alone": alone}
+                               "memory": memory, "cpus": cpus, "alone": alone, **({"image": image} if image else {})}
         return self
 
     def _sandbox_options(self):

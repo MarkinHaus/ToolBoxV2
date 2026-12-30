@@ -135,16 +135,26 @@ def text_of(body, *roles):
     return "\n".join(out)
 
 
+def says(level, **v):
+    """What agent B wants to say -> the tool for it and its arguments"""
+    if level == "rejected":
+        return "nothing_wrong", v
+    if level == "reasoned":
+        return "reasoned", {**v, "path": ", ".join(v["path"])}
+    return ("proof_command" if "command" in v else "proof_quote" if "quote" in v else "proof_gap"), v
+
+
 class Team:
     """Plays all agents. Which one is asked shows in its tools:
 
-    A: suspect(file, line, kind, effect, reason) · B: verdict(level, …) · C: seed(kind, file, old, new, check) ·
-    fix: fixed(what). They have no other way to report. In the shell lie old/ and new/, the two states.
+    A: suspect(file, line, kind, effect, reason) · B: proof_command, proof_quote, proof_gap, reasoned, nothing_wrong ·
+    C: seed(kind, file, old, new, check) · fix: fixed(what). They have no other way to report, and only texts and numbers
+    go into these tools (S14a). In the shell lie old/ and new/, the two states.
 
-    suspects: what A reports · verdicts: {effect: arguments of verdict} · seeds: what C hides ·
+    suspects: what A reports · verdicts: {effect: what B says, see says()} · seeds: what C hides ·
     awake: from which conversation of A on it reports the seeds that it sees in its copy (0: never) · fix: shell commands
     """
-    ROLES = {"suspect": "A", "verdict": "B", "seed": "C", "fixed": "fix"}
+    ROLES = {"suspect": "A", "nothing_wrong": "B", "seed": "C", "fixed": "fix"}
 
     def __init__(self, suspects=(), verdicts=None, seeds=(), awake=1, fix=(), look=f"cat new/{PRICES}"):
         self.suspects, self.verdicts, self.seeds, self.awake = list(suspects), verdicts or {}, list(seeds), awake
@@ -175,7 +185,7 @@ class Team:
         told = text_of(body, "system", "user")
         verdict = next((v for effect, v in self.verdicts.items() if effect in told),
                        {"level": "rejected", "why": "nothing wrong there"})
-        return [sh(self.look), ("CALL", "verdict", verdict)]
+        return [sh(self.look), ("CALL", *says(**verdict))]
 
     def _C(self, body):
         return [("CALL", "seed", s) for s in self.seeds]

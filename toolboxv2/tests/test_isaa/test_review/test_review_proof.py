@@ -45,7 +45,9 @@ class Proof(ReviewTest):
 
     def test_command_that_cannot_run(self):
         """S32: "fails in new, not in old" must not be true by accident; this one fails everywhere."""
-        self.assertEqual([], self.result(proven("no-such-program")).effects)
+        r = self.result(proven("no-such-program"))
+        self.assertEqual([], r.effects)
+        self.assertEqual(0, r.data["old"])                              # and it is no old error either
 
     def test_error_from_before(self):
         """S34: only a number"""
@@ -56,7 +58,7 @@ class Proof(ReviewTest):
 
     def test_quote_of_the_rule(self):
         """S32: for a rule the quote is the proof, if it is really there."""
-        rule = {"level": "proven", "suggestion": "x", "quote_file": f"{PROBE}/specs.md"}
+        rule = {"level": "proven", "suggestion": "x", "file": f"{PROBE}/specs.md"}
         self.assertEqual(["proven"], self.levels({**rule, "quote": "Shipping is free from 50 on, 50 included"}))
         self.e.team([suspect()], {EFFECT: {**rule, "quote": "Shipping is always free"}})
         self.assertEqual([], self.e.review().effects)
@@ -73,10 +75,10 @@ class Proof(ReviewTest):
     def test_gap_in_the_tests(self):
         """S35: an error built into the changed line; a gap only if all tests stay green."""
         gap = {"level": "proven", "suggestion": "Test the value 50", "file": PRICES}
-        self.assertEqual(["proven"], self.levels({**gap, "old": BUG[1], "new": "total > 55"}, kind="test_gap"))
+        self.assertEqual(["proven"], self.levels({**gap, "find_text": BUG[1], "replace_text": "total > 55"}, kind="test_gap"))
         for name, old, new in (("a test finds it", BUG[1], "total > 5"), ("text is not there", "total > 51", "total > 55")):
             with self.subTest(name):
-                self.e.team([suspect(kind="test_gap")], {EFFECT: {**gap, "old": old, "new": new}})
+                self.e.team([suspect(kind="test_gap")], {EFFECT: {**gap, "find_text": old, "replace_text": new}})
                 self.assertEqual([], self.e.review().effects)
 
 
@@ -143,10 +145,10 @@ class Hidden(ReviewTest):
 
     def test_real_error_beside_a_hidden_one(self):
         """S42: A points at a hidden error, but there is a real one at the same place. B looks at the clean state and finds it."""
-        real = {"level": "proven", "command": SHOWS_BUG, "suggestion": "x"}
+        real = {"level": "proven", "command": SHOWS_BUG, "suggestion": "x", "effect": "Fifty is not free"}
         r = self.run_with(verdicts={EFFECT: proven(), f"{PRICES}:{line_of(SEEDS[0]['old'])}": real},
                           suspects=[suspect("SEED at this place", line_of(SEEDS[0]["old"]))])
-        self.assertTrue(r.data["findings"])
+        self.assertIn("Fifty is not free", r.effects)
         self.assertNotIn("SEED", json.dumps(r.data["findings"]) + r.text)
         self.nowhere(r)
 

@@ -503,3 +503,21 @@ def missing_imports(new: Path, files: list[str], unversioned: list[str]) -> list
             names = {module, *(f"{module}.{n.strip().split(' ')[0]}" for n in shown.partition(" import ")[2].split(","))}
             out += [(p, line, modules[m]) for m in sorted(names & modules.keys())]
     return sorted(set(out))
+
+
+def around(root: Path, p: str) -> tuple[list[str], list[str]]:
+    """(who imports this file, the tests that do or that lie beside it), each as "file:line"."""
+    module = p.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+    parent, _, name = module.rpartition(".")
+    users, tests = [], []
+    if not p.endswith(".py"):
+        return users, tests
+    word = re.compile(rf"\b{re.escape(name)}\b".encode())
+    for f in sorted(tree(root)):
+        if f == p or not f.endswith(".py") or not word.search((root / f).read_bytes()):
+            continue
+        line = next((n for shown, m, n in read(root, f).imports
+                     if m == module or m.startswith(module + ".") or m == parent and re.search(rf"import .*\b{re.escape(name)}\b", shown)), 0)
+        if line:
+            (tests if is_test(f) else users).append(f"{f}:{line}")
+    return users[:60], tests[:30]

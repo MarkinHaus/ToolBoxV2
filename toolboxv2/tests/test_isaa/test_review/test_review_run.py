@@ -81,19 +81,22 @@ class Limits(ReviewTest):
 
 
 class Options(ReviewTest):
-    def stopped(self, word, **kw):
+    def stopped(self, word, reports=0, **kw):
         self.e.change()
+        self.e.team()
+        started = len(self.e.docker_calls("run"))
         r = self.e.review(**kw)
         self.assertIn(word, r.out)
-        self.assertEqual(0, r.count, r.out)
+        self.assertEqual(reports, r.count, r.out)
+        self.assertNotEqual(0, r.code)
         self.assertEqual([], self.e.agents.bodies)
-        self.assertEqual([], self.e.docker_calls("run"))
+        self.assertEqual(started, len(self.e.docker_calls("run")))
         return r
 
     def test_unknown_option(self):
         """S5: a typing error must not start a run that means something else."""
         r = self.stopped("ful", ful="true")
-        for name in ("range", "full", "task", "model", "fast", "complex", "settings", "local", "fix"):
+        for name in ("range", "full", "task", "model", "fast", "complex", "settings", "local", "project", "run", "fix", "reject"):
             self.assertIn(name, r.out)
 
     def test_unknown_model(self):
@@ -102,6 +105,19 @@ class Options(ReviewTest):
 
     def test_unknown_commit(self):
         self.stopped("nowhere", range="nowhere..HEAD")
+
+    def test_folder_that_is_pointed_to(self):
+        """project=: that one is reviewed, not the ToolBox that runs."""
+        self.e.team([suspect()], {EFFECT: proven()})
+        other = self.e.root / "other"
+        git(self.e.root, "clone", "-q", self.e.repo, other)
+        file = other / PRICES
+        file.write_text(file.read_text().replace(*BUG))
+        self.e.write("README.md", "NOT-THIS-ONE\n")
+        r = self.e.review(project=other)
+        self.assertEqual([EFFECT], r.effects)
+        self.assertNotIn("NOT-THIS-ONE", json.dumps(self.e.agents.bodies))
+        self.stopped("nowhere", project=self.e.root / "nowhere", reports=1)
 
     def test_models_of_the_manifest_and_of_the_call(self):
         """S7: the report names them; the one of the call counts for this run."""
@@ -165,7 +181,7 @@ class Facts(ReviewTest):
         self.assertLessEqual({("function", "points"), ("test", "PricesTest.test_shipping_small")},
                              {(x["kind"], x["name"]) for x in facts["lost"]})
         self.assertEqual(["secret"], [x["kind"] for x in facts["security"]])
-        self.assertIn("F401", {x["rule"] for x in facts["analyze"]["issues"]})
+        self.assertIn("unused-import", {x["rule"] for x in facts["analyze"]["issues"]})
         self.assertEqual("findings", r.returned["status"])
         for word in ("test_net", "points", "test_shipping_small"):
             self.assertIn(word, r.text)
