@@ -139,9 +139,13 @@ class IconTest(LiveCase):
             subprocess.Popen(line, env=clean, cwd=os.environ["SystemRoot"])
         else:
             file = self.home.root / "Library" / "LaunchAgents" / "com.toolboxv2.tray.plist"
-            print(plistlib.loads(file.read_bytes()), flush=True)
+            entry = plistlib.loads(file.read_bytes())
+            print(entry, flush=True)
+            entry["EnvironmentVariables"]["HOME"] = str(self.home.root)     # else it writes into the profile of the person
+            copy = self.home.root / "entry.plist"
+            copy.write_bytes(plistlib.dumps(entry))
             us = f"gui/{os.getuid()}"
-            subprocess.run(["launchctl", "bootstrap", us, file], check=True)
+            subprocess.run(["launchctl", "bootstrap", us, copy], check=True)
             self.addCleanup(subprocess.run, ["launchctl", "bootout", f"{us}/com.toolboxv2.tray"])
         wait_for(lambda: self.status()["icon"]["running"], 60, "the icon after the login")
         wait_for(lambda: self.proc("service:ruhe")["state"] == "running", 30, "the service after the login")
