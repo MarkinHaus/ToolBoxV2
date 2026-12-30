@@ -41,6 +41,13 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 - Über den echten Befehl mit einem Schein-Modell: ehrlich, erfunden, technischer Fehler. Wie echte Modelle reagieren, ist offen.
 - Grenze: Der Grader prüft, dass ein Grund dasteht, nicht ob er stimmt.
 
+## Fast und Complex (G44–G46)
+
+- Über den echten Befehl und im Browser mit zwei Schein-Modellen: Der Agent wählt je nach Auftrag Fast oder Complex, `page` immer Fast.
+- **Fund im Bench, behoben:** Das Wort „schreibt“ im Umgebungstext gab neutralen Aufträgen die Persona `communicator`. Betrifft alle Berichte davor.
+- **Fund außerhalb:** Alle acht mitgelieferten Aufgaben laufen auf Fast, mit gutem und schlechtem Prompt. Die Persona hängt an Wortteilen:
+  „mod“ (auch in „Mods“, „Modul“) wählt `moderator`, „schreib“ wählt `communicator`, beide nehmen Fast. Nicht behoben.
+
 ## Blockiert (nicht geprüft)
 
 | Was | Grund | So prüfst du es |

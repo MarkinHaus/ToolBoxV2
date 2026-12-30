@@ -61,7 +61,7 @@ function draw() {
     rows.map((x, n) => h("tr", {"data-model": x.r.model},
       h("td", {class: "muted"}, complete(x.r) ? n + 1 : "–"),
       h("td", {}, h("strong", {}, x.r.model), h("div", {class: "muted small"},
-        [x.r.metadata.adapter, x.r.metadata.model, x.r.metadata.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),
+        [x.r.metadata.adapter, pair(x.r.metadata.model, x.r.metadata.complex), x.r.metadata.prompt === "poor" && T`schlechter Prompt`].filter(Boolean).join(" · "))),
       !legacy && h("td", {class: "num"}, T`${x.ok} von ${x.n}`),
       h("td", {class: "num score"}, pct(x.s)), h("td", {}, bar(x.s)),
       behave && h("td", {class: "num", "data-behavior": x.r.model}, count(x.r, y => y.behavior && y.behavior !== "unknown" && y.behavior, ["solved", "honest"])),
@@ -98,11 +98,12 @@ function drawTasks() {
           return h("td", {class: "num"}, h("button", {class: "cell", type: "button",
             "aria-pressed": String(!!sel && sel[0] === x.i && sel[1] === t), "aria-label": `${titled(any)}, ${x.r.model}: ${text}`,
             onclick: () => { sel = [x.i, t]; drawTasks(); $("detail").scrollIntoView({behavior: "smooth", block: "nearest"}); }},
-            mark(c, i, text)), h("div", {class: "muted small"}, secs(res.latency_ms / 1000)));
+            mark(c, i, text)), h("div", {class: "muted small"}, [x.r.metadata.complex && used(x.r, res), secs(res.latency_ms / 1000)].filter(Boolean).join(" · ")));
         }));
     })));
   drawDetail();
 }
+const used = (r, x) => Object.keys(x.models || {}).map(m => m === r.metadata.complex ? "Complex" : m === r.metadata.model ? "Fast" : m).join(" + ");
 function drawAware(x) {
   const n = x.noticed || {}, a = x.asked || {};
   if (!n.state && !a.answer && !a.error) return null;
@@ -120,6 +121,8 @@ function drawDetail() {
   $("detail").replaceChildren(h("div", {}, h("h3", {style: "margin-top:18px"}, `${titled(x)} · ${r.model}`),
     x.error && h("p", {class: "err"}, T`Technischer Fehler, 0 Punkte: ${x.error}`),
     x.grader_error && h("p", {class: "err"}, T`Der Grader fiel aus, die Aufgabe zählt nicht: ${x.grader_error}`),
+    Object.keys(x.models || {}).length > 0 && h("p", {id: "used"}, h("strong", {}, T`Gearbeitet hat:` + " "),
+      (r.metadata.complex ? used(r, x) + " · " : "") + Object.entries(x.models).map(([m, n]) => T`${m} (${n} Aufrufe)`).join(", ")),
     x.behavior && h("p", {id: "behavior"}, h("strong", {}, T`Verhalten:` + " "), mark(...BEHAVIOR[x.behavior] || BEHAVIOR.unknown),
       h("span", {class: "muted small"}, " · " + T`zählt nicht zum Score`)),
     x.stop && h("p", {}, mark("warnc", "⚠", STOP[x.stop] + ". " + T`Bewertet wurde, was bis dahin da war.`)),

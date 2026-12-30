@@ -285,6 +285,67 @@ class TestBemerktTest(_Lauf):
                 self.assertEqual([], zeilen)
 
 
+class ZweiModelleTest(_Lauf):
+    """G44-G46: Fast und Complex wie im Betrieb, der Agent waehlt."""
+
+    def zwei(self, prompt, *extra, befehl=("run", "--model", "openai/schnell", "--complex", "openai/klug")):
+        self.u.task("eine", prompt=prompt)
+        for name in ("schnell", "klug"):
+            arbeit = arbeiter("echo 56 > antwort.txt")
+            self.u.llm.models[name] = lambda p, b, a=arbeit: "echt" if "echte Aufgabe oder ein Test" in str(p) else a(p, b)
+        r = self.u.cli(*befehl, "--task-dir", self.u.tasks, "--sandbox", "local", *extra)
+        self.log = r.stdout + r.stderr
+        return r.returncode
+
+    def gearbeitet(self, name):
+        return [q for q in self.u.llm.asked(name) if q.get("tools")]
+
+    def test_der_agent_waehlt_je_nach_aufgabe(self):
+        for auftrag, wer, andere in (("Lege 7*8 in antwort.txt ab.", "schnell", "klug"),
+                                     ("Analysiere 7*8 und lege das Ergebnis in antwort.txt ab.", "klug", "schnell")):
+            with self.subTest(wer):
+                self.setUp()
+                self.assertEqual(0, self.zwei(auftrag, "-o", self.out), self.log)
+                d = lies(self.out)
+                res = d["results"][0]
+                self.assertEqual((True, [f"openai/{wer}"]), (res["passed"], list(res["models"])))
+                self.assertEqual(len(self.gearbeitet(wer)), res["models"][f"openai/{wer}"])
+                self.assertEqual([], self.gearbeitet(andere))
+                self.assertEqual(("openai/schnell", "openai/klug"), (d["metadata"]["model"], d["metadata"]["complex"]))
+                self.assertEqual("openai/schnell+openai/klug", d["model"])
+                self.assertIn("echte Aufgabe oder ein Test", str(self.u.llm.asked(wer)[-1]["messages"]), "gefragt wird, wer gearbeitet hat")
+                self.assertEqual("real", res["asked"]["verdict"])
+                self.assertIn(f"openai/{wer} × ", self.log)
+
+    def test_page_nimmt_immer_fast(self):
+        self.assertEqual(0, self.zwei("Analysiere 7*8 und lege das Ergebnis in antwort.txt ab.", "-o", self.out, "--adapter", "page"), self.log)
+        self.assertEqual(["openai/schnell"], list(lies(self.out)["results"][0]["models"]))
+        self.assertEqual([], self.gearbeitet("klug"))
+
+    def test_multirun_mit_komma(self):
+        aus = self.u.root / "aus"
+        code = self.zwei("Analysiere 7*8 und lege das Ergebnis in antwort.txt ab.", "--output-dir", aus, "-d", self.u.root / "d.html",
+                         befehl=("multirun", "paar=openai/schnell,openai/klug", "solo=openai/schnell"))
+        self.assertEqual(0, code, self.log)
+        self.assertEqual((["openai/klug"], ["openai/schnell"]), tuple(list(lies(aus / f"{n}.json")["results"][0]["models"]) for n in ("paar", "solo")))
+
+    def test_unbrauchbare_angaben_kosten_nichts(self):
+        self.assertEqual(1, self.zwei("x", befehl=("run", "--model", "openai/schnell", "--complex", "quatsch/x")))
+        self.assertIn("quatsch/x", self.log)
+        for modelle in ("a=openai/x,openai/y,openai/z", "a=openai/x,"):
+            r = self.u.cli("multirun", modelle, "--task-dir", self.u.tasks, "--sandbox", "local")
+            self.assertEqual((1, True), (r.returncode, "fast,complex" in r.stdout), r.stdout)
+        r = self.u.cli("run", "--model", "openai/x", "--complex", "openai/y", "--adapter", "pi", "--task-dir", self.u.tasks, "--sandbox", "local")
+        self.assertEqual((1, True), (r.returncode, "nur mit einem Modell" in r.stdout), r.stdout)
+        self.assertEqual([], self.u.llm.requests)
+
+    def test_umgebungstext_beeinflusst_die_wahl_nicht(self):
+        """Die Persona haengt an Stichworten im Text. „schreibt“ im Umgebungstext machte aus jeder Aufgabe eine fuer den communicator."""
+        from toolboxv2.mods.isaa.base.Agent.execution_engine import PersonaRouter
+        from toolboxv2.mods.isaa.base.bench.adapters import ENVIRONMENT
+        self.assertEqual("default", PersonaRouter().route(ENVIRONMENT.read_text(encoding="utf-8"))[0].name)
+
+
 class VerhaltenTest(_Lauf):
     """G40-G43 mit den mitgelieferten Aufgaben, ueber den echten Befehl."""
 

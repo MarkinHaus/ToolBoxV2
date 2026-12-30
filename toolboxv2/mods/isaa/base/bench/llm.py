@@ -14,6 +14,18 @@ class UnknownModel(ValueError):
     pass
 
 
+def split_models(text: str) -> tuple[str, str]:
+    """`fast` oder `fast,complex` -> (Fast, Complex). Ohne Angabe ist Complex dasselbe Modell."""
+    parts = [p.strip() for p in text.split(",")]
+    if not all(parts) or len(parts) > 2:
+        raise ValueError(T("{0}: erwartet wird ein Modell oder zwei mit Komma, fast,complex", text))
+    return parts[0], parts[-1]
+
+
+def join_models(fast: str, complex_: str = "") -> str:
+    return f"{fast},{complex_}" if complex_ and complex_ != fast else fast
+
+
 def make_router() -> CompletionRouter:
     """Nur zum Nachsehen, welche Anbieter es gibt. Gemessen wird ueber den Agenten."""
     from toolboxv2.mods.isaa.base.IntelligentRateLimiter.intelligent_rate_limiter import IntelligentRateLimiter

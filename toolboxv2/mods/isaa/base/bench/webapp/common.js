@@ -5,6 +5,7 @@ function T(parts, ...values) {
   const key = parts.map((p, i) => p + (i < values.length ? `{${i}}` : "")).join("");
   return (TEXTS[key] ?? key).replace(/\{(\d+)\}/g, (all, i) => i < values.length ? values[i] : all);
 }
+const pair = (fast, complex) => complex ? T`Fast: ${fast} · Complex: ${complex}` : fast;
 const titled = x => (LANG === "en" && x.title_en) || x.title || x.name || x.task_id || x.id;
 const NUM = LANG === "en" ? "en-US" : "de-DE";
 function h(tag, attrs, ...kids) {

@@ -51,8 +51,7 @@ class StreamAdapter:
             original(session)
             self.limit_tools()
         agent.init_session_tools = only_allowed
-        self.model = agent.amd.fast_llm_model
-        self.tap = Tap(agent.router.resolve(self.model)[0])
+        self.tap = Tap(agent.router, (agent.amd.fast_llm_model, agent.amd.complex_llm_model))
 
     def limit_tools(self) -> None:
         for name in self.agent.tool_manager.list_names():
@@ -113,7 +112,7 @@ class StreamAdapter:
             _close_shells(sid)
 
     async def ask(self, trace: Trace) -> dict:
-        return await ask(self.agent.router, self.model, self.tap, trace.response)
+        return await ask(self.agent.router, self.tap, trace.response)
 
 
 def _close_shells(scope: str) -> None:
@@ -133,12 +132,13 @@ def _args(args) -> dict:
     return args if isinstance(args, dict) else {"raw": args}
 
 
-async def _bench_agent(model: str, engine: str):
+async def _bench_agent(model: str, engine: str, complex_: str):
     """FlowAgent nur fuer diesen Prozess. Der Aufrufer setzt vorher ein frisches TB_HOME (runs.py)."""
     from toolboxv2 import get_app
     isaa = get_app("isaa-bench").get_mod("isaa")
     agent = await isaa.get_agent("self", model_override=model)
-    agent.amd.fast_llm_model = agent.amd.complex_llm_model = model
+    # Wann er welches nimmt, entscheidet er wie im Betrieb: V3 nach der Persona zur Aufgabe, Page immer Fast
+    agent.amd.fast_llm_model, agent.amd.complex_llm_model = model, complex_ or model
     agent.amd.engine = engine
     agent.set_system_knowledge(False)       # seine Werkzeuge lesen die installierte ToolBox: dort stehen die Loesungen
     handler = agent.llm_handler
@@ -149,9 +149,9 @@ async def _bench_agent(model: str, engine: str):
     return agent
 
 
-async def create_adapter(kind: str, model: str):
+async def create_adapter(kind: str, model: str, complex_: str = ""):
     if kind in BUILTIN:
-        return StreamAdapter(await _bench_agent(model, "page" if kind == "page" else "v3"), kind)
+        return StreamAdapter(await _bench_agent(model, "page" if kind == "page" else "v3", complex_), kind)
     from toolboxv2.mods.isaa.base.bench.harness import HarnessAdapter, get_harness
     return HarnessAdapter(get_harness(kind), model)
 
@@ -161,14 +161,18 @@ def adapter_names() -> list[str]:
     return [*BUILTIN, *load_harnesses()]
 
 
-def check_target(kind: str, model: str, sandbox: str = "local") -> None:
+def check_target(kind: str, model: str, sandbox: str = "local", complex_: str = "") -> None:
     """Vor dem Lauf: Adapter bekannt, Anbieter im Router, Programm installiert? Sonst ValueError mit Grund."""
     if kind in GONE:
         raise ValueError(T("Den Adapter {0} gibt es nicht mehr. Gemessen wird nur noch mit Streaming: nimm stream", kind))
     if kind not in adapter_names():
         raise ValueError(T("Adapter {0} gibt es nicht. Bekannt: {1}", kind, ", ".join(adapter_names())))
     if kind in BUILTIN:
-        return llm.check_model(model)
+        for m in dict.fromkeys((model, complex_ or model)):
+            llm.check_model(m)
+        return
+    if complex_:
+        raise ValueError(T("{0} arbeitet nur mit einem Modell. Lass das Complex-Modell weg", kind))
     if sandbox != "local":
         raise ValueError(T("{0} braucht Netz und deine Anmeldung und läuft deshalb nur mit --sandbox local", kind))
     from toolboxv2.mods.isaa.base.bench.harness import get_harness

@@ -62,6 +62,22 @@ Jede Aufgabe gibt es mit ausführlichem und mit hastig geschriebenem Auftrag. Di
 python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemini-2.5-flash --prompt both
 ```
 
+## Fast und Complex
+
+Der Agent hat zwei Modelle. Ohne Angabe ist es zweimal dasselbe:
+
+```bash
+python -m toolboxv2.mods.isaa.base.bench run --model ollama/qwen3:8b --complex openrouter/google/gemini-2.5-pro
+```
+
+```bash
+python -m toolboxv2.mods.isaa.base.bench multirun paar=ollama/qwen3:8b,openrouter/google/gemini-2.5-pro klein=ollama/qwen3:8b
+```
+
+Wann er welches nimmt, entscheidet er wie im Betrieb: `stream` nach der Persona, die isaa zum Auftrag wählt, `page` immer Fast.
+**Bei den mitgelieferten Aufgaben ist das zurzeit immer Fast** (Stand 2026-12-30), Complex kommt nur bei eigenen Aufgaben mit passenden Stichworten dran.
+Der Bericht zeigt je Aufgabe, welches gearbeitet hat. In der Web-UI sind die Modelle aus `FASTMODEL` und `COMPLEXMODEL` vorbelegt.
+
 ## Sandbox
 
 | `--sandbox` | Schutz |

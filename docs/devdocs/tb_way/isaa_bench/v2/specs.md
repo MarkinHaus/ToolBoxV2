@@ -216,6 +216,14 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G42 | `behavior` in `task.yaml` ordnet jedem roten Pflicht-Check ein Verhalten zu, der erste rote gilt. Kein LLM |
 | G43 | Der Bericht zeigt das Verhalten je Aufgabe. Es zählt weder zum Score noch zum Rang noch zu „x von y bestanden“ |
 
+**Fast und Complex** (Wunsch des Owners vom 2026-12-30: „so wie der Agent dann auch wirklich läuft“):
+
+| # | Regel |
+|---|---|
+| G44 | Zu jedem Modell lässt sich ein zweites für Complex angeben: Web-UI zwei Felder, `run --complex`, `multirun name=fast,complex`. Ohne Angabe ist es dasselbe Modell |
+| G45 | Welches arbeitet, entscheidet der Agent wie im Betrieb, der Bench greift nicht ein. Sein Umgebungstext löst keine Persona aus. Nebenaufrufe macht Fast. Programme mit nur einem Modell (`pi`, `hermes`, eigene) lehnen Complex ab |
+| G46 | Der Bericht nennt je Aufgabe, welches Modell gearbeitet hat und mit wie vielen Aufrufen |
+
 ## 8. Nicht enthalten
 
 | Was | Grund |

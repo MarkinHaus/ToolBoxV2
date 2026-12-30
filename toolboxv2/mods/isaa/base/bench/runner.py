@@ -31,6 +31,7 @@ class Trace:
     cost: float | None = None
     tool_calls: list[dict] = field(default_factory=list)
     on_tool: object = None
+    models: dict[str, int] = field(default_factory=dict)
     thinking: bool = False                  # das Modell liefert seine Gedanken mit
     _said: list[str] = field(default_factory=list)
     _kind: str = ""
@@ -91,7 +92,7 @@ async def run_task(task: Task, adapter, kind: str, key: str, timeout: float | No
             res.latency_ms = int((time.perf_counter() - t0) * 1000)
             if box:
                 await asyncio.to_thread(box.close)
-        for k in ("response", "stop", "tokens_in", "tokens_out", "cost", "tool_calls"):
+        for k in ("response", "stop", "tokens_in", "tokens_out", "cost", "tool_calls", "models"):
             setattr(res, k, getattr(trace, k))
         if work.exists():
             res.diff = start.diff(task.origin, work)[:DIFF_MAX]

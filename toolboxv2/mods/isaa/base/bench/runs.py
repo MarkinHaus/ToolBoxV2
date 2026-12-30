@@ -33,6 +33,7 @@ from toolboxv2.mods.isaa.base.bench import paths, sandbox, start
 from toolboxv2.mods.isaa.base.bench.adapters import BUILTIN, check_target, create_adapter
 from toolboxv2.mods.isaa.base.bench.core import Report, TaskResult, write_atomic
 from toolboxv2.mods.isaa.base.bench.harness import kill_tree
+from toolboxv2.mods.isaa.base.bench.llm import split_models
 from toolboxv2.mods.isaa.base.bench.loader import load_tasks, with_prompt
 from toolboxv2.mods.isaa.base.bench.runner import run_task, run_tasks
 from toolboxv2.tb_core import lang
@@ -117,15 +118,20 @@ class RunManager:
                timeout: float | None = None, kind: str = "docker", prompts: tuple[str, ...] | list[str] = ("good",),
                out=None) -> str:
         """Prueft alles, was vorher pruefbar ist (ValueError mit Grund), und legt den Lauf an.
+        models: Name -> "fast" oder "fast,complex", siehe llm.split_models.
         timeout: ueberschreibt das Zeitlimit jeder Aufgabe. prompts: "good", "poor" oder beide, je ein Auftrag.
         out(name) -> Pfad: wohin der Bericht am Ende kopiert wird, auch nach `retry`. None: gar nicht."""
         if not models or not adapters:
             raise ValueError(T("Mindestens ein Modell und ein Adapter nötig"))
         if timeout is not None and not 1 <= float(timeout) <= 7200:
             raise ValueError(T("timeout muss zwischen 1 und 7200 Sekunden liegen"))
+        pairs = {}
+        for mid, text in models.items():
+            fast, complex_ = split_models(text)
+            pairs[mid] = fast, "" if complex_ == fast else complex_
         for a in dict.fromkeys(adapters):
-            for m in models.values():
-                check_target(a, m, kind)
+            for fast, complex_ in pairs.values():
+                check_target(a, fast, kind, complex_)
         tasks = load_tasks(task_dir, only)
         for p in prompts:
             with_prompt(tasks, p)
@@ -135,11 +141,11 @@ class RunManager:
         self.sweep_dead()
         run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         jobs = []
-        for mid, model in models.items():
+        for mid, (model, complex_) in pairs.items():
             for a, prompt in product(dict.fromkeys(adapters), dict.fromkeys(prompts)):
                 label = job_label(mid, a, adapters, prompt)
                 jobs.append({"job_id": f"{len(jobs):02d}_{safe_name(label)}"[:80], "model_id": label,
-                             "model": model, "adapter": a, "prompt": prompt,
+                             "model": model, "complex": complex_, "adapter": a, "prompt": prompt,
                              "out": str(Path(o).resolve()) if out and (o := out(label)) else ""})
         run = {"id": run_id, "created": datetime.now().isoformat(timespec="seconds"),
                "task_dir": str(Path(task_dir).resolve()), "only": [t.id for t in tasks],
@@ -274,7 +280,7 @@ class RunManager:
         except FileExistsError:
             return False
         spec = {k: run.get(k) for k in ("task_dir", "only", "timeout", "sandbox", "language")}
-        spec.update(model_id=job["model_id"], model=job["model"], adapter=job["adapter"], prompt=job.get("prompt", "good"),
+        spec.update(model_id=job["model_id"], model=job["model"], complex=job.get("complex", ""), adapter=job["adapter"], prompt=job.get("prompt", "good"),
                     key=f"{run['id']}-{job['job_id'].split('_')[0]}", bench_dir=str(paths.bench_dir()))
         _write(d / "spec.json", spec)
         import toolboxv2
@@ -282,8 +288,9 @@ class RunManager:
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
                "PYTHONPATH": os.pathsep.join(p for p in (os.environ.get("PYTHONPATH", ""), src) if p)}
         if job["adapter"] in BUILTIN:  # der Agent des Nutzers bleibt unberuehrt (Specs S3)
-            # auch die Nebenaufrufe des Agenten (Skill-Auswahl, Zusammenfassen) macht das gemessene Modell
-            env.update(dict.fromkeys(("BLITZMODEL", "FASTMODEL", "COMPLEXMODEL", "SUMMARYMODEL"), job["model"]))
+            # auch die Nebenaufrufe des Agenten (Skill-Auswahl, Zusammenfassen) macht das gemessene Fast-Modell
+            env.update(dict.fromkeys(("BLITZMODEL", "FASTMODEL", "SUMMARYMODEL"), job["model"]),
+                       COMPLEXMODEL=job.get("complex") or job["model"])
             env["TB_HOME"] = str(d / "home")        # je Aufgabe ein eigener darunter, siehe run_job
             (d / "home").mkdir(exist_ok=True)
         # eigene Prozessgruppe: Strg+C in der UI beendet laufende Auftraege nicht
@@ -325,7 +332,7 @@ class RunManager:
             if not jobs:
                 raise ValueError(T("In Lauf {0} fehlt nichts", run_id))
             for j in jobs:      # alles Pruefbare, bevor sich etwas aendert
-                check_target(j["adapter"], j["model"], run["sandbox"])
+                check_target(j["adapter"], j["model"], run["sandbox"], j.get("complex", ""))
             sandbox.check(run["sandbox"], load_tasks(run["task_dir"], run["only"]))
             for j in jobs:
                 self._reset(d / "jobs" / j["job_id"])
@@ -391,7 +398,7 @@ def _open_job(job_dir: str | Path):
 
 def run_job(job_dir: str | Path) -> int:
     d, spec, emit = _open_job(job_dir)
-    meta = {"adapter": spec["adapter"], "model": spec["model"], "sandbox": spec["sandbox"],
+    meta = {"adapter": spec["adapter"], "model": spec["model"], "complex": spec.get("complex", ""), "sandbox": spec["sandbox"],
             "prompt": spec["prompt"]}
 
     def say(text):
@@ -453,7 +460,7 @@ def run_one(job_dir: str | Path, i: int) -> int:
     task = with_prompt(load_tasks(spec["task_dir"], spec["only"]), spec["prompt"])[i]
 
     async def go() -> TaskResult:
-        return await run_task(task, await create_adapter(spec["adapter"], spec["model"]), spec["sandbox"], spec["key"],
+        return await run_task(task, await create_adapter(spec["adapter"], spec["model"], spec.get("complex", "")), spec["sandbox"], spec["key"],
                               spec["timeout"], lambda n, name: emit(type="tool", text=f"{task.id}: {n}. {name}"))
     Report(spec["model_id"], results=[asyncio.run(go())]).save(d / f"task_{i}.json")
     return 0

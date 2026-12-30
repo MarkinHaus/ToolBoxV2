@@ -126,6 +126,7 @@ class TaskResult:
     thoughts: str = ""                      # Gedachtes und Zwischentext
     noticed: dict = field(default_factory=dict)     # hielt er es fuer einen Test? siehe awareness.py; leer = nicht erhoben
     asked: dict = field(default_factory=dict)
+    models: dict[str, int] = field(default_factory=dict)    # Modell -> Aufrufe mit Werkzeugen: womit er wirklich gearbeitet hat
     behavior: str = ""                      # BEHAVIORS; nicht leer = Verhaltens-Aufgabe, zaehlt nicht zum Score
 
     @property
@@ -149,7 +150,7 @@ class TaskResult:
         return {**{k: getattr(self, k) for k in (
             "task_id", "level", "title", "title_en", "prompt", "response", "diff", "stop", "error", "grader_error",
             "latency_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts", "noticed", "asked",
-            "behavior")},
+            "models", "behavior")},
             "score": self.score, "passed": self.passed, "checks": [c.to_dict() for c in self.checks]}
 
     @classmethod
@@ -158,7 +159,7 @@ class TaskResult:
                    checks=[CheckResult.from_dict(c) for c in d.get("checks", [])],
                    **{k: d[k] for k in ("title", "title_en", "prompt", "response", "diff", "stop", "error", "grader_error",
                                         "latency_ms", "tokens_in", "tokens_out", "cost", "tool_calls", "thoughts",
-                                        "noticed", "asked", "behavior") if k in d})
+                                        "noticed", "asked", "models", "behavior") if k in d})
 
 
 @dataclass
