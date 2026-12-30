@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import importlib
+import io
 import json
 import logging
 import os
@@ -30,6 +32,8 @@ import shutil
 import subprocess  # nosec B404 — intentional: tool runner needs subprocess
 import sys
 import time
+import tokenize
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
@@ -49,48 +53,61 @@ _TOOL_PACKAGES = {
 }
 
 
-def _ensure_tool(name: str) -> bool:
-    """Lazy install a tool. Try uv/uvx first, then pip, then raise."""
-    pkg = _TOOL_PACKAGES.get(name, name)
+_IMPORT_NAMES = {"pyyaml": "yaml"}
+_install_failed: dict[str, str] = {}  # tool -> reason, so a missing tool costs its waiting time only once
 
-    # Check if already available
+
+def _tool_path(name: str) -> str | None:
+    """Program from PATH, else the one next to the running Python (venv used without activating it)."""
+    return shutil.which(name) or shutil.which(name, path=os.path.dirname(sys.executable))
+
+
+def _has_tool(name: str) -> bool:
     if name in ("ruff", "bandit"):
-        if shutil.which(name) is not None:
-            return True
-    else:
-        try:
-            __import__(name)
-            return True
-        except ImportError:
-            pass
-
-    # Try uv first
-    for installer in [
-        ["uv", "pip", "install", pkg],
-        ["uvx", "pip", "install", pkg],
-    ]:
-        try:
-            r = subprocess.run(installer, capture_output=True, text=True, errors="replace",  encoding="utf-8",timeout=60)
-            if r.returncode == 0:
-                return True
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            continue
-
-    # Fallback: sys.executable pip
+        return _tool_path(name) is not None
     try:
-        r = subprocess.run(
-            [sys.executable, "-m", "pip", "install", pkg],
-            capture_output=True, text=True, errors="replace",  encoding="utf-8",timeout=120,
-        )
-        if r.returncode == 0:
-            return True
-    except subprocess.TimeoutExpired:
-        pass
+        importlib.import_module(_IMPORT_NAMES.get(name, name))
+        return True
+    except ImportError:
+        return False
 
-    raise RuntimeError(
-        f"Failed to install '{pkg}'. Tried uv, uvx, pip. "
-        f"Install manually: pip install {pkg}"
-    )
+
+def _ensure_tool(name: str, install: bool = True) -> bool:
+    """Make sure a tool is usable: lazy install with uv, then pip. Raises RuntimeError if it is not there afterwards."""
+    if _has_tool(name):
+        return True
+    pkg = _TOOL_PACKAGES.get(name, name)
+    if not install:
+        raise RuntimeError(f"'{pkg}' is not installed. Install it: pip install {pkg}")
+    if name in _install_failed:
+        raise RuntimeError(_install_failed[name])
+
+    tried = []
+    env = {**os.environ, "UV_HTTP_TIMEOUT": "5", "UV_HTTP_RETRIES": "0"}
+    for installer in (
+        ["uv", "pip", "install", "--python", sys.executable, pkg],
+        [sys.executable, "-m", "pip", "install", "--retries", "0", "--timeout", "5", pkg],
+    ):
+        label = "uv" if installer[0] == "uv" else "pip"
+        try:
+            r = subprocess.run(installer, capture_output=True, text=True, errors="replace",
+                               encoding="utf-8", timeout=60, env=env)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            tried.append(f"{label}: {e.__class__.__name__}")
+            continue
+        importlib.invalidate_caches()
+        # The exit code of the installer is no proof: it may have installed somewhere else.
+        if r.returncode == 0 and _has_tool(name):
+            return True
+        tried.append(f"{label}: {_last_line(r.stderr) or f'exit {r.returncode}, but the tool is still missing'}")
+
+    _install_failed[name] = f"Failed to install '{pkg}' ({'; '.join(tried)}). Install manually: pip install {pkg}"
+    raise RuntimeError(_install_failed[name])
+
+
+def _last_line(text: str, limit: int = 300) -> str:
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    return lines[-1][:limit] if lines else ""
 
 
 def remove_tool(name: str) -> bool:
@@ -221,15 +238,25 @@ def _is_minified_js(fpath: Path, size: int) -> bool:
         return True
 
 
-def _check_file_size(fpath: Path) -> int:
-    """Return file size or -1 if inaccessible/empty/too large."""
+def _check_file_size(fpath: Path) -> tuple[int, str]:
+    """(size, reason to skip the file or "")."""
     try:
         size = fpath.stat().st_size
-    except OSError:
-        return -1
-    if size == 0 or size > _MAX_FILE_SIZE:
-        return -1
-    return size
+    except OSError as e:
+        return -1, f"not readable: {e}"
+    if size > _MAX_FILE_SIZE:
+        return size, f"larger than {_MAX_FILE_SIZE // 1000} KB, analyze it on its own"
+    return size, ""
+
+
+def read_source(filepath: str | Path) -> str:
+    """Source text the way Python reads it: without BOM, in the declared encoding."""
+    data = Path(filepath).read_bytes()
+    try:
+        encoding = tokenize.detect_encoding(io.BytesIO(data).readline)[0]
+    except SyntaxError:  # unknown or wrong encoding line: the parser reports it
+        encoding = "utf-8"
+    return data.decode(encoding, errors="replace")
 
 
 def discover_files(
@@ -237,12 +264,15 @@ def discover_files(
     languages: list[str] | None = None,
     exclude: list[str] | None = None,
     max_files: int = _MAX_FILES_DEFAULT,
+    skipped: list[dict] | None = None,
 ) -> list[tuple[Path, str]]:
     """Intelligently discover analyzable files.
 
     Returns list of (path, language) tuples.
     Skips: hidden dirs, vendored code, generated files, huge files.
+    skipped: receives {"path", "reason"} for everything that was left out although it looks like source code.
     """
+    skipped = [] if skipped is None else skipped
     target = Path(target)
     if not target.exists():
         raise FileNotFoundError(f"Target not found: {target}")
@@ -256,6 +286,7 @@ def discover_files(
         lang = _LANG_MAP.get(ext)
         if lang and lang in allowed_langs:
             return [(target, lang)]
+        skipped.append({"path": str(target), "reason": f"not one of the chosen languages: {', '.join(sorted(allowed_langs))}"})
         return []
 
     result: list[tuple[Path, str]] = []
@@ -264,14 +295,6 @@ def discover_files(
         dirs[:] = [d for d in dirs if not _should_skip_dir(d, exclude_patterns)]
 
         for fname in files:
-            if len(result) >= max_files:
-                logger.warning(
-                    "Hit max_files limit (%d), stopping discovery. "
-                    "Pass max_files=N to analyze_path() to raise this.",
-                    max_files,
-                )
-                return result
-
             ext = Path(fname).suffix.lower()
             if ext not in allowed_exts:
                 continue
@@ -279,17 +302,29 @@ def discover_files(
             fpath = Path(root) / fname
             lang = _LANG_MAP[ext]
 
-            size = _check_file_size(fpath)
-            if size < 0:
-                continue
-
             rel = str(fpath.relative_to(target))
             if any(fnmatch.fnmatch(rel, p) for p in exclude_patterns):
                 continue
 
-            if lang == "javascript" and _is_minified_js(fpath, size):
-                logger.debug("Skipping minified: %s", fpath)
+            size, reason = _check_file_size(fpath)
+            if size == 0:
                 continue
+            if reason:
+                skipped.append({"path": str(fpath), "reason": reason})
+                continue
+
+            if lang == "javascript" and _is_minified_js(fpath, size):
+                skipped.append({"path": str(fpath), "reason": "minified"})
+                continue
+
+            if len(result) >= max_files:
+                logger.warning(
+                    "Hit max_files limit (%d), stopping discovery. "
+                    "Pass max_files=N to analyze_path() to raise this.",
+                    max_files,
+                )
+                skipped.append({"path": str(target), "reason": f"max_files={max_files} reached, further files were not analyzed"})
+                return result
 
             result.append((fpath, lang))
 
@@ -311,6 +346,8 @@ def _analyze_complexity(code: str, filepath: str = "") -> tuple[list[dict], floa
         _warnings.simplefilter("ignore", SyntaxWarning)
         blocks = rc.cc_visit(code)
     complexity = []
+    known = {(b.lineno, b.col_offset) for b in blocks}
+    nested = [b for b in function_blocks(code) if (b["line"], b["col"]) not in known]
     for b in blocks:
         complexity.append({
             "name": b.name,
@@ -321,6 +358,9 @@ def _analyze_complexity(code: str, filepath: str = "") -> tuple[list[dict], floa
             "complexity": b.complexity,
             "rank": rc.cc_rank(b.complexity),
         })
+    # radon leaves out functions inside functions and classes inside classes, and does not add them to the outer one
+    for b in nested:
+        complexity.append({**b, "type": "Function", "path": filepath, "rank": rc.cc_rank(b["complexity"])})
 
     # MI: compute per top-level function/class, then average.
     # Whole-module MI is misleading for large files (ln(LOC) dominates).
@@ -345,6 +385,39 @@ def _analyze_complexity(code: str, filepath: str = "") -> tuple[list[dict], floa
         pass
 
     return complexity, mi, mi_blocks, halstead
+
+
+def function_blocks(code: str) -> list[dict]:
+    """Complexity of every function at any depth: {name: "Outer.inner", line, col, complexity}."""
+    import warnings as _warnings
+
+    from radon.visitors import ComplexityVisitor
+
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(code)
+    out: list[dict] = []
+    known: dict[tuple[int, int], int] = {}
+    stack: list[tuple[ast.AST, str]] = [(tree, "")]
+    while stack:
+        node, prefix = stack.pop()
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                key = child.lineno, child.col_offset
+                if key not in known:
+                    visitor = ComplexityVisitor()
+                    visitor.visit(child)
+                    todo = list(visitor.functions)
+                    while todo:         # one visit also knows the functions inside
+                        fn = todo.pop()
+                        known[fn.lineno, fn.col_offset] = fn.complexity
+                        todo.extend(fn.closures)
+                out.append({"name": prefix + child.name, "line": key[0], "col": key[1], "complexity": known[key]})
+            elif isinstance(child, ast.expr):
+                continue
+            named = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            stack.append((child, f"{prefix}{child.name}." if named else prefix))
+    return sorted(out, key=lambda b: (b["line"], b["col"]))
 
 
 def _compute_per_function_mi(code: str, rm_module) -> tuple[float, list[dict]]:
@@ -419,6 +492,9 @@ def _analyze_dead_code(code: str, filepath: str) -> list[dict]:
 
     v = vulture.Vulture()
     v.scan(code, filename=filepath)
+    if v.exit_code:  # vulture only prints a syntax error and then reports no dead code
+        ast.parse(code, type_comments=True)
+        raise RuntimeError(f"vulture could not read the file: {v.exit_code!r}")
     dead = v.get_unused_code()
     return [
         {
@@ -432,29 +508,79 @@ def _analyze_dead_code(code: str, filepath: str) -> list[dict]:
     ]
 
 
+def _chunks(files: list[str], parts: int = 1) -> list[list[str]]:
+    """Split a file list into `parts` of similar size in bytes, each short enough for one command line (Windows: 32767)."""
+    parts = max(parts, sum(len(f) + 3 for f in files) // 20_000 + 1)
+    groups: list[tuple[list[int], list[str]]] = [([0], []) for _ in range(min(parts, len(files)))]
+    sized = sorted(((os.path.getsize(f) if os.path.exists(f) else 0, f) for f in files), reverse=True)
+    for size, f in sized:
+        load, group = min(groups, key=lambda g: g[0][0])
+        load[0] += size + 1
+        group.append(f)
+    return [group for _, group in groups]
+
+
+def _call_tool(name: str, args: list[str], n_files: int, cwd: str | None = None):
+    """Run a tool that prints JSON. It ends with 0 (nothing found) or 1 (found something), all else is a failure."""
+    exe = _tool_path(name)
+    if exe is None:
+        raise RuntimeError(f"{name} not found")
+    try:
+        r = subprocess.run([exe, *args], capture_output=True, text=True, errors="replace", encoding="utf-8",
+                           stdin=subprocess.DEVNULL, timeout=30 + 2 * n_files, cwd=cwd)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"{name} gave no answer within {e.timeout:.0f} s") from None
+    except OSError as e:
+        raise RuntimeError(f"{name} could not be started: {e}") from None
+    said = [ln for ln in r.stderr.splitlines() if ln.lower().startswith("error")]
+    if r.returncode not in (0, 1) or said:
+        cause = " ".join((said or r.stderr.splitlines())[:4]).strip()[:400]
+        raise RuntimeError(f"{name} failed, exit {r.returncode}: {cause or 'no message'}")
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise RuntimeError(f"{name} gave no valid JSON, exit {r.returncode}: "
+                           f"{_last_line(r.stderr) or _last_line(r.stdout) or 'no output'}") from None
+
+
+def run_ruff(files: list[str], install: bool = True, cwd: str | None = None) -> dict[str, list[dict]]:
+    """Lint issues per file, one ruff call for all files. Raises RuntimeError if ruff did not do its work.
+
+    cwd: a file without ruff settings in its own or a higher folder gets those of this folder (default: the current one).
+    """
+    _ensure_tool("ruff", install)
+    by_path = _by_path(files)
+    out: dict[str, list[dict]] = {p: [] for p in by_path}
+    for chunk in _chunks([names[0] for names in by_path.values()]):
+        # Exclude rules are for folders. A file named here must be checked, or "clean" would be a lie.
+        found = _call_tool("ruff", ["check", "--no-cache", "--no-force-exclude", "--output-format=json", "--",
+                                    *(os.path.abspath(f) for f in chunk)], len(chunk), cwd)
+        for i in found:
+            out[_same_path(i["filename"])].append({
+                "code": i["code"] or "invalid-syntax",  # older ruff: None
+                "message": i["message"],
+                "line": (i["location"] or {}).get("row", 1),
+                "col": (i["location"] or {}).get("column", 1),
+                "severity": _ruff_severity(i["code"] or "E"),
+            })
+    return {f: out[p] for p, names in by_path.items() for f in names}
+
+
+def _same_path(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _by_path(files: list[str]) -> dict[str, list[str]]:
+    """{real path: names given for it}. A tool names a file once, also if it was given twice (link, relative)."""
+    out: dict[str, list[str]] = {}
+    for f in files:
+        out.setdefault(_same_path(f), []).append(f)
+    return out
+
+
 def _analyze_lint(filepath: str) -> list[dict]:
     """Ruff: linting."""
-    _ensure_tool("ruff")
-    try:
-        r = subprocess.run(
-            ["ruff", "check", "--output-format=json", filepath],
-            capture_output=True, text=True, errors="replace",  encoding="utf-8",timeout=30,
-        )
-        if r.stdout:
-            issues = json.loads(r.stdout)
-            return [
-                {
-                    "code": i["code"],
-                    "message": i["message"],
-                    "line": i["location"]["row"],
-                    "col": i["location"]["column"],
-                    "severity": _ruff_severity(i["code"]),
-                }
-                for i in issues
-            ]
-    except Exception as e:
-        logger.warning(f"Ruff failed on {filepath}: {e}")
-    return []
+    return run_ruff([filepath])[filepath]
 
 
 def _ruff_severity(code: str) -> str:
@@ -463,52 +589,68 @@ def _ruff_severity(code: str) -> str:
         return "error"
     if code.startswith("W"):
         return "warning"
-    if code.startswith("F"):
+    if code.startswith("F") or code == "invalid-syntax":
         return "error"
     return "info"
 
 
+def run_bandit(files: list[str], install: bool = True) -> tuple[dict[str, list[dict]], dict[str, str]]:
+    """(security issues per file, reason per file that bandit could not check). One bandit per CPU core for all files.
+
+    Raises RuntimeError if bandit did not do its work.
+    """
+    _ensure_tool("bandit", install)
+    by_path = _by_path(files)
+    issues: dict[str, list[dict]] = {p: [] for p in by_path}
+    failed: dict[str, str] = {}
+
+    # bandit drops every file whose path contains ".git", "CVS", ".tox" … by default, also inside of a name
+    # (~/me.github.io/x.py), and says nothing. ":" can not be part of the paths it gets here.
+    def call(chunk: list[str]):
+        return _call_tool("bandit", ["-f", "json", "-q", "-x", ":none:", *(os.path.abspath(f) for f in chunk)], len(chunk))
+
+    chunks = _chunks([names[0] for names in by_path.values()], min(os.cpu_count() or 1, 8))
+    with ThreadPoolExecutor(max(len(chunks), 1)) as pool:
+        answers = list(pool.map(call, chunks))
+    seen = set()
+    for data in answers:
+        seen |= {_same_path(p) for p in data.get("metrics", {}) if p != "_totals"}
+        for e in data.get("errors", []):
+            failed[_same_path(e["filename"])] = e["reason"]
+        for i in data["results"]:
+            issues[_same_path(i["filename"])].append({
+                "test_id": i["test_id"],
+                "test_name": i["test_name"],
+                "message": i["issue_text"],
+                "severity": i["issue_severity"],
+                "confidence": i["issue_confidence"],
+                "line": i["line_number"],
+                "cwe": i.get("issue_cwe", {}).get("id", ""),
+            })
+    for p in by_path.keys() - seen:
+        failed.setdefault(p, "bandit left the file out")
+    named = [(p, f) for p, names in by_path.items() for f in names]
+    return {f: issues[p] for p, f in named}, {f: failed[p] for p, f in named if p in failed}
+
+
 def _analyze_security(filepath: str) -> list[dict]:
     """Bandit: security analysis."""
-    _ensure_tool("bandit")
-    try:
-        r = subprocess.run(
-            ["bandit", "-f", "json", "-q", filepath],
-            capture_output=True, text=True, errors="replace",  encoding="utf-8",timeout=30,
-        )
-        if r.stdout:
-            data = json.loads(r.stdout)
-            return [
-                {
-                    "test_id": i["test_id"],
-                    "test_name": i["test_name"],
-                    "message": i["issue_text"],
-                    "severity": i["issue_severity"],
-                    "confidence": i["issue_confidence"],
-                    "line": i["line_number"],
-                    "cwe": i.get("issue_cwe", {}).get("id", ""),
-                }
-                for i in data.get("results", [])
-            ]
-    except Exception as e:
-        logger.warning(f"Bandit failed on {filepath}: {e}")
-    return []
+    issues, failed = run_bandit([filepath])
+    if failed:
+        raise RuntimeError(failed[filepath])
+    return issues[filepath]
 
 
 def _analyze_imports(code: str) -> list[str]:
     """Extract import dependencies via AST (no external tool needed)."""
     deps = set()
-    try:
-        tree = ast.parse(code)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    deps.add(alias.name.split(".")[0])
-            elif isinstance(node, ast.ImportFrom):
-                if node.module:
-                    deps.add(node.module.split(".")[0])
-    except SyntaxError:
-        pass
+    for node in ast.walk(ast.parse(code)):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                deps.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                deps.add(node.module.split(".")[0])
     return sorted(deps)
 
 
@@ -634,18 +776,66 @@ def _print_progress(idx: int, total: int, t_start: float, fpath) -> None:
     sys.stderr.write(msg)
     sys.stderr.flush()
 
+def _check_metrics(metrics: list[str] | None) -> list[str]:
+    """All metrics if none is given. A name that does not exist is an error, not a metric without findings."""
+    unknown = [m for m in metrics or () if m not in AVAILABLE_METRICS]
+    if unknown:
+        raise ValueError(f"Unknown metric: {', '.join(unknown)}. Available: {', '.join(ALL_METRICS)}")
+    return list(metrics) if metrics else list(ALL_METRICS)
+
+
+def _add_error(fm: FileMetrics, metric: str, reason) -> None:
+    fm.errors.append(f"{metric}: {reason}")
+    logger.warning("Metric '%s' failed for %s: %s", metric, fm.path, reason)
+
+
+def analyze_files(files: list[tuple[str | Path, str]], metrics: list[str] | None = None) -> list[FileMetrics]:
+    """Analyze several files. Same result as analyze_file for each of them, but ruff and bandit start only once."""
+    metrics = _check_metrics(metrics)
+    batch = [m for m in ("lint", "security") if m in metrics]
+    rest = [m for m in metrics if m not in batch]
+    is_tty = sys.stderr.isatty()
+    t_start = time.monotonic()
+    out = []
+    for idx, (fpath, lang) in enumerate(files, 1):
+        if is_tty:
+            _print_progress(idx, len(files), t_start, fpath)
+        out.append(_analyze_one(fpath, lang, rest))
+    if is_tty and files:
+        sys.stderr.write("\n")
+        sys.stderr.flush()
+
+    for metric in batch:
+        todo = {fm.path: fm for fm in out
+                if fm.language in AVAILABLE_METRICS[metric] and not any(e.startswith("Read error") for e in fm.errors)}
+        if not todo:
+            continue
+        try:
+            found, failed = run_bandit(list(todo)) if metric == "security" else (run_ruff(list(todo)), {})
+        except Exception as e:
+            found, failed = {}, dict.fromkeys(todo, e)
+        for path, fm in todo.items():
+            setattr(fm, "lint_issues" if metric == "lint" else "security_issues", found.get(path, []))
+            if path in failed:
+                _add_error(fm, metric, failed[path])
+    return out
+
+
 def analyze_file(
     filepath: str | Path,
     language: str = "python",
     metrics: list[str] | None = None,
 ) -> FileMetrics:
     """Analyze a single file with selected metrics."""
+    return _analyze_one(filepath, language, _check_metrics(metrics))
+
+
+def _analyze_one(filepath: str | Path, language: str, metrics: list[str]) -> FileMetrics:
     filepath = Path(filepath)
-    metrics = metrics or ALL_METRICS
     fm = FileMetrics(path=str(filepath), language=language)
 
     try:
-        code = filepath.read_text(encoding="utf-8", errors="replace")
+        code = read_source(filepath)
     except Exception as e:
         fm.errors.append(f"Read error: {e}")
         return fm
@@ -659,8 +849,7 @@ def analyze_file(
         try:
             runner(fm, code, str(filepath), language)
         except Exception as e:
-            fm.errors.append(f"{metric}: {e}")
-            logger.warning("Metric '%s' failed for %s: %s", metric, filepath, e)
+            _add_error(fm, metric, e)
 
     return fm
 
@@ -676,7 +865,7 @@ def analyze_path(
 
     t0 = time.monotonic()
     target = Path(target)
-    metrics = metrics or ALL_METRICS
+    metrics = _check_metrics(metrics)
     languages = languages or ["python"]
 
     report = AnalysisReport(
@@ -685,25 +874,13 @@ def analyze_path(
         config={"metrics": metrics, "languages": languages, "exclude": exclude or []},
     )
 
-    files = discover_files(target, languages=languages, exclude=exclude, max_files=max_files)
-    total = len(files)
-    logger.info(f"Discovered {total} files in {target}")
-
-    is_tty = sys.stderr.isatty()
-    t_start = time.monotonic()
-
-    for idx, (fpath, lang) in enumerate(files, 1):
-        if is_tty and total:
-            _print_progress(idx, total, t_start, fpath)
-        fm = analyze_file(fpath, language=lang, metrics=metrics)
-        report.files.append(fm)
-
-    if is_tty and total:
-        sys.stderr.write("\n")
-        sys.stderr.flush()
-
+    skipped: list[dict] = []
+    files = discover_files(target, languages=languages, exclude=exclude, max_files=max_files, skipped=skipped)
+    logger.info(f"Discovered {len(files)} files in {target}")
+    report.files = analyze_files(files, metrics)
     report.duration_s = time.monotonic() - t0
     report.summary = _compute_summary(report)
+    report.summary["skipped_files"] = skipped
     return report
 
 
@@ -768,7 +945,24 @@ def _compute_summary(report: AnalysisReport) -> dict:
         "dead_code_by_type": _aggregate_by_key(all_dead, "type"),
         "languages": list(set(f.language for f in report.files)),
         "errors": [e for f in report.files for e in f.errors],
+        "metrics": _metric_states(report),
+        "skipped_files": [],
     }
+
+
+def _metric_states(report: AnalysisReport) -> dict[str, dict]:
+    """Per metric what its number means: {"status": ran | failed | not_applicable | not_requested, "files", "failed"}.
+
+    "failed": at least one file could not be checked, so the number of findings is not the whole truth.
+    """
+    wanted = report.config.get("metrics") or ALL_METRICS
+    out = {}
+    for metric, languages in AVAILABLE_METRICS.items():
+        files = [f for f in report.files if f.language in languages] if metric in wanted else []
+        failed = [f for f in files if any(e.startswith((f"{metric}: ", "Read error")) for e in f.errors)]
+        status = "not_requested" if metric not in wanted else "not_applicable" if not files else "failed" if failed else "ran"
+        out[metric] = {"status": status, "files": len(files), "failed": len(failed)}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1328,6 +1522,8 @@ def generate_html_report(report: AnalysisReport) -> str:
     </div>
   </header>
 
+  {_incomplete_section(s, report.files)}
+
   <!-- Summary Cards -->
   <section class="cards-grid">
     {_card("Complexity", f'{s.get("avg_complexity", 0):.1f}', "avg CC", _cc_color(s.get("avg_complexity", 0)), bar_value=s.get("avg_complexity", 0), bar_max=20, bar_invert=True)}
@@ -1419,6 +1615,17 @@ def generate_html_report(report: AnalysisReport) -> str:
 # ---------------------------------------------------------------------------
 # Report Helpers
 # ---------------------------------------------------------------------------
+
+def _incomplete_section(s: dict, files: list) -> str:
+    """What could not be checked, above all numbers. Empty if everything ran."""
+    rows = [(f.path, e) for f in files for e in f.errors] + [(x["path"], x["reason"]) for x in s.get("skipped_files", [])]
+    if not rows:
+        return ""
+    items = "".join(f"<li><span class='mono'>{_esc(str(p))}</span> {_esc(str(why))}</li>" for p, why in rows[:100])
+    more = f"<li>{len(rows) - 100} more, see the JSON report</li>" if len(rows) > 100 else ""
+    return (f'<section class="card" style="border-color: var(--error)"><h2>Incomplete: {len(rows)} not checked</h2>'
+            f'<p>The numbers below leave this out.</p><ul>{items}{more}</ul></section>')
+
 
 def _esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")

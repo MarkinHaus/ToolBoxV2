@@ -7,11 +7,13 @@ Provides a combined mode: static-analyze only the files touched at runtime.
 API:
     from toolboxv2.utils.extras.code_analyzer.tb_analyze import (
         static_analyze, runtime_run, runtime_report, runtime_monitor,
-        analyze_runtime_touched, full_pipeline,
+        analyze_runtime_touched, full_pipeline, diff_analyze, diff_analyze_git,
     )
 
 CLI:
     tb analyze static <target> [--metrics ...] [--exclude ...] [--html out.html] [--json out.json]
+    tb analyze diff <old> <new> [--files ...] [--metrics ...] [--json] [--output out.json]
+    tb analyze diff --git <base> [--repo .] [--files ...] [--metrics ...] [--json] [--output out.json]
     tb analyze runtime run "<command>" [--outdir ./rd] [--interval 2] [--memray]
     tb analyze runtime report <outdir> [-o report.html]
     tb analyze runtime monitor [--pid PID] [--outdir ./rd] [--interval 2]
@@ -31,6 +33,7 @@ from typing import TYPE_CHECKING
 logger = logging.getLogger("tb_analyze")
 
 if TYPE_CHECKING:
+    from toolboxv2.utils.extras.code_analyzer.tb_analyze_diff import DiffReport
     from toolboxv2.utils.extras.code_analyzer.tb_analyze_static import AnalysisReport
     from toolboxv2.utils.extras.code_analyzer.tb_analyze_runtime import RuntimeMonitor as _RTMon
 
@@ -83,6 +86,32 @@ def static_analyze(
         logger.info("Static JSON report: %s", json_output)
 
     return report
+
+
+# ---------------------------------------------------------------------------
+# API — Diff: what is new between two states
+# ---------------------------------------------------------------------------
+
+def diff_analyze(
+    old: str | Path,
+    new: str | Path,
+    files: list[str] | None = None,
+    metrics: list[str] | None = None,
+) -> DiffReport:
+    """Compare two folders and report only issues that `old` did not have. See tb_analyze_diff."""
+    from toolboxv2.utils.extras.code_analyzer.tb_analyze_diff import compare_folders
+    return compare_folders(old, new, files=files, metrics=metrics)
+
+
+def diff_analyze_git(
+    base: str = "HEAD",
+    repo: str | Path = ".",
+    files: list[str] | None = None,
+    metrics: list[str] | None = None,
+) -> DiffReport:
+    """Compare a commit with the working tree (uncommitted and new files included). Only reads the repository."""
+    from toolboxv2.utils.extras.code_analyzer.tb_analyze_diff import compare_git
+    return compare_git(base, repo, files=files, metrics=metrics)
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +196,7 @@ def analyze_runtime_touched(
     Reads modules.jsonl from a runtime analysis run, then runs static
     analysis on exactly those files — no more, no less.
     """
-    _, analyze_file, _, generate_html_report, _, AnalysisReport = _static()
+    _, _, _, generate_html_report, _, AnalysisReport = _static()
     import time
     from datetime import datetime, timezone
 
@@ -182,14 +211,10 @@ def analyze_runtime_touched(
         config={"metrics": metrics or [], "mode": "runtime_touched", "source_files": len(files)},
     )
 
-    for fpath in files:
-        fm = analyze_file(fpath, language="python", metrics=metrics)
-        report.files.append(fm)
+    from toolboxv2.utils.extras.code_analyzer.tb_analyze_static import _compute_summary, analyze_files
+    report.files = analyze_files([(f, "python") for f in files], metrics)
 
     report.duration_s = time.monotonic() - t0
-
-    # Compute summary using the static module's helper
-    from toolboxv2.utils.extras.code_analyzer.tb_analyze_static import _compute_summary
     report.summary = _compute_summary(report)
 
     if html_output:
@@ -236,6 +261,48 @@ def full_pipeline(
 # CLI
 # ---------------------------------------------------------------------------
 
+def _number(summary: dict, metric: str, value: str) -> str:
+    """The value, or why there is none: a tool that did not run has not found 0 issues."""
+    state = summary["metrics"][metric]
+    if state["status"] == "failed":
+        return "failed" if state["failed"] == state["files"] else f"{value} (incomplete)"
+    return {"not_applicable": "n/a", "not_requested": "-"}.get(state["status"], value)
+
+
+def _print_gaps(summary: dict) -> bool:
+    """Print what could not be checked. True if a metric failed."""
+    from toolboxv2.tb_core.lang import T
+    failed = {m: s for m, s in summary["metrics"].items() if s["status"] == "failed"}
+    for metric, s in failed.items():
+        print(T("{0} fehlgeschlagen: {1} von {2} Dateien nicht geprüft", metric, s["failed"], s["files"]))
+    for reason in sorted(set(summary["errors"]))[:5]:
+        print(f"  {reason}")
+    left_out = summary.get("skipped_files", [])
+    if left_out:
+        print(T("Ausgelassen: {0}", len(left_out)))
+        for x in left_out[:5]:
+            print(f"  {x['path']}: {x['reason']}")
+    return bool(failed)
+
+
+def _cli_diff(args, parser) -> int:
+    from toolboxv2.utils.extras.code_analyzer.tb_analyze_diff import render
+    if bool(args.git) == bool(args.old or args.new) or bool(args.old) != bool(args.new):
+        parser.error("give either two folders or --git BASE")
+    try:
+        if args.git:
+            result = diff_analyze_git(args.git, args.repo, files=args.files, metrics=args.metrics)
+        else:
+            result = diff_analyze(args.old, args.new, files=args.files, metrics=args.metrics)
+    except Exception as e:      # Python would end with 1, and that means "something new"
+        print(f"tb analyze diff: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    if args.output:
+        result.to_json(args.output)
+    print(result.to_json() if args.json else render(result))
+    return result.exit_code
+
+
 def _cli() -> None:
     parser = argparse.ArgumentParser(
         prog="tb_analyze",
@@ -252,6 +319,19 @@ def _cli() -> None:
     p_static.add_argument("--max-files", type=int, default=200)
     p_static.add_argument("--html", default=None, help="HTML report output path")
     p_static.add_argument("--json", default=None, help="JSON report output path")
+
+    # --- diff ---
+    p_diff = sub.add_parser(
+        "diff", help="Only what is new: compare two folders, or a commit with the working tree",
+        description="Exit code: 0 nothing new, 1 something new, 2 something could not be checked")
+    p_diff.add_argument("old", nargs="?", help="Folder with the old state")
+    p_diff.add_argument("new", nargs="?", help="Folder with the new state")
+    p_diff.add_argument("--git", metavar="BASE", default=None, help="Commit to compare the working tree with")
+    p_diff.add_argument("--repo", default=".", help="Repository for --git (default: here)")
+    p_diff.add_argument("--files", nargs="*", default=None, help="Only these files, relative to the folders")
+    p_diff.add_argument("--metrics", nargs="*", default=None, help="lint security complexity dead_code (default: all)")
+    p_diff.add_argument("--json", action="store_true", help="Print JSON instead of text")
+    p_diff.add_argument("--output", default=None, help="Also write the JSON to this file")
 
     # --- runtime ---
     p_rt = sub.add_parser("runtime", help="Runtime analysis")
@@ -305,12 +385,17 @@ def _cli() -> None:
         )
         s = report.summary
         print(f"{s.get('files_analyzed', 0)} files | "
-              f"{s.get('total_sloc', 0)} SLOC | "
-              f"CC={s.get('avg_complexity', 0):.1f} | "
-              f"MI={s.get('avg_maintainability', 0):.0f} | "
-              f"lint={s.get('total_lint_issues', 0)} | "
-              f"security={s.get('total_security_issues', 0)} | "
-              f"dead={s.get('total_dead_code', 0)}")
+              f"{_number(s, 'raw', str(s.get('total_sloc', 0)))} SLOC | "
+              f"CC={_number(s, 'complexity', format(s.get('avg_complexity', 0), '.1f'))} | "
+              f"MI={_number(s, 'complexity', format(s.get('avg_maintainability', 0), '.0f'))} | "
+              f"lint={_number(s, 'lint', str(s.get('total_lint_issues', 0)))} | "
+              f"security={_number(s, 'security', str(s.get('total_security_issues', 0)))} | "
+              f"dead={_number(s, 'dead_code', str(s.get('total_dead_code', 0)))}")
+        if _print_gaps(s):
+            sys.exit(2)
+
+    elif args.cmd == "diff":
+        sys.exit(_cli_diff(args, p_diff))
 
     elif args.cmd == "runtime":
         if args.rt_cmd == "run":
@@ -355,6 +440,8 @@ def _cli() -> None:
               f"{s.get('total_sloc', 0)} SLOC | "
               f"CC={s.get('avg_complexity', 0):.1f} | "
               f"MI={s.get('avg_maintainability', 0):.0f}")
+        if _print_gaps(s):
+            sys.exit(2)
 
     elif args.cmd == "pipeline":
         exit_code, report = full_pipeline(
@@ -370,6 +457,7 @@ def _cli() -> None:
               f"Touched: {s.get('files_analyzed', 0)} files | "
               f"CC={s.get('avg_complexity', 0):.1f} | "
               f"MI={s.get('avg_maintainability', 0):.0f}")
+        _print_gaps(s)
 
     else:
         parser.print_help()

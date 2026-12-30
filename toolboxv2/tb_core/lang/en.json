@@ -916,7 +916,20 @@
   "Dort ist {0} angemeldet, hier {1}. Mit demselben Konto anmelden (tb login) oder dort freigeben: tb manifest set services.manager.live_ui_accounts {2}": "{0} is signed in there, {1} here. Sign in with the same account (tb login) or allow it there: tb manifest set services.manager.live_ui_accounts {2}",
   "niemand": "nobody",
   "Diese Oberfläche öffnet nur F7 in der ToolBox-CLI. Der Link gilt einmal.": "Only F7 in the ToolBox CLI opens this interface. The link works once.",
-  "Link für den Browser auf deinem PC (gilt einmal, Enter macht einen neuen, Strg+C beendet):\n{0}": "Link for the browser on your computer (works once, Enter makes a new one, Ctrl+C ends):\n{0}"
+  "Link für den Browser auf deinem PC (gilt einmal, Enter macht einen neuen, Strg+C beendet):\n{0}": "Link for the browser on your computer (works once, Enter makes a new one, Ctrl+C ends):\n{0}",
+  "{0} fehlgeschlagen: {1} von {2} Dateien nicht geprüft": "{0} failed: {1} of {2} files not checked",
+  "Ausgelassen: {0}": "Left out: {0}",
+  "Neu gegenüber {0}: {1} geändert, {2} hinzugefügt, {3} gelöscht, {4} umbenannt · {5} s": "New compared to {0}: {1} changed, {2} added, {3} deleted, {4} renamed · {5} s",
+  "NICHT GEPRÜFT: {0}": "NOT CHECKED: {0}",
+  "{0} neu · {1} Dateien · {2} s": "{0} new · {1} files · {2} s",
+  "keine passende Datei geändert": "no matching file changed",
+  "{0}: Komplexität {1}, neue Funktion": "{0}: complexity {1}, new function",
+  "{0}: Komplexität {1}, vorher {2}": "{0}: complexity {1}, was {2}",
+  "Neue Ausnahmen (noqa, nosec), dort meldet kein Werkzeug etwas:": "New exceptions (noqa, nosec), no tool reports anything there:",
+  "Kein Werkzeug für: {0}": "No tool for: {0}",
+  "Die Lint-Regeln selbst wurden geändert: {0}": "The lint rules themselves were changed: {0}",
+  "Vorher nicht lesbar, daher gilt dort alles als neu: {0}": "Not readable before, so everything there counts as new: {0}",
+  "Nicht verglichene Ordner: {0}": "Folders not compared: {0}"
  },
  "web": {
   "Quelltext": "Source code",
