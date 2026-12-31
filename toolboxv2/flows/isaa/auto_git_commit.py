@@ -215,7 +215,14 @@ async def run(app, _, tags: str | None = None, summarize: bool = False, **kwargs
         print("=" * 20)
 
         # Create a local commit with the generated message
-        subprocess.run(['git', 'commit', '-m', commit_message], cwd=cwd)
+        with Spinner("Committing..."):
+            done = subprocess.run(['git', 'commit', '-m', commit_message], cwd=cwd, capture_output=True)
+        output = "\n".join(filter(None, (safe_decode(x).strip() for x in (done.stdout, done.stderr))))
+        print(output)
+        if done.returncode != 0:                # e.g. refused by a hook: there is no commit, so nothing is pushed
+            error_msg = f"Commit failed. Nothing was committed or pushed, your changes are still there: {output[-2000:]}"
+            print(json.dumps({"success": False, "error": error_msg, "commit_message": commit_message}))
+            return {"success": False, "error": error_msg, "commit_message": commit_message}
 
         # Automatic push (if enabled)
         if auto_push:

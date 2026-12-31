@@ -46,8 +46,8 @@ Handprobe: echter Flow, echtes Git, nur das LLM ersetzt. Unversionierte Dateien 
 | F1 | Datei löschen, andere ändern | Nachricht nennt die Löschung, der Commit enthält sie nicht | Löschung im Commit | **behoben** `46ea746` |
 | F2 | nur eine Datei löschen | meldet `success: True`, es gibt **keinen** Commit | Commit mit der Löschung | **behoben** `46ea746` |
 | F3 | `git rm`, andere ändern | Löschung im Commit, der Agent sieht sie nicht | Agent sieht sie | **behoben** `46ea746` |
-| F4 | ein Hook lehnt den Commit ab | meldet `success: True`, der Rückgabewert von `git commit` wird nicht geprüft. Mit `push` läuft danach auch der Push | Fehler melden, nicht pushen | offen |
-| F5 | Dateiname mit Umlaut (`ä b.txt`) | Git liefert den Namen in Anführungszeichen, `git add` scheitert still. Meldet `success: True`, kein Commit | Datei im Commit (`git diff -z`) | offen |
+| F4 | ein Hook lehnt den Commit ab | meldet `success: True`, der Rückgabewert von `git commit` wird nicht geprüft. Mit `push` läuft danach auch der Push | Fehler melden, nicht pushen | **behoben**: meldet den Fehler, pusht nicht |
+| F5 | Dateiname mit Umlaut (`ä b.txt`) | Git liefert den Namen in Anführungszeichen, `git add` scheitert still. Meldet `success: True`, kein Commit | Datei im Commit (`git diff -z`) | offen, meldet jetzt aber einen Fehler statt Erfolg, wenn sonst nichts geändert ist |
 | F6 | geänderte Datei schon mit `git add` vorgemerkt, sonst nichts | „No modified files to commit“ | committen | offen |
 | F7 | eine Datei vorgemerkt, eine andere nur geändert | beide im Commit, der Agent sieht nur die zweite | beide sehen | offen |
 | F8 | Datei wird zum Symlink (Status `T`) | wird übergangen, ohne Hinweis | committen oder melden | offen |

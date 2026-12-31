@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 
 echo "--------------------------------------------------" >&2
 echo "prepare-commit-msg ARGS:" >&2
