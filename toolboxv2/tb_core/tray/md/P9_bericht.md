@@ -57,10 +57,10 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
 | Prüfung | Ergebnis |
 |---|---|
 | `tb --test desktop` | 95 von 95 grün, auf dem letzten Stand des Codes |
-| Meldungen | Linux: kommen über D-Bus an · Windows Server 2025: Windows meldet zurück, dass die Meldung erscheint. Mit `app.notifications: off` erscheint auf beiden keine · macOS: `test_macos_shows_a_message`, noch ohne Ergebnis |
+| Meldungen | Linux: kommen über D-Bus an · Windows Server 2025: Windows meldet zurück, dass die Meldung erscheint. macOS 26: laut Systemprotokoll als Banner zur Anzeige gegeben, das Zeichnen selbst ist nicht gesehen. macOS führt sie unter „Skripteditor“. Mit `app.notifications: off` kommt auf keinem der drei eine |
 | Speicher im Leerlauf | Linux 18,0 MB · Windows 19,5 MB · macOS 34 bis 56 MB, je nach Lauf. Grenze: 150 MB (von dir gelockert, vorher 35 MB) |
 | Speicher über die Zeit | Wächst nicht: gleich nach 16 Menüwechseln auf Windows (16,5 MB) und macOS (34,0 MB), unter Linux nach 30 (19 bis 21 MB, von Hand) |
-| CPU im Leerlauf | Linux 0,025 % · Windows 0,052 % · macOS 0,039 %. Grenze: 0,3 % |
+| CPU im Leerlauf | Linux 0,025 % · Windows 0,052 bis 0,104 % · macOS 0,022 bis 0,058 %, je nach Lauf. Grenze: 0,3 % |
 | Echte App unter Linux | 2 von 2 grün |
 | Gegenproben zu den neuen Tests | Jede wurde rot, bis auf eine: Sie ist gleichwertig, eine zweite Bedingung fängt den Fall ab. Ohne Gegenprobe: der Test zum Wachsen des Speichers, er läuft nur auf Windows und macOS |
 | Nachbarn, zusammen mit dem aktuellen `master` | Ein Test war nur bei uns rot (`test_cmd_init_creates_manifest`, beim Aufräumen seines Ordners), in Wiederholungen immer grün. Alle anderen roten sind es auf `master` auch. Gemessen vor dem letzten Abgleich mit `master` |

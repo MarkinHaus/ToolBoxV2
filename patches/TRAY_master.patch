@@ -1,647 +1,90 @@
-diff --git a/toolboxv2/tb_core/cliAdapter/tools/tray.py b/toolboxv2/tb_core/cliAdapter/tools/tray.py
-index 4d66fbb203b1b30b1cdb7244c267ab5607f50dde..3431a60182053d85b962aefcf24a96836bcd255d 100644
---- a/toolboxv2/tb_core/cliAdapter/tools/tray.py
-+++ b/toolboxv2/tb_core/cliAdapter/tools/tray.py
-@@ -63,11 +63,11 @@ class Tray(Tool):
- 
-         from ... import tray
-         from ...tray import processes
--        icon, procs = tray.status(), processes.find()
-+        icon = tray.status()
-         if a.json:
--            print(json.dumps({"icon": icon, "processes": [asdict(p) for p in procs]}))
-+            print(json.dumps({"icon": icon, "processes": [asdict(p) for p in processes.find()]}))
-             return
--        for p in procs:
-+        for p in processes.overview():
-             print(f"{'●' if p.state == 'running' else '○'} {p.label:24} {T(processes.KINDS[p.kind]):10} {_state(p):8} "
-                   f"{p.pid or '':>8} {_ago(p.since) if p.pid else ''}")
-         print(T("Icon: läuft") if icon["running"] else T("Icon: aus. {0}", icon["reason"]))
-@@ -140,7 +140,7 @@ class Tray(Tool):
-         from ...tray import processes
-         rows = [Row(p.id, (p.label, T(processes.KINDS[p.kind]), _state(p), str(p.pid or ""), _ago(p.since) if p.pid else ""),
-                     {"running": "ok", "error": "error"}.get(p.state, "off"))
--                for p in processes.find() if query.lower() in f"{p.label} {p.kind}".lower()]
-+                for p in processes.overview() if query.lower() in f"{p.label} {p.kind}".lower()]
-         return Page("Tray", (T("Name"), T("Art"), T("Zustand"), "PID", T("seit")), tuple(rows[:limit]), total=len(rows))
- 
-     def _act(self, do):
-diff --git a/toolboxv2/tb_core/lang/en.json b/toolboxv2/tb_core/lang/en.json
-index 27c77b9fd2af112fd0b1c83550b4f5e888e9c04d..b2f22815bbec3b3bde1e9ef48dab1ebf70c76998 100644
---- a/toolboxv2/tb_core/lang/en.json
-+++ b/toolboxv2/tb_core/lang/en.json
-@@ -1176,6 +1176,7 @@
-   "Icon in der Leiste": "Icon in the tray bar",
-   "Zeigt, was läuft, und beendet alles auf einmal.": "Shows what is running and ends everything at once.",
-   "Icon zeigen": "Show the icon",
-+  "Meldungen zeigen": "Show messages",
-   "Nach der Anmeldung am Rechner starten": "Start after logging in to this computer",
-   "Konto und Passkeys": "Account and passkeys",
-   "Angemeldet als {0}": "Signed in as {0}",
-diff --git a/toolboxv2/tb_core/localUI/app.py b/toolboxv2/tb_core/localUI/app.py
-index c03cedd0dbe91f685d0e3fa58ec0130466804e23..6077d886fda4bfca6ce2723282e6262121abd41a 100644
---- a/toolboxv2/tb_core/localUI/app.py
-+++ b/toolboxv2/tb_core/localUI/app.py
-@@ -318,7 +318,7 @@ def create_app(prefix="main", tb_app=None, schedule=True):
- 
-     @route("POST", "tray")
-     async def set_tray(d):
--        return {"tray": await later(hub.set_tray, d.get("enabled"), d.get("autostart"))}
-+        return {"tray": await later(hub.set_tray, d.get("enabled"), d.get("autostart"), d.get("notifications"))}
- 
-     @route("POST", "profile")
-     async def profile(d):
-diff --git a/toolboxv2/tb_core/localUI/hub.py b/toolboxv2/tb_core/localUI/hub.py
-index 91bc432a3fc20f72e7a36b9741febf5dd9c907f1..f33a8b218ac198a9e29edf159a1f20426494ffec 100644
---- a/toolboxv2/tb_core/localUI/hub.py
-+++ b/toolboxv2/tb_core/localUI/hub.py
-@@ -222,11 +222,12 @@ def tray_settings():
-     from toolboxv2.tb_manifest import get_manifest
- 
-     from ..tray import autostart, why_not
--    return {"enabled": get_manifest(reload=True).tray.enabled, "autostart": autostart.is_on(), "reason": why_not()}
-+    m = get_manifest(reload=True)
-+    return {"enabled": m.tray.enabled, "autostart": autostart.is_on(), "notifications": m.app.notifications, "reason": why_not()}
- 
- 
--def set_tray(enabled=None, on=None):
--    """enabled: the icon at all, on this machine. on: after the login of this person."""
-+def set_tray(enabled=None, on=None, notifications=None):
-+    """enabled: the icon at all, on this machine. on: after the login of this person. notifications: its messages."""
-     from toolboxv2.tb_manifest import ManifestError, set_values
- 
-     from .. import tray
-@@ -235,6 +236,8 @@ def set_tray(enabled=None, on=None):
-         if enabled is not None:
-             set_values({"tray.enabled": enabled})
-             tray.ensure()                           # switched off, the icon closes itself
-+        if notifications is not None:
-+            set_values({"app.notifications": notifications})
-         if on is not None:
-             autostart.switch(bool(on))
-     except (ManifestError, OSError, processes.ProcessError) as e:
-diff --git a/toolboxv2/tb_core/localUI/static/settings.js b/toolboxv2/tb_core/localUI/static/settings.js
-index 29530b90c903a1c20191403c17780b0919e5401f..81a2b2c07c984dc6e3ce6ebbd794bec2d37ae70d 100644
---- a/toolboxv2/tb_core/localUI/static/settings.js
-+++ b/toolboxv2/tb_core/localUI/static/settings.js
-@@ -45,6 +45,7 @@ export function view({ go, reload }) {
-       part(T`Icon in der Leiste`, h('p', { className: 'soft' }, T`Zeigt, was läuft, und beendet alles auf einmal.`),
-         check('tray-enabled', T`Icon zeigen`, s.tray.enabled, enabled => ({ enabled })),
-         check('tray-autostart', T`Nach der Anmeldung am Rechner starten`, s.tray.autostart, autostart => ({ autostart })),
-+        check('tray-notifications', T`Meldungen zeigen`, s.tray.notifications, notifications => ({ notifications })),
-         s.tray.enabled && s.tray.reason && h('p', { className: 'soft' }, s.tray.reason)),
-       part(T`Konto und Passkeys`, h('div', { className: 'row' }, h('span', { className: 'grow' }, s.person.signed_in ? T`Angemeldet als ${s.person.name}` : T`Nicht angemeldet`, s.person.account.linked && T`, Gerät verknüpft mit ${s.person.account.username}`), button(T`Konto öffnen`, account)),
-         s.person.admin && h('p', {}, h('a', { href: '/api/CloudM.AdminDashboard/main' }, T`CloudM-Admin`), h('small', {}, T` für Servereinstellungen und Benutzer`))),
-diff --git a/toolboxv2/tb_core/tray/icon.py b/toolboxv2/tb_core/tray/icon.py
-index f19766daf37aa0da6d0d4f45cd0f0fbb311c70ae..c87e76e67a3b278221e77a9bcc6837b22de5f3aa 100644
---- a/toolboxv2/tb_core/tray/icon.py
-+++ b/toolboxv2/tb_core/tray/icon.py
-@@ -66,6 +66,13 @@ class Shell:
-         changed, self.seen = now != self.seen, now
-         return changed
- 
-+    def quiet(self, text):
-+        """Switched off in the manifest (app.notifications): the message goes to tray.log only."""
-+        off = not self.menu.get("notifications", True)
-+        if off:
-+            print(text, file=sys.stderr, flush=True)
-+        return off
-+
-     def note(self):
-         """A message somebody left for the person; '' if none."""
-         path = self.info / "tray.note"
-diff --git a/toolboxv2/tb_core/tray/icon_dbus.py b/toolboxv2/tb_core/tray/icon_dbus.py
-index c135a83b73940795ead63358c8b794ba3c08e310..d01677437e294f7d1bed6802a6bb79a6f7028523 100644
---- a/toolboxv2/tb_core/tray/icon_dbus.py
-+++ b/toolboxv2/tb_core/tray/icon_dbus.py
-@@ -188,6 +188,8 @@ class Icon:
-         return await self.call(BAR, "/StatusNotifierWatcher", BAR, "RegisterStatusNotifierItem", "s", (self.name,)) is not None
- 
-     async def note(self, text):
-+        if self.shell.quiet(text):
-+            return
-         await self.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
-                         "org.freedesktop.Notifications", "Notify", "susssasa{sv}i",
-                         ("ToolBox", 0, "", "ToolBox", text[-600:], [], {}, 8000))
-diff --git a/toolboxv2/tb_core/tray/icon_pystray.py b/toolboxv2/tb_core/tray/icon_pystray.py
-index 5ee4cc0ed3acdee60108e08bb788303e1bb657c5..4428221d44281bdd2a4476b6d3026743eccfe418 100644
---- a/toolboxv2/tb_core/tray/icon_pystray.py
-+++ b/toolboxv2/tb_core/tray/icon_pystray.py
-@@ -63,6 +63,8 @@ class Icon:
-         return lambda icon, item: threading.Thread(target=run, daemon=True).start()
- 
-     def note(self, text):
-+        if self.shell.quiet(text):
-+            return
-         try:
-             self.icon.notify(text[-250:], "ToolBox")
-         except Exception as e:          # a message that cannot be shown is no reason to lose the icon
 diff --git a/toolboxv2/tb_core/tray/md/P9_bericht.md b/toolboxv2/tb_core/tray/md/P9_bericht.md
-index 66a080cb6502cfb03eed369f2b7487c1b5ba80ec..0c12e030c23988d4976682cec1e52dde6f366e78 100644
+index 0c12e030..35390792 100644
 --- a/toolboxv2/tb_core/tray/md/P9_bericht.md
 +++ b/toolboxv2/tb_core/tray/md/P9_bericht.md
-@@ -39,6 +39,9 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
- | Datenordner wurde beim Löschen gleich wieder angelegt | Icon blieb nach dem Deinstallieren | großer Testlauf |
- | `tb tray stop` war fertig, kurz bevor das Icon weg war | Direkt danach lebte es noch | großer Testlauf |
- | Punkte in Auftragsnamen wurden ersetzt | „notes txt“ statt „notes.txt“ | Code gelesen |
-+| Seite und `tb tray status` zeigten fertige Aufträge, aber nicht alle Dienste | Dienste waren nicht zu finden, „starten“ ging bei Aufträgen nie | dein Bild |
-+| Hilfsprozesse von Python galten als Terminal, wenn der Ordner der Installation `toolboxv2` heißt | mehrmals „tb --multiprocessing-fork“ in der Liste | dein Bild |
-+| Auf beendete Prozesse wurde weiter gewartet; unter Windows 5 s je Dienst auf eine Bitte, die nicht ankommt | „Beenden“ dauerte mit localUI 14 s, jetzt 3 s (Linux). Meine frühere Erklärung, localUI schließe nicht von selbst, war falsch | gemessen |
- | `tb tray quit` ohne Mensch am Terminal (Windows) | Absturz statt Hinweis auf `--yes` | echtes Windows |
- 
- **Im Installer, schon vorher da und behoben**, weil Start nach der Anmeldung und Deinstallieren sonst nicht gehen:
-@@ -53,7 +56,8 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
- 
+@@ -57,10 +57,10 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
  | Prüfung | Ergebnis |
  |---|---|
--| `tb --test desktop` | 88 von 88 grün, auf dem letzten Stand des Codes |
-+| `tb --test desktop` | 95 von 95 grün, auf dem letzten Stand des Codes |
-+| Meldungen | Linux: kommen über D-Bus an · Windows Server 2025: Windows meldet zurück, dass die Meldung erscheint. Mit `app.notifications: off` erscheint auf beiden keine · macOS: `test_macos_shows_a_message`, noch ohne Ergebnis |
+ | `tb --test desktop` | 95 von 95 grün, auf dem letzten Stand des Codes |
+-| Meldungen | Linux: kommen über D-Bus an · Windows Server 2025: Windows meldet zurück, dass die Meldung erscheint. Mit `app.notifications: off` erscheint auf beiden keine · macOS: `test_macos_shows_a_message`, noch ohne Ergebnis |
++| Meldungen | Linux: kommen über D-Bus an · Windows Server 2025: Windows meldet zurück, dass die Meldung erscheint. macOS 26: laut Systemprotokoll als Banner zur Anzeige gegeben, das Zeichnen selbst ist nicht gesehen. macOS führt sie unter „Skripteditor“. Mit `app.notifications: off` kommt auf keinem der drei eine |
  | Speicher im Leerlauf | Linux 18,0 MB · Windows 19,5 MB · macOS 34 bis 56 MB, je nach Lauf. Grenze: 150 MB (von dir gelockert, vorher 35 MB) |
  | Speicher über die Zeit | Wächst nicht: gleich nach 16 Menüwechseln auf Windows (16,5 MB) und macOS (34,0 MB), unter Linux nach 30 (19 bis 21 MB, von Hand) |
- | CPU im Leerlauf | Linux 0,025 % · Windows 0,052 % · macOS 0,039 %. Grenze: 0,3 % |
-@@ -79,4 +83,6 @@ Zwei Fehler auf macOS lagen an den Tests, nicht am Tray, und sind dort berichtig
- 
- | Punkt | Stand |
- |---|---|
--| „Beenden“ dauert rund 15 s, wenn localUI läuft | schon vor Phase 9 so: localUI schließt nicht von selbst und wird nach 10 s hart beendet |
-+| `tb services start daemon` | Der Daemon beendet sich ohne Terminal sofort, auf `master` genauso. Darum hier nur gemeldet |
-+| `POST /tray/notify`, `TrayClient.notify()` | Niemand zeigt das an: Das Icon liest es nicht, die App übergeht es. Es ruft auch niemand auf |
-+| `mcp`, `p2p`, `llm-gateway` | Enden als Dienst sofort: `mcp` und `p2p` brauchen jemanden am anderen Ende, `llm-gateway` einen Unterbefehl. Das Tray meldet, was sie zuletzt geschrieben haben |
-diff --git a/toolboxv2/tb_core/tray/md/specs.md b/toolboxv2/tb_core/tray/md/specs.md
-index 70f785f626a6a6cbdedff27c07b1d7c3e336ab3d..d1a3cab0e05d0b354d5cc5348d720aa22c380650 100644
---- a/toolboxv2/tb_core/tray/md/specs.md
-+++ b/toolboxv2/tb_core/tray/md/specs.md
-@@ -30,6 +30,7 @@ Beenden
- | Icon | das Favicon der ToolBox (`localUI/static/favicon.ico`), dieselbe Datei wie im Browser, keine Kopie |
- | Prozesse | die laufenden und die mit Autostart, höchstens 15. „Log“ öffnet das Protokoll im Terminal |
- | Aufträge | die letzten fünf, wie in localCLI. Endet einer nach mehr als 10 s, kommt eine Meldung |
-+| Meldungen | zeigt das System selbst an, auf jedem Desktop: Auftrag zu Ende, Klick fehlgeschlagen. `app.notifications` im Manifest (`on`/`off`, vorgegeben `on`) schaltet sie aus, ohne Neustart; dann stehen sie nur in `.info/tray.log`. Meldungen der Web-Oberfläche (`tbjs`) betrifft das nicht |
- | Beenden | §4. Läuft ein Auftrag, wird der Eintrag zum Untermenü mit **einer** Zeile: „1 Auftrag läuft: trotzdem beenden“. Das geht auf jedem System ohne eigenes Fenster |
- | Aktuell | Das Tray prüft alle 2 s und schickt das Menü nur dann neu, wenn sich etwas geändert hat. Nach einem Klick sofort |
- | Öffnen | mit links und mit rechts. Das Menü steht, bevor die Leiste das Icon kennt: GNOME liest ein leeres nie wieder |
-@@ -65,7 +66,7 @@ Der Installer schlägt ihn auf Desktops vor, **vorausgewählt an**. Danach schal
- |---|---|
- | 1 | Aufträge, `workers`, Daemon und Tauri-App gleichzeitig um das Ende bitten |
- | 2 | übrige Dienste und localUI |
--| 3 | nach 10 s je Schritt hart beenden, samt den Kindprozessen, die dazugehören |
-+| 3 | nach 10 s je Schritt hart beenden, samt den Kindprozessen, die dazugehören. Was schon zu Ende ist, hält niemanden auf; das Ganze dauert sonst rund 3 s |
- | 4 | noch einmal suchen. Ist nichts übrig, schließt sich das Tray. Sonst bleibt es offen und nennt, was noch läuft |
- 
- | Punkt | Regel |
-@@ -86,9 +87,9 @@ Werkzeug `cliAdapter/tools/tray.py`, Stufe 3. Damit steht es in `tb help`, in lo
- | Aufruf | Verhalten |
- |---|---|
- | `tb tray` | Desktop: startet das Icon. Sonst öffnet es im Terminal die Seite, ohne Terminal wie `status` |
--| `tb tray status [--json]` | alle TB-Prozesse: Name, Art, Zustand, PID, seit wann; dazu ob das Icon läuft und warum nicht |
-+| `tb tray status [--json]` | **alle Dienste** des ServiceManagers, auch die stehenden, dazu alles andere, was läuft: Name, Art, Zustand, PID, seit wann. Ob das Icon läuft und warum nicht. Fertige Aufträge stehen nur in F3. `--json` gibt die Liste, aus der das Menü entsteht |
- | `tb tray start` · `stop` | nur das Icon. `stop` stoppt keine Prozesse |
--| `tb tray proc start\|stop\|restart\|log <name>` | ein Prozess. `log` zeigt, was ein Dienst schreibt; einen solchen Befehl gab es nicht |
-+| `tb tray proc start\|stop\|restart\|log <name>` | ein Prozess, auch jeder Dienst aus der Liste. `log` zeigt, was ein Dienst schreibt; einen solchen Befehl gab es nicht |
- | `tb tray quit [--yes]` | wie „Beenden“. Fragt nach, wenn ein Auftrag läuft oder das Profil Server ist; ohne Terminal nur mit `--yes` |
- | `tb tray menu --json` · `do <id>` | das Menü aus §2 und ein Klick darauf. So arbeitet auch das Icon selbst (§6) |
- | `tb tray autostart on\|off` | Dienst `tray` und Eintrag aus §3 |
-@@ -173,7 +174,7 @@ Das Rust-Tray wird entfernt (E13). Die App hat dann kein eigenes Icon und kein e
- | `GET /tray/menu` | das Menü aus §2 als JSON |
- | `POST /tray/command` `{"command": "menu", "args": {"id": …}}` | führt einen Eintrag aus |
- | `/tray/state` | wie heute, dazu `app: {installed, running, version}` und `icon`: gibt es ein Icon, oder kommt noch eines |
--| `POST /api/local/tray` | Schalter der Einstellungen: `{"enabled": …}` (Manifest), `{"autostart": …}` |
-+| `POST /api/local/tray` | Schalter der Einstellungen: `{"enabled": …}` und `{"notifications": …}` (Manifest), `{"autostart": …}` |
- 
- Alle schreibenden Routen gelten nur für diesen Rechner, neu auch `/tray/status` und `/tray/notify`, ebenso die Anmeldung der App. Eine Webseite im Browser dieses Rechners wird abgewiesen.
- Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
-@@ -191,7 +192,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
- | `__main__.py` | alter Runner `tray` entfällt, das Werkzeug ersetzt ihn |
- | `tb_manifest/schema.py` | Abschnitt `tray` |
- | `installer.sh`, `installer.ps1`, Fenster-Installer, Einrichtung im Browser | Auswahl „Nach der Anmeldung starten“, vorausgewählt, nur auf Desktops und nie im Profil Server. Eine genaue Modulliste ohne Tray in der Konfigurationsdatei bleibt, wie sie ist |
--| localUI, Einstellungen | Schalter für `tray.enabled` und Autostart |
-+| localUI, Einstellungen | Schalter für `tray.enabled`, `app.notifications` und Autostart |
- | `localCLI/specs.md` §5 | verweist hierher |
- | Importregel | `utils.extras.fallback_tray` fällt aus `CORE_DEBT`, nichts kommt dazu |
- | Bestehende Tests | Importpfad; die erfundene Antwort (F2) wird durch die echte ersetzt. In `gui_tray/test_rust_tray_source.py` entfallen die fünf Prüfungen des Rust-Menüs, das Verhalten beim Schließen bleibt geprüft. `test_cli_more.py::NoticeTest` greift in den alten Thread und wird durch die echte Meldung ersetzt (`tray/tests/test_menu.py`) |
-@@ -217,6 +218,7 @@ Antwortet die App auf „App schließen“ 10 s lang nicht, gilt §4 Schritt 3.
- | A14 | Jeder Text deutsch und englisch | Wächter |
- | A15 | Das Icon ist das Favicon | Linux |
- | A16 | Das Icon-Fenster gehört dem Hauptthread; der Prozess ist weder CLI noch Daemon | Wine, Windows; macOS: ohne Hauptthread kein Icon |
-+| A18 | Eine Meldung erscheint wirklich auf dem Bildschirm; ausgeschaltet erscheint keine | Linux: D-Bus; Windows, macOS: Runner |
- | A17 | Leerlauf: höchstens 150 MB (Linux 35 MB) ohne Wachstum, höchstens 0,3 % CPU, kein Kindprozess | alle |
- 
- Jede Prüfung bekommt eine Gegenprobe. Bereich `tb --test desktop`; Wine und Panel laufen als Stufe `online` und werden mit Grund übersprungen, wenn die Programme fehlen. Windows und macOS prüft `.github/workflows/tray.yml` bei jeder Änderung am Tray, dort auch Installieren, Aktualisieren und Deinstallieren mit dem echten Installer.
-diff --git a/toolboxv2/tb_core/tray/menu.py b/toolboxv2/tb_core/tray/menu.py
-index a9ea320e105389d1b2689adcd623ef8830de7279..18fb1e129eb2639188f0c8cac982ac605ab453cf 100644
---- a/toolboxv2/tb_core/tray/menu.py
-+++ b/toolboxv2/tb_core/tray/menu.py
-@@ -74,7 +74,7 @@ def build(procs, app):
- 
- def data(was_running=()):
-     """For the icon: the menu, what to watch cheaply, and what to tell the person."""
--    from toolboxv2.tb_manifest import info_dir, manifest_file
-+    from toolboxv2.tb_manifest import get_manifest, info_dir, manifest_file
-     from toolboxv2.tb_web.endpoint import endpoint_file
- 
-     from ..localCLI import jobs
-@@ -88,6 +88,7 @@ def data(was_running=()):
-             "pids": [p.pid for p in procs if p.pid],
-             "paths": paths, "times": times,
-             "enabled": not why_not(),
-+            "notifications": get_manifest(reload=True).app.notifications,
-             "running": [p.id[4:] for p in procs if p.kind == "job" and p.state == "running"],
-             "notes": [f"{j['line']}: {jobs.state(j)}" for j in ended]}
- 
-diff --git a/toolboxv2/tb_core/tray/processes.py b/toolboxv2/tb_core/tray/processes.py
-index 636197cf7082fb81cf584d0e685e02e7d61ef878..5d4ca844ad2b7aa40a143ba0a93f87a4a5de36cf 100644
---- a/toolboxv2/tb_core/tray/processes.py
-+++ b/toolboxv2/tb_core/tray/processes.py
-@@ -55,7 +55,7 @@ def _what(argv):
-         rest = argv[names.index("toolboxv2") + 1:]
-     elif names[:1] == ["tb"] or names[1:2] == ["tb"]:
-         rest = argv[names.index("tb") + 1:]
--    elif any("toolboxv2" in a for a in argv[:4]):
-+    elif any("toolboxv2" in a for a in argv[1:4]):      # not the interpreter: every Python of an installation lies in …/toolboxv2/
-         rest = argv[3:]
-     else:
-         return None
-@@ -184,6 +184,14 @@ def find(everything=False):
-     return out
- 
- 
-+def overview():
-+    """For the page and `tb tray status`: every service, then what else runs. Jobs that ended are not here, F3 has them."""
-+    now = find()
-+    seen = {p.label: p for p in now if p.kind == "service"}
-+    services = [seen.get(n) or Proc(f"service:{n}", n, "service", "stopped") for n in _manager().get_all_status() if n != "tray"]
-+    return services + [p for p in now if p.kind != "service" and p.state == "running"]
-+
-+
- def get(id):
-     p = next((p for p in find() if id in (p.id, p.id.partition(":")[2])), None)
-     if p is None:
-@@ -210,6 +218,23 @@ def start(id):
-         time.sleep(0.2)
- 
- 
-+def _wait(procs, seconds):
-+    """-> what still runs. One that ended counts as gone, also while its parent has not collected it (a zombie)."""
-+    import psutil
-+
-+    def runs(p):
-+        try:
-+            return p.is_running() and p.status() != psutil.STATUS_ZOMBIE
-+        except psutil.NoSuchProcess:
-+            return False
-+        except psutil.Error:            # not allowed to look: that is no end
-+            return True
-+    end = time.monotonic() + seconds
-+    while (left := [p for p in procs if runs(p)]) and time.monotonic() < end:
-+        time.sleep(0.05)
-+    return left
-+
-+
- def _end(pid, since=None):
-     """Asks, waits, ends hard; with its _family. -> gone?"""
-     import psutil
-@@ -223,14 +248,13 @@ def _end(pid, since=None):
-         return True
-     except psutil.Error as e:
-         raise ProcessError(T("PID {0}: {1}", pid, e)) from e
--    _, left = psutil.wait_procs(family[:1], GRACE)
--    left += [c for c in family[1:] if c.is_running()]
-+    left = _wait(family[:1], GRACE) + _wait(family[1:], 0)
-     for c in left:
-         try:
-             c.kill()
-         except psutil.NoSuchProcess:
-             continue
--    return not psutil.wait_procs(left, 3)[1]
-+    return not _wait(left, 3)
- 
- 
- def stop(id):
-@@ -246,12 +270,9 @@ def stop(id):
-         try:
-             job = psutil.Process(p.pid)
-             jobs.stop(p.id.partition(":")[2])
--            job.wait(GRACE)
--            ok = True
-+            ok = not _wait([job], GRACE) or _end(p.pid)
-         except (psutil.NoSuchProcess, ToolError):
-             ok = True                   # it ended by itself just now
--        except psutil.TimeoutExpired:
--            ok = _end(p.pid)
-     elif p.kind == "service":
-         import psutil
-         try:
-@@ -271,7 +292,7 @@ def stop(id):
-             else:
-                 import psutil
-                 try:
--                    psutil.Process(p.pid).wait(GRACE)
-+                    _wait([psutil.Process(p.pid)], GRACE)
-                 except psutil.Error:
-                     pass
-         ok = _end(p.pid, p.since)
+-| CPU im Leerlauf | Linux 0,025 % · Windows 0,052 % · macOS 0,039 %. Grenze: 0,3 % |
++| CPU im Leerlauf | Linux 0,025 % · Windows 0,052 bis 0,104 % · macOS 0,022 bis 0,058 %, je nach Lauf. Grenze: 0,3 % |
+ | Echte App unter Linux | 2 von 2 grün |
+ | Gegenproben zu den neuen Tests | Jede wurde rot, bis auf eine: Sie ist gleichwertig, eine zweite Bedingung fängt den Fall ab. Ohne Gegenprobe: der Test zum Wachsen des Speichers, er läuft nur auf Windows und macOS |
+ | Nachbarn, zusammen mit dem aktuellen `master` | Ein Test war nur bei uns rot (`test_cmd_init_creates_manifest`, beim Aufräumen seines Ordners), in Wiederholungen immer grün. Alle anderen roten sind es auf `master` auch. Gemessen vor dem letzten Abgleich mit `master` |
 diff --git a/toolboxv2/tb_core/tray/tests/_mac_menu.py b/toolboxv2/tb_core/tray/tests/_mac_menu.py
-index e2716e28ed847677bc8aa365cce2e98c9d14353f..c1a5fe353a66cce82e36cf22d278bf4bcdb417d1 100644
+index c1a5fe35..cba5bea9 100644
 --- a/toolboxv2/tb_core/tray/tests/_mac_menu.py
 +++ b/toolboxv2/tb_core/tray/tests/_mac_menu.py
-@@ -41,3 +41,33 @@ def in_the_dock(pid):
- 
- def windows(pid):
+@@ -43,31 +43,13 @@ def windows(pid):
      return _in(pid, "name of windows").split(", ")
+ 
+ 
+-MESSAGES = """
+-set out to ""
+-tell application "System Events" to tell process "NotificationCenter"
+-  repeat with w in windows
+-    repeat with e in (entire contents of w)
+-      try
+-        set out to out & (value of e as text) & linefeed
+-      end try
+-      try
+-        set out to out & (description of e as text) & linefeed
+-      end try
+-    end repeat
+-  end repeat
+-end tell
+-return out
+-"""
+-
+-
+-def messages():
+-    """What stands in the messages on the screen, read like VoiceOver does."""
+-    try:
+-        return script(MESSAGES)
+-    except AssertionError as e:                 # one closes while it is being read
+-        return str(e)
+-
+-
+-def shown(text):
+-    return text in messages()
++def presented(since):
++    """How many messages of ours macOS gave to the screen as a banner since then, by its own log.
 +
-+
-+MESSAGES = """
-+set out to ""
-+tell application "System Events" to tell process "NotificationCenter"
-+  repeat with w in windows
-+    repeat with e in (entire contents of w)
-+      try
-+        set out to out & (value of e as text) & linefeed
-+      end try
-+      try
-+        set out to out & (description of e as text) & linefeed
-+      end try
-+    end repeat
-+  end repeat
-+end tell
-+return out
-+"""
-+
-+
-+def messages():
-+    """What stands in the messages on the screen, read like VoiceOver does."""
-+    try:
-+        return script(MESSAGES)
-+    except AssertionError as e:                 # one closes while it is being read
-+        return str(e)
-+
-+
-+def shown(text):
-+    return text in messages()
++    Not read from the screen: the machines of GitHub run without the program that draws the banners.
++    """
++    p = subprocess.run(["log", "show", "--start", since, "--style", "compact", "--predicate",
++                        'process == "usernoted" and eventMessage contains "Presenting" '
++                        'and eventMessage contains "com.apple.ScriptEditor2"'],
++                       capture_output=True, text=True, timeout=60, check=True)
++    return p.stdout.count("Presenting <")
 diff --git a/toolboxv2/tb_core/tray/tests/test_live.py b/toolboxv2/tb_core/tray/tests/test_live.py
-index c630d70f8eb8a903180f7652b75849fe04857ebb..68541922ed2c735fefebcec8cce645bba0b82d37 100644
+index 68541922..2928ab28 100644
 --- a/toolboxv2/tb_core/tray/tests/test_live.py
 +++ b/toolboxv2/tb_core/tray/tests/test_live.py
-@@ -3,6 +3,8 @@
- Only with TB_LIVE=1: it operates the menu bar of the machine it runs on and enters a start after login for a moment.
- .github/workflows/tray.yml runs it.
- """
-+import contextlib
-+import io
- import json
- import os
- import plistlib
-@@ -10,9 +12,11 @@ import re
- import shutil
- import subprocess
- import sys
-+import threading
- import time
- import unittest
- from pathlib import Path
-+from unittest import mock
- 
- import psutil
- 
-@@ -132,11 +136,63 @@ class IconTest(LiveCase):
-                     self.assertEqual(0, self.tray("do", f"proc:service:ruhe:{what}").returncode)
-                     time.sleep(3)
-             return self.memory(icon)
-+        start = time.monotonic()
-+        self.assertEqual(0, self.tray("proc", "stop", "ruhe").returncode)
-+        took = time.monotonic() - start
-+        print(f"stopping a service: {took:.1f} s", flush=True)
-+        self.assertLess(took, 5)
-         first, last = changes(2), changes(8)
-         print(f"memory: {first:.1f} MB, 16 menus later {last:.1f} MB", flush=True)
-         self.assertLessEqual(last - first, 5)
-         self.icon_log_is_empty()
- 
-+    @unittest.skipIf(WINDOWS, "Windows tells it only to the process of the icon: test_windows_shows_a_message")
-+    def test_macos_shows_a_message(self):
-+        """For a job that ended (specs.md §2)."""
-+        self.start()
-+        self.job("short")
-+        try:
-+            wait_for(lambda: M.shown("Nap short"), 60, "the message on the screen")
-+        finally:
-+            self.picture("message")
-+            print("messages:", M.messages(), flush=True)
-+
-+    @unittest.skipUnless(WINDOWS, "needs Windows")
-+    def test_windows_shows_a_message(self):
-+        """Windows calls the icon back when a message is on the screen. So the icon runs in here, with a real job."""
-+        from pystray._util import win32
-+
-+        from toolboxv2.tb_core.tray import icon_pystray
-+        from toolboxv2.tb_core.tray.icon import Shell
-+        shown, info, said = [], self.home.path / ".info", io.StringIO()
-+        info.mkdir(parents=True, exist_ok=True)
-+        with mock.patch.dict(os.environ, self.home.env()), contextlib.redirect_stderr(said):
-+            icon = icon_pystray.Icon(Shell(info, self.home.cmd("tray")))
-+            old = icon.icon._message_handlers[win32.WM_NOTIFY]
-+
-+            def spy(w, code):
-+                if code & 0xFFFF == 0x402:                              # NIN_BALLOONSHOW
-+                    shown.append(time.monotonic())
-+                return old(w, code)
-+            icon.icon._message_handlers[win32.WM_NOTIFY] = spy
-+            runs = threading.Thread(target=icon.run)
-+            runs.start()
-+            try:
-+                wait_for(lambda: icon.icon.visible, 30, "the icon")
-+                self.job("short")
-+                wait_for(lambda: shown, 60, "Windows shows the message")
-+                self.manifest(app={"profile": "developer", "notifications": False})
-+                wait_for(lambda: icon.shell.menu["notifications"] is False, 15, "switched off")
-+                n = len(shown)
-+                (info / "tray.note").write_text("stumm", encoding="utf-8")
-+                wait_for(lambda: "stumm" in said.getvalue(), 10, "in the log")
-+                time.sleep(5)
-+                self.assertEqual(n, len(shown))
-+            finally:
-+                (info / "tray.stop").touch()
-+                runs.join(20)
-+        self.assertFalse(runs.is_alive())
-+
-     def test_switched_off_and_on(self):
-         icon = self.start()
-         self.manifest(tray={"enabled": False})
-diff --git a/toolboxv2/tb_core/tray/tests/test_ways.py b/toolboxv2/tb_core/tray/tests/test_ways.py
-index c5cbe275366cefd36a245abc709c1ecb83996031..358c601d26e91f63bd0a6fc3812a7057a9817b3d 100644
---- a/toolboxv2/tb_core/tray/tests/test_ways.py
-+++ b/toolboxv2/tb_core/tray/tests/test_ways.py
-@@ -32,6 +32,68 @@ class QuitThroughLocalUITest(TrayCase):
-         self.assertFalse(alive(service) or alive(job))
- 
- 
-+class OverviewTest(TrayCase):
-+    """What the page and `tb tray status` list (specs.md §5)."""
-+
-+    def rows(self):
-+        p = self.tray("status")
-+        self.assertEqual(0, p.returncode, p.stderr[-1500:])
-+        return {" ".join(x.split()[1:2]): x for x in p.stdout.splitlines()}
-+
-+    def test_every_service_can_be_found_started_and_stopped(self):
-+        self.home.python("""
-+from toolboxv2.utils.clis.service_manager import ServiceManager
-+ServiceManager().configure_service("leise", auto_start=False, custom=True, args=["-c", "Nap", "rest"])
-+out(1)""")
-+        names = self.home.python("from toolboxv2.utils.clis.service_manager import ServiceManager\n"
-+                                 "out(list(ServiceManager().get_all_status()))")
-+        rows = self.rows()
-+        self.assertGreater(len(names), 5)
-+        self.assertEqual([], [n for n in names if n != "tray" and n not in rows])
-+        self.assertIn("steht", rows["leise"])
-+        self.assertEqual(0, self.tray("proc", "start", "leise").returncode)
-+        self.assertIn("läuft", self.rows()["leise"])
-+        self.assertEqual(0, self.tray("proc", "stop", "leise").returncode)
-+        self.assertIn("steht", self.rows()["leise"])
-+
-+    def test_of_the_jobs_only_the_running_ones(self):
-+        job = self.job()
-+        self.assertIn("Auftrag", self.tray("status").stdout)
-+        psutil.Process(job).kill()
-+        self.gone(job)
-+        wait_for(lambda: "Auftrag" not in self.tray("status").stdout, 10, "an ended job is not listed")
-+
-+    def test_helpers_of_python_are_no_terminal(self):
-+        """An installation lies in a folder called toolboxv2; not every Python from there is a `tb`."""
-+        from toolboxv2.tb_core.tray.processes import _what
-+        python = "/home/x/uv/tools/toolboxv2/bin/python"
-+        self.assertIsNone(_what([python, "-c", "from multiprocessing.spawn import spawn_main; spawn_main(parent_pid=1)",
-+                                 "--multiprocessing-fork"]))
-+        self.assertIsNone(_what([python, "-c", "from multiprocessing.resource_tracker import main;main(5)"]))
-+        self.assertEqual(("cli", "tb logs tail"), _what([python, "-m", "toolboxv2", "logs", "tail"]))
-+        self.assertEqual("cli", _what([python, "-c", "import sys; from toolboxv2.flows.isaa.icli import run"])[0])
-+
-+
-+@unittest.skipIf(os.name == "nt", "Windows has no zombies")
-+class QuickQuitTest(TrayCase):
-+
-+    def test_one_that_may_not_be_looked_at_has_not_ended(self):
-+        from toolboxv2.tb_core.tray.processes import _wait
-+        p = psutil.Process()
-+        with mock.patch.object(p, "status", side_effect=psutil.AccessDenied(p.pid)):
-+            self.assertEqual([p], _wait([p], 0))
-+
-+    def test_an_ended_one_that_nobody_collected_is_not_waited_for(self):
-+        """localUI here is a child of the test, which does not ask for its end."""
-+        ui = UI(self.home)
-+        self.addCleanup(ui.stop)
-+        ui.ready()
-+        start = time.monotonic()
-+        self.assertEqual(0, self.tray("quit", "--yes").returncode)
-+        self.assertLess(time.monotonic() - start, 8)
-+        self.assertEqual(psutil.STATUS_ZOMBIE, psutil.Process(ui.proc.pid).status())
-+
-+
- @BAR
- class IconTest(BarCase):
- 
-@@ -307,6 +369,41 @@ class ReviewTest(BarCase):
-                 self.assertEqual(there, processes.app()["running"], shift)
- 
- 
-+@BAR
-+class NotificationsTest(BarCase):
-+    """`app.notifications` in the manifest (specs.md §2)."""
-+
-+    def test_the_switch_works_without_a_new_start(self):
+@@ -150,12 +150,17 @@ class IconTest(LiveCase):
+     def test_macos_shows_a_message(self):
+         """For a job that ended (specs.md §2)."""
+         self.start()
++        since, log = time.strftime("%Y-%m-%d %H:%M:%S"), self.home.path / ".info" / "tray.log"
+         self.job("short")
+-        try:
+-            wait_for(lambda: M.shown("Nap short"), 60, "the message on the screen")
+-        finally:
+-            self.picture("message")
+-            print("messages:", M.messages(), flush=True)
++        wait_for(lambda: M.presented(since), 60, "macOS shows the message")
 +        self.manifest(app={"profile": "developer", "notifications": False})
-+        self.start()
-+        log = self.home.path / ".info" / "tray.log"
-+        self.job("short")
-+        note = self.home.path / ".info" / "tray.note"
-+        note.write_text("stumm", encoding="utf-8")
-+        for text in ("stumm", "Nap short"):
-+            self.bar.until(lambda t=text: t in log.read_text(errors="replace"), 40, f"{text} in the log")
-+        self.assertEqual([], self.bar.notes)
-+
-+        self.manifest(app={"profile": "developer"})                     # on is the default
++        time.sleep(8)
++        n = M.presented(since)
++        (self.home.path / ".info" / "tray.note").write_text("stumm", encoding="utf-8")
++        wait_for(lambda: "stumm" in log.read_text(errors="replace"), 10, "in the log")
 +        time.sleep(5)
-+        note.write_text("laut", encoding="utf-8")
-+        self.bar.until(lambda: any("laut" in n for n in self.bar.notes), 5, "a message")
-+        self.assertEqual(1, len(self.bar.notes))
-+
-+
-+class NotificationsSwitchTest(TrayCase):
-+
-+    def test_localui_switches_it(self):
-+        ui = UI(self.home)
-+        self.addCleanup(ui.stop)
-+        ui.ready()
-+        self.assertIs(True, ui.http("GET", "/api/local/settings")[1]["tray"]["notifications"])
-+        for on in (False, True):
-+            code, got = ui.http("POST", "/api/local/tray", {"notifications": on})
-+            self.assertEqual((200, on), (code, got["tray"]["notifications"]), got)
-+            self.assertIs(on, json.loads(self.tray("menu", "--json").stdout)["notifications"])
-+
-+
- class JobNameTest(unittest.TestCase):
++        print("messages:", n, flush=True)
++        self.assertEqual(n, M.presented(since))
  
-     def test_only_a_function_loses_its_dot(self):
-@@ -355,7 +452,7 @@ class SwitchTest(BarCase):
-         ui.ready()
-         self.bar.icon()
-         self.assertIs(True, ui.http("GET", "/tray/state")[1]["icon"])
--        self.assertEqual({"enabled": True, "autostart": False, "reason": ""}, ui.get("settings")["tray"])
-+        self.assertEqual({"enabled": True, "autostart": False, "notifications": True, "reason": ""}, ui.get("settings")["tray"])
-         entry = self.home.root / "xdg" / "c" / "autostart" / "toolboxv2.desktop"
-         for on in (True, False):
-             self.assertIs(on, ui.http("POST", "/api/local/tray", {"autostart": on})[1]["tray"]["autostart"])
-diff --git a/toolboxv2/tb_manifest/schema.py b/toolboxv2/tb_manifest/schema.py
-index d19cafb0239374475b0058e772e04377fee8cc66..6c7193c9334cc08ac9653997e253460e099d69c7 100644
---- a/toolboxv2/tb_manifest/schema.py
-+++ b/toolboxv2/tb_manifest/schema.py
-@@ -115,6 +115,7 @@ class AppConfig(BaseModel):
-         default="de",
-         description="Language of the local web interface and the CLI: de or en"
-     )
-+    notifications: bool = Field(default=True, description="Messages of the tray icon on the desktop: on or off")
- 
- 
- class TrayConfig(BaseModel):
-diff --git a/toolboxv2/utils/clis/service_manager.py b/toolboxv2/utils/clis/service_manager.py
-index 012b47bf73c104b065d7ed684b252d12a6364cf8..89edccb344d4c2ef4b5bd0e09e58278cf3df521f 100644
---- a/toolboxv2/utils/clis/service_manager.py
-+++ b/toolboxv2/utils/clis/service_manager.py
-@@ -457,17 +457,19 @@ class ServiceManager:
-                 # console-less processes (pythonw, CREATE_NO_WINDOW) cannot
-                 # receive. Try graceful first (best-effort), then wait, then
-                 # force with /F if still alive.
--                subprocess.run(["taskkill", "/PID", str(pid)],
--                               check=False, capture_output=True,
--                               creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0)
-+                asked = subprocess.run(["taskkill", "/PID", str(pid)],
-+                                       check=False, capture_output=True,
-+                                       creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0).returncode == 0
-             else:
-                 # Unix: SIGTERM (graceful) or SIGKILL
-                 sig = signal.SIGTERM if graceful else signal.SIGKILL
-                 os.kill(pid, sig)
-+                asked = True
- 
--            # Wait for shutdown
--            for _ in range(10):
--                time.sleep(0.5)
-+            # Wait for shutdown; not if Windows says that it could not even ask
-+            end = time.monotonic() + (5 if asked else 0)
-+            while time.monotonic() < end:
-+                time.sleep(0.1)
-                 running, _ = self.is_service_running(name)
-                 if not running:
-                     break
-@@ -484,8 +486,9 @@ class ServiceManager:
-                     except OSError:
-                         pass
-                 # Final wait after force-kill
--                for _ in range(6):
--                    time.sleep(0.5)
-+                end = time.monotonic() + 3
-+                while time.monotonic() < end:
-+                    time.sleep(0.1)
-                     running, _ = self.is_service_running(name)
-                     if not running:
-                         break
+     @unittest.skipUnless(WINDOWS, "needs Windows")
+     def test_windows_shows_a_message(self):
