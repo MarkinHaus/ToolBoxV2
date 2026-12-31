@@ -707,6 +707,8 @@
   "Lauf {0}: {1} Modelle × {2} Adapter": "Run {0}: {1} models × {2} adapters",
   "{0} gibt es schon, wird nicht neu gemessen": "{0} already exists, not measured again",
   "Dashboard: {0} ({1} Berichte)": "Dashboard: {0} ({1} reports)",
+  "wartet auf den Anbieter, bisher {0} s": "waiting for the provider, {0} s so far",
+  "Länger als {0} min auf den Anbieter gewartet": "Waited for the provider for more than {0} min",
   "Guthaben oder Kontingent beim Anbieter verbraucht": "The credit or quota at the provider is used up",
   "{0} technische Fehler in Folge": "{0} technical errors in a row",
   "wartet": "waiting",

@@ -39,7 +39,7 @@ class WaitClock:
 class CompletionRouter:
 
     # Fehler des Anbieters (Schluessel, Guthaben, Modell fehlt): Warten hilft nicht, ein Fallback schon.
-    # 429 landet hier nur ohne Guthaben, siehe classify_error
+    # 429 landet hier nur, wenn Warten nicht hilft, siehe classify_error
     PROVIDER_DEAD = {401, 402, 403, 404, 429}
 
     def __init__(self, session=None, rate_limiter=None, strict_mode: bool = False,
@@ -48,6 +48,7 @@ class CompletionRouter:
         patience: so viele Sekunden wird ein Aufruf bei Ausfall und Rate-Limit mindestens weiter versucht, auch wenn
         ISAA_LLM_RETRIES verbraucht ist. Wie oft jemand abgelehnt wird, haengt davon ab, wie viele gleichzeitig fragen."""
         self.patience = patience
+        self.rate_patience: float | None = None     # eigene Geduld bei Rate-Limit, sonst patience
         self._clock = WaitClock()
         self._session = session
         self._max_wait = max_wait
@@ -176,7 +177,7 @@ class CompletionRouter:
         return used_model, limiter_key or api_key, adapter, actual_model
 
     def _longest(self) -> float:
-        return max(LONGEST_WAIT, self.patience)
+        return max(LONGEST_WAIT, self.patience, self.rate_patience or 0.0)
 
     async def _retry(self, model: str, used_model: str, error: Exception, attempt: int, waited: float) -> float | None:
         """Wiederholen ueber den Rate-Limiter (IRL): Rate-Limit (429) und voruebergehende Fehler
@@ -198,7 +199,8 @@ class CompletionRouter:
             return None
         await self._rate_limiter.handle_rate_limit_error(
             model=used_model, error=error, is_rate_limit=kind == "rate_limit")
-        if attempt >= limit and (dead or waited >= self.patience):
+        patience = self.rate_patience if kind == "rate_limit" and self.rate_patience is not None else self.patience
+        if attempt >= limit and (dead or waited >= patience):
             return None
         wait = self._rate_limiter.next_free_in(model)
         if (dead and wait) or wait > (self._longest() if self._max_wait is None else self._max_wait):

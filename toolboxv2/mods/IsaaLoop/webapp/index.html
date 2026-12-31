@@ -11,7 +11,18 @@ svg text{fill:var(--ink2);font:12px system-ui,sans-serif}svg .strong{fill:var(--
 .say{border-radius:10px;padding:8px 12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;max-width:85%}
 .say.program{background:var(--bg)}.say.user{background:var(--track);margin-left:auto;width:fit-content}
 .say.note{font:13px ui-monospace,monospace;color:var(--ink2);max-width:none;margin:2px 0;padding:2px 0}.big{font-size:26px;font-weight:600}.add{color:var(--good)}.del{color:var(--crit)}
-#talkbox,#log{max-height:460px;overflow:auto}#log{margin-top:10px}#log img{max-width:100%;border-radius:8px}
+#talkbox,#log{max-height:460px;overflow:auto}#log{margin-top:10px}
+.now{border:1px solid var(--line);border-radius:12px;margin:12px 0;background:var(--card);overflow:hidden}.now>summary{display:flex;gap:12px;align-items:center;padding:12px 14px;cursor:pointer;list-style:none}
+.now>summary::-webkit-details-marker,.step>summary::-webkit-details-marker{display:none}.now>summary:hover,.step>summary:hover{background:var(--bg)}
+.now>summary::after{content:"";flex:none;width:8px;height:8px;margin:0 4px;border:solid var(--ink2);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .15s}.now[open]>summary::after{transform:rotate(225deg)}
+.now[open]>summary{border-bottom:1px solid var(--line)}.now .text{flex:1;min-width:0}.now .text>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.now .time{flex:none;font-variant-numeric:tabular-nums}
+.pulse{flex:none;width:10px;height:10px;border-radius:50%;background:var(--ink2)}.works .pulse{background:var(--series);animation:pulse 1.6s infinite}.waits .pulse{background:var(--warn)}
+@keyframes pulse{from{box-shadow:0 0 0 0 color-mix(in srgb,var(--series) 55%,transparent)}to{box-shadow:0 0 0 9px transparent}}@media(prefers-reduced-motion:reduce){.works .pulse{animation:none}.now>summary::after{transition:none}}
+.now strong,.step strong{color:var(--ink)}.now .steps{max-height:340px;overflow:auto;padding:8px 14px}
+.step{position:relative;padding-left:20px;font-size:13px}.step::before{content:"";position:absolute;left:4px;top:0;bottom:0;width:2px;background:var(--line)}.step:first-child::before{top:14px}.step:last-child::before{bottom:auto;height:14px}
+.step::after{content:"";position:absolute;left:0;top:10px;width:10px;height:10px;border-radius:50%;background:var(--ink2);border:2px solid var(--card)}.step.runs::after{background:var(--series)}.step.bad::after{background:var(--crit)}.step.waits::after{background:var(--warn)}
+.step>summary{display:flex;gap:8px;align-items:baseline;padding:5px 6px;border-radius:6px;cursor:pointer;list-style:none}.step>summary>*{flex:none}.step>summary .about{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.about.code{font-family:ui-monospace,Consolas,monospace}.step img{max-width:100%;border-radius:8px}.step pre{max-height:240px;margin:2px 0 8px 6px}.step .said{white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 6px 8px}
 #dockerhint *{white-space:normal;overflow-wrap:anywhere}tr.pick{cursor:pointer}tr.pick:hover{background:var(--bg)}
 input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tabs,.phone{display:none}
 @media(max-width:760px){
@@ -28,6 +39,7 @@ input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tab
  button{min-height:44px}button.cell{min-height:0}input,textarea,select{font-size:16px}
  #head button,#head input.count,#startbuttons button,#saybuttons button{flex:1 1 40%}#head h2{flex-basis:100%;overflow-wrap:anywhere;font-size:17px}
  #tiles{display:grid;grid-template-columns:1fr 1fr;gap:14px!important}#tiles>*{min-width:0;overflow-wrap:anywhere}
+ .now>summary{min-height:56px}.now .steps{max-height:55vh;padding:8px 10px}.now .doing .about{display:block;overflow:hidden;text-overflow:ellipsis}.step>summary{display:grid;grid-template-columns:1fr auto;gap:0 8px;padding:8px 6px}.step>summary .about{grid-column:1/-1;order:1}.about:empty{display:none}
  #talkbox,#log{max-height:none}#rows{max-height:none!important}.say{max-width:94%}
  #runs thead,#rows thead{display:none}#runs table,#rows table,#runs tbody,#rows tbody{display:block;width:100%}
  #runs tr,#rows tr{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
@@ -46,7 +58,7 @@ input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tab
  <div><label class="f" for="nmodel">{{Fast-Modell}}</label><input id="nmodel" placeholder="openrouter/…"></div>
  <div><label class="f" for="ncomplex">{{Complex-Modell}}</label><input id="ncomplex" placeholder="{{dasselbe}}"></div></div>
 <p><button class="main" type="submit">{{Gespräch beginnen}}</button></p></form>
-<div class="row" id="talks" style="margin-bottom:10px"></div><div id="talk" hidden><h3 id="talkname" style="overflow-wrap:anywhere"></h3><div id="talkbox" aria-live="polite"></div>
+<div class="row" id="talks" style="margin-bottom:10px"></div><div id="talk" hidden><h3 id="talkname" style="overflow-wrap:anywhere"></h3><div id="talkbox" aria-live="polite"></div><div id="talknow"></div>
  <form id="say"><label class="f" for="text" id="saylabel"></label><textarea id="text" rows="3"></textarea>
  <div class="row" style="margin-top:8px" id="saybuttons"></div></form></div></section>
 <section class="card" data-in="runs" id="startbox"><h2>{{Lauf starten}}</h2>
@@ -61,6 +73,7 @@ input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tab
 <section class="card" data-in="runs" id="runlist"><h2>{{Läufe}}</h2><div class="scroll" id="runs"></div></section>
 <section class="card" id="run" hidden>
  <div class="row" id="head"></div><p class="err" id="runerr" role="alert"></p><p id="runsay" role="status" style="white-space:pre-wrap;max-height:220px;overflow:auto"></p>
+ <div id="now" data-in="run"></div>
  <div class="row" id="tiles" data-in="run" style="gap:36px;align-items:flex-start"></div>
  <div data-in="run"><h3 style="margin-top:18px">{{Score je Agent}}</h3><div id="legend" class="row small"></div><div class="scroll" id="chart"></div></div>
  <div id="treebox" data-in="run"><h3 style="margin-top:18px">{{Wer hat was bekommen}}</h3><div class="scroll" id="tree"></div></div>
@@ -74,7 +87,7 @@ input.count{width:90px}#models{flex-basis:100%}#models .grid{margin-top:8px}#tab
 <script>
 const API = "/isaaloop/api";
 const $ = id => document.getElementById(id);
-let run = null, current = location.hash.slice(1) || null, talk = null, seen = 0, shown = "", live = {agent: 1, number: 0, count: 0, works: false}, follow = true, detail = null;
+let run = null, current = location.hash.slice(1) || null, talk = null, seen = 0, shown = "", live = {agent: 1, number: 0, works: false, count: 0}, follow = true, detail = null;
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const d = await r.json();
@@ -107,6 +120,55 @@ function hint(node, make) {
   return node;
 }
 
+// -- what an agent does: its steps from the log --------------------------------------
+const DOES = {files: T`sieht sich die Dateien an`, read: T`liest`, search: T`sucht im Projekt`, write: T`schreibt`, self_test: T`testet das Paket`, web_search: T`sucht im Web`,
+  sandbox_shell: T`führt einen Befehl aus`, sandbox_edit: T`ändert eine Datei`, sandbox_view: T`liest`, sandbox_code: T`führt Python aus`, sandbox_browser: T`benutzt den Browser`,
+  look: T`sieht sich ein Bild an`, team: T`verteilt Arbeit an Helfer`, submit: T`reicht die Änderung ein`, think: T`überlegt`, wait: T`wartet auf das Modell`};
+const took = v => v < 90 ? Math.max(0, Math.floor(v)) + " s" : `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")} min`;
+function steps(box, picture) {                            // box: where the list goes
+  const me = {running: [], count: 0, last: 0, over: false, thought: "", waits: ""};
+  me.add = events => {
+    const end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    for (const e of events) {
+      me.last = e.t; me.waits = e.tool === "wait" ? e.output : "";
+      if (e.tool === "begin" || e.tool === "end") { me.over = e.tool === "end"; me.thought = ""; if (me.over) while (me.running.length) close(me.running[0], e); continue; }
+      const old = e.output != null && me.running.find(x => e.id ? x.e.id === e.id : x.e.tool === e.tool && x.e.who === e.who);
+      if (old) { close(old, e); continue; }
+      if (e.tool === "think") me.thought = e.output;
+      const said = ["think", "wait"].includes(e.tool), time = h("span", {class: "muted"}, said || e.picture ? "" : "…");
+      const row = h("details", {class: "step" + (e.tool === "wait" ? " waits" : ""), open: !!e.picture}, h("summary", {title: new Date(e.t * 1000).toLocaleTimeString(NUM)}, h("span", {}, e.who && h("span", {class: "muted"}, T`Helfer ${e.who}` + " "), h("strong", {}, DOES[e.tool] || e.tool)), h("span", {class: "about muted" + (said ? "" : " code")}, e.about || (said ? e.output : "")), time),
+        e.why && h("div", {class: "said muted"}, e.why), e.picture ? h("img", {src: picture(e.picture), alt: T`Bild, das der Agent angesehen hat`}) : said ? h("div", {class: "said"}, e.output) : h("pre", {}, e.input ?? e.output));
+      const x = {e, row, time}; me.count += e.tool !== "wait"; box.append(row);
+      if (e.input != null) { me.running.push(x); row.classList.add("runs"); }
+    }
+    if (end && events.length) box.scrollTop = box.scrollHeight;
+  };
+  function close(x, e) {
+    me.running.splice(me.running.indexOf(x), 1); x.row.classList.remove("runs"); x.time.textContent = took(e.t - x.e.t);
+    if (e.failed) { x.row.classList.add("bad"); x.time.prepend(T`Fehler` + " · "); }
+    if (e.output) x.row.append(h("pre", {}, e.output));
+  }
+  me.tick = () => { for (const x of me.running) x.time.textContent = took(Date.now() / 1000 - x.e.t); };
+  return me;
+}
+let wide = localStorage.getItem("loop-now") === "1";       // open or not is the same for all cards and stays
+function nowcard(name) {                                  // the card: in its head what happens now, opened all steps
+  const list = h("div", {class: "steps"}), title = h("div", {class: "muted small"}), doing = h("div", {class: "doing"}), more = h("div", {class: "muted small"}), time = h("span", {class: "time muted small"});
+  const el = h("details", {class: "now", open: wide}, h("summary", {}, h("span", {class: "pulse"}), h("div", {class: "text"}, title, doing, more), time), list), all = steps(list);
+  el.ontoggle = () => { wide = el.open; localStorage.setItem("loop-now", wide ? "1" : "0"); if (wide) list.scrollTop = list.scrollHeight; };
+  // before: what goes on until the first step; after: when its work is over
+  const draw = (before, after) => {
+    const own = all.running.filter(x => x.e.tool !== "team"), x = own.at(-1) || all.running.at(-1), works = !all.over, e = x?.e;
+    el.classList.toggle("works", works && !all.waits); el.classList.toggle("waits", works && !!all.waits);
+    title.textContent = [name, T`Schritte: ${all.count}`].filter(Boolean).join(" · ");
+    doing.replaceChildren(...!all.last ? [before] : !works ? [after] : [h("strong", {}, all.waits ? DOES.wait : e ? DOES[e.tool] || e.tool : T`denkt nach`), e?.about && !all.waits ? h("span", {class: "about code muted"}, " " + e.about) : "",
+      own.length > 1 && !all.waits ? h("span", {class: "muted"}, " " + T`und ${own.length - 1} weitere`) : ""]);
+    more.textContent = !works ? "" : all.waits || (e?.who ? T`Helfer ${e.who}` + " " : "") + (e?.why || all.thought); more.hidden = !more.textContent;
+    time.textContent = works && all.last ? took(Date.now() / 1000 - (e && !all.waits ? e.t : all.last)) : ""; all.tick();
+  };
+  return {el, all, draw};
+}
+
 // -- tabs: on a narrow screen one part at a time ------------------------------------
 const TABS = [["new", T`Neu`], ["runs", T`Läufe`], ["run", T`Lauf`], ["rounds", T`Runden`], ["detail", T`Details`]], main = document.querySelector("main"), narrow = matchMedia("(max-width:760px)");
 $("tabs").replaceChildren(...TABS.map(([id, text]) => button(text, () => show(id), {id: "tab-" + id})));
@@ -136,7 +198,8 @@ async function send(text) {
   if (!text.trim()) return;
   try { await api(API + "/talks/" + talk, {text}); $("text").value = ""; hear(); } catch (e) { fail("alert")(e); }
 }
-function pick(id) { talk = id; seen = 0; $("talkbox").replaceChildren(); $("text").value = ""; hear(); }
+let talknow = null;
+function pick(id) { talk = id; seen = 0; talknow = null; $("talknow").replaceChildren(); $("talkbox").replaceChildren(); $("text").value = ""; hear(); }
 function drawTalks(all) {                                 // more than the one on the page is open
   const open = all.filter(t => t.state !== "over" || t.id === talk);
   $("talks").replaceChildren(...open.some(t => t.id !== talk) ? [h("span", {class: "muted small"}, T`Offene Gespräche:`), ...open.map(t => button(t.folder.split(/[\\/]/).pop(), () => pick(t.id), {"aria-pressed": String(t.id === talk)}))] : []);
@@ -146,7 +209,7 @@ async function hear() {
   const mine = ++hearing, id = talk;
   if (!id) return;
   let t;
-  try { t = await api(`${API}/talks/${id}?after=${seen}`); } catch (e) {
+  try { t = await api(`${API}/talks/${id}?after=${seen}&steps=${talknow?.got || 0}`); } catch (e) {
     if (mine !== hearing) return;
     if (!e.error) return void setTimeout(() => mine === hearing && hear(), 1000);     // no connection: ask again
     return void ($("talk").hidden = true, talk = null); }
@@ -155,6 +218,10 @@ async function hear() {
   const box = $("talkbox"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   box.append(...t.events.filter(x => x.text).map(x => h("div", {class: "say " + (x.who === "program" && /^\s/.test(x.text) ? "note" : x.who)}, x.text.replace(/^\n+/, ""))));
   if (end || t.events.length) box.scrollTop = box.scrollHeight;
+  if (!talknow) { talknow = {...nowcard(T`Was der Generator macht`), got: 0}; $("talknow").replaceChildren(talknow.el); }
+  talknow.got += t.steps.length; talknow.all.add(t.steps); talknow.el.hidden = !talknow.got || t.state !== "working" && !talknow.all.count;
+  if (t.state === "over" && !talknow.all.over) talknow.all.add([{t: Date.now() / 1000, tool: "end"}]);
+  talknow.draw("", t.state === "over" ? T`Gespräch zu Ende` : T`wartet auf deine Antwort`);
   $("tab-new").classList.toggle("dot", ["asks", "approve"].includes(t.state));
   const state = t.state + t.approved, open = ["asks", "approve"].includes(t.state);
   if ($("say").dataset.state !== id + state) {
@@ -163,7 +230,7 @@ async function hear() {
     $("saylabel").textContent = t.state === "approve" ? T`Freigeben, oder schreib, was anders sein soll:` : T`Deine Antwort (Enter sendet, Umschalt+Enter neue Zeile):`;
     const stop = button(T`Unterbrechen, Entwurf bleibt`, () => api(`${API}/talks/${id}/stop`, {}).then(hear).catch(fail("alert")));
     $("saybuttons").replaceChildren(...t.state === "over" ? [t.approved ? mark("good", "✓", T`Freigegeben`) : mark("warnc", "■", T`Gespräch beendet, der Entwurf bleibt`)]
-      : t.state === "working" ? [mark("", "●", T`arbeitet …`), stop]
+      : t.state === "working" ? [stop]
       : [t.state === "approve" && button(T`Freigeben`, () => send("j"), {class: "main"}), h("button", {type: "submit"}, T`Senden`), stop].filter(Boolean));
     if (open) $("text").focus({preventScroll: true});
     if (t.state === "over") { configure(); if (t.approved) $("package").value = t.folder; }
@@ -190,7 +257,7 @@ $("package").oninput = () => { $("starterr").textContent = ""; startbuttons(); }
 
 // -- runs ---------------------------------------------------------------------------
 let wanted = null;                                         // the tab to open as soon as the run is there
-function choose(id) { current = id; location.hash = id; shown = ""; run = null; detail = null; follow = true; live = {agent: 1, number: 0, count: 0, works: false}; $("log").replaceChildren(); $("detail").hidden = true; for (const x of ["runerr", "runsay"]) $(x).textContent = ""; show("runs"); wanted = "run"; refresh(); }
+function choose(id) { current = id; location.hash = id; shown = ""; run = null; detail = null; follow = true; relog({agent: 1, number: 0, works: false}); $("detail").hidden = true; for (const x of ["runerr", "runsay"]) $(x).textContent = ""; show("runs"); wanted = "run"; refresh(); }
 function drawRuns(d) {
   $("starts").replaceChildren(...d.starts.map(x => h("div", {}, h("div", {class: "row"}, x.failed ? mark("crit", "✗", T`${x.label} startet nicht`) : mark("", "●", T`${x.label}: Ausgangsstand wird gemessen`),
     x.failed && button(T`Weg damit`, () => api(`${API}/starts/${x.id}/forget`, {}).then(refresh))), x.failed && h("pre", {}, x.text))));
@@ -284,7 +351,7 @@ function drawRows() {
 }
 
 // -- one round ------------------------------------------------------------------------
-async function open_(r) { detail = r; follow = false; live = {agent: r.agent || 1, number: r.round, count: 0}; drawDetail(r, r.agent && r.decision !== "adopted" ? "before" : "start"); $("log").replaceChildren(); drawPick(); hearLog(); part("diff"); show("detail"); if (!narrow.matches) $("detail").scrollIntoView({behavior: "smooth"}); }
+async function open_(r) { detail = r; follow = false; relog({agent: r.agent || 1, number: r.round}); drawDetail(r, r.agent && r.decision !== "adopted" ? "before" : "start"); drawPick(); hearLog(); part("diff"); show("detail"); if (!narrow.matches) $("detail").scrollIntoView({behavior: "smooth"}); }
 async function drawDetail(r, to) {
   $("detail").hidden = false;
   $("dhead").replaceChildren(h("h2", {style: "margin:0"}, r.agent && run.count > 1 ? T`Runde ${r.round}, Agent ${r.agent}` : T`Runde ${r.round}`), mark(...DECISION[r.decision]));
@@ -294,27 +361,40 @@ async function drawDetail(r, to) {
   } catch (e) { $("diff").replaceChildren(h("p", {class: "err"}, e.message)); }
 }
 function drawPick() {
-  $("logpick").replaceChildren(h("span", {class: "muted small"}, T`Runde ${live.number}`), ...run.count > 1 ? Array.from({length: run.count}, (_, i) => button(T`Agent ${i + 1}`, () => { live.agent = i + 1; live.count = 0; $("log").replaceChildren(); drawPick(); hearLog(); }, {"aria-pressed": String(live.agent === i + 1)})) : [],
+  $("logpick").replaceChildren(h("span", {class: "muted small"}, T`Runde ${live.number}`), ...run.count > 1 ? Array.from({length: run.count}, (_, i) => button(T`Agent ${i + 1}`, () => { relog({agent: i + 1}); drawPick(); hearLog(); }, {"aria-pressed": String(live.agent === i + 1)})) : [],
     ...!follow && ["läuft", "wartet"].includes(run.state) ? [button(T`Zur laufenden Runde`, () => { follow = true; live.number = 0; watch(); })] : []);
 }
 function watch() {                                        // the round that is running, as long as nothing else was opened
   if (!follow || !run) return;
   const works = run.state === "läuft", n = works ? run.round + 1 : run.round;
   if (live.number === n && live.works === works || (!works && !n)) return;
-  live = {agent: live.agent, number: n, count: 0, works}; $("log").replaceChildren(); $("detail").hidden = false; $("diff").replaceChildren(); $("against").replaceChildren(); part("log");
+  relog({number: n, works}); $("detail").hidden = false; $("diff").replaceChildren(); $("against").replaceChildren(); part("log");
   $("dhead").replaceChildren(h("h2", {style: "margin:0"}, works ? T`Laufende Runde ${n}` : T`Letzte Runde ${n}`)); drawPick();
+}
+function relog(what) { live = {...live, ...what, count: 0}; $("log").replaceChildren(); live.steps = steps($("log"), name => `${API}/runs/${current}/picture/${live.agent}/${name}`); }
+let nows = {key: "", cards: []};
+async function hearNow() {                                // a card per agent, for the round that is running
+  const works = run?.state === "läuft", key = works ? `${run.id}/${run.round + 1}` : "", number = run && run.round + 1;
+  if (!works) { nows = {key, cards: []}; return $("now").replaceChildren(); }
+  const id = run.id, many = run.count > 1;
+  if (nows.key !== key) { nows = {key, cards: Array.from({length: run.count}, (_, i) => ({...nowcard(many ? T`Agent ${i + 1}` : T`Was der Agent gerade macht`), got: 0}))}; $("now").replaceChildren(...nows.cards.map(c => c.el)); }
+  await Promise.all(nows.cards.map(async (c, i) => { const got = c.got, d = await api(`${API}/runs/${id}/log?agent=${i + 1}&number=${number}&after=${got}`);
+    if (d.count < got) return void (nows.key = "");       // the round began anew
+    if (got === c.got) { c.got = d.count; c.all.add(d.events); } }));
+  const over = nows.cards.every(c => c.all.over);
+  for (const c of nows.cards) c.draw(T`bereitet die Sandbox vor`, over ? T`fertig, das Eval misst` : T`fertig, wartet auf die anderen Agents`);
 }
 async function hearLog() {
   if (!run || !live.number) return;
   const id = current, {agent, number, count} = live;
   const d = await api(`${API}/runs/${id}/log?agent=${agent}&number=${number}&after=${count}`);
   if (id !== current || agent !== live.agent || number !== live.number || count !== live.count) return;
+  if (d.count < count) return relog({});                  // the round began anew
   live.count = d.count;
-  const box = $("log"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  box.append(...d.events.map(e => h("div", {}, h("div", {class: "small"}, h("span", {class: "muted"}, new Date(e.t * 1000).toLocaleTimeString(NUM) + " "), e.who && h("span", {}, T`Helfer ${e.who}` + " "), h("strong", {}, e.tool), e.output != null && " →"),
-    e.picture ? h("img", {src: `${API}/runs/${id}/picture/${agent}/${e.picture}`, alt: T`Bild, das der Agent angesehen hat`, loading: "lazy"}) : h("pre", {}, e.input ?? e.output))));
-  if (!d.count && !box.children.length && !["läuft", "wartet"].includes(run.state)) box.append(h("p", {class: "muted"}, T`Kein Protokoll`));
-  if (end && follow) box.scrollTop = box.scrollHeight;
+  live.steps.add(d.events);
+  if (live.steps.running.length && !(run.state === "läuft" && number > run.round)) live.steps.add([{t: live.steps.last, tool: "end"}]);     // killed: nobody wrote the end
+  live.steps.tick();
+  if (!d.count && !["läuft", "wartet"].includes(run.state)) $("log").replaceChildren(h("p", {class: "muted"}, T`Kein Protokoll`));
 }
 
 async function refresh() {
@@ -328,7 +408,7 @@ async function refresh() {
   const key = JSON.stringify([r.id, r.state, r.round, r.reason, r.best]);
   if (key !== shown && !busy) { const got = await api(API + "/runs/" + r.id); if (mine !== current) return; run = got; shown = key; drawRun(); if (!follow) drawPick(); }
   watch(); if (wanted) { const tab = wanted; wanted = null; show(tab); } else drawTabs();
-  await hearLog();
+  await Promise.all([hearLog(), hearNow()]);
 }
 async function poll() {
   try { await refresh(); if ($("alert").dataset.off) { $("alert").textContent = ""; delete $("alert").dataset.off; } }
