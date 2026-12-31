@@ -136,5 +136,74 @@ class FortsetzenTest(unittest.TestCase):
             self.fortsetzen()
 
 
+class LoeschenTest(unittest.TestCase):
+    """Alte Laeufe loeschen (G78, G79)."""
+
+    def setUp(self):
+        from datetime import datetime, timedelta
+        self.u = Umgebung().use(self)
+        self.u.task("eins")
+        self.m = RunManager()
+        self.ids = []
+        for tage in (40, 10, 0):
+            with mock.patch("toolboxv2.mods.isaa.base.bench.runs.check_target"):
+                rid = self.m.create({"m": "openai/gut"}, ["stream"], self.u.tasks, kind="local")
+            f = self.m.run_dir(rid) / "run.json"
+            d = json.loads(f.read_text(encoding="utf-8"))
+            d["created"] = (datetime.now() - timedelta(days=tage, minutes=1)).isoformat(timespec="seconds")
+            f.write_text(json.dumps(d), encoding="utf-8")
+            self.m.cancel(rid)
+            self.ids.append(rid)
+
+    def cli(self, *argv, antwort=None):
+        import contextlib
+        import io
+
+        from toolboxv2.mods.isaa.base.bench.main import main
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch("builtins.input", side_effect=[antwort] if antwort is not None else EOFError):
+            code = asyncio.run(main(["delete", *argv]))
+        return code, out.getvalue()
+
+    def da(self):
+        return {r["id"] for r in self.m.list()}
+
+    def test_erst_fragen(self):
+        alt, mittel, neu = self.ids
+        for antwort in ("", "nein", None):
+            code, text = self.cli("--older-than", "30", antwort=antwort)
+            self.assertEqual((1, set(self.ids)), (code, self.da()), text)
+        self.assertIn("--yes", text)
+        self.assertEqual(0, self.cli("--older-than", "30", antwort="ja")[0])
+        self.assertEqual({mittel, neu}, self.da())
+        self.assertEqual({mittel, neu}, {p.name for p in self.m.root.iterdir()}, "nichts bleibt liegen")
+
+    def test_ohne_angabe_nur_zeigen(self):
+        code, text = self.cli()
+        self.assertEqual((0, set(self.ids)), (code, self.da()))
+        self.assertTrue(all(i in text for i in self.ids))
+
+    def test_falsche_angaben_loeschen_nichts(self):
+        for argv in ((self.ids[0], "20200101-000000-abcd"), (self.ids[0], ".."), (self.ids[0], "--all"), ("--older-than", "-1")):
+            with self.subTest(argv):
+                self.assertEqual((1, set(self.ids)), (self.cli(*argv, "--yes")[0], self.da()))
+
+    def test_laufende_bleiben(self):
+        wartet = self.ids[0]
+        (self.m.run_dir(wartet) / "cancelled").unlink()
+        with self.assertRaisesRegex(ValueError, "läuft noch"):
+            self.m.delete(wartet)
+        self.assertEqual(1, self.cli(self.ids[1], wartet, "--yes")[0])
+        self.assertEqual(set(self.ids), self.da())
+        code, text = self.cli("--all", "--yes")
+        self.assertEqual((0, {wartet}), (code, self.da()))
+        self.assertIn(f"bleibt: {wartet}", text)
+
+    def test_festgehaltene_datei_laesst_den_lauf_ganz(self):
+        with mock.patch("os.rename", side_effect=PermissionError("in Benutzung")), self.assertRaises(OSError):
+            self.m.delete(self.ids[0])
+        self.assertEqual("abgebrochen", self.m.status(self.ids[0])["status"])
+
+
 if __name__ == "__main__":
     unittest.main()

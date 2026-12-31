@@ -75,14 +75,22 @@ class LaufTest(unittest.TestCase):
         self.assertIn("nacheinander", self.log)
 
     def test_anbieter_erlaubt_nur_eine_anfrage(self):
+        self.eine_anfrage(429)
+
+    def test_zai_nennt_das_leeres_guthaben(self):
+        self.eine_anfrage(("HTTP", 429, {"error": {"code": "1113", "message": "Insufficient balance or no resource package. Please recharge."}}))
+        self.assertIn("wartet auf den Anbieter", "".join(self.schritte))
+
+    def eine_anfrage(self, absage):
         """Der Rest wird abgelehnt und kommt nach dem Backoff dran. Nichts scheitert, die Wartezeit steht im Bericht."""
-        dran, abgelehnt = threading.Semaphore(1), []
+        dran, abgelehnt, self.schritte = threading.Semaphore(1), [], []
 
         def modell(prompt, body):
             if not dran.acquire(blocking=False):
                 abgelehnt.append(1)
-                return 429
+                return absage
             try:
+                self.schritte += [f.read_text(encoding="utf-8") for f in self.u.home.rglob("step_*.json")]
                 time.sleep(0.6)
                 return schritt(body) if body.get("tools") else "ok"
             finally:
@@ -155,6 +163,16 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(rep.metadata["aborted"])
         self.assertIn("Guthaben", rep.metadata["abort_reason"])
 
+    def test_leeres_guthaben_waehrend_andere_durchkommen_ist_keines(self):
+        def one(i):
+            if i == 0:
+                time.sleep(0.4)
+                return TaskResult("t0", "fast", waited_ms=400, error='HTTP 429: {"error":{"code":"1113"}}')
+            time.sleep(0.2)
+            return TaskResult(f"t{i}", "fast")
+        rep = runner.run_tasks(self.aufgaben(8), "m", one, slots=2)
+        self.assertEqual((8, None), (len(rep.results), rep.metadata.get("aborted")))
+
     def test_ein_absturz_reisst_die_anderen_nicht_mit(self):
         def one(i):
             if i == 1:
@@ -189,6 +207,22 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(stop, trace.stop)
                 self.assertAlmostEqual(wartet, trace.waited, 1)
                 self.assertLess(time.monotonic() - t0, 1 + wartet + 1)
+
+
+    def test_zeitlimit_nur_durch_warten_ist_ein_technischer_fehler(self):
+        class Adapter:
+            waited = staticmethod(lambda t0=time.monotonic(): time.monotonic() - t0)
+
+            async def work(self, task, box, trace):
+                await asyncio.sleep(30)
+
+        class Box:
+            close = staticmethod(lambda: None)
+        trace, gezeigt = runner.Trace(on_tool=lambda n, text: gezeigt.append(text)), []
+        with patch.object(runner, "MAX_WAITED", 1):
+            self.assertIn("auf den Anbieter gewartet", asyncio.run(runner._work(Adapter(), None, Box(), trace, 1.0)))
+        self.assertEqual("", trace.stop)
+        self.assertIn("wartet auf den Anbieter", gezeigt[0])
 
 
 class AufraeumenTest(unittest.TestCase):

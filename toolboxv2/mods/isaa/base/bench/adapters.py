@@ -47,7 +47,8 @@ def assignment(task: Task, box, vfs: bool) -> str:
     return "\n".join(out).replace("{prompt}", task.prompt.strip(), 1)
 
 
-PATIENCE = 300      # Sekunden, die ein Aufruf bei Ausfall oder Ablehnung weiter versucht wird. Danach: technischer Fehler, `retry`
+RATE_PATIENCE = 1500    # dasselbe bei Rate-Limit: Es geht vorbei, nur dauert es laenger, wenn viele zugleich fragen. Unter MAX_WAITED
+PATIENCE = 300      # Sekunden, die ein Aufruf bei Ausfall weiter versucht wird. Danach: technischer Fehler, `retry`
 
 
 class StreamAdapter:
@@ -167,6 +168,7 @@ async def _bench_agent(model: str, engine: str, complex_: str):
         limiter.fallback_manager = type(limiter.fallback_manager)(use_defaults=False)
         limiter.persist_learned_limits = False      # andere Aufgaben schreiben gerade dieselbe Datei
     agent.router.patience = float(os.getenv("ISAA_LLM_PATIENCE_LONG") or PATIENCE)
+    agent.router.rate_patience = float(os.getenv("ISAA_LLM_PATIENCE_LONG") or RATE_PATIENCE)
     return agent
 
 

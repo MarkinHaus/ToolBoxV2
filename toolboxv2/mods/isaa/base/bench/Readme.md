@@ -25,6 +25,7 @@ python -m toolboxv2.mods.isaa.base.bench multirun gemini=openrouter/google/gemin
 |---|---|
 | `run`, `multirun` | messen. `--task <id>` wählt Aufgaben, `--timeout` ersetzt ihr Zeitlimit. `multirun` misst vorhandene Berichte nur mit `--no-skip` neu |
 | `retry [lauf]` | einen Lauf fortsetzen, in der Web-UI „Fortsetzen“. Macht nur, was fehlt: nach Abbruch, technischem Fehler oder ohne Bewertung. Ohne Namen der letzte Lauf mit Lücken. Der Bericht aus `-o` wird ersetzt, ein Dashboard danach mit `dashboard` neu erzeugen |
+| `delete [lauf …]` | Läufe endgültig löschen, mit Berichten und Logs. `--older-than 30` nimmt alle, die älter als 30 Tage sind, `--all` alle, `--yes` fragt nicht nach. Laufende bleiben. Ohne Angabe zeigt es die Läufe |
 | `ui`, `dashboard a.json b.json` | Web-UI, auch in `tb local-ui` unter „isaa bench“; HTML-Vergleich aus Berichten |
 | `validate` | Aufgaben ohne Modell prüfen |
 | `new <id>` | eigene Aufgabe aus einer Vorlage anlegen |
@@ -127,7 +128,7 @@ Die Aufgaben eines Laufs arbeiten nebeneinander. Er dauert dann etwa so lange wi
 
 - **Obergrenze:** zwei je Prozessorkern und 1,5 GB freier Speicher je Aufgabe, geteilt durch die Modelle, die zugleich laufen (`--workers`).
 - **Modell auf diesem Rechner** (`ollama`, `strata`, `needle`): immer nacheinander, sonst warten die Aufgaben aufeinander und das Zeitlimit läuft. `--parallel` erzwingt es.
-- **Anbieter lehnt ab oder fällt aus:** Der Agent wartet und versucht es bis zu 5 Minuten weiter. Das zählt nicht zum Zeitlimit und steht im Bericht. Reicht es nicht, holt `retry` die Aufgabe nach.
+- **Anbieter lehnt ab oder fällt aus:** Der Agent wartet und versucht es weiter, bei Ausfall bis zu 5, bei Rate-Limit bis zu 25 Minuten. Bei z.ai zählt dazu auch „Insufficient balance“ (1113). Das zählt nicht zum Zeitlimit und steht im Bericht. Reicht es nicht, holt `retry` die Aufgabe nach.
 - Bei `pi`, `hermes` und eigenen Programmen regelt das Programm selbst, was bei einer Absage passiert. Dort zählt Warten zum Zeitlimit.
 
 ## Sandbox

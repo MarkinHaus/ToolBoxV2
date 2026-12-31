@@ -239,7 +239,7 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 | G50 | Obergrenze: zwei je Prozessorkern und 1,5 GB freier Speicher je Aufgabe, geteilt durch die Modelle, die zugleich laufen. Stürzt eine ab, arbeiten die anderen weiter. Stirbt der ganze Lauf, werden seine Aufgaben mit beendet |
 | G51 | Modelle auf diesem Rechner (`ollama`, `strata`, `needle`) bekommen ihre Aufgaben nacheinander, außer mit `--parallel` |
 | G52 | Warten auf den Anbieter (abgelehnt, ausgefallen) zählt nicht zum Zeitlimit, höchstens 30 Minuten je Aufgabe. Es steht im Bericht. „Zeit“ ist die Arbeitszeit aller Aufgaben zusammen, gleich ob nach- oder nebeneinander |
-| G53 | Ein Aufruf wird bei Ausfall oder Ablehnung bis zu 5 Minuten weiter versucht, immer mit demselben Modell. Danach ist es ein technischer Fehler, und `retry` holt ihn nach |
+| G53 | Ein Aufruf wird bei Ausfall bis zu 5 Minuten, bei Ablehnung (Rate-Limit) bis zu 25 Minuten weiter versucht, immer mit demselben Modell. Danach ist es ein technischer Fehler, und `retry` holt ihn nach |
 
 **Handy** (Wunsch des Owners vom 2026-12-30):
 
@@ -302,8 +302,10 @@ Auf Wunsch des Owners vom 2026-12-29, während OODA 4 und 5.
 |---|---|
 | G74 | „Fortsetzen“ steht in der Liste der Läufe, im Lauf und im Bericht. Ein Bericht als Datei nennt den Befehl. Es macht dasselbe wie `retry` (G34) |
 | G75 | Hat sich eine Aufgabe seit dem Lauf geändert oder fehlt sie, wird er nicht fortgesetzt, mit Grund. Geänderte Checks zählen nicht dazu |
-| G76 | Leeres Guthaben oder Kontingent wird nicht wiederholt. Der Lauf endet sofort, nennt den Grund und lässt sich fortsetzen |
+| G76 | z.ai 1113 („kein Guthaben“) und 1308 (5-Stunden-Fenster) gelten als Rate-Limit: Der Agent wartet. Erst wenn in der ganzen Wartezeit keine Aufgabe durchkam, endet der Lauf, nennt den Grund und lässt sich fortsetzen. Wochen- oder Monatskontingent, abgelaufener Tarif und Modell außerhalb des Tarifs enden sofort |
 | G77 | Die Web-UI steht in `features/isaa/feature.yaml`. Alle Adressen beginnen mit `/isaabench`, jede antwortet nur diesem Rechner |
+| G78 | Läufe löschen: einzeln oder alle, die älter als N Tage sind, in der Web-UI und mit `delete`. Vorher kommt eine Rückfrage mit der Liste |
+| G79 | Ein laufender oder wartender Lauf wird nie gelöscht. Mit `-o` oder als HTML gespeicherte Berichte bleiben |
 
 ## 8. Nicht enthalten
 

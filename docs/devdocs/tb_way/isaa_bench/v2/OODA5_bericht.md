@@ -68,6 +68,8 @@ getöteter Prozess, abgebrochenes Nachholen. Mit einem Schein-Modell; ein echter
 
 - **Fund in isaa, behoben:** z.ai meldet ein leeres Guthaben als HTTP 429 mit Nummer 1113. Der Router hielt das für ein Rate-Limit und wartete je Aufgabe gut fünf Minuten.
   Ebenso 1308 und 1310 (Kontingent), 1309 (abgelaufen), 1311 (Modell nicht im Tarif).
+- **Korrektur vom Owner:** Im Coding Plan kommt 1113 auch bei zu vielen Anfragen zugleich oder erreichtem Rate-Limit. 1113 und 1308 warten deshalb wieder,
+  im Bench bis zu 25 statt 5 Minuten je Aufruf. In der Dokumentation von z.ai steht das nicht. Die Web-UI zeigt „wartet auf den Anbieter“.
 - `zai/…` bucht vom Guthaben ab, der Coding Plan heißt `zglm/…`. Das steht jetzt in der Fehlermeldung.
 - **Fund in isaa, behoben:** Nannte der Anbieter eine Wartezeit, wartete der Router bis zu 20 % kürzer.
   Ohne Angabe stimmt der Backoff: 1, 2, 4 … höchstens 60 s, je ±20 %.

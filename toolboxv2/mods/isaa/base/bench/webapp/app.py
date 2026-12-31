@@ -150,6 +150,12 @@ def build_app(manager: RunManager | None = None):
         m.cancel(run_id)
         return m.status(run_id)
 
+    @app.post(API + "/runs/{run_id}/delete")
+    @_guarded
+    async def delete(run_id: str):
+        m.delete(run_id)
+        return {"deleted": run_id}
+
     @app.post(API + "/runs/{run_id}/retry")
     @_guarded
     async def retry(run_id: str):
