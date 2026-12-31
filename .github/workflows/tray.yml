@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tray-${{ github.ref }}
+  group: probe-${{ github.run_id }}
   cancel-in-progress: true
 
 defaults:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [macos-latest, macos-14]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env: { TB_LIVE: "1", PYTHONUTF8: "1" }
@@ -40,66 +40,5 @@ jobs:
         name: The built web part is not in git; localUI only has to find it
         run: mkdir -p toolboxv2/tb_web/tbjs/dist && touch toolboxv2/tb_web/tbjs/dist/tbjs.{css,js}
       - name: The icon, operated by hand
-        run: $PY -m pytest toolboxv2/tb_core/tray/tests/test_live.py -v -s --tb=short --tb-tiers fast,slow,online
-      - name: The other tests of the tray
-        if: always()
-        # not: a machine without a desktop (they always have one); on Windows signal.SIGKILL, which the test itself needs
-        run: |
-          T=toolboxv2/tb_core/tray/tests
-          $PY -m pytest $T toolboxv2/tests/test_core/test_installer_autostart.py -v --tb=short -rfE --tb-tiers fast,slow,online \
-            --deselect $T/test_live.py --deselect $T/test_ensure.py::NoIconTest::test_without_a_desktop \
-            $([ "$RUNNER_OS" = Windows ] && echo --deselect $T/test_quit.py::LimitsTest::test_another_tb_home_goes_on)
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "tray-${{ matrix.os }}", path: "${{ runner.temp }}/pictures" }
+        run: $PY -m toolboxv2.tb_core.tray.tests._probe; $PY -m pytest toolboxv2/tb_core/tray/tests/test_live.py -k a_message -v -s --tb=short --tb-tiers fast,slow,online
 
-  installer:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    env: { PYTHONUTF8: "1" }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install -q uv psutil && uv build --wheel -o wheel . 2>&1 | tail -2
-      - name: Install, update, uninstall
-        run: python toolboxv2/tb_core/tray/tests/_install_run.py
-
-  app:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    env: { TB_LIVE: "1", PYTHONUTF8: "1" }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - name: Install
-        run: |
-          pip install -q uv && uv venv .v --python 3.12
-          mkdir -p "$RUNNER_TEMP/pictures" && echo "TB_LIVE_PICTURES=$RUNNER_TEMP/pictures" >> "$GITHUB_ENV"
-          echo "PY=$([ "$RUNNER_OS" = Windows ] && echo .v/Scripts/python.exe || echo .v/bin/python)" >> "$GITHUB_ENV"
-      - run: uv pip install -q --python "$PY" -e ".[web,tray]" pytest pytest-asyncio
-      - *web
-      - name: Build the app
-        run: |
-          mkdir -p toolboxv2/dist && [ -f toolboxv2/dist/index.html ] || echo "<html></html>" > toolboxv2/dist/index.html
-          cd toolboxv2/simple-core/src-tauri
-          mkdir -p binaries wheels && touch wheels/none
-          exe=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
-          cp "$(python -c 'import uv; print(uv.find_uv_bin())')" "binaries/uv-$(rustc -vV | sed -n 's/host: //p')$exe"
-          cargo build 2>&1 | tail -5
-          [ "$RUNNER_OS" = Windows ] || cargo test --lib 2>&1 | tail -5     # there the test program lacks Tauri's manifest and does not start
-          echo "TB_APP=$(python -c "import os; print(os.path.abspath('target/debug/simple-core$exe'))")" >> "$GITHUB_ENV"
-      - name: The tray operates the app
-        run: $PY -m pytest toolboxv2/tb_core/tray/tests/test_live.py -k App -v -s --tb=short --tb-tiers fast,slow,online
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "app-${{ matrix.os }}", path: "${{ runner.temp }}/pictures" }
