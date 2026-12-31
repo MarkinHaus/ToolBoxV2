@@ -67,9 +67,9 @@ Wächter: `tests/test_core/test_tb_import_rule.py`.
 
 | Nicht nach tb_core | Wohin |
 |---|---|
-| `ws_send`, `ws_broadcast`, `_handle_ws_internal`, `web_context`, `run_http` | tb_web |
+| `_handle_ws_internal`, `web_context`, `run_http` | tb_web |
 | Konfiguration über `FileHandler` | tb_data direkt |
 | Bus, Ereignisse | tb_com (Phase 8) |
 | `mkdocs.py` (3 806 Zeilen, heute bei jedem Start geladen), `Style.py` | bleiben in `utils`, Anbindung von außen |
 
-`init_mod`, `wait_for_bg_tasks`, `run_local` und `_set_rust_ws_bridge` haben keinen direkten Aufrufer mehr (Aufrufe über `getattr` nicht geprüft).
+`init_mod`, `wait_for_bg_tasks` und `run_local` haben keinen direkten Aufrufer mehr (Aufrufe über `getattr` nicht geprüft).

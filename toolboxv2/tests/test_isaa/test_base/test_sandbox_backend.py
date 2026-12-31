@@ -255,6 +255,36 @@ class TestMountsAndDirs(unittest.TestCase):
             lc.ensure()
         self.assertTrue(any(c[:2] == ("rm", "-f") for c in calls))  # recreate happened
 
+    def _calls(self, options, registered):
+        """The docker commands for a container that runs already."""
+        lc = sb.DockerLifecycle("a1", options)
+        calls = []
+
+        def docker(*args, timeout=0):
+            calls.append(args)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        lc._save({lc.container: {"port": 7001, "mounts": sb.configured_mounts(), "limits": lc.limits, **registered}})
+        with mock.patch.object(sb, "_docker", docker), mock.patch.object(lc, "docker_available", return_value=True), \
+                mock.patch.object(lc, "_state", return_value="running"):
+            self.assertTrue(lc.ensure()["success"])
+        return calls
+
+    def test_own_image_is_started_and_another_one_replaced(self):
+        """with_sandbox(image=…): a container of another image is not reused."""
+        mine = sb.SandboxOptions(image="mine:1")
+        calls = self._calls(mine, {"image": sb.AIO_IMAGE})
+        self.assertIn("rm", [c[0] for c in calls])
+        self.assertEqual(["mine:1"], [c[-1] for c in calls if c[0] == "run"])
+        self.assertEqual([], self._calls(mine, {"image": "mine:1"}))
+        self.assertEqual([], self._calls(None, {}))                     # registered by an older version
+
+    def test_builder_hands_the_image_over(self):
+        from toolboxv2.mods.isaa.base.Agent.builder import AgentConfig, FlowAgentBuilder
+        for given, image in (({"image": "mine:1"}, "mine:1"), ({}, None)):
+            with self.subTest(given):
+                self.assertEqual(image, FlowAgentBuilder(AgentConfig(name="a1")).with_sandbox(**given)._sandbox_options().image)
+
+
 
 class TestShellSession404(unittest.TestCase):
     def _backend(self):

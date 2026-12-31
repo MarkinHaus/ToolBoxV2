@@ -8,6 +8,7 @@ Three modules, one CLI entry point:
 |---|---|
 | `tb_analyze_static.py` | Cyclomatic complexity, maintainability index, dead code, linting, security scanning |
 | `tb_analyze_runtime.py` | Live process monitoring: memory, CPU, threads, GC, object growth, network, tracemalloc |
+| `tb_analyze_diff.py` | What is **new** between two states (`_diff_worker.py` is its child process) |
 | `tb_analyze.py` | **Unified API & CLI** — wraps both, adds `touched` and `pipeline` modes |
 
 ---
@@ -28,7 +29,12 @@ Dependencies are installed lazily on first use:
 | objgraph | `objgraph` | object growth tracking |
 | memray | `memray` | deep allocation profiling (optional) |
 
-Install order: `uv pip` → `uvx pip` → `pip`. Fails loud if none work.
+Install order: `uv pip` → `pip`, without retries. Fails loud within seconds if none work; the tool must be usable
+afterwards, the exit code of the installer is not trusted. A failed install is not tried again in the same process.
+`diff` never installs anything: a missing tool is reported as `failed`. A sandbox without network needs
+`radon vulture ruff bandit` in its image.
+
+`ruff` and `bandit` are taken from `PATH`, else from the folder of the running Python.
 
 ---
 
@@ -67,6 +73,86 @@ tb analyze static ./frontend --languages python javascript
 ```
 42 files | 8340 SLOC | CC=3.2 | MI=68 | lint=17 | security=2 | dead=11
 ```
+
+A number is only shown for a metric that ran. Otherwise:
+
+| Shown | Meaning |
+|---|---|
+| `failed` | the tool did not work on any file, the reason follows below |
+| `17 (incomplete)` | some files could not be checked, for example because they do not parse |
+| `n/a` | the metric does not support the language |
+| `-` | not requested with `--metrics` |
+
+Exit code 2 if a metric failed on at least one file. Files that were left out (`--max-files` reached, larger than 500 KB,
+minified) are listed below the numbers and do not change the exit code. An unknown metric name is an error.
+
+In the JSON the same is in `summary.metrics` (`status`: `ran`, `failed`, `not_applicable`, `not_requested`),
+`summary.errors` and `summary.skipped_files`.
+
+---
+
+### `diff` — Only What Is New
+
+```bash
+tb analyze diff ./old ./new                       # two folders, no .git needed
+tb analyze diff --git master                      # commit against the working tree (staged, unstaged, untracked)
+tb analyze diff ./old ./new --files toolboxv2/tb_data --metrics lint security --json
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--git BASE` | none | Compare this commit with the working tree instead of two folders. Checkout and index stay untouched |
+| `--repo` | `.` | Repository for `--git`. Always compares the whole repository |
+| `--files` | all | Only these files or folders, relative to the folders |
+| `--metrics` | all | `lint` `security` `complexity` `dead_code` |
+| `--json` | off | JSON on stdout instead of text |
+| `--output FILE` | none | Also write the JSON to a file |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | nothing new |
+| 1 | something new |
+| 2 | something could not be checked, also if other metrics found something |
+
+**What counts as new**
+
+| Metric | New if |
+|---|---|
+| `lint`, `security` | rule + message (without numbers) + text of the line occur more often in the file than before. Moved code is not new |
+| `complexity` | a function at any depth is over 15 and was not before, or got worse by at least 3 and 10 % |
+| `dead_code` | kind + name occur more often than before, and no other file of the state uses the name |
+
+- `dead_code`: "uses" means the word occurs in another Python, JS, TS, HTML, TOML, YAML, JSON, INI, CFG or SH file, other
+  than as `def name` or `class name`. An import only counts if the other file takes the name from this module. The old
+  state is asked the same way, so a function whose last use was removed is new, if its own file changed too.
+- Renamed Python files: a new file that shares at least half of its lines with a deleted one is compared with it.
+- A file that does not parse: the metric is `failed` for it, the findings of the other files are still listed.
+  If only the old version does not parse, everything in it counts as new and `notes` says so.
+- `suppressions` lists new `noqa` and `nosec` comments. `notes` tells if the ruff settings themselves changed: each state
+  is checked with its own settings.
+
+**Not covered:** code moved from one existing file to another counts as new there. A function that became unused in a
+file that did not change is not reported. Other languages than Python are listed under `files.not_checked`.
+
+```json
+{
+  "old": "/tmp/old", "new": "/tmp/new", "exit_code": 2, "seconds": 5.9,
+  "files": {"added": [], "changed": ["a.py"], "deleted": [], "renamed": [{"old": "b.py", "new": "c.py"}],
+            "not_checked": [{"file": "x.js", "reason": "no tool for this kind of file"}]},
+  "metrics": {
+    "lint": {"status": "ran", "reason": null, "files": 2, "seconds": 0.3, "new": 1, "failed_files": {}, "used_elsewhere": 0},
+    "security": {"status": "failed", "reason": "bandit failed, exit 2: …", "files": 2, "seconds": 0.1, "new": null,
+                 "failed_files": {"a.py": "bandit failed, exit 2: …", "c.py": "…"}, "used_elsewhere": 0}
+  },
+  "issues": [{"metric": "lint", "rule": "F821", "file": "a.py", "line": 6, "message": "Undefined name `x`",
+              "severity": "error", "confidence": "", "text": "return x", "value": null, "old_value": null}],
+  "suppressions": [{"file": "a.py", "line": 9, "text": "eval(x) # nosec"}],
+  "notes": [{"kind": "ruff_config_changed", "files": ["pyproject.toml"]}]
+}
+```
+
+`value` and `old_value` are the complexity now and before. Kinds of `notes`: `ruff_config_changed`, `old_not_readable`,
+`folders_left_out`.
 
 ---
 
@@ -207,8 +293,19 @@ from toolboxv2.utils.extras.code_analyzer.tb_analyze import (
     runtime_monitor,
     analyze_runtime_touched,
     full_pipeline,
+    diff_analyze,
+    diff_analyze_git,
 )
 ```
+
+### `diff_analyze(old, new, files?, metrics?) → DiffReport`, `diff_analyze_git(base="HEAD", repo=".", files?, metrics?)`
+
+```python
+report = diff_analyze("./old", "./new", files=["toolboxv2/tb_data"])
+report.exit_code, report.issues, report.metrics["lint"].status, report.to_json()
+```
+
+Wrong input (folder missing or empty, unknown file or metric, empty list of files) raises `OSError` or `ValueError`.
 
 ### `static_analyze(target, ...) → AnalysisReport`
 
@@ -288,7 +385,7 @@ exit_code, report = full_pipeline(
 | Metric | Tool | Languages | What it measures |
 |---|---|---|---|
 | `raw` | radon | py, js | LOC, SLOC, comments, blanks |
-| `complexity` | radon | py, js | Cyclomatic complexity per function (CC), rank A–F |
+| `complexity` | radon | py, js | Cyclomatic complexity per function (CC) at any depth, rank A–F |
 | `complexity` | radon | py | Maintainability Index (MI, per-function weighted avg), Halstead metrics |
 | `dead_code` | vulture | py | Unused functions, variables, imports, classes |
 | `lint` | ruff | py | Code style, errors, warnings |
@@ -349,6 +446,8 @@ tb analyze.py pipeline "python -m toolboxv2 ..." \
 toolboxv2/utils/extras/code_analyzer/
 ├── tb_analyze.py           # Unified API + CLI (this module)
 ├── tb_analyze_static.py    # Static analysis engine + HTML report
+├── tb_analyze_diff.py      # New issues between two states
+├── _diff_worker.py         # Child process of tb_analyze_diff
 ├── tb_analyze_runtime.py   # Runtime monitor + HTML report
 └── README.md               # This file
 ```
@@ -392,8 +491,11 @@ Single file analysis.
 
 ```python
 fm = analyze_file("my_module.py", metrics=["complexity", "dead_code"])
-print(fm.maintainability_index, fm.complexity)
+print(fm.maintainability_index, fm.complexity, fm.errors)
 ```
+
+`fm.errors` names every metric that could not check the file. For several files use `analyze_files([(path, "python"), …])`:
+same result, but `ruff` and `bandit` start only once.
 
 ### `analyze_from_config(config_path) → AnalysisReport`
 
@@ -471,7 +573,7 @@ Captures: RSS/VMS timeline, CPU%, threads, file descriptors, network connections
 
 ## Dependencies
 
-Installed lazily on first use (uv → pip fallback):
+Installed lazily on first use (uv → pip fallback), except by `diff`:
 
 | Tool     | Metric       |
 |----------|-------------|

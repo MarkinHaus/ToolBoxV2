@@ -220,6 +220,8 @@ def output(res):
     """Rueckgabewert -> {"type", "value"}; HTML wird erkannt, Unbekanntes als Text gezeigt."""
     if _typed(res):
         return res
+    if callable(own := getattr(res, "_repr_html_", None)) and not isinstance(res, type):  # data that can show itself, as in Jupyter
+        return {"type": "html", "value": str(own())}
     value, kind = _value(res)
     if kind == "html" or isinstance(value, str) and _HTML.match(value) and value.rstrip().endswith(">"):
         return {"type": "html", "value": str(value)}

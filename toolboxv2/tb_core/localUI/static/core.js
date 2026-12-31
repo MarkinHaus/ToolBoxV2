@@ -240,7 +240,7 @@ export function runner(item, { all = false, last = null, before = null, onstart 
   const need = item.params.filter(p => p.required), rest = item.params.filter(p => !p.required);
   const given = p => last?.args?.[p.name] === '•••' ? null : last?.args?.[p.name];
   const go = h('button', { type: 'submit', className: 'main' }, T`Starten`);
-  const limit = timeout && h('input', { type: 'number', min: 1, max: 86400, placeholder: '300' });
+  const limit = timeout && h('input', { type: 'number', min: 1, max: 86400, placeholder: String(item.timeout || 300) });
   const form = h('form', { noValidate: true, onsubmit: e => { e.preventDefault(); start() } },
     h('div', { className: 'fields' }, (all ? item.params : need).map(p => paramField(p, given(p), all)),
       !all && rest.length > 0 && h('details', {}, h('summary', {}, T`Mehr`), h('div', { className: 'fields' }, rest.map(p => paramField(p, given(p), all)))),

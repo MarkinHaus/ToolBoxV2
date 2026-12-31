@@ -192,6 +192,7 @@ class SandboxOptions:
     memory: str | None = None               # docker --memory
     cpus: float | None = None               # docker --cpus
     alone: bool = False                     # no connection to other containers
+    image: str | None = None                # built on AIO_IMAGE; None = AIO_IMAGE itself
 
     def limits(self) -> dict:
         """Options of `docker run`; other ones than before make a new container."""
@@ -209,6 +210,7 @@ class DockerLifecycle:
     def __init__(self, agent_name: str, options: SandboxOptions | None = None, private_global: str | None = None):
         self.agent_name = agent_name
         self.limits = (options or SandboxOptions()).limits()
+        self.image = (options.image if options else None) or AIO_IMAGE
         self.private_global = private_global
         # _slug cuts long names: two agents could meet in one container
         self.container = CONTAINER_PREFIX + (_slug(agent_name) if private_global is None else safe_name(agent_name))
@@ -239,7 +241,7 @@ class DockerLifecycle:
         return r.stdout.strip() if r.returncode == 0 else "absent"
 
     def _image_present(self) -> bool:
-        return _docker("image", "inspect", AIO_IMAGE, timeout=15).returncode == 0
+        return _docker("image", "inspect", self.image, timeout=15).returncode == 0
 
     # -- main entry ------------------------------------------------------------
     def ensure(self) -> dict:
@@ -247,7 +249,7 @@ class DockerLifecycle:
         if not self.docker_available():
             return _err("docker not available — install Docker or use a remote sandbox key")
         if self._state() != "running" and not self._image_present():      # before the lock: may take minutes
-            pull = _docker("pull", AIO_IMAGE, timeout=900)
+            pull = _docker("pull", self.image, timeout=900)
             if pull.returncode != 0:
                 return _err(f"docker pull failed: {pull.stderr[-500:]}")
         with _state_lock():
@@ -260,8 +262,9 @@ class DockerLifecycle:
 
         if state == "running":
             known = reg.get(self.container, {})
-            if [tuple(m) for m in known.get("mounts") or []] != mounts or known.get("limits", {}) != self.limits:
-                _docker("rm", "-f", self.container, timeout=30)   # mounts or limits changed -> recreate
+            if [tuple(m) for m in known.get("mounts") or []] != mounts or known.get("limits", {}) != self.limits \
+                    or known.get("image", self.image) != self.image:
+                _docker("rm", "-f", self.container, timeout=30)   # mounts, limits or image changed -> recreate
                 state = "absent"
             else:
                 port = reg.get(self.container, {}).get("port")
@@ -289,7 +292,7 @@ class DockerLifecycle:
                 "-p", f"127.0.0.1:{port}:8080",      # the API has no password: only this machine
                 *(f"--{k}={v}" for k, v in self.limits.items()),
                 *vol_args,
-                AIO_IMAGE,
+                self.image,
                 timeout=120,
             )
             if run.returncode and f"network {ALONE_NETWORK} not found" in run.stderr:
@@ -306,7 +309,7 @@ class DockerLifecycle:
         _docker("exec", "-u", "root", self.container, "sh", "-c",
                 "mkdir -p /work && chmod 0777 /work", timeout=30)
 
-        reg[self.container] = {"agent": self.agent_name, "port": port, "image": AIO_IMAGE,
+        reg[self.container] = {"agent": self.agent_name, "port": port, "image": self.image,
                                "mounts": mounts, "limits": self.limits, "started": time.time()}
         self._save(reg)
         return _ok(base_url=f"http://127.0.0.1:{port}", port=port, reused=False)

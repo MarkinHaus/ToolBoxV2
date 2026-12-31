@@ -17,7 +17,7 @@ Grundlage: `OODA1_analyse.md`. Diese Datei ist die Source of Truth. §12 (Format
 | E9 | Ein gespeicherter Ablauf **ist** ein echter Flow: eine `.py` mit `NAME`, `BLOCKS` (reine Daten) und `run()`. Startbar mit `tb -m <name>`. Kein erzeugter Code, der von den Blöcken abweichen kann | Owner 2 |
 | E10 | Tastatur und Touch: Jeder Block lässt sich auch ohne Ziehen über „+“ einfügen und verschieben | A5 |
 | E11 | FastTB-Apps lassen sich in beiden Ansichten in die Sammlung legen und öffnen. Quelle ist nur die Registry (`feature.yaml`) sowie Mods mit einer FastTB-`app` | Owner 3 |
-| E12 | Gibt eine Funktion oder ein Flow HTML zurück, zeigt localUI es an, abgeschottet nach §6 | Owner 3 |
+| E12 | Gibt eine Funktion oder ein Flow HTML zurück (oder Daten mit `_repr_html_`, wie in Jupyter), zeigt localUI es an, abgeschottet nach §6 | Owner 3 |
 | E13 | Auslöser: Knopf · Zeitplan (alle n Minuten oder Uhrzeit + Wochentage) · nach anderem Ablauf (Erfolg/Fehler/immer). Läuft nur, solange localUI läuft; Verpasstes wird angezeigt, nicht nachgeholt. Kettentiefe höchstens 10 | Owner 6 |
 | E14 | Tipps kommen aus festen lokalen Regeln. Höchstens einer sichtbar, eine Zeile, nie als Popup; einmal weggeklickt kommt er nicht wieder | Auftrag |
 | E15 | Ansehen führt nie Code aus: Mods und Flows werden per `ast` gelesen. Geladen wird erst beim Ausführen (F2, F4) | A3 |
@@ -238,7 +238,7 @@ eine laufende localUI wird weder benutzt noch geändert, `local_ui.json` nicht g
 | Flow braucht ein Terminal (`input()`, `prompt_toolkit`) | kein Start-Knopf, stattdessen der Befehl zum Kopieren |
 | Stopp | erst Abbruch; nach 3 s wird der Runner neu gestartet, mitbetroffene Läufe werden als „abgebrochen“ geführt |
 | Runner stürzt ab | Lauf zeigt den Fehler, Runner startet beim nächsten Lauf neu |
-| Zeitgrenze | 300 s je Lauf, im Profi-Modus je Ablauf änderbar |
+| Zeitgrenze | 300 s je Lauf, im Profi-Modus je Ablauf änderbar. Ein Flow im Code setzt sie mit `TIMEOUT = <Sekunden>` |
 
 ## 8. Grenzwerte (gemessen in OODA 5)
 

@@ -138,6 +138,7 @@ ONLINE = frozenset({
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_browser.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_docker.py',
     'toolboxv2/mods/IsaaLoop/tests/test_web_browser.py',
+    'toolboxv2/tests/test_web/test_obs_browser.py',             # tb_web_push: OBS page in a real browser
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/test_gateway.py',
     'toolboxv2/mods/isaa/base/IntelligentRateLimiter/zai_test.py',
     'toolboxv2/mods/isaa/model_tool_test.py',
@@ -212,6 +213,8 @@ SLOW = frozenset({
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_laeufe.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_web.py',
     'toolboxv2/tests/test_isaa/test_base/test_bench/test_bench_aufgaben.py::ValidateTest',
+    # Code-Review: `tb -m review` als echter Befehl in einem Klon, dazu `tb --test` und Schein-Docker
+    *(f"toolboxv2/tests/test_isaa/test_review/test_review_{f}.py" for f in ("env", "run", "proof", "fix")),
     # isaa loop: Befehl, Agent, git und Schein-Docker als echte Prozesse
     *(f"toolboxv2/mods/IsaaLoop/tests/{f}.py" for f in ("test_control", "test_doubles", "test_empty_start", "test_generator",
                                                         "test_generator_breaks", "test_parallel", "test_real_docker", "test_real_parallel",
@@ -244,6 +247,8 @@ SLOW = frozenset({
     'toolboxv2/tb_com/tests/test_tasks.py::FailTest',
     'toolboxv2/tb_com/tests/test_tasks.py::CancelTest::test_cancel_while_waiting_never_runs',
     # tb_web P5 (V4): >= 1,3 s gemessen (Kindprozesse, Ausfaelle, Zeitlimits, echter nginx)
+    'toolboxv2/tests/test_web/test_ws_push.py::LostReceiverTest',
+    'toolboxv2/tests/test_web/test_ws_push.py::ObsMessagesTest',
     'toolboxv2/tb_web/tests/test_runs.py::ControlTest',
     'toolboxv2/tb_web/tests/test_runs.py::KeepTest',
     'toolboxv2/tb_web/tests/test_runs.py::LostWorkerTest',
