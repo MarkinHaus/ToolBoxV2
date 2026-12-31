@@ -169,8 +169,11 @@ test_cache.db.*
 # Autogenerierte Indizes / Artefakte
 .codegraph/
 toolboxv2/openobserve-data/
-toolboxv2/tbjs/node_modules/
-toolboxv2/tbjs/coverage/
+toolboxv2/tb_web/tbjs/node_modules/
+toolboxv2/tb_web/tbjs/coverage/
+# Gebautes tbjs gehoert ins Repo: ohne tbjs.css startet kein FastTB-Server (frischer Klon ohne Node)
+!/toolboxv2/tb_web/tbjs/dist/
+/toolboxv2/tb_web/tbjs/dist/*.map
 docs/.docs_index.json
 **/bench_out*/
 # IDE

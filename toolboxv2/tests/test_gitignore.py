@@ -51,6 +51,5 @@ def test_tracked_ignored_baseline_frozen():
         "init.config",
         "llm-gateway/data/config.json",
         "toolboxv2/simple-core/src-tauri/wheels/.gitkeep",
-        "toolboxv2/tb_web/tbjs/dist/tbjs.css",
     }
     assert ci == expected, f"Baseline verschoben: neu={ci - expected}, weg={expected - ci}"
