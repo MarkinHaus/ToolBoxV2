@@ -114,7 +114,7 @@ class EveryWayTest(Browser):
 
 class PackageTest(Browser):
     """The mods of the package, compared with what the ToolBox itself holds after loading them."""
-    MODS = ("CodeVerification", "MinimalHtml", "ProcessManager", "SocketManager", "DB", "FileWidget", "welcome", "cli_functions")
+    MODS = ("CodeVerification", "MinimalHtml", "ProcessManager", "SocketManager", "DB", "FileWidget", "welcome", "cli_functions", "IsaaLoop")
 
     def test_nothing_that_is_registered_is_missing(self):
         got = self.home.python(f'''

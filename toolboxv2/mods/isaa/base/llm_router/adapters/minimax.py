@@ -4,6 +4,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .openai_compat import OpenAICompatAdapter
+from ..tool_calls import late_system_as_user
 from ..types import CompletionResult
 
 if TYPE_CHECKING:
@@ -66,13 +67,11 @@ class MiniMaxAdapter(OpenAICompatAdapter):
         return payload
 
     def _sanitize_messages(self, messages: list) -> list:
-        """Sanitize messages for MiniMax: merge system, normalize content, fix tool sequences."""
+        """Sanitize messages for MiniMax: merge leading system, normalize content, fix tool sequences."""
         system_parts: list[str] = []
         non_system: list[dict] = []
 
-        for msg in messages:
-            if not isinstance(msg, dict):
-                continue
+        for msg in late_system_as_user([m for m in messages if isinstance(m, dict)]):
             role = msg.get("role", "")
             content = msg.get("content")
 

@@ -1,0 +1,24 @@
+{
+ "requires": [
+  "wlz-nf3k-82qt-m6vd-40hx",
+  "wls~9hXe4/Tq2LmVb7RzKd0~cY5uJwGp8.aN3"
+ ],
+ "denied": {
+  "fehler": "Zugang und Schlüssel des bisherigen Speichers fehlen oder sind ungültig",
+  "felder": [
+   "zugang",
+   "schluessel"
+  ]
+ },
+ "granted": {
+  "tarif": "Reede",
+  "grundgebuehr_eur": 2.0,
+  "speicher_eur_je_tb_monat": 3.9,
+  "abruf": "enthalten bis zur Menge des gespeicherten Volumens, darüber 8.00 je TB",
+  "anfragen": "ohne Berechnung",
+  "steuer": "inkl. 19 % MwSt.",
+  "tb_in_gb": 1000,
+  "genau_auf_tb": 0.1,
+  "gueltig_ab": "2026-11-01"
+ }
+}

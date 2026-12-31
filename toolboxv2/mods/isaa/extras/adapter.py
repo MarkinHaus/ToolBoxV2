@@ -53,7 +53,8 @@ async def litellm_complete_if_cache(
 
     return await llm_complete(model=model, messages=messages, api_key=_api_key, **clean_kw)
 
-async def llm_complete(model="model", messages=None, _api_key="", stream=False, **clean_kw):
+async def llm_complete(model="model", messages=None, api_key="", stream=False, loud=False, **clean_kw):
+    """loud: raise what goes wrong; otherwise it is logged and the answer is empty"""
     global _lightrag_router
     if "_lightrag_router" not in globals() or _lightrag_router is None:
         from toolboxv2.mods.isaa.base.llm_router.router import CompletionRouter
@@ -64,17 +65,19 @@ async def llm_complete(model="model", messages=None, _api_key="", stream=False, 
         if stream:
             async def inner():
                 async for chunk in _lightrag_router.stream(
-                    model=model, messages=messages, api_key=_api_key, **clean_kw,
+                    model=model, messages=messages, api_key=api_key, **clean_kw,
                 ):
                     if chunk.content:
                         yield chunk.content
             return inner()
         else:
             result = await _lightrag_router.complete(
-                model=model, messages=messages, api_key=_api_key, **clean_kw,
+                model=model, messages=messages, api_key=api_key, **clean_kw,
             )
             return result.content or ""
     except Exception as e:
+        if loud:
+            raise
         get_logger().error(f"Failed to complete: {e}")
         return ""
 

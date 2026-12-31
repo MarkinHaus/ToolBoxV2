@@ -208,6 +208,7 @@ isaa = [
     "dill>=0.3.8",
     "groq>=0.31.0",
     "pypdf2>=3.0.1",
+    "pypdf>=5.0",
     "nest-asyncio>=1.5.0",
     "pyvis>=0.3.0",
     "mcp>=2.3,<3",

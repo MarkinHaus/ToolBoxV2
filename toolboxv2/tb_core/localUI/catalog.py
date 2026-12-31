@@ -249,7 +249,9 @@ def _flow_file(text):
         params = [{"name": i["name"], "type": i["type"], "required": "default" not in i, "default": i.get("default"),
                    "secret": i["type"] == "str" and any(s in i["name"].lower() for s in _SECRET)}
                   for b in own["blocks"] if b.get("type") == "start" for i in b["inputs"]]
-    more = {} if not own else {"blocks": True, "by_isaa": own["by_isaa"], "timeout": own.get("timeout"),
+    limit = next((n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+                  and getattr(n.targets[0], "id", "") == "TIMEOUT"), None)      # seconds, for a flow that takes longer
+    more = ({"timeout": limit} if type(limit) in (int, float) and 0 < limit <= 86400 else {}) if not own else {"blocks": True, "by_isaa": own["by_isaa"], "timeout": own.get("timeout"),
                                "steps": sum(1 for _ in walk(own["blocks"])),
                                "uses": sorted({b["target"] for b in walk(own["blocks"]) if b.get("target")})}
     return _item("flow", name, title=names.get("TITLE") or name, desc=own.get("desc", "") if own else _doc(tree), params=params,

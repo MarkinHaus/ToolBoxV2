@@ -3,34 +3,37 @@
 Ein isaa-Agent verbessert ein Projekt Runde für Runde in einer Sandbox. Ein festes `eval.py` entscheidet, was bleibt. Regeln: [`specs.md`](../../../docs/devdocs/tb_way/isaa_loop/specs.md).
 
 ```bash
-python -m toolboxv2.mods.IsaaLoop new <paket> --source <projekt> --model <anbieter/modell>
+tb -c IsaaLoop new <paket> --kwargs source=<projekt> model=<anbieter/modell>
 ```
 
 ```bash
-python -m toolboxv2.mods.IsaaLoop start <paket> --model <anbieter/modell>
+tb -c IsaaLoop start <paket> --kwargs model=<anbieter/modell>
 ```
 
-| Befehl | Wirkung |
-|---|---|
-| `new <paket> [--source <projekt>]` | Gespräch mit dem Generator: Er liest das Projekt, fragt den Rest, schreibt das Paket. Nach bestandenem Selbsttest gibst du es mit `j` frei. Ohne Freigabe bleibt ein Entwurf, derselbe Befehl setzt ihn fort |
-| `check <paket>` | nennt alles, was fehlt; startet nichts |
-| `start <paket>` | misst den Ausgangsstand, dann laufen die Runden. Strg+C pausiert |
-| `status [lauf] [--json]` | alle Läufe oder einer |
-| `pause` · `resume` · `stop [lauf]` | nach der Runde anhalten · weiter · endgültig beenden |
-| `start`/`resume` mit `--rounds N` | so viele Runden **insgesamt**, statt der Zahl aus dem Paket. Mit `resume` geht so auch ein fertiger Lauf weiter |
-| `start`/`resume` mit `--minutes M` | so lange darf eine Runde dauern |
-| `apply [lauf]` | besten Stand übernehmen: Branch `loop/<name>`, Dateien nach Rückfrage, oder `--to <ordner>` |
-| `ui [--port 8792]` | alles davon im Browser, siehe unten |
+`tb -c IsaaLoop` allein listet alle Funktionen. Angaben stehen als `name=wert` hinter `--kwargs`.
+
+| Funktion | Angaben | Wirkung |
+|---|---|---|
+| `new <paket>` | `source` | Gespräch mit dem Generator, im Terminal: Er liest das Projekt, fragt den Rest, schreibt das Paket. Nach bestandenem Selbsttest gibst du es mit `j` frei. Ohne Freigabe bleibt ein Entwurf, derselbe Befehl setzt ihn fort |
+| `check <paket>` | | nennt alles, was fehlt; startet nichts |
+| `start <paket>` | `rounds`, `minutes`, `changes` | misst den Ausgangsstand, gibt den Namen des Laufs zurück; die Runden laufen im Hintergrund weiter |
+| `status [lauf]` | | alle Läufe oder einer |
+| `pause` · `stop [lauf]` | | nach der Runde anhalten · endgültig beenden |
+| `resume [lauf]` | `rounds`, `minutes` | weiter. Mit mehr `rounds` geht auch ein fertiger Lauf weiter |
+| `apply [lauf]` | `to`, `yes` | besten Stand übernehmen: als Branch `loop/<name>`, mit `to=<ordner>` in einen neuen Ordner, bei Projekten ohne Git mit `yes=true` ins Projekt |
+| `ui` | `port` | alles davon im Browser, siehe unten |
+
+Ohne Lauf gilt der letzte. `rounds` zählt **insgesamt** und ersetzt die Zahl aus dem Paket, `minutes` ist die Zeit je Runde.
 
 Modelle: isaa arbeitet mit zweien, **Fast** und **Complex**, und entscheidet selbst, welches was macht. Gilt für `new`, `check`, `start` und `resume`:
 
 | Angabe | Wirkung |
 |---|---|
-| `--model X` | ein Modell für beides |
-| `--fast F` · `--complex C` | getrennt; auch einzeln, das andere bleibt |
+| `model=X` | ein Modell für beides |
+| `fast=F` · `complex=C` | getrennt; auch einzeln, das andere bleibt |
 | nichts | `$FASTMODEL` und `$COMPLEXMODEL`; bei `resume` die Modelle des Laufs |
 
-Bei zwei verschiedenen Modellen kann auch Fast allein arbeiten, im Gespräch sogar `eval.py` schreiben. Soll sicher das starke Modell arbeiten, nimm `--model`. Ist ein Modell ausgelastet, wartet der Loop; er wechselt nicht auf ein anderes. Bilder (`look`) sieht sich Fast an, oder `$IMAGEMODEL`, wenn es gesetzt ist.
+Bei zwei verschiedenen Modellen kann auch Fast allein arbeiten, im Gespräch sogar `eval.py` schreiben. Soll sicher das starke Modell arbeiten, nimm `model`. Ist ein Modell ausgelastet, wartet der Loop; er wechselt nicht auf ein anderes. Bilder (`look`) sieht sich Fast an, oder `$IMAGEMODEL`, wenn es gesetzt ist.
 
 Quelle (`source` in `env.yaml`):
 
@@ -39,7 +42,7 @@ Quelle (`source` in `env.yaml`):
 | Git-Repo oder ein Teil davon | Wurzel des Repos | `[src/teil]` | Branch `loop/<name>` |
 | frisches Repo nach `git init`, noch ohne Commit | Wurzel | `["."]` | Branch `loop/<name>` mit dem ersten Commit |
 | Ordner ohne Git | Ordner | `[teil]` | Dateien nach Rückfrage |
-| kein Projekt | weglassen | `["."]`, Startdateien optional in `start/` | `apply --to <ordner>` |
+| kein Projekt | weglassen | `["."]`, Startdateien optional in `start/` | `apply` mit `to=<ordner>` |
 
 Beim leeren Start muss `eval.py` auch den leeren Stand bestehen lassen, z. B. `result(True, 0.0)`.
 
@@ -51,7 +54,7 @@ mode: {agents: 4, share: half}      # half, all oder none
 
 Jeder Agent hat eigenen Container und eigenen Stand. Am Anfang einer Runde bekommt bei `half` die Hälfte der anderen den besten Stand als `.peers/best/`, vorher wird er nachgemessen. Bei zwei Agents geschieht das nur jede zweite Runde. Wer wann was bekommen hat, steht im Lauf-Ordner in `exchange.jsonl`. `limits` gilt je Agent, Tokens fallen für jeden an.
 
-Offene Änderungen im Git-Projekt: `start` verlangt `--with-changes` (sie gehören zum Ausgangsstand) oder `--only-committed` (sie bleiben außen vor).
+Offene Änderungen im Git-Projekt: `start` verlangt `changes=with-changes` (sie gehören zum Ausgangsstand) oder `changes=only-committed` (sie bleiben außen vor).
 
 Helfer für einen Agent:
 
@@ -63,8 +66,10 @@ Der Agent verteilt dann Teilaufgaben an bis zu 4 Helfer gleichzeitig. `shared`: 
 
 ## Im Browser
 
+`tb local-ui` zeigt **isaa loop** als App, geöffnet unter `/isaaloop`. Die Funktionen stehen dort auch in der Werkstatt und für Abläufe. Allein, ohne Local UI:
+
 ```bash
-python -m toolboxv2.mods.IsaaLoop ui
+tb -c IsaaLoop ui
 ```
 
 Dann `http://127.0.0.1:8792` öffnen. Nur dieser Rechner kommt darauf.
@@ -77,6 +82,8 @@ Dann `http://127.0.0.1:8792` öffnen. Nur dieser Rechner kommt darauf.
 | Runde anklicken | Unterschied zum Stand davor oder zum Anfang, dazu jeder Schritt des Agents und die Bilder, die er sich angesehen hat. Die laufende Runde siehst du live |
 
 Auf schmalen Bildschirmen liegen die Bereiche hinter Reitern am unteren Rand: Neu, Läufe, Lauf, Runden, Details.
+
+Eine ausklappbare Karte zeigt, was der Generator oder der Agent gerade macht, und darunter jeden Schritt mit Eingabe, Ausgabe und Dauer.
 
 Läufe laufen weiter, wenn du die UI beendest. Ein offenes Gespräch endet mit ihr, der Entwurf bleibt. Neue Pakete liegen im Datenordner unter `isaa_loop/packages/`.
 

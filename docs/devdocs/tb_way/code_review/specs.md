@@ -39,7 +39,7 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 | S5 | Datei `flows/isaa/code_review.py`, `NAME = "review"`. Unbekannte Angabe: Abbruch vor dem Start, mit Liste der erlaubten |
 | S6 | Ohne `task`: vorhandene Tests, TB-Regeln und die `specs.md` der betroffenen Bausteine. „Auftrag erfüllt“ steht dann als „nicht geprüft: kein Auftrag“ da |
 | S7 | Modelle: Angabe im Aufruf → eigene Einstellung → Manifest (`isaa.models.fast`, `.complex`). Beide werden **vor** dem Start geprüft. Kein stiller Wechsel. Der Bericht nennt sie |
-| S8 | Die Einstellungen fragen nur auf `settings=true`. Leer heißt „wie Manifest“. Gespeichert über `tb_data` |
+| S8 | Die Einstellungen fragen nur auf `settings=true`. Mit `fast=` oder `complex=` dazu wird ohne Frage gespeichert, das geht auch in localUI. Leer heißt „wie Manifest“. Gespeichert über `tb_data` |
 | S9 | Unversionierte Dateien werden nicht geprüft, der Bericht nennt sie. Braucht geprüfter Code eine davon (Import), ist das ein Fund |
 
 ## 3. Wo er arbeitet
@@ -119,7 +119,7 @@ S27 Der Agent bekommt das Faktenblatt und kann `tb analyze` selbst aufrufen, auc
 | # | Regel |
 |---|---|
 | S45 | Jeder Fund trägt einen konkreten **Verbesserungsvorschlag**: was, wo, warum |
-| S46 | Der Lauf fragt nichts. Jeder Lauf hat eine Nummer. Der Bericht nennt den fertigen Befehl zum Beheben: `run=3 fix=F1`. In der UI ist das ein Knopf (Phase 8) |
+| S46 | Der Lauf fragt nichts. Jeder Lauf hat eine Nummer. Der Bericht nennt den fertigen Befehl zum Beheben: `run=3 fix=F1`. In localUI sind das die Knöpfe „Beheben“ und „Kein Fehler“ an jedem Fund. Sie nehmen dieselben Modelle wie der Lauf |
 | S47 | Je Fund ein eigens gebauter Agent. Er bekommt: Fund, Beweisbefehl, betroffene Dateien, alle Aufrufer, zugehörige Tests, Spec-Regel und Auftrag. Sonst nichts |
 | S48 | Er arbeitet in einer eigenen Arbeitskopie nach dem Arbeitsprotokoll: roter Test, kleinster Eingriff. Bestehende Tests ändern ist verboten, neue sind erlaubt |
 | S49 | Behoben ist der Fund, wenn der Beweisbefehl bestanden ist, „neu rot: 0“ gilt und kein bestehender Test geändert wurde. Sonst: „nicht behoben“ mit Grund und **ohne** Patch |
@@ -135,6 +135,7 @@ S27 Der Agent bekommt das Faktenblatt und kann `tb analyze` selbst aufrufen, auc
 | S53 | Rückgabe des Flows: `{"status", "reliable", "findings", "not_checked", "report"}`. `status`: `clean`, `findings` oder `incomplete` |
 | S54 | Mit `run=3 reject=F1` lehnst du einen Fund ab. Derselbe Fund (Klasse, Datei, Zeilentext) kommt dann nicht wieder |
 | S55 | Alle Texte deutsch und englisch |
+| S57 | In localUI steht der Bericht als Seite mit Knöpfen im Ergebnis. Alles aus Code und Modell ist darin nur Text, nie HTML |
 
 ```
 Code-Review · Lauf 3 · 14 Dateien · voll · 9 min · PRÜFUNG VERLÄSSLICH (3 von 3 versteckten Fehlern gefunden)

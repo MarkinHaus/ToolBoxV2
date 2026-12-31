@@ -6,7 +6,9 @@ import shutil
 import time
 import uuid
 from concurrent.futures import Future, wait
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from functools import partial, wraps
 from pathlib import Path
 
 from toolboxv2.tb_core.lang import T
@@ -20,6 +22,7 @@ BUILT_IN = ["sandbox_shell", "sandbox_edit", "sandbox_view", "sandbox_code", "sa
 HINT_AT = 0.8
 EVAL_CHARS = 20_000                                     # of eval.py in the prompt
 SHOWN = 2000                                            # characters of a call that the log keeps
+ABOUT = ("path", "command", "code", "query", "text", "pattern", "method", "area", "idea")     # the first of these says what a call is about
 PICTURES = 30                                           # per round
 HELPERS = 4                                             # at the same time, they share one container
 GIVE_UP_S = 3600                                        # that long the provider may fail before the run pauses
@@ -90,7 +93,7 @@ def check_models(models: str) -> None:
     """ValueError: isaa does not know who offers one of them."""
     from toolboxv2.mods.isaa.base.bench.llm import check_model, split_models
     if not models:
-        raise ValueError(T("Kein Modell angegeben. Nimm --model anbieter/name oder setze $FASTMODEL und $COMPLEXMODEL"))
+        raise ValueError(T("Kein Modell angegeben. Nimm model=anbieter/name oder setze $FASTMODEL und $COMPLEXMODEL"))
     for model in dict.fromkeys(split_models(models)):
         check_model(model)
 
@@ -101,7 +104,7 @@ def with_models(builder, models: str):
     return builder.with_models(*split_models(models)).with_rate_limiter(enable_model_fallback=False)
 
 
-def be_patient(agent, models: str, clock: Clock, broken: list) -> None:
+def be_patient(agent, models: str, clock: Clock, broken: list, note=lambda tool, **what: None) -> None:
     """Wait for a provider that is busy, without using up the round; tell a dead one from a bad request."""
     ask = agent.a_run_llm_completion
 
@@ -113,6 +116,9 @@ def be_patient(agent, models: str, clock: Clock, broken: list) -> None:
                 out = await ask(*args, **kw)
                 clock.go()
                 clock.answers += 1
+                seconds = time.monotonic() - begin
+                if kw.get("tools") and ((text := _thoughts(out)) or seconds >= 1):
+                    note("think", output=short(text), seconds=round(seconds, 1))
                 return out
             except asyncio.CancelledError:
                 raise
@@ -127,6 +133,7 @@ def be_patient(agent, models: str, clock: Clock, broken: list) -> None:
                     broken.append(ModelDead(T("Modell {0} antwortet nicht: {1}", model, f"{code or ''} {e}")))
                     raise
                 clock.pause(begin)
+                note("wait", output=f"{code or type(e).__name__}: {e}"[:300])
                 await asyncio.sleep(pause)
                 pause = min(pause * 2, 60)
     agent.a_run_llm_completion = patient
@@ -144,9 +151,9 @@ def be_patient(agent, models: str, clock: Clock, broken: list) -> None:
     limiter.acquire = counted
 
 
-async def open_session(agent, sid: str, model: str, clock: Clock, broken: list):
-    """A session of an agent that works alone. What the provider breaks lands in `broken`."""
-    be_patient(agent, model, clock, broken)
+async def open_session(agent, sid: str, model: str, clock: Clock, broken: list, note):
+    """A session of an agent that works alone. What the provider breaks lands in `broken`, what the model thinks in note."""
+    be_patient(agent, model, clock, broken, note)
     engine = agent._get_execution_engine()
     engine.taskmap_preinject = False                    # one more model call per run, for chats
     engine.loop_detection = False                       # asking "is my test run over?" again and again is fine
@@ -230,8 +237,63 @@ def part(package: Package, task: str) -> str:
         "did or found, in which files, and what is open."])
 
 
+def short(value) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= SHOWN else f"{text[:SHOWN // 2]}\n…\n{text[-SHOWN // 2:]}"
+
+
+def watched(name: str, fn, note, who: str | None = None):
+    """The same function (sync or async) that tells note(tool, **what) when a call begins and when it ends.
+    who: the helper that calls"""
+    import inspect
+    more = {"who": who} if who else {}
+
+    @contextmanager
+    def step(kw):
+        done, id_ = {"output": "", "failed": True}, uuid.uuid4().hex[:8]        # one tool may run several times at once
+        about = next((str(kw[k]).strip() for k in ABOUT if kw.get(k)), "")
+        note(name, id=id_, input=short(kw), **({"about": about[:200]} if about else {}),
+             **({"why": str(kw["reason"])[:300]} if kw.get("reason") else {}), **more)
+        try:
+            yield done
+        except Exception as e:
+            done["output"] = f"{type(e).__name__}: {e}"
+            raise
+        finally:
+            out = done["output"]
+            bad = done.get("failed") or (out.startswith(("Error", "Not passed", "❌")) if isinstance(out, str) else
+                                         isinstance(out, dict) and (out.get("success") is False or bool(out.get("returncode"))))
+            note(name, id=id_, output=short(out), **({"failed": True} if bad else {}), **more)
+    if inspect.iscoroutinefunction(fn):
+        @wraps(fn)
+        async def call(*args, **kw):
+            with step({**dict(enumerate(args)), **kw}) as done:
+                out = await fn(*args, **kw)
+                done.update(output=out, failed=False)
+                return out
+    else:
+        @wraps(fn)
+        def call(*args, **kw):
+            with step({**dict(enumerate(args)), **kw}) as done:
+                out = fn(*args, **kw)
+                done.update(output=out, failed=False)
+                return out
+    return call
+
+
+def _thoughts(answer) -> str:
+    """What a model says next to its tool calls."""
+    out = [str(getattr(answer, "content", None) or "")]
+    for c in getattr(answer, "tool_calls", None) or []:
+        if c.function.name == "think":
+            with suppress(ValueError, AttributeError):  # no JSON, or no object
+                out.append(str(json.loads(c.function.arguments).get("thought") or ""))
+    return "\n".join(x.strip() for x in out if x.strip())
+
+
 class Journal:
-    """What the agent does in one round, for the person who watches: <folder>/log/round-<n>.jsonl and pictures."""
+    """What the agent does in one round, for the person who watches: <folder>/log/round-<n>.jsonl and pictures.
+    "begin" and "end" enclose its work."""
 
     def __init__(self, folder: Path, number: int):
         self.folder, self.number, self.pictures = folder / "log", number, 0
@@ -243,35 +305,6 @@ class Journal:
     def note(self, tool: str, **what) -> None:
         with self.file.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"t": round(time.time(), 1), "tool": tool, **what}, ensure_ascii=False) + "\n")
-
-    @staticmethod
-    def short(value) -> str:
-        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-        return text if len(text) <= SHOWN else f"{text[:SHOWN // 2]}\n…\n{text[-SHOWN // 2:]}"
-
-    def watch(self, name: str, fn, who: str | None = None):
-        """The same function (sync or async), with its calls in the log. who: the helper that calls"""
-        import functools
-        import inspect
-        more = {"who": who} if who else {}
-
-        def begin(args, kw):
-            self.note(name, input=self.short({**dict(enumerate(args)), **kw}), **more)
-
-        def end(out):
-            self.note(name, output=self.short(out), **more)
-            return out
-        if inspect.iscoroutinefunction(fn):
-            @functools.wraps(fn)
-            async def watched(*args, **kw):
-                begin(args, kw)
-                return end(await fn(*args, **kw))
-        else:
-            @functools.wraps(fn)
-            def watched(*args, **kw):
-                begin(args, kw)
-                return end(fn(*args, **kw))
-        return watched
 
     def picture(self, file: Path, who: str | None = None) -> None:
         if self.pictures < PICTURES:
@@ -318,7 +351,7 @@ class Agent:
         limits = self.package.limits
         return (with_models(FlowAgentBuilder(AgentConfig(name=self.name)), self.model)
                 .with_system_message(role).with_checkpointing(False)
-                .with_only_custom_tools(keep=BUILT_IN).with_sub_agents(False).with_docker(False).with_lsp(False)
+                .with_only_custom_tools(keep=BUILT_IN).with_dynamic_tools(False).with_sub_agents(False).with_docker(False).with_lsp(False)
                 .with_private_global(self.folder / "global")
                 .with_sandbox(import_dirs=[], export_dirs=[], memory=limits.memory, cpus=limits.cpus,
                               alone=True))
@@ -378,13 +411,14 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
 
             builder = self._builder(role)
             for tool in (web_search, look, *tools):
-                builder.add_tool(journal.watch(tool.__name__, tool, who), category=["core"])
+                builder.add_tool(watched(tool.__name__, tool, journal.note, who), category=["core"])
             agent = await builder.build()
             agents[sid] = agent
-            session = await open_session(agent, sid, self.model, clock, broken)
+            session = await open_session(agent, sid, self.model, clock, broken,
+                                         partial(journal.note, who=who) if who else journal.note)
             for name in BUILT_IN:                       # they wait for the container: not in the event loop
                 entry = agent.tool_manager._session_registry[sid][name]
-                entry.function = journal.watch(name, self._threaded(entry.function), who)
+                entry.function = watched(name, self._threaded(entry.function), journal.note, who)
             box = await self._sandbox(place, session)
             working.add(sid)
             return agent, box
@@ -397,6 +431,7 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
             agent, box = await join(sid, ROLE_LEAD if lead else ROLE, lambda session: self._open(session, archive),
                                     [submit, team] if lead else [submit])
             clock.restart()
+            journal.note("begin")
             limit, told = self.package.time.round_min * 60, False
             running = asyncio.create_task(agent.a_run(instructions(self.package, state, rows, number, peer),
                                                       session_id=sid, max_iterations=1_000_000))
@@ -412,6 +447,7 @@ done. tasks: one text per helper, complete in itself: goal, files, what to repor
             failed = running.exception() if running.done() and not done.is_set() else None
             answer = "" if failed or not running.done() or done.is_set() else str(running.result() or "")
             await self._end(running, *helpers)
+            journal.note("end")
             if broken and not done.is_set():
                 raise broken[0]
             if late and not clock.answers:

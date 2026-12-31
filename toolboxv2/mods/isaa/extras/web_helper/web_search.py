@@ -595,15 +595,15 @@ def web_search_robust(query: str, max_results: int = 5, max_attempts: int = 15) 
     print(f"\n🎉 Final results: {len(good_results)} good results out of {processed_count} attempted")
     return good_results
 
+import asyncio
 import datetime
-from typing import Optional
 
 async def web_search(query: str, max_results: int = 5) -> str:
     """
     Führt eine aktuelle Websuche über Perplexity (OpenRouter) aus.
     Robuste Fallbacks, komprimierte Antwort, heutiges Datum.
     """
-    from toolboxv2.mods.isaa.extras.adapter import litellm_complete
+    from toolboxv2.mods.isaa.extras.adapter import llm_complete
     today = datetime.date.today().isoformat()
 
     system_prompt = (
@@ -624,18 +624,10 @@ async def web_search(query: str, max_results: int = 5) -> str:
         f"- Keine Einleitung, kein Fazit"
     )
 
-    models = [
-        "openrouter/perplexity/sonar-online",
-        "openrouter/perplexity/sonar-medium-online",
-        "openrouter/perplexity/sonar",
-        "openrouter/perplexity/sonar-pro",
-    ]
-
-    last_error: Optional[Exception] = None
-
-    for model in models:
+    last_error: Exception | str = "kein OPENROUTER_API_KEY"
+    for model in ("openrouter/perplexity/sonar", "openrouter/perplexity/sonar-pro") if os.getenv("OPENROUTER_API_KEY") else ():
         try:
-            response = await litellm_complete(
+            answer = await llm_complete(
                 model=model,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -643,18 +635,21 @@ async def web_search(query: str, max_results: int = 5) -> str:
                 ],
                 temperature=0.2,
                 max_tokens=700,
-                extra_headers={
-                    "HTTP-Referer": "https://your-app-name.com",
-                    "X-Title": "web_search_function",
-                },
+                loud=True,
             )
-
-            return response.choices[0].message.content.strip()
-
+            if answer.strip():
+                return answer.strip()
+            last_error = f"leere Antwort von {model}"
         except Exception as e:
             last_error = e
-            continue
 
+    # Ohne Perplexity: SerpAPI, Bing oder DuckDuckGo
+    try:
+        found = await asyncio.to_thread(_web_search, query, max_results)
+    except Exception as e:
+        found, last_error = [], f"{last_error}; {e}"
+    if found:
+        return "\n\n".join(f"- {r.get('title', '')}\n  {r.get('url', '')}\n  {str(r.get('content', ''))[:600]}" for r in found)
     return f"❌ Websuche fehlgeschlagen. Letzter Fehler: {last_error}"
 
 # Main search function

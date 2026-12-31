@@ -1,9 +1,10 @@
-"""python -m toolboxv2.mods.IsaaLoop new|check|start|status|pause|resume|stop|apply|ui"""
+"""python -m toolboxv2.mods.IsaaLoop new|check|start|status|pause|resume|stop|apply|ui: the processes behind module.py and web.py"""
 import argparse
 import json
 import os
 import signal
 import sys
+import threading
 import time
 import traceback
 from contextlib import suppress
@@ -124,8 +125,11 @@ def new(a) -> int:
     from .package import command
     model = _models(a)
 
+    lock = threading.Lock()                             # a tool may tell from a thread of its own
+
     def tell(**what):
-        say(json.dumps(what, ensure_ascii=False))
+        with lock:
+            say(json.dumps(what, ensure_ascii=False))
 
     def ask(question, approval):
         if a.json:
@@ -134,7 +138,9 @@ def new(a) -> int:
             print(question, end="", file=_terminal, flush=True)
         line = sys.stdin.readline()
         return None if not line else json.loads(line).strip() if a.json else line.strip()
-    if not talk(a.package, a.source, model, (lambda *t: tell(say=" ".join(map(str, t)))) if a.json else say, ask):
+    out = {"say": lambda *t: tell(say=" ".join(map(str, t))), "note": lambda tool, **what: tell(step={"tool": tool, **what})} \
+        if a.json else {"say": say}
+    if not talk(a.package, a.source, model, ask=ask, **out):
         return ERRORS
     if a.json:
         tell(approved=True)
@@ -277,7 +283,7 @@ def apply(a) -> int:
         say(T("Kopiert nach {0}", to))
         return 0
     if package.source.path is None:
-        raise SourceError(T("Der Lauf hat kein Projekt. Gib mit --to <ordner> an, wohin das Ergebnis soll."))
+        raise SourceError(T("Der Lauf hat kein Projekt. Gib mit to=<ordner> an, wohin das Ergebnis soll."))
     if info["head"] is not None:
         branch = space.to_branch(info["head"], best["commit"], T("isaa loop {0}: Score {1} statt {2} nach {3} Runden", run.id,
                                                                  f"{best['score']:.8g}", f"{run.state['base']['score']:.8g}",

@@ -137,6 +137,13 @@ class Settings(FixTest):
         self.e.llm.models["mine"] = self.e.agents
         self.assertEqual({"fast": "openai/mine", "complex": "openai/complex"}, self.e.review().data["models"])
 
+    def test_named_models_are_saved_without_a_question(self):
+        """S8: works without a terminal, so in localUI too."""
+        self.e.llm.models["mine"] = self.e.agents
+        self.assertEqual(0, self.e.review(settings="true", complex="openai/mine").code)
+        self.assertEqual([], self.e.agents.bodies)
+        self.assertEqual({"fast": "openai/fast", "complex": "openai/mine"}, self.e.review().data["models"])
+
 
 if __name__ == "__main__":
     unittest.main()

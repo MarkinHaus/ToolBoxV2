@@ -815,6 +815,8 @@ class AgentModelData(BaseModel):
     docker_config: DockerConfig | None = None
     # Built-in session tools (vfs_shell, sandbox_*, ...): None = all, list = only these, see with_only_custom_tools
     keep_tools: list[str] | None = None
+    # Tools are found with list_tools and loaded with load_tools; False = all in the schema, see with_dynamic_tools
+    dynamic_tools: bool = True
     # spawn_sub_agent and the tools around it
     sub_agents: bool = True
     # Host folder behind /global for this agent alone; None = the /global all agents share
@@ -861,11 +863,18 @@ class _ToolFunction:
         setattr(self, key, value)
 
 class _ToolCall:
-    __slots__ = ("id", "type", "function")
-    def __init__(self, id: str, type: str, function: _ToolFunction):
+    __slots__ = ("id", "type", "function", "extra_content")
+    def __init__(self, id: str, type: str, function: _ToolFunction, extra_content: dict | None = None):
+        # Beigabe des Anbieters (Gemini: thought_signature), muss im Verlauf unveraendert zurueck
+        self.extra_content = extra_content
         self.id = id
         self.type = type
         self.function = function
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "type": self.type,
+                "function": {"name": self.function.name, "arguments": self.function.arguments},
+                **({"extra_content": self.extra_content} if self.extra_content else {})}
 
     def __contains__(self, key):
         # Define custom behavior for the 'in' operator
@@ -886,8 +895,11 @@ class _ToolCall:
 
 class _AssistantMessage:
     """Drop-in for litellm Message. Attribute-access compatible."""
-    __slots__ = ("role", "content", "tool_calls", "usage")
-    def __init__(self, content=None, tool_calls=None, usage=None):
+    __slots__ = ("role", "content", "tool_calls", "usage", "reasoning_content", "history_extras")
+    def __init__(self, content=None, tool_calls=None, usage=None, reasoning_content=None, history_extras=None):
+        self.reasoning_content = reasoning_content
+        # Felder, die der Anbieter an dieser Nachricht zurueckhaben will (DeepSeek: reasoning_content)
+        self.history_extras = history_extras or {}
         self.role = "assistant"
         self.content = content
         # Provider-usage des Aufrufs (dict, siehe FlowAgent._usage_for_engine) oder None.

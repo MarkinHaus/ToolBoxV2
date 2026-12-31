@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
-from loop_env import EVAL, LOOP, LoopTest, call, git, submit, value             # noqa: E402
+from loop_env import EVAL, LoopTest, call, git, submit, value             # noqa: E402
 
 NOISY = EVAL.replace("result(value <= limit, value,",
                      "import random\nresult(value <= limit, value + random.random() / 5,")
@@ -79,6 +79,8 @@ class Generator(LoopTest):
         self.assertIn("FRAGE: Wie lange", out)
         first = "\n".join(str(m.get("content")) for m in self.model.first[0]["messages"])
         self.assertIn("ZIEL-MARKE", first)
+        self.assertIn("- read(path: str, start: int = 1)", first)       # its tools are there from the start
+        self.assertNotIn("load_tools", first)
         self.assertIn("src/value.txt", first)               # it knows the project before it asks
         for shown in ("src/fixed", "rounds", f"start {self.package}"):
             self.assertIn(shown, out)
@@ -127,8 +129,8 @@ class Generator(LoopTest):
     def test_going_on_later(self):
         project = self.e.project()
         out = self.new([say("FRAGE-EINS")], "ziel", "ANTWORT-EINS", source=project, code=None)
-        self.assertIn(f"python -m {LOOP} new {self.package} --model openai/loop", out)          # works when it is pasted
-        self.assertIn(f"python -m {LOOP} new {self.package}", self.e.start(self.package, code=1))
+        self.assertIn(f"tb -c IsaaLoop new {self.package} --kwargs model=openai/loop", out)          # works when it is pasted
+        self.assertIn(f"tb -c IsaaLoop new {self.package}", self.e.start(self.package, code=1))
         steps = [*files(), self_test(), say("Fertig.")]
         self.model = self.e.model()
         self.model.rounds = [steps, steps]                  # the talk so far may arrive as messages or as text

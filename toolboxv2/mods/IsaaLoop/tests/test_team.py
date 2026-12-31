@@ -97,6 +97,11 @@ class TeamTest(LoopTest):
         main, helper = self.crew.main[1].bodies[0], self.crew.helpers["AAA"].bodies[0]
         self.assertLessEqual({"team", "submit", "look", "web_search", "sandbox_shell"}, tools(main))
         self.assertEqual({"team", "submit"}, tools(main) - tools(helper))
+        for body in (main, helper):                     # nothing to load, and no word about what is not there
+            self.assertFalse({"load_tools", "list_tools", "list_skills", "task_guid"} & tools(body))
+            self.assertIn("- sandbox_shell(reason: str", told(body, "system"))
+            for text in ("load_tools", "vfs_", "No dynamic tools"):
+                self.assertNotIn(text, told(body, "system"))
         first = told(helper, "user")
         for text in ("MARKE-AUFGABE", "src/fixed", "src"):
             self.assertIn(text, first)

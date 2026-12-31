@@ -5,8 +5,9 @@ from typing import AsyncIterator, TYPE_CHECKING
 from ..adapter import ProviderAdapter
 from ..types import (
     CompletionResult, StreamChunk, EmbedResult,
-    ToolCallData, ToolCallDelta, UsageData, ProviderError,
+    ToolCallData, UsageData, ProviderError,
 )
+from ..tool_calls import ToolCallStream, fit_history, whole_calls
 
 if TYPE_CHECKING:
     import aiohttp
@@ -44,20 +45,15 @@ class LiteLLMFallbackAdapter(ProviderAdapter):
             total_tokens=getattr(usage, "total_tokens", 0) or 0,
         )
 
+    @staticmethod
+    def _plain(tool_calls) -> list[dict]:
+        """litellm-Objekte in das Format des Anbieters."""
+        return [{"id": getattr(tc, "id", None), "index": getattr(tc, "index", None),
+                 "function": {"name": getattr(tc.function, "name", None), "arguments": getattr(tc.function, "arguments", None)}
+                 if tc.function else {}} for tc in tool_calls or []]
+
     def _convert_tool_calls(self, tool_calls) -> list[ToolCallData] | None:
-        if not tool_calls:
-            return None
-        import json
-        result = []
-        for tc in tool_calls:
-            func = tc.function
-            args_raw = func.arguments or "{}"
-            try:
-                args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
-            except Exception:
-                args = {"_raw": args_raw}
-            result.append(ToolCallData(id=tc.id or "", name=func.name or "", arguments=args))
-        return result
+        return whole_calls(self._plain(tool_calls)) or None
 
     async def complete(self, session: 'aiohttp.ClientSession', api_key: str,
                        model: str, messages: list, tools: list | None,
@@ -67,7 +63,7 @@ class LiteLLMFallbackAdapter(ProviderAdapter):
         if tools:
             kw["tools"] = tools
         try:
-            resp = await self._litellm.acompletion(model=model, messages=messages, **kw)
+            resp = await self._litellm.acompletion(model=model, messages=fit_history(messages, self.KEEPS), **kw)
         except Exception as e:
             raise ProviderError(str(e), status_code=getattr(e, "status_code", 0),
                                 body=str(e), model=model) from e
@@ -90,29 +86,21 @@ class LiteLLMFallbackAdapter(ProviderAdapter):
         if tools:
             kw["tools"] = tools
         try:
-            resp = await self._litellm.acompletion(model=model, messages=messages,
+            resp = await self._litellm.acompletion(model=model, messages=fit_history(messages, self.KEEPS),
                                                     stream=True, **kw)
         except Exception as e:
             raise ProviderError(str(e), status_code=getattr(e, "status_code", 0),
                                 body=str(e), model=model) from e
+        calls = ToolCallStream()
         async for chunk in resp:
             delta = chunk.choices[0].delta if chunk.choices else None
-            finish = chunk.choices[0].finish_reason if chunk.choices else None
-            tc_delta = None
-            if delta and getattr(delta, "tool_calls", None):
-                tc = delta.tool_calls[0]
-                tc_delta = ToolCallDelta(
-                    index=getattr(tc, "index", 0),
-                    id=getattr(tc, "id", None),
-                    name=getattr(tc.function, "name", None) if tc.function else None,
-                    arguments_delta=getattr(tc.function, "arguments", "") if tc.function else "",
-                )
-            yield StreamChunk(
-                content=getattr(delta, "content", None) if delta else None,
-                tool_call_delta=tc_delta,
-                finish_reason=finish,
-                usage=self._convert_usage(getattr(chunk, "usage", None)),
-            )
+            first, *more = calls.feed(self._plain(getattr(delta, "tool_calls", None))) or [None]
+            out = [StreamChunk(content=getattr(delta, "content", None), reasoning=getattr(delta, "reasoning_content", None),
+                               tool_call_delta=first), *(StreamChunk(tool_call_delta=d) for d in more)]
+            out[-1].finish_reason = chunk.choices[0].finish_reason if chunk.choices else None
+            out[-1].usage = self._convert_usage(getattr(chunk, "usage", None))
+            for sc in out:
+                yield sc
 
     async def embed(self, session: 'aiohttp.ClientSession', api_key: str,
                     model: str, texts: list[str], **kwargs) -> EmbedResult:

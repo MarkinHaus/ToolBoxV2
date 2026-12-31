@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 
 from toolboxv2.mods.isaa.base.bench import paths
-from toolboxv2.mods.isaa.base.bench.core import BEHAVIORS
+from toolboxv2.mods.isaa.base.bench.core import BEHAVIORS, with_round
 from toolboxv2.mods.isaa.base.bench.runs import DONE, RunManager, job_label, retry_command, safe_name
 from toolboxv2.tb_core.lang import N_, T
 
@@ -32,17 +32,19 @@ def print_event(job: dict, ev: dict) -> None:
         icon = {True: "✓", False: "✗", None: "?"}[ev["passed"]] if not ev["error"] or ev["passed"] is None else "!"
         note = "  ".join(filter(None, [T("schon fertig") if ev.get("kept") else "", T(STOPS[ev["stop"]]) if ev["stop"] else "",
                                        T(BEHAVIORS[b]) if (b := ev.get("behavior")) else "", ev["error"][:160]]))
+        name = with_round(ev["task_id"], ev.get("round", 1), ev.get("rounds", 1))
         points = "–" if ev.get("behavior") else f"{ev['score'] * 100:.0f}"
-        print(f"  {who} [{ev['done']}/{ev['total']}] {icon} {ev['task_id']:22s} {points:>3s}  "
+        print(f"  {who} [{ev['done']}/{ev['total']}] {icon} {name:22s} {points:>3s}  "
               f"{ev['latency_ms'] / 60000:5.1f} min  {note}".rstrip(), flush=True)
 
 
 def multi_benchmark(models: dict[str, str], task_dir: str | Path = paths.PKG_TASKS, output_dir: str | Path = "reports",
                     only: list[str] | None = None, timeout: float | None = None, adapters: list[str] | None = None,
                     kind: str = "docker", max_workers: int = 3, skip_existing: bool = True,
-                    prompts: tuple[str, ...] | list[str] = ("good",), parallel: bool | None = None) -> list[Path]:
+                    prompts: tuple[str, ...] | list[str] = ("good",), parallel: bool | None = None, repeat: int = 1) -> list[Path]:
     """Returns: Pfade der Berichte in `output_dir`. `skip_existing`: vorhandene Berichte nicht neu messen.
-    max_workers: Modelle gleichzeitig. parallel: Aufgaben eines Modells gleichzeitig, siehe runs.task_slots."""
+    max_workers: Modelle gleichzeitig. parallel: Aufgaben eines Modells gleichzeitig, siehe runs.task_slots.
+    repeat: so oft jede Aufgabe; der Bericht zeigt Mittel und Spanne."""
     output_dir, adapters = Path(output_dir), adapters or ["stream"]
 
     def target(mid: str, adapter: str, prompt: str) -> Path:
@@ -60,7 +62,7 @@ def multi_benchmark(models: dict[str, str], task_dir: str | Path = paths.PKG_TAS
 
     manager = RunManager(max_workers=max_workers)
     run_id = manager.create(todo, adapters, task_dir, only, timeout, kind, prompts,
-                            lambda label: None if (p := output_dir / f"{safe_name(label)}.json") in done else p, parallel)
+                            lambda label: None if (p := output_dir / f"{safe_name(label)}.json") in done else p, parallel, repeat)
     print("  " + T("Lauf {0}: {1} Modelle × {2} Adapter", run_id, len(todo), len(adapters)))
     run = manager.wait(run_id, print_event)
     return done + deliver(manager, run)

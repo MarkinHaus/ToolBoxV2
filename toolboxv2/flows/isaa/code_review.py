@@ -13,6 +13,8 @@ from toolboxv2.tb_core.lang import T
 from toolboxv2.tb_logger import get_logger
 
 NAME = "review"
+TITLE = "Code-Review"
+TIMEOUT = 7200                                                  # for localUI; the review ends itself long before (S18)
 OPTIONS = ("range", "full", "task", "model", "fast", "complex", "settings", "local", "project", "run", "fix", "reject")
 LIMIT = {False: 600, True: 2400}                                # seconds for a whole run (S18)
 AT_ONCE = 4                                                     # agents
@@ -29,7 +31,7 @@ async def run(app, _, range: str = "", full: bool | None = None, task: str = "",
             raise ReviewError(T("Unbekannte Angabe: {0}. Es gibt: {1}", ", ".join(unknown), ", ".join(OPTIONS)))
         memory = Memory(app)
         if settings:
-            return _ask(memory)
+            return _settings(memory, fast, complex)
         if reject:
             return memory.reject(run, reject)
         models = _models(memory, model, fast, complex)
@@ -44,7 +46,18 @@ async def run(app, _, range: str = "", full: bool | None = None, task: str = "",
         return data
     except (ReviewError, ValueError) as e:
         print(f"review: {e}", file=sys.stderr)
-        raise SystemExit(2) from None
+        raise Refused(str(e)) from None
+
+
+class Refused(SystemExit):
+    """Exit code 2 on the command line, the reason in localUI."""
+
+    def __init__(self, reason: str):
+        super().__init__(2)
+        self.reason = reason
+
+    def __str__(self):
+        return self.reason
 
 
 # -- what stays between the runs ------------------------------------------------------
@@ -90,10 +103,15 @@ class Memory:
             raise ReviewError(T("Lauf {0} hat keinen Fund {1}. Es gibt: {2}", n, name, known))
         raise ReviewError(T("Lauf {0} gibt es nicht", run) if run else T("Es gibt noch keinen Lauf"))
 
-    def reject(self, run: str, name: str) -> None:
+    def reject(self, run: str, name: str) -> dict:
         data, found = self.finding(run, name)
         self.store.update_json(f"rejected/{_id(data['project'])}", lambda known: [*(known or []), found["key"]])
-        print(T("{0} aus Lauf {1} wird nicht wieder gemeldet: {2}", found["id"], data["run"], found["effect"]))
+        said = T("{0} aus Lauf {1} wird nicht wieder gemeldet: {2}", found["id"], data["run"], found["effect"])
+        print(said)
+        from html import escape
+
+        from toolboxv2.mods.isaa.extras.review.report import Outcome
+        return Outcome({"rejected": found["id"], "run": data["run"]}, f"<p>{escape(said)}</p>")
 
 
 def _id(text: str) -> str:
@@ -101,17 +119,25 @@ def _id(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:24]
 
 
-def _ask(memory: Memory) -> None:
-    """Two questions, only here (S8)."""
+def _settings(memory: Memory, fast: str, complex_: str) -> None:
+    """Two questions, only here (S8). Whoever names the models is not asked, so it works in localUI too."""
     from toolboxv2.mods.isaa.base.bench.llm import check_model
     from toolboxv2.mods.isaa.extras.review.states import ReviewError
+    if fast or complex_:
+        new = {**memory.get("models", {}), **({"fast": fast} if fast else {}), **({"complex": complex_} if complex_ else {})}
+        for given in filter(None, new.values()):
+            check_model(given)
+        memory.store.set_json("models", new)
+        print(T("Gespeichert."))
+        return
     if not sys.stdin.isatty():
-        raise ReviewError(T("settings=true braucht ein Terminal"))
+        raise ReviewError(T("settings=true braucht ein Terminal oder fast= und complex= dazu"))
     now, new = memory.get("models", {}), {}
     print(T("Modelle für den Code-Review, anbieter/name. Leer: wie im Manifest."))
     for name in ("fast", "complex"):
         while True:
-            given = input(f"{name} [{now.get(name) or T('wie Manifest')}]: ").strip()
+            print(f"{name} [{now.get(name) or T('wie Manifest')}]: ", end="", flush=True)
+            given = sys.stdin.readline().strip()
             try:
                 if given:
                     check_model(given)
@@ -244,8 +270,8 @@ def _finish(job: Job, data: dict, patch: str = "") -> dict:
     (folder / "bericht.md").write_text(text, encoding="utf-8")
     (folder / "bericht.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     print(text, flush=True)
-    return {"status": status, "reliable": data["reliable"], "findings": len(data["findings"]), "not_checked": len(job.open),
-            "report": str(folder / "bericht.md")}
+    return report.Outcome({"status": status, "reliable": data["reliable"], "findings": len(data["findings"]),
+                           "not_checked": len(job.open), "report": str(folder / "bericht.md")}, report.page(data, report.clean(patch)))
 
 
 class Stopped(Exception):

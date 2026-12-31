@@ -256,7 +256,7 @@ def _more(run: Run, rounds: int | None, minutes: float | None, model: str | None
     """Go on with other limits or models, also when the run came to its end."""
     state = run.state
     if rounds is not None and rounds <= state["round"]:
-        raise LoopError(T("{0} Runden sind schon gelaufen. Gib mit --rounds an, wie viele es insgesamt werden sollen", state["round"]))
+        raise LoopError(T("{0} Runden sind schon gelaufen. Gib mit rounds= an, wie viele es insgesamt werden sollen", state["round"]))
     if state["ended"] == runs.CANCELLED or run.status == runs.CANCELLED:
         raise LoopError(T("{0} ist beendet", run.id))
     if model:

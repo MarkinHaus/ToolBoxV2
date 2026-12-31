@@ -511,6 +511,7 @@ class AgentConfig(BaseModel):
 
     # Isolation, see with_only_custom_tools / with_private_global / with_sandbox
     keep_tools: Optional[list[str]] = None
+    dynamic_tools: bool = True
     sub_agents: bool = True
     private_global: Optional[str] = None
     sandbox: Optional[dict[str, Any]] = None
@@ -1171,6 +1172,14 @@ class FlowAgentBuilder:
         iprint(f"Added tools from module {module.__name__}")
         return self
 
+    def with_dynamic_tools(self, enabled: bool = True) -> "FlowAgentBuilder":
+        """Does the agent look for its tools and load them when it needs them (list_tools, load_tools)? Not called: yes.
+
+        False: all of its tools are in the schema of every request, and its prompt is short: the system message and the
+        tools, nothing about loading, skills or notes. For an agent with a few tools, see with_only_custom_tools."""
+        self.config.dynamic_tools = enabled
+        return self
+
     def with_sub_agents(self, enabled: bool = True) -> "FlowAgentBuilder":
         """May the agent start sub-agents (spawn_sub_agent and the tools around it)? Not called: yes."""
         self.config.sub_agents = enabled
@@ -1543,6 +1552,7 @@ class FlowAgentBuilder:
                     system_knowledge=self.config.system_knowledge,
                     npx_skills=self.config.npx_skills,
                     keep_tools=self.config.keep_tools,
+                    dynamic_tools=self.config.dynamic_tools,
                     sub_agents=self.config.sub_agents,
                     docker_config=self.config.docker_config,
                     private_global=self.config.private_global,

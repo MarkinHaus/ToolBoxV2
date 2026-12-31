@@ -884,6 +884,12 @@ class ToolManager:
                     "type": type_field,
                     "description": f"Parameter: {name_part}"
                 }
+                # list[str], dict[str, str]: what is in it, otherwise the model has to guess
+                if json_type in ("array", "object") and "[" in inner_type and inner_type.endswith("]"):
+                    inside = self._split_args(inner_type[inner_type.index("[") + 1:-1])[-1].strip()
+                    if inside.lower() != "any":
+                        properties[name_part]["items" if json_type == "array" else "additionalProperties"] = {
+                            "type": self._python_type_to_json(inside)}
 
                 if not has_default:
                     required.append(name_part)

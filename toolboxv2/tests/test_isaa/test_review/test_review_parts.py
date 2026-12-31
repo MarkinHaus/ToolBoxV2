@@ -1,6 +1,8 @@
 """Single parts of the review that a whole run would only reach with a lot of time or many runs (specs §3, §7, S18, S37, S44)."""
+import html
 import json
 import os
+import re
 import tempfile
 import time
 import types
@@ -22,6 +24,40 @@ class Folder(unittest.TestCase):
             (self.root / state).mkdir()
             (self.root / state / "a.py").write_text("one\ntwo\nthree\nfour\nfive\nsix\nseven\n")
         self.old, self.new = self.root / "old", self.root / "new"
+
+
+class InLocalUI(unittest.TestCase):
+    """S46, S57"""
+    FINDING = {"id": "F1", "level": "proven", "kind": "spec", "file": "a.py", "line": 3, "effect": "<img src=x onerror=alert(1)>",
+               "proof": "old 0, new 1", "suggestion": "</div><script>1</script>"}
+
+    def page(self, **more):
+        return report.page({**DATA, "rate": {"planted": 0, "found": 0}, "findings": [self.FINDING], **more}, "+ <b>")
+
+    def buttons(self, page):
+        return [json.loads(html.unescape(x)) for x in re.findall('hx-vals="([^"]*)"', page)]
+
+    def test_buttons_know_run_finding_and_models(self):
+        both = {"run": "1", "fast": "x", "complex": "y"}
+        self.assertEqual([{**both, "fix": "F1", "local": True}, {**both, "reject": "F1", "local": True}], self.buttons(self.page(place="local")))
+        fix = {"finding": "F1", "run": 1, "patch": "/x/F1.patch", "said": "", "verdict": "ok", "reason": ""}
+        self.assertEqual([], self.buttons(self.page(fix=fix)))
+        self.assertIn("+ &lt;b&gt;", self.page(fix=fix))
+
+    def test_text_of_a_model_stays_text(self):
+        for bad in ("<img", "</div><script>1"):
+            self.assertNotIn(bad, self.page())
+
+    def test_localui_can_start_it_and_shows_the_page(self):
+        from toolboxv2.flows.isaa import code_review
+        from toolboxv2.tb_core.localUI import catalog, runner
+        flow = catalog._flow_file(Path(code_review.__file__).read_text(encoding="utf-8"))
+        self.assertTrue(flow["callable"], flow["reason"])
+        self.assertGreater(flow["timeout"], max(code_review.LIMIT.values()))
+        out = report.Outcome({"status": "clean"}, "<p>x</p>")
+        self.assertEqual(({"type": "html", "value": "<p>x</p>"}, {"status": "clean"}), (runner.output(out), out))
+        self.assertEqual("json", runner.output(dict(out))["type"])
+        self.assertEqual((2, "why"), (code_review.Refused("why").code, str(code_review.Refused("why"))))
 
 
 class HiddenErrors(Folder):

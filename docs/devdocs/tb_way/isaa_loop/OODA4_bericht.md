@@ -268,3 +268,32 @@ Auftrag: die letzten Korrekturen, isaa für alle anderen, der erste Tag eines ne
 | `check` ohne Git: „Unerwarteter Fehler“ | „git ist nicht installiert“ |
 
 **Für die Versionshinweise:** `sandbox_import` und `sandbox_export` erlauben für alle Agents nur noch den VFS-Ordner und `TB_SANDBOX_*_DIRS`. Vorher ging jeder Ordner des Rechners. Die Ablehnung nennt die Einstellung.
+
+## Nachtrag: Teil der ToolBox
+
+Fund des Owners: IsaaLoop hatte keine Exports, `tb -c IsaaLoop …`, Local UI und Local CLI kannten es nicht. Es lief nur über `python -m`. Jetzt nach T94 bis T98 angebunden, Tests in `tests/test_toolbox.py`.
+
+| Dabei gefunden | Stand |
+|---|---|
+| `tb_core/lang/en.json` auf `master` ohne Komma in Zeile 898: Auf Englisch stürzte jeder Text ab | behoben |
+| Lange Docker-Meldung lief aus der Karte | behoben |
+| Drei Tests in `test_localui/test_shell.py` sind auf `master` rot (`test_guards`, `cbor2` fehlt, Befehl `broker` gibt es nicht) | offen, nicht Teil des Auftrags |
+
+## Karte: Was der Agent gerade macht
+
+Fund des Owners: In der UI stand nur „arbeitet …“. Der Generator schrieb seine Schritte nirgends auf, die des Laufs standen nur als Rohtext unter „Details“.
+
+| Neu | Wo |
+|---|---|
+| Ausklappbare Karte mit dem laufenden Schritt, darunter alle | im Gespräch und oben im Lauf, je Agent eine |
+| Dieselbe Liste statt Rohtext | Details, Protokoll |
+| Grund des Agents, Gedanken des Modells, Warten auf den Anbieter, Fehler | in der Karte |
+
+## Erster Einsatz mit echtem Modell
+
+| Fund des Owners | Ursache | Lösung |
+|---|---|---|
+| Der Agent kennt seine Tools nicht und rät ihre Parameter | Die Tools standen im Schema, der Prompt sagte aber „No dynamic tools loaded, use load_tools“ und beschrieb VFS, Skills und Regeln, die er nicht hat | neuer Schalter `with_dynamic_tools(False)`: alle Tools fest im Schema, kurzer Prompt. Nur IsaaLoop nutzt ihn |
+| Websuche: `missing argument 'prompt'` | Aufruf passte nicht zur Funktion; dahinter ging `api_key` doppelt an den Anbieter, und der Fehler wurde verschluckt | behoben, mit freier Suche als Ersatz |
+| „0 s“, obwohl man lange wartet | Die Zeit ging ans Modell und stand nirgends | siehe T103 |
+| Beim Beheben gefunden: Lange Ausgaben landeten in VFS-Dateien, die der Agent nicht öffnen kann | | Anfang und Ende bleiben in der Antwort |

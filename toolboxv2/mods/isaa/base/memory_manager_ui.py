@@ -1439,9 +1439,8 @@ class SearchPanel(_PanelBase):
                     (q.lower(), store.space),
                 ).fetchall()
             else:  # fts5
-                import re as _re
-                safe = _re.sub(r'[\\/.:"\'(){}\[\]^~*!@#$&|<>=,;?%-]', ' ', q).strip()
-                safe = ' '.join(safe.split())
+                from toolboxv2.mods.isaa.base.hybrid_memory import fts_query
+                safe = fts_query(q)
                 if not safe:
                     self.app.status("Suchbegriff nach Bereinigung leer.", error=True)
                     return

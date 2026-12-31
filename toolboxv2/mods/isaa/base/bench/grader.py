@@ -18,13 +18,17 @@ class GraderError(RuntimeError):
     """Der Grader selbst ist ausgefallen: nicht bewertet, das sagt nichts ueber den Agenten (G16)."""
 
 
-def grade(task: Task, work: Path, kind: str, key: str) -> list[CheckResult]:
+def grade(task: Task, work: Path, kind: str, key: str, session: dict | None = None) -> list[CheckResult]:
+    """session: Antwort und Anfragen des Agenten. Nur Checks von Aufgaben mit `tools: web` bekommen sie (G68)."""
     tools = sandbox.new_work_dir(key)
     try:
         tools.chmod(0o755)
         for f in (paths.PKG / "bench_grade.py", task.path / "checks.py"):
             shutil.copyfile(f, tools / f.name)
+        if task.tools == "web":
+            (tools / "session.json").write_text(json.dumps(session or {"answer": "", "requests": []}), encoding="utf-8")
         start.restore(task.origin, work, task.restore)
+        start.add_git(task.origin, work)
         box = sandbox.open_box(kind, key, work, LIMIT, tools)
         try:
             r = box.run(["{grader}/bench_grade.py"], LIMIT)

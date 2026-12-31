@@ -204,14 +204,14 @@ async def talk(name: str, system: str, task: str, tools: list, place, box, model
     from toolboxv2.mods.isaa.base.Agent.builder import AgentConfig, FlowAgentBuilder
     from toolboxv2.mods.IsaaLoop.agent import Clock, forget, open_session, with_models
     builder = (with_models(FlowAgentBuilder(AgentConfig(name=name)), models).with_system_message(system).with_checkpointing(False)
-               .with_only_custom_tools(keep=place.tools).with_sub_agents(False).with_docker(False).with_lsp(False)
+               .with_only_custom_tools(keep=place.tools).with_dynamic_tools(False).with_sub_agents(False).with_docker(False).with_lsp(False)
                .with_private_global(place.temp.folder / "global").with_sandbox(**place.options))
     own = [] if place.tools else [local_shell(box)] if hasattr(box, "run") else reading(box)
     for tool in (*tools, *own):
         builder.add_tool(_in_thread(tool), category=["core"])
     agent, clock, broken, running = await builder.build(), Clock(), [], None
     try:
-        session = await open_session(agent, name, models, clock, broken)
+        session = await open_session(agent, name, models, clock, broken, lambda *_, **__: None)
         if place.tools:
             session._sandbox_backend = box.backend
             for tool in place.tools:

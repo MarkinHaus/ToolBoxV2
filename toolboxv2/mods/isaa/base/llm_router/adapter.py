@@ -11,6 +11,7 @@ from .types import (
     ToolCallData, UsageData, ProviderError,
 )
 from .stream_metrics import StreamMetrics
+from .tool_calls import fit_history, whole_calls
 
 if TYPE_CHECKING:
     import aiohttp
@@ -27,6 +28,10 @@ class ProviderAdapter(ABC):
         'presence_penalty', 'frequency_penalty', 'seed',
         'tools', 'tool_choice', 'response_format',
     })
+
+    # Zusatzfelder, die dieser Anbieter im Verlauf zurueckhaben will: "reasoning_content" (an der Antwort),
+    # "extra_content" (am Aufruf). Alle anderen werden vor dem Senden entfernt.
+    KEEPS: frozenset = frozenset()
 
     def __init__(self, base_url: str, default_headers: dict | None = None):
         self.base_url = base_url.rstrip('/')
@@ -55,7 +60,7 @@ class ProviderAdapter(ABC):
     def build_payload(self, model: str, messages: list,
                       tools: list | None, **kwargs) -> dict:
         """Default: OpenAI format. Subclass overrides for Anthropic etc."""
-        payload = {"model": model, "messages": messages}
+        payload = {"model": model, "messages": fit_history(messages, self.KEEPS)}
         filtered = self.filter_params(kwargs)
         if 'response_format' in filtered:
             filtered['response_format'] = self.normalize_response_format(
@@ -200,32 +205,22 @@ class ProviderAdapter(ABC):
 
     def parse_tool_calls(self, raw_tool_calls: list | None) -> list[ToolCallData]:
         """Parse OpenAI-format tool_calls. JSON string → dict."""
-        if not raw_tool_calls:
-            return []
-        result = []
-        for tc in raw_tool_calls:
-            func = tc.get("function", {})
-            args_raw = func.get("arguments", "{}")
-            try:
-                args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
-            except json.JSONDecodeError:
-                args = {"_raw": args_raw}
-            result.append(ToolCallData(
-                id=tc.get("id", ""),
-                name=func.get("name", ""),
-                arguments=args,
-            ))
-        return result
+        return whole_calls(raw_tool_calls)
 
     def parse_usage(self, raw_usage: dict | None) -> UsageData:
         """Parse OpenAI-format usage dict."""
         if not raw_usage:
             return UsageData()
+        details = raw_usage.get("prompt_tokens_details") or {}
+        cached = [n for n in (raw_usage.get("cache_read_tokens"), details.get("cached_tokens"),
+                              raw_usage.get("cached_tokens"),               # Moonshot
+                              raw_usage.get("prompt_cache_hit_tokens"))     # DeepSeek
+                  if n is not None]
         return UsageData(
             prompt_tokens=raw_usage.get("prompt_tokens") or 0,          # null kommt vor
             completion_tokens=raw_usage.get("completion_tokens") or 0,
             total_tokens=raw_usage.get("total_tokens") or 0,
-            cache_read_tokens=raw_usage.get("cache_read_tokens")
-                              or (raw_usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0,
+            cache_read_tokens=max(cached, default=0),
             cache_creation_tokens=raw_usage.get("cache_creation_tokens") or 0,
+            cache_reported=bool(cached),
         )

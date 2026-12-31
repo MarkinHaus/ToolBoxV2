@@ -1,4 +1,6 @@
 """The report for people (specs §9) from what the review has found."""
+import html
+import json
 import math
 
 from toolboxv2.mods.isaa.extras.review import facts
@@ -86,24 +88,35 @@ def _verdict(fix: dict) -> str:
     return f"{T('Fund {0} aus Lauf {1}', fix['finding'], fix['run'])}: {head}" + (f". {fix['reason']}" if fix["reason"] else "")
 
 
-def render(data: dict) -> str:
+def _head(data: dict) -> str:
     took = data["seconds"]
-    out = [" · ".join([f"# Code-Review · {T('Lauf {0}', data['run'])}", T("Dateien: {0}", len(data["files"])), T("voll") if data["full"] else T("schnell"),
-                       f"{took / 60:.0f} min" if took >= 90 else f"{took:.0f} s", _trust(data)]), ""]
+    return " · ".join([f"Code-Review · {T('Lauf {0}', data['run'])}", T("Dateien: {0}", len(data["files"])), T("voll") if data["full"] else T("schnell"),
+                       f"{took / 60:.0f} min" if took >= 90 else f"{took:.0f} s", _trust(data)])
+
+
+def _place(data: dict) -> list[str]:
+    if data["place"] == "none":
+        return [T("**ohne Ausführung**: Docker läuft nicht, Tests und Beweise fehlen. Ohne Sandbox, mit deinen Rechten: `local=true`")]
+    return [T("Lokal ausgeführt, ohne Sandbox.")] if data["place"] == "local" else []
+
+
+def _proof(f: dict) -> str:
+    return f"{T('Beleg') if f['level'] == 'proven' else T('Weg, nicht ausgeführt')}: {f['proof']}"
+
+
+def render(data: dict) -> str:
+    out = [f"# {_head(data)}", ""]
     if fix := data.get("fix"):
         out += [f"**{_verdict(fix)}**", ""]
         if fix["patch"]:
             out += [T("Einspielen, wenn du willst:"), "", "```bash", f'git apply "{fix["patch"]}"', "```", ""]
-    if data["place"] == "none":
-        out += [T("**ohne Ausführung**: Docker läuft nicht, Tests und Beweise fehlen. Ohne Sandbox, mit deinen Rechten: `local=true`"), ""]
-    if data["place"] == "local":
-        out += [T("Lokal ausgeführt, ohne Sandbox."), ""]
+    out += [x for line in _place(data) for x in (line, "")]
     if not data["findings"]:
         out += [T("Keine Funde."), ""]
     for f in data["findings"][:SHOWN]:
         where = f["file"].removeprefix("toolboxv2/") + (f":{f['line']}" if f["line"] else "")
         out += [f"**{f['id']} {MARK[f['level']]} {T(KINDS[f['kind']])}** `{where}`", "", f"- {f['effect']}",
-                f"- {T('Beleg')}: {f['proof']}" if f["level"] == "proven" else f"- {T('Weg, nicht ausgeführt')}: {f['proof']}",
+                f"- {_proof(f)}",
                 f"- {T('Vorschlag')}: {f['suggestion']}", ""]
     if (more := len(data["findings"]) - SHOWN) > 0:
         out += [T("{0} weitere stehen in bericht.json", more), ""]
@@ -113,6 +126,60 @@ def render(data: dict) -> str:
         out += [T("Beheben, das Ergebnis ist ein Patch:"), "", "```bash", f"tb -m review --kwargs run={run} fix={one}", "```", "",
                 T("Kein Fehler, nie wieder melden:"), "", "```bash", f"tb -m review --kwargs run={run} reject={one}", "```", ""]
     return "\n".join(out)
+
+
+class Outcome(dict):
+    """What the flow returns (S53). localUI shows the report instead, with buttons (S46, S57)."""
+
+    def __init__(self, values: dict, page: str):
+        super().__init__(values)
+        self.page = page
+
+    def _repr_html_(self) -> str:
+        return self.page
+
+
+STYLE = """<style>.rv{border-top:1px solid #8886;padding:.6em 0}.rv p{margin:.2em 0}.rv pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.rv small{opacity:.75}.rv button{font:inherit;padding:.3em .9em;margin:.4em .4em 0 0;cursor:pointer}</style>"""
+# A button waits while its run goes on. No answer (html is null) means that the run failed, localUI says why
+BUSY = """<script>addEventListener('message',e=>{if(e.data&&e.data.hx&&e.data.html==null)
+document.querySelectorAll('button:disabled').forEach(b=>{b.disabled=false;b.textContent=b.dataset.text})})</script>"""
+
+
+def _button(text: str, data: dict, finding_: dict, what: str, target: str) -> str:
+    models = data["models"]
+    values = {"run": str(data["run"]), what: finding_["id"], "fast": models["fast"], "complex": models["complex"],
+              "local": data["place"] == "local"}
+    return (f'<button type="button" data-text="{html.escape(text)}" data-busy="{html.escape(T("läuft …"))}" '
+            f'onclick="this.disabled=true;this.textContent=this.dataset.busy" hx-post="" hx-target="#{target}" '
+            f'hx-vals="{html.escape(json.dumps(values))}">{html.escape(text)}</button>')
+
+
+def page(data: dict, patch: str = "") -> str:
+    """The report for localUI. Everything in it comes from code or a model, so everything is escaped."""
+    x, fix = html.escape, data.get("fix")
+    out = [STYLE, BUSY, f"<p><b>{x(_head(data))}</b></p>"]
+    if fix:
+        out.append(f"<p><b>{x(_verdict(fix))}</b></p>")
+        if fix["patch"]:
+            out.append(f"<p>{x(T('Einspielen, wenn du willst:'))}</p><pre>git apply &quot;{x(fix['patch'])}&quot;</pre>"
+                       f"<details><summary>{x(T('Patch ansehen'))}</summary><pre>{x(patch)}</pre></details>")
+    out += [f"<p>{x(line)}</p>" for line in _place(data)]
+    if not data["findings"]:
+        out.append(f"<p>{x(T('Keine Funde.'))}</p>")
+    for f in data["findings"][:SHOWN]:
+        where = f["file"].removeprefix("toolboxv2/") + (f":{f['line']}" if f["line"] else "")
+        target = f"r{data['run']}{f['id']}"
+        out.append(f"<div class='rv'><p><b>{x(f['id'])} {MARK[f['level']]} {x(T(KINDS[f['kind']]))}</b> <code>{x(where)}</code></p>"
+                   f"<p>{x(f['effect'])}</p><p><small>{x(_proof(f))}</small></p><p>{x(T('Vorschlag'))}: {x(f['suggestion'])}</p>")
+        if not (fix and fix["verdict"] != "failed"):
+            out.append(f"<div id='{target}'>{_button(T('Beheben'), data, f, 'fix', target)}"
+                       f"{_button(T('Kein Fehler'), data, f, 'reject', target)}</div>")
+        out.append("</div>")
+    if (more := len(data["findings"]) - SHOWN) > 0:
+        out.append(f"<p>{x(T('{0} weitere stehen in bericht.json', more))}</p>")
+    rest = [line.removeprefix("- ").replace("**", "") for line in _checked(data) + _open(data) if line]
+    return "".join([*out, "<div class='rv'>", *(f"<p><small>{x(line)}</small></p>" for line in rest), "</div>"])
 
 
 def _checked(data: dict) -> list[str]:

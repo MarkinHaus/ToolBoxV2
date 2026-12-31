@@ -29,6 +29,11 @@ class SpracheTest(unittest.TestCase):
         self.assertGreater(len(texte()), 40)
         self.assertEqual(texte(), set(self.en))
 
+    def test_jedes_verhalten_hat_seinen_text_auf_der_seite(self):
+        from toolboxv2.mods.isaa.base.bench.core import BEHAVIORS
+        karte = re.search(r"(?s)const BEHAVIOR = \{(.*?)\};", (WEB / "common.js").read_text(encoding="utf-8"))[1]
+        self.assertEqual({k: str(v) for k, v in BEHAVIORS.items()}, dict(re.findall(r'(\w+): \["\w+", "\S+", T`(.+?)`\]', karte)))
+
     def test_englisch_ist_englisch_mit_denselben_werten(self):
         self.assertEqual([], [v for v in self.en.values() if GERMAN.search(v)])
         for de, en in self.en.items():

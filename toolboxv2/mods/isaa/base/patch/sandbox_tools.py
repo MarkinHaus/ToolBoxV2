@@ -502,7 +502,8 @@ def build_sandbox_tools(session: "AgentSessionV2") -> list[dict]:
              "FULL browser control incl. devtools. area+method+args: "
              "page (navigate/click/fill/evaluate(JS)/get_html/get_markdown/get_console/find_text), "
              "network (get_requests/export_har), tabs, cookies, state, captcha — "
-             "plus 'screenshot'|'info'|'action'|'restart'. Wrong method returns the "
+             "plus 'screenshot'|'info'|'action'|'restart'. Open a page: area='page', method='navigate', "
+             "args={'url': 'https://...'}. Wrong method returns the "
              "available method list.")},
         {"tool_func": make_sandbox_view(session), "name": "sandbox_view",
          "category": ["sandbox", "context"], "description": (
@@ -519,7 +520,8 @@ def build_sandbox_tools(session: "AgentSessionV2") -> list[dict]:
                          "Alternative for code: git push from inside sandbox_shell.")},
         {"tool_func": make_sandbox_edit(session), "name": "sandbox_edit",
          "category": ["sandbox", "edit"], "description": (
-             "PRECISE edits on sandbox files: view/create/str_replace/insert/undo_edit "
+             "PRECISE edits on sandbox files: command='view' (view_range=[start,end]) | 'create' (file_text) | "
+             "'str_replace' (old_str, new_str) | 'insert' (insert_line, new_str) | 'undo_edit' "
              "(server-side editor — use this for code changes instead of cat/sed).")},
         {"tool_func": make_sandbox_permissions(session), "name": "sandbox_permissions",
          "category": ["sandbox", "diagnostics"], "description": (

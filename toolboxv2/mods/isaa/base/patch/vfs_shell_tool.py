@@ -648,6 +648,10 @@ def make_vfs_shell(session: "AgentSessionV2"):
             parts: list[str] = []
             any_error = False
             for p in rest:
+                if p.lower().endswith(".pdf") and vfs._is_file(vfs._normalize_path(p)):
+                    parts.append(f"cat: {p}: is a PDF, open it with vfs_view")
+                    any_error = True
+                    continue
                 r = vfs.read(p)
                 if not r.get("success"):
                     parts.append(f"cat: {p}: no such file or directory")
@@ -1112,16 +1116,8 @@ def make_vfs_shell(session: "AgentSessionV2"):
             if len(non_flag) < 2:
                 return _err("cp: missing destination operand")
             src, dst = non_flag[0], non_flag[1]
-            rr = vfs.read(src)
-            if not rr.get("success"):
-                return _err(f"cp: cannot read {src}: {rr.get('error', '')}")
-            # If dst is a directory → copy into it
-            if vfs._is_directory(dst):
-                dst = dst.rstrip("/") + "/" + os.path.basename(src)
-            wr = vfs.write(dst, rr["content"])
-            if not wr.get("success"):
-                wr = vfs.create(dst, rr["content"])
-            return _ok(f"copied {src} → {dst}") if wr.get("success") else _err(wr.get("error", "cp failed"))
+            r = vfs.copy_file(src, dst)
+            return _ok(f"copied {src} → {dst}") if r.get("success") else _err(f"cp: {r.get('error', 'failed')}")
 
         # ═══════════════════════════════════════════════════════════════════
         # close <path>  — remove file from context window (sync, no summary)
@@ -1184,6 +1180,27 @@ def make_vfs_shell(session: "AgentSessionV2"):
 # =============================================================================
 # VFS VIEW FACTORY  (context window / scroll tool)
 # =============================================================================
+
+def _pdf_text(local_path: str) -> tuple[str, str]:
+    """(text, error). Both empty: no text layer or no library for it, then the vision model has to look."""
+    try:
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            from PyPDF2 import PdfReader
+    except ImportError:
+        return "", ""
+    try:
+        reader = PdfReader(local_path)
+        if reader.is_encrypted and not reader.decrypt(""):
+            return "", f"PDF is protected with a password: {os.path.basename(local_path)}"
+        pages = [(p.extract_text() or "").strip() for p in reader.pages]
+    except Exception:       # broken or unusual file: let the vision model try
+        return "", ""
+    if not any(pages):
+        return "", ""
+    return "\n".join(f"--- page {i} ---\n{t}" for i, t in enumerate(pages, 1)), ""
+
 
 def make_vfs_view(session: "AgentSessionV2"):
     """
@@ -1302,6 +1319,16 @@ def make_vfs_view(session: "AgentSessionV2"):
 
             force_reanalyze = is_media_auto and focus_on_media_section is not None
             already_analyzed = f._content and f._content.startswith("--- MEDIA ANALYSIS")
+
+            # A PDF with a text layer needs no vision model. That one is for scans and for a question about the look.
+            if ext == ".pdf" and focus_on_media_section is None and not already_analyzed and getattr(f, "local_path", None):
+                text, error = _pdf_text(f.local_path)
+                if error:
+                    return {"success": False, "error": error}
+                if text:
+                    f._content = f"--- MEDIA ANALYSIS RESULT (text of the PDF) ---\n{text}"
+                    f.size_bytes, f.line_count = len(f._content), len(f._content.splitlines())
+                    already_analyzed = True
 
             if is_media_auto and (force_reanalyze or not already_analyzed):
                 local_path = getattr(f, "local_path", None)

@@ -3,8 +3,8 @@
 It only shows and starts: the work is done by the commands of cli.py in processes of their own. So a run goes on
 when the UI ends, and the terminal and the UI always see the same runs."""
 import asyncio
-import functools
 import html
+import inspect
 import json
 import os
 import re
@@ -12,10 +12,13 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
 from toolboxv2.tb_core.lang import T, language
+from toolboxv2.tb_web import FastTB
+from toolboxv2.tb_web.access import is_localhost
 
 from . import loop
 from .agent import choose_models
@@ -26,6 +29,9 @@ from .source import SourceError, Workspace, changes
 MODULE = "toolboxv2.mods.IsaaLoop"
 PAGE = Path(__file__).parent / "webapp"
 DIFF_CHARS = 400_000
+API = "/isaaloop/api"                                   # its own name: mounted apps share one server
+# What this process has started. Mounting the app again loads this file again, and they still run
+_talks, _starts = globals().get("_talks", {}), globals().get("_starts", {})
 
 
 def render() -> str:
@@ -87,7 +93,7 @@ class Talk:
     """`new --json` as a process; its lines are the talk."""
 
     def __init__(self, folder: Path, source: str, models: list[str]):
-        self.id, self.folder, self.events, self.ask = uuid.uuid4().hex[:12], folder, [], None
+        self.id, self.folder, self.events, self.steps, self.ask = uuid.uuid4().hex[:12], folder, [], [], None
         self.process = _spawn("new", folder, "--json", *(["--source", source] if source else []),
                               *models,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -101,23 +107,32 @@ class Talk:
                 assert isinstance(got, dict)
             except (ValueError, AssertionError):        # the last words of a command that fails
                 got = {"say": line}
-            if "ask" in got:
+            if "step" in got:
+                self._step(**got["step"])
+            elif "ask" in got:
+                self._step("end")
                 self.ask = got
             elif got.get("say", "x").strip():
                 self.events.append({"who": "end" if "approved" in got else "program", "text": got.get("say", "")})
         self.process.wait()
+
+    def _step(self, tool: str, **what) -> None:
+        """Like a line in the log of a round, see agent.py"""
+        self.steps.append({"t": round(time.time(), 1), "tool": tool, **what})
 
     def answer(self, text: str) -> None:
         if self.ask is None or self.process.poll() is not None:
             raise ValueError(T("Der Generator arbeitet noch"))
         self.events.append({"who": "user", "text": text})
         self.ask = None
+        self._step("begin")
         self.process.stdin.write((json.dumps(text) + "\n").encode())
         self.process.stdin.flush()
 
-    def view(self, after: int = 0) -> dict:
+    def view(self, after: int = 0, steps: int = 0) -> dict:
         over = self.process.poll() is not None
         return {"id": self.id, "folder": str(self.folder), "events": self.events[after:], "count": len(self.events),
+                "steps": self.steps[steps:],
                 "state": "over" if over else "working" if self.ask is None else "approve" if self.ask["approval"] else "asks",
                 "approved": bool(over and self.process.returncode == 0)}
 
@@ -144,15 +159,24 @@ def _known_packages() -> list[dict]:
 
 
 def _guarded(fn):
-    """Wrong input -> 400, unknown thing -> 404. Everything else stays a loud 500."""
-    @functools.wraps(fn)
-    async def wrapper(*a, **kw):
+    """Only for this computer, also when a server that others reach has mounted the app: it starts programs.
+    Wrong input -> 400, unknown thing -> 404. Everything else stays a loud 500."""
+    asked = inspect.signature(fn).parameters
+    takes = "request" in asked
+
+    async def wrapper(request, **kw):
+        if not is_localhost(request.environ):
+            return 403, {"error": T("Nur von diesem Rechner aus")}
         try:
-            return await fn(*a, **kw)
+            return await fn(**kw, **({"request": request} if takes else {}))
         except KeyError as e:
             return 404, {"error": T("{0} gibt es nicht", e.args[0])}
         except (ValueError, OSError, loop.LoopError, SourceError, DockerError) as e:
             return 400, {"error": str(e)}
+    # tb_web reads the parameters of a handler here
+    wrapper.__signature__ = inspect.Signature([*(p for n, p in asked.items() if n != "request"),
+                                               inspect.Parameter("request", inspect.Parameter.KEYWORD_ONLY)])
+    wrapper.__name__ = fn.__name__
     return wrapper
 
 
@@ -210,18 +234,17 @@ def _limits(d: dict) -> list[str]:
 
 
 def build_app():
-    from toolboxv2.tb_web import FastTB
     app = FastTB(title="isaa loop")
     app.inject_style = False
     app.hot_reload = False
-    talks, starts = {}, {}
-    app.talks = talks
+    talks, starts = _talks, _starts
 
     @app.get("/")
+    @_guarded
     async def index():
         return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, render().encode()
 
-    @app.get("/api/config")
+    @app.get(API + "/config")
     @_guarded
     async def config():
         def look():
@@ -236,7 +259,7 @@ def build_app():
         return await asyncio.to_thread(look)
 
     # -- runs ---------------------------------------------------------------------
-    @app.get("/api/runs")
+    @app.get(API + "/runs")
     @_guarded
     async def all_runs():
         def look():
@@ -246,7 +269,7 @@ def build_app():
                     "talks": [{k: v for k, v in t.view().items() if k != "events"} for t in talks.values()]}
         return await asyncio.to_thread(look)
 
-    @app.post("/api/runs")
+    @app.post(API + "/runs")
     @_guarded
     async def start(request):
         d = _body(request)
@@ -266,7 +289,7 @@ def build_app():
             return {"id": s.id}
         return await asyncio.to_thread(go)
 
-    @app.post("/api/starts/{start_id}/forget")
+    @app.post(API + "/starts/{start_id}/forget")
     @_guarded
     async def forget(start_id: str):
         if starts[start_id].process.poll() is None:
@@ -274,7 +297,7 @@ def build_app():
         del starts[start_id]
         return {}
 
-    @app.get("/api/runs/{run_id}")
+    @app.get(API + "/runs/{run_id}")
     @_guarded
     async def one(run_id: str):
         def look():
@@ -288,7 +311,7 @@ def build_app():
                               "task": (p.folder / "agenttask.md").read_text(encoding="utf-8")}
         return await asyncio.to_thread(look)
 
-    @app.post("/api/runs/{run_id}/{action}")
+    @app.post(API + "/runs/{run_id}/{action}")
     @_guarded
     async def act(run_id: str, action: str, request):
         run = _run(run_id)
@@ -314,7 +337,7 @@ def build_app():
         return {"text": await asyncio.to_thread(_command, action, run.id, *(["--yes"] if action == "apply" else []),
                                                 *(["--to", to] if to else []))}
 
-    @app.get("/api/runs/{run_id}/diff")
+    @app.get(API + "/runs/{run_id}/diff")
     @_guarded
     async def diff(run_id: str, commit: str = "", to: str = "start", number: int = 0, agent: int = 0):
         """The state of a line of the table against the start of the run or against what the agent had before that round."""
@@ -335,7 +358,7 @@ def build_app():
             return {"diff": text[:DIFF_CHARS], "cut": len(text) > DIFF_CHARS}
         return await asyncio.to_thread(look)
 
-    @app.get("/api/runs/{run_id}/log")
+    @app.get(API + "/runs/{run_id}/log")
     @_guarded
     async def log(run_id: str, agent: int = 1, number: int = 1, after: int = 0):
         """What the agent did in a round, from line `after` on."""
@@ -344,7 +367,7 @@ def build_app():
         whole = [x for x in lines if x.endswith("\n")]  # the last one may still be written
         return {"events": [json.loads(x) for x in whole[int(after):]], "count": len(whole)}
 
-    @app.get("/api/runs/{run_id}/picture/{agent}/{name}")
+    @app.get(API + "/runs/{run_id}/picture/{agent}/{name}")
     @_guarded
     async def picture(run_id: str, agent: int, name: str):
         file = _run(run_id).folder / f"agent-{int(agent)}" / "log" / name
@@ -356,7 +379,7 @@ def build_app():
         return 200, {"Content-Type": ctype, "X-Content-Type-Options": "nosniff"}, data
 
     # -- generator ----------------------------------------------------------------
-    @app.post("/api/talks")
+    @app.post(API + "/talks")
     @_guarded
     async def talk(request):
         d = _body(request)
@@ -375,12 +398,12 @@ def build_app():
         talks[t.id] = t
         return {"id": t.id}
 
-    @app.get("/api/talks/{talk_id}")
+    @app.get(API + "/talks/{talk_id}")
     @_guarded
-    async def hear(talk_id: str, after: int = 0):
-        return talks[talk_id].view(int(after))
+    async def hear(talk_id: str, after: int = 0, steps: int = 0):
+        return talks[talk_id].view(int(after), int(steps))
 
-    @app.post("/api/talks/{talk_id}")
+    @app.post(API + "/talks/{talk_id}")
     @_guarded
     async def answer(talk_id: str, request):
         if not (text := _text(_body(request), "text")):
@@ -388,7 +411,7 @@ def build_app():
         talks[talk_id].answer(text)
         return {}
 
-    @app.post("/api/talks/{talk_id}/stop")
+    @app.post(API + "/talks/{talk_id}/stop")
     @_guarded
     async def stop(talk_id: str):
         await asyncio.to_thread(talks[talk_id].stop)
@@ -397,9 +420,11 @@ def build_app():
     return app
 
 
+app = build_app()                                       # features/isaa/feature.yaml mounts it
+
+
 def serve(port: int, say=print) -> None:
     from toolboxv2.mods.isaa.base.bench.runs import ctrl_c
-    app = build_app()
     say("  " + T("isaa loop: {0}  (Strg+C beendet die UI; Läufe laufen weiter)", f"http://127.0.0.1:{port}"))
     try:
         with ctrl_c():                                  # before the port opens
@@ -408,6 +433,6 @@ def serve(port: int, say=print) -> None:
     except KeyboardInterrupt:
         say("  " + T("Beendet."))
     finally:
-        for t in app.talks.values():
+        for t in _talks.values():
             t.stop()
         app.close()

@@ -7,6 +7,7 @@ dependencies:
 - dill
 - groq
 - pypdf2
+- pypdf
 - nest-asyncio
 - pyvis
 - mcp
@@ -49,3 +50,23 @@ user_facing:
     module: toolboxv2.mods.isaa.extras.live_obs_server
     attr: app
     prefix: obs
+
+- name: IsaaLoop
+  function: ui
+  label: isaa loop
+  icon: autorenew
+  description: Agents verbessern ein Projekt Runde für Runde
+  mount:
+    module: toolboxv2.mods.IsaaLoop.web
+    attr: app
+    prefix: isaaloop
+
+- name: bench
+  function: ui
+  label: isaa bench
+  icon: leaderboard
+  description: Modelle und Agenten an echten Aufgaben vergleichen
+  mount:
+    module: toolboxv2.mods.isaa.base.bench.webapp.app
+    attr: app
+    prefix: isaabench
