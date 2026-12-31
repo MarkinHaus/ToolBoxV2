@@ -111,8 +111,9 @@ class Project:
 
 
 class Generator:
-    def __init__(self, folder: Path, source: str | None, model: str, tell):
-        self.folder, self.model, self.tell = Path(folder).expanduser().resolve(), model, tell
+    def __init__(self, folder: Path, source: str | None, model: str, tell, note=lambda tool, **what: None):
+        """tell(text): for the user. note(tool, **what): each step, for a program that shows them"""
+        self.folder, self.model, self.tell, self.note = Path(folder).expanduser().resolve(), model, tell, note
         self.file = self.folder / DRAFT
         if self.file.exists():
             self.state = json.loads(self.file.read_text(encoding="utf-8"))
@@ -204,7 +205,7 @@ class Generator:
     async def _build(self) -> None:
         from toolboxv2.mods.isaa.base.Agent.builder import AgentConfig, FlowAgentBuilder
 
-        from .agent import web_search, with_models
+        from .agent import watched, web_search, with_models
         self.tmp = Path(tempfile.mkdtemp(prefix="new-", dir=self._drafts()))
         mine(self.tmp, agent=self.name)
         builder = (with_models(FlowAgentBuilder(AgentConfig(name=self.name)), self.model)
@@ -212,9 +213,9 @@ class Generator:
                    .with_only_custom_tools().with_sub_agents(False).with_docker(False).with_lsp(False)
                    .with_private_global(self.tmp / "global"))
         for tool in (self.files, self.read, self.search, self.write, self.self_test, web_search):
-            builder.add_tool(tool, category=["core"])
+            builder.add_tool(watched(tool.__name__, tool, self.note), category=["core"])
         self.agent, self.broken = await builder.build(), []
-        await open_session(self.agent, "talk", self.model, Clock(), self.broken)
+        await open_session(self.agent, "talk", self.model, Clock(), self.broken, self.note)
 
     @staticmethod
     def _drafts() -> Path:
@@ -380,16 +381,17 @@ def _up(x: float) -> float:
     return float(f"{math.ceil(x / unit) * unit:.6g}")
 
 
-def talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
-    """The whole dialog. True: approved. ask(question, approval) -> line, None = the input has ended"""
+def talk(folder: Path, source: str | None, model: str, say, ask, **more) -> bool:
+    """The whole dialog. True: approved. ask(question, approval) -> line, None = the input has ended. more: note of
+    the Generator"""
     folder = Path(folder).expanduser().resolve()
     with alone(Generator._drafts() / f"{hashlib.sha256(str(folder).encode()).hexdigest()[:24]}.lock", folder):
-        return _talk(folder, source, model, say, ask)
+        return _talk(folder, source, model, say, ask, **more)
 
 
-def _talk(folder: Path, source: str | None, model: str, say, ask) -> bool:
+def _talk(folder: Path, source: str | None, model: str, say, ask, **more) -> bool:
     from .agent import check_models
-    g = Generator(folder, source, model, say)
+    g = Generator(folder, source, model, say, **more)
     try:
         check_models(model)
     except ValueError as e:

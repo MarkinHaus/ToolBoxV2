@@ -2,6 +2,7 @@
 
 Browser: `python -m playwright install chromium` or PW_CHROMIUM=<path to the program>."""
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -98,6 +99,60 @@ class Browser(WebCase):
         self.assertEqual(1, len(self.dialogs))
         self.sees("#tiles", "aus Runde 1")
 
+    def test_what_the_agent_does_now(self):
+        """The card shows the step that runs, opened all of them; it stays open for the next one."""
+        go = []
+        self.e.model([lambda b: None if not go else sh("cat gibt-es-nicht; echo '<b>AUS</b>'; exit 3"), sh("sleep 4; echo MARKE-JETZT"),
+                      submit()])
+        self.begin(self.e.package(self.e.project()))
+        card = self.page.locator("#now .now")
+        self.sees("#now .now.works .doing", "sleep 0.3")
+        self.assertFalse(card.locator(".steps").is_visible())
+        card.locator("summary").first.click()
+        go.append(1)
+        self.sees("#now .doing", "echo MARKE-JETZT")
+        self.sees("#now .doing", "führt einen Befehl aus")
+        self.expect(card.locator(".text > .muted").last).to_have_text("test")        # the reason that the agent gives
+        bad = card.locator(".step.bad")
+        self.sees("#now .step.bad summary", "Fehler")
+        bad.locator("summary").click()
+        self.expect(bad.locator("pre").last).to_be_visible()
+        self.sees("#now .step.bad pre >> nth=1", "<b>AUS</b>")
+        self.sees("#head", "fertig")
+        self.expect(card).to_have_count(0)
+        self.page.reload()
+        self.assertEqual("1", self.page.evaluate("localStorage.getItem('loop-now')"))
+        self.assertEqual(0, self.page.locator("#log .step.runs").count())
+
+    def test_a_run_that_is_killed_leaves_no_step_running(self):
+        self.e.model([sh("sleep 60; echo MARKE-TOT")])
+        self.begin(self.e.package(self.e.project()))
+        self.sees("#now .doing", "MARKE-TOT")
+        self.expect(self.page.locator("#log .step.runs")).to_have_count(1)
+        self.assertEqual(0, subprocess.run(["pkill", "-KILL", "-f", f"IsaaLoop start {self.e.root}"]).returncode)
+        self.expect(self.page.locator("#log .step.runs")).to_have_count(0, timeout=20000)
+        self.sees("#log .step", "MARKE-TOT")
+        self.expect(self.page.locator("#now .now")).to_have_count(0)
+
+    def test_what_the_generator_does_now(self):
+        self.e.model([call("read", path="src/value.txt"), *files(), self_test(), say("Bereit.")])
+        self.page.fill("#nname", "mein-paket")
+        self.page.fill("#nsource", str(self.e.project()))
+        self.page.fill("#nmodel", "openai/loop")
+        self.click("Gespräch beginnen")
+        self.expect(self.page.locator("#text")).to_be_visible()
+        self.assertFalse(self.page.locator("#talknow .now").is_visible())
+        self.page.fill("#text", "ziel")
+        self.page.keyboard.press("Enter")
+        self.sees("#talknow .works .doing", "testet das Paket")
+        self.sees("#talknow .doing", "wartet auf deine Antwort")
+        self.expect(self.page.locator("#talknow .works")).to_have_count(0)
+        self.page.locator("#talknow summary").first.click()
+        self.sees("#talknow .step >> nth=0", "liestsrc/value.txt")
+        self.page.locator("#talknow .step >> nth=0").locator("summary").click()
+        self.expect(self.page.locator("#talknow .step >> nth=0").locator("pre").last).to_have_text("1\n")
+        self.assertEqual(5, self.page.locator("#talknow .step").count())
+
     def test_open_changes_and_a_start_that_fails(self):
         project = self.e.project()
         (project / "src/value.txt").write_text("4\n")
@@ -176,7 +231,7 @@ class Browser(WebCase):
         for id_, mark in ((ids[0], "MARKE-1"), (ids[1], "MARKE-2"), (ids[0], "MARKE-1")):
             self.page.locator("#runs").get_by_role("button", name=id_).click()
             self.sees("#log", mark)
-            self.assertEqual(1, self.page.inner_text("#log").count("MARKE") // 2)
+            self.assertEqual(1, self.page.locator("#log .step", has_text="MARKE").count())
         (self.e.root / "voll").mkdir()
         (self.e.root / "voll/x").write_text("x")
         self.page.fill("#to", str(self.e.root / "voll"))

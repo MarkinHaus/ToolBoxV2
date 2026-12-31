@@ -83,6 +83,8 @@ Dann `http://127.0.0.1:8792` öffnen. Nur dieser Rechner kommt darauf.
 
 Auf schmalen Bildschirmen liegen die Bereiche hinter Reitern am unteren Rand: Neu, Läufe, Lauf, Runden, Details.
 
+Eine ausklappbare Karte zeigt, was der Generator oder der Agent gerade macht, und darunter jeden Schritt mit Eingabe, Ausgabe und Dauer.
+
 Läufe laufen weiter, wenn du die UI beendest. Ein offenes Gespräch endet mit ihr, der Entwurf bleibt. Neue Pakete liegen im Datenordner unter `isaa_loop/packages/`.
 
 ## Paket

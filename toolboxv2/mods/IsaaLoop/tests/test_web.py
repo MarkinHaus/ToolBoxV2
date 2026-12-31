@@ -108,6 +108,10 @@ class Runs(WebCase):
         self.assertIn("MARKE-LOG", json.dumps([e for e in log["events"] if "input" in e]))
         self.assertIn("MARKE-LOG", json.dumps([e for e in log["events"] if "output" in e]))
         self.assertIn("submit", [e["tool"] for e in log["events"]])
+        self.assertEqual(("begin", "end"), (log["events"][0]["tool"], log["events"][-1]["tool"]))
+        for tool in ("sandbox_shell", "submit"):                        # each call says when it began and when it ended
+            begun, ended = ([e["id"] for e in log["events"] if e["tool"] == tool and k in e] for k in ("input", "output"))
+            self.assertEqual((True, sorted(begun)), (bool(begun), sorted(ended)))
         rest = self.http(f"/api/runs/{id_}/log?agent=1&number=1&after={log['count'] - 1}")
         self.assertEqual(log["events"][-1:], rest["events"])
         said = self.http(f"/api/runs/{id_}/apply", {})["text"]
@@ -259,8 +263,14 @@ class Talking(WebCase):
         self.assertIn("FRAGE-1", self.said(t))
         self.assertIn("ZEILE-A\nZEILE-B", self.model.prompt(1))
         self.assertEqual("ZEILE-A\nZEILE-B", self.said(t, "user"))
+        self.assertEqual(["begin", "end"], [s["tool"] for s in t["steps"] if s["tool"] in ("begin", "end")][-2:])
         t = self.answer("ja mach", "approve")
         self.assertIn("src/fixed", self.said(t))
+        steps = self.http(f"/api/talks/{self.id}")["steps"]
+        self.assertEqual(["agenttask.md", "eval.py", "env.yaml"], [s["about"] for s in steps if s["tool"] == "write" and "input" in s])
+        self.assertEqual(1, len([s for s in steps if s["tool"] == "self_test" and s.get("output", "").startswith("Passed")]))
+        self.assertEqual(steps[3:], self.http(f"/api/talks/{self.id}?steps=3")["steps"])
+        self.assertNotIn("agenttask.md written", self.said(t))          # steps are no part of the talk
         package = Path(t["folder"])
         self.assertEqual([True], [p["draft"] for p in self.http("/api/config")["packages"]])
         self.assertTrue(self.answer("j", "over")["approved"])

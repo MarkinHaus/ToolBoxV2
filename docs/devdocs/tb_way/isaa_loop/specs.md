@@ -344,11 +344,10 @@ Tests: `toolboxv2/mods/IsaaLoop/tests`, Aufruf `tb --test isaa_loop`. Echt laufe
 | T97 | Die App steht in `features/isaa/feature.yaml`. Ihre Adressen beginnen alle mit `/isaaloop`, weil sich gemountete Apps einen Server teilen. Neu gemountet kennt sie Gespräche und Starts noch |
 | T98 | Jede Adresse prüft selbst, dass die Anfrage von diesem Rechner kommt. Sonst käme man über einen erreichbaren Server an eine App, die Programme startet |
 
-## 24. Festlegungen aus der achten Gegenprüfung
+## 26. Was der Agent gerade macht
 
 | # | Festlegung |
 |---|---|
-| T90 | Kann Git ein Repo nicht lesen (fremder Besitzer, verschobener Worktree), startet nichts, und die Meldung von Git erscheint. Es gilt nie als Ordner ohne Git |
-| T91 | Volle Platte beim Übernehmen einer Runde: Pause, kein `discard`. Bei `apply` und `--to` bleibt alles Alte, und es lässt sich wiederholen |
-| T92 | Ein nie geladenes Submodul gilt als unverändert |
-| T93 | In der UI braucht „Übernehmen“ ohne Projekt einen ganzen Pfad; `--to` zeigt den ganzen Pfad |
+| T99 | Eine ausklappbare Karte zeigt im Gespräch und im laufenden Lauf den Schritt, der gerade läuft: Tätigkeit, Datei oder Befehl, Grund, Sekunden. Ausgeklappt stehen alle Schritte da, jeder mit Eingabe, Ausgabe und Dauer. Bei mehreren Agents gibt es eine Karte je Agent, Helfer sind genannt. Auf oder zu bleibt gemerkt |
+| T100 | Jeder Aufruf steht zweimal im Protokoll, am Anfang und am Ende, mit derselben `id`; auch wenn er scheitert oder abgebrochen wird. `begin` und `end` umschließen die Arbeit. Dazu kommt, was das Modell neben den Aufrufen sagt (`think`) und dass es auf den Anbieter wartet (`wait`) |
+| T101 | Die Schritte des Generators gibt es nur mit `--json`, getrennt vom Gespräch. Im Terminal ändert sich nichts |

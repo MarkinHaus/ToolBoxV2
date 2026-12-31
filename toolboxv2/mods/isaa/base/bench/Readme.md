@@ -128,7 +128,7 @@ Die Aufgaben eines Laufs arbeiten nebeneinander. Er dauert dann etwa so lange wi
 
 - **Obergrenze:** zwei je Prozessorkern und 1,5 GB freier Speicher je Aufgabe, geteilt durch die Modelle, die zugleich laufen (`--workers`).
 - **Modell auf diesem Rechner** (`ollama`, `strata`, `needle`): immer nacheinander, sonst warten die Aufgaben aufeinander und das Zeitlimit läuft. `--parallel` erzwingt es.
-- **Anbieter lehnt ab oder fällt aus:** Der Agent wartet und versucht es bis zu 5 Minuten weiter. Das zählt nicht zum Zeitlimit und steht im Bericht. Reicht es nicht, holt `retry` die Aufgabe nach.
+- **Anbieter lehnt ab oder fällt aus:** Der Agent wartet und versucht es weiter, bei Ausfall bis zu 5, bei Rate-Limit bis zu 25 Minuten. Bei z.ai zählt dazu auch „Insufficient balance“ (1113). Das zählt nicht zum Zeitlimit und steht im Bericht. Reicht es nicht, holt `retry` die Aufgabe nach.
 - Bei `pi`, `hermes` und eigenen Programmen regelt das Programm selbst, was bei einer Absage passiert. Dort zählt Warten zum Zeitlimit.
 
 ## Sandbox
