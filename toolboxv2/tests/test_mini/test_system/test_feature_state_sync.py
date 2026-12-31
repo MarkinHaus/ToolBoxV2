@@ -203,7 +203,6 @@ class TestFeatureManagerStateSync(unittest.TestCase):
   "tb_manifest/*",
   "utils/security/*",
   "utils/tbx/*",
-  "utils/brodcast/*",
   # ── Extras (core-subset) ────────────────────────────────────
   "utils/extras/Style.py",
   "utils/extras/blobs.py",
@@ -333,7 +332,6 @@ class TestFeatureManagerPackUnpack(unittest.TestCase):
   "tb_manifest/*",
   "utils/security/*",
   "utils/tbx/*",
-  "utils/brodcast/*",
   # ── Extras (core-subset) ────────────────────────────────────
   "utils/extras/Style.py",
   "utils/extras/blobs.py",

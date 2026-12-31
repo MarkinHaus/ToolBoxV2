@@ -16,7 +16,6 @@ files:
   - "utils/clis/config_wizard.py"
   - "utils/clis/db_cli_manager.py"
   - "utils/clis/docker_image_cli.py"
-  - "utils/clis/k.py"
   - "utils/clis/llm_gateway_cli.py"
   - "utils/clis/manifest_cli.py"
   - "utils/clis/service_manager.py"

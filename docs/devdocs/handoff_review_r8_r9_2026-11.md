@@ -57,7 +57,7 @@ Kind-Prozesse erben das → Consumer-Start landet im Sign-in-remote-Flow statt
 ```powershell
 # 1) Wheel bauen (Reihenfolge wichtig: feature-zips VOR uv build)
 Set-Location <repo>
-python -m toolboxv2.utils.system.ci.ci_build build   # packs features_packed/*.zip incl web
+python -m toolboxv2.tb_core.ci.ci_build build   # packs features_packed/*.zip incl web
 uv build --wheel --out-dir dist .                    # -> dist/toolboxv2-0.1.29-py3-none-any.whl
 
 # 2) Frische Installation (expliziter -Path, AssumeYes)

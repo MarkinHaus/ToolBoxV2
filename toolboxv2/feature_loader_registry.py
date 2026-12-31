@@ -592,6 +592,31 @@ def upload_feature_to_registry(
         return False
 
 
+def upload_artifact_to_registry(name: str, artifact_type: str, description: str, version: str, platform: str,
+                                architecture: str, file_path: Path, changelog: str = "") -> bool:
+    """Upload one built binary as an artifact build and create the artifact if it is new (`tb build standalone --upload`)."""
+    from toolboxv2.utils.extras.registry_client import RegistryClient
+
+    token = _load_auth_token()
+    if not token:
+        print("No registry token. Run: tb registry login", file=sys.stderr)
+        return False
+
+    async def upload() -> bool:
+        async with RegistryClient(registry_url=_get_registry_url()) as client:
+            await client.login(token)
+            if await client.get_artifact(name) is None:
+                await client.create_artifact(name=name, artifact_type=artifact_type, description=description)
+            return await client.upload_artifact_build(name=name, version=version, platform=platform,
+                                                      architecture=architecture, file_path=file_path,
+                                                      changelog=changelog)
+
+    # `tb build` runs inside the loop of the CLI: a thread has its own
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        return bool(pool.submit(asyncio.run, upload()).result(timeout=600))
+
+
 # =============================================================================
 # CHECK FOR UPDATES
 # =============================================================================

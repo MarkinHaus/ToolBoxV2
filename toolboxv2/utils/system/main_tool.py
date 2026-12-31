@@ -24,7 +24,7 @@ def get_version_from_pyproject(pyproject_path='../pyproject.toml'):
         pyproject_path = str(tb_root_dir.parent / "pyproject.toml")
 
     if os.path.exists(pyproject_path):
-        from ..system.ci.ci_version import read_version
+        from toolboxv2.tb_core.ci.ci_version import read_version
         version = read_version()
 
         if version is None:

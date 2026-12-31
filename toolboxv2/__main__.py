@@ -28,7 +28,7 @@ from toolboxv2.flows import flows_dict as flows_dict_func
 try:
     from toolboxv2.setup_helper import run_command
 except ImportError as e:
-    run_command = lambda x:print(x, f"run_command error {e}")
+    run_command = lambda x, why=str(e): print(x, f"run_command error {why}")
 from toolboxv2.utils import get_app
 from toolboxv2.utils.clis.db_cli_manager import cli_db_runner
 from toolboxv2.utils.clis.user_manager import main as user_manager_main
@@ -42,20 +42,16 @@ from toolboxv2.utils.clis.cli_input import menu_select, menu_select_async
 from toolboxv2.tb_core.cliAdapter import names as tool_names
 from .utils.toolbox import App as TbApp
 
-# ── WEB-Feature: workers, proxy, dashboard ────────────────────────────────────
+# ── WEB-Feature: workers, daemon, dashboard ────────────────────────────────────
 _WEB_AVAILABLE = False
 cli_worker_manager = None
 DaemonApp = None
-ProxyApp = None
-a_get_proxy_app = None
 cli_http_worker = None
 
 if _feature_enabled("web"):
     try:
         from toolboxv2.utils.clis.cli_worker_manager import main as cli_worker_manager
         from toolboxv2.utils.daemon import DaemonApp
-        from toolboxv2.utils.proxy import ProxyApp
-        from toolboxv2.utils.system.getting_and_closing_app import a_get_proxy_app
 
         def cli_http_worker():
             """One web worker without the manager: tb http_worker [--app mod:app] [--host H] [--port N]"""
@@ -214,7 +210,7 @@ def start(pidname, args, filename):
     # ponytail: In Nuitka standalone/onefile, sys.executable IS the compiled binary.
     # Skip python/pythonw swap — spawn self directly without "-m toolboxv2".
     try:
-        # __compiled__
+        __compiled__  # noqa: B018 - only the binary has this name; `python -bgr` would start nothing
         p = run_executable_in_background(sys.executable, sub_args)
         pid = p.pid
         with open(filename, "w", encoding="utf8") as f:
@@ -250,6 +246,16 @@ def start(pidname, args, filename):
     print(f"Service {pidname} started (PID {pid})")
 
 
+def _is_other_tb(pid) -> bool:
+    """A `tb` that runs now and is not this one. Systems give the numbers of ended processes away again."""
+    import psutil
+    from toolboxv2.tb_core.tray.processes import _what
+    try:
+        return int(pid) != os.getpid() and bool(_what(psutil.Process(int(pid)).cmdline()))
+    except (ValueError, psutil.Error):
+        return False
+
+
 def stop(pidfile, pidname):
     try:
         with open(pidfile, encoding="utf8") as f:
@@ -258,7 +264,9 @@ def stop(pidfile, pidname):
         get_app().logger.error("Process file does not exist")
         return
 
-    if procID:
+    if not _is_other_tb(procID):
+        os.remove(pidfile)
+    elif procID:
         if system() == "Windows":
             subprocess.Popen(["taskkill", "/PID", procID, "/F"],
                              creationflags=0x08000000 if system() == "Windows" else 0)
@@ -747,7 +755,6 @@ def show_interactive_guide():
     │                                                                            │
     │  Background Mode:                                                          │
     │    $ tb -bg                       # Run interface in background            │
-    │    $ tb -fg                       # Run proxy interface in foreground      │
     │                                                                            │
     └────────────────────────────────────────────────────────────────────────────┘
 
@@ -1148,13 +1155,6 @@ def parse_args():
         "--background-application-runner",
         action="store_true",
         help="Background runner flag for current process",
-    )
-
-    runtime.add_argument(
-        "-fg",
-        "--live-application",
-        action="store_true",
-        help="Run proxy interface in foreground",
     )
 
     runtime.add_argument(
@@ -1722,17 +1722,17 @@ async def setup_app(ov_name=None, App=TbApp):
         import logging as _bg_log
         _bg_log.getLogger("bg_runner").info(
             f"Starting background application tb # {' '.join(sys.argv[1:])}")
-        daemon_app = await DaemonApp(
-            tb_app, args.host, args.port if args.port != 5000 else 6587, t=False
-        )
-        tb_app.daemon_app = daemon_app
-        args.live_application = False
-
-        # A2: Report daemon presence to tray API
-        _tray_port = args.port if args.port != 5000 else 6587
-        _tray_url = f"http://{args.host}:{_tray_port}"
+        if DaemonApp is None:
+            print("The daemon needs the feature 'web'. Enable with: tb manifest enable web", file=sys.stderr)
+            await a_save_closing_app()
+            exit(1)
+        # A2: Report daemon presence to the tray API, which localUI serves
+        from toolboxv2.tb_web.endpoint import local_ui_url
+        _tray_url = local_ui_url()
         # Single source of truth for the workers that report to the tray API.
         os.environ["TB_TRAY_URL"] = _tray_url
+        tb_app.daemon_app = DaemonApp(tb_app)
+        await tb_app.daemon_app.start()
         _tray_client = None
         try:
             from toolboxv2.tb_core.tray.api import TrayClient
@@ -1763,36 +1763,7 @@ async def setup_app(ov_name=None, App=TbApp):
             if not os.path.exists(pid_file):
                 print(f"NO background process running for {args.name}")
             else:
-                try:
-                    _ = await ProxyApp(
-                        tb_app,
-                        args.host if args.host != "0.0.0.0" else "localhost",
-                        args.port if args.port != 5000 else 6587,
-                        timeout=4,
-                    )
-                    res = await _.verify()
-                    if await _.exit_main() != "No data look later":
-
-                        stop(pid_file, args.name)
-                except Exception as e:
-                    print("Auto Stopping background application")
-                    stop(pid_file, args.name)
-                    # tb_app.debug_rains(e)
-    elif args.live_application:
-        try:
-            tb_app = await a_get_proxy_app(
-                tb_app,
-                host=args.host if args.host != "0.0.0.0" else "localhost",
-                port=args.port if args.port != 5000 else 6587,
-                key=os.getenv("TB_R_KEY", "user@phfrase"),
-            )
-        except:
-            import traceback
-
-            print(traceback.format_exc())
-            tb_app.sprint(
-                "No bg instance found starting local, to run in the background use -bg"
-            )
+                stop(pid_file, args.name)
 
     return tb_app, args
 
@@ -1860,7 +1831,7 @@ async def command_runner(tb_app, command, **kwargs):
         r.print()
         return r
 
-    spec = "app"  #  if not args.live_application else tb_app.id
+    spec = "app"
     r = await tb_app.a_run_any(
         (call.module_name, call.function_name),
         tb_run_with_specification=spec,
@@ -1997,6 +1968,12 @@ async def main(App=TbApp, do_exit=True):
         await a_save_closing_app()
         return tb_app
 
+    if args.background_application_runner and args.modi in ("bg", DEFAULT_MODI) and not args.command:
+        # Nothing else to do here (`tb -bg`, service "daemon"): stay until somebody asks to end.
+        await tb_app.daemon_app.connect()
+        await a_save_closing_app()
+        return tb_app
+
     if (
         not args.kill
         and not args.docker
@@ -2005,13 +1982,6 @@ async def main(App=TbApp, do_exit=True):
         and "-m" in sys.argv
     ):
         tb_app.save_autocompletion_dict()
-        if (
-            args.background_application_runner
-            and args.modi == "bg"
-            and hasattr(tb_app, "daemon_app")
-        ):
-            await tb_app.daemon_app.online
-
         if args.remote:
             await tb_app.rrun_flows(args.modi, **args.kwargs[0])
 
@@ -2058,12 +2028,17 @@ async def main(App=TbApp, do_exit=True):
                 print(Style.YELLOW(f"Error stopping workers manager: {e}"))
 
             with open(pid_file, encoding="utf8") as f:
-                app_pid = f.read()
-            print(f"Exit app {app_pid}")
-            if system() == "Windows":
-                os.system(f"taskkill /pid {app_pid} /F")
+                app_pid = f.read().strip()
+            if not _is_other_tb(app_pid):
+                print("Not running any more")
             else:
-                os.system(f"kill -9 {app_pid}")
+                print(f"Exit app {app_pid}")
+                if system() == "Windows":
+                    os.system(f"taskkill /pid {app_pid} /F")
+                else:
+                    os.kill(int(app_pid), signal.SIGKILL)
+        await a_save_closing_app()
+        return tb_app
 
     tb_app.command_failed = False
     if args.command and not args.background_application:
@@ -2075,11 +2050,6 @@ async def main(App=TbApp, do_exit=True):
             )
             if hasattr(result, "is_error") and result.is_error():
                 tb_app.command_failed = True
-
-    if args.live_application and args.debug:
-        hide = tb_app.hide_console()
-        if hide is not None:
-            await hide
 
     if os.path.exists(pid_file):
         os.remove(pid_file)
@@ -2324,10 +2294,10 @@ def runner_setup():
             "toolboxv2.utils.clis.llm_gateway_cli", fromlist=["cli_llm_gateway"]
         ).cli_llm_gateway(),
         "build": lambda: __import__(
-            "toolboxv2.utils.system.ci.ci_build", fromlist=["main"]
-        ).main(),
+            "toolboxv2.tb_core.ci.ci_build", fromlist=["main"]
+        ).main(registry=__import__("toolboxv2.feature_loader_registry", fromlist=["upload_feature_to_registry"])),
         "version": lambda: __import__(
-            "toolboxv2.utils.system.ci.ci_version", fromlist=["main"]
+            "toolboxv2.tb_core.ci.ci_version", fromlist=["main"]
         ).main(),
         "docksh": _run_docksh,
         "docker-image": lambda: __import__(
@@ -2521,9 +2491,10 @@ def main_runner():
                         return
 
                 elif runner_name and not app.alive:
-                    # `tb --version` prints the version and closes the app inside
+                    # `tb --version`, `tb --kill` and the daemon close the app inside
                     # main(); there is nothing left to run, and no runner to start.
-                    if any(a in sys.argv for a in ("-v", "--version", "--get-version")):
+                    if any(a in sys.argv for a in ("-v", "--version", "--get-version", "--kill", "-bgr",
+                                                   "--background-application-runner")):
                         return
                     if not '-bg' in sys.argv:
                         raise ValueError(f"FIX DAS SOFORT WENN RUNNER {runner_name} muss {app.alive=} == TRUE sein")

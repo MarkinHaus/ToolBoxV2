@@ -21,5 +21,5 @@ async def run(app: App, app_args:AppArgs):
         app.load_all_mods_in_file(),
 
         app.get_mod("WebSocketManager").start_server(host=app_args.host, port=app_args.port-100),
-        app.daemon_app.connect(app)
+        app.daemon_app.connect()
     ])

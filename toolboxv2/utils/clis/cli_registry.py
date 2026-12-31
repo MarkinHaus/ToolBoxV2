@@ -1069,7 +1069,7 @@ async def registry_admin_publisher(args):
 
         elif args.action == "verify":
 
-            if not ags.target:
+            if not args.target:
                 # Interactive: show pending list, let user pick
                 pending = await client.admin_list_pending_publishers()
                 if not pending:

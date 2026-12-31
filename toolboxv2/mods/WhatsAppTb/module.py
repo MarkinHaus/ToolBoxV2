@@ -26,7 +26,7 @@ def on_start(app: App):
         print("WhatsAppTb No main instance init pleas set envs")
     if len(managers) > 1:
         return
-    manager = AppManager(start_port=8050, port_range=10, em=app.get_mod("EventManager"))
+    manager = AppManager(start_port=8050, port_range=10)
 
     managers.append(manager)
     verify_token = os.getenv("WHATSAPP_VERIFY_TOKEN", "0000d004567cs890d987")

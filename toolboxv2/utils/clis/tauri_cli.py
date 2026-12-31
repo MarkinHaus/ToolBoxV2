@@ -678,7 +678,7 @@ def _build_worker_nuitka(output_dir: Path, target: Optional[str],
     """Build worker via Nuitka onefile and copy for Tauri sidecar."""
     print_box_header("Building TB-Worker (Nuitka)", "🔧")
 
-    from toolboxv2.utils.system.ci.ci_standalone import (
+    from toolboxv2.tb_core.ci.ci_standalone import (
         build_nuitka_onefile,
         detect_current_target,
     )

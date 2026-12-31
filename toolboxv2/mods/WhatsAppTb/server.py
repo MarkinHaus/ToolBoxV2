@@ -29,7 +29,7 @@ logger = get_logger()
 class AppManager(metaclass=Singleton):
     pepper = "pepper0"
 
-    def __init__(self, start_port: int = 8000, port_range: int = 10, em=None):
+    def __init__(self, start_port: int = 8000, port_range: int = 10):
         self.instances: dict[str, dict] = {}
         self.start_port = start_port
         self.port_range = port_range
@@ -40,12 +40,6 @@ class AppManager(metaclass=Singleton):
         self.keys: dict[str, str] = {}
         self.forwarders: dict[str, dict] = {}
         self.runner = lambda :None
-
-        if em is None:
-            from toolboxv2 import get_app
-            em = get_app().get_mod("EventManager")
-        from toolboxv2.mods import EventManager
-        self.event_manager: EventManager = em.get_manager()
 
         # Set up signal handlers for graceful shutdown
         try:

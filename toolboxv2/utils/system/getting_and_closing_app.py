@@ -85,20 +85,6 @@ def get_app(from_=None, name=None, args=AppArgs().default(), app_con=None, sync=
     return app
 
 
-async def a_get_proxy_app(app, host="localhost", port=6587, key="remote@root", timeout=12):
-    from os import getenv
-
-    from toolboxv2.utils.proxy.proxy_app import ProxyApp
-    app.print("INIT PROXY APP")
-    _ = await ProxyApp(app, host, port, timeout=timeout)
-    time.sleep(0.2)
-    _.print("PROXY APP START VERIFY")
-    await _.verify({'key': getenv('TB_R_KEY', key)})
-    time.sleep(0.1)
-    _.print("PROXY APP CONNECTED")
-    return override_main_app(_)
-
-
 @atexit.register
 def save_closing_app():
     # Coroutine erst hier erstellen, damit sie nicht vorzeitig "verloren" geht

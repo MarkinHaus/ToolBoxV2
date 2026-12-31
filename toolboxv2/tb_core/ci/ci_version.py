@@ -19,10 +19,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from toolboxv2 import tb_root_dir
 
-ROOT = tb_root_dir.parent
-TOOLBOXV2 = ROOT / "toolboxv2"
+TOOLBOXV2 = Path(__file__).resolve().parents[2]
+ROOT = TOOLBOXV2.parent
 PYPROJECT = ROOT / "pyproject.toml"
 FEATURES_DIR = TOOLBOXV2 / "features"
 INIT_PY = TOOLBOXV2 / "__init__.py"

@@ -38,7 +38,7 @@ setTimeout(() => {
 // Funktion zum Hinzufügen von Toolbox-Befehlen zum window-Objekt
         async function addToolboxCommandsToWindow() {
             try {
-                const commands = ['init', 'get-version', 'mm', 'sm', 'lm', 'modi', 'kill', 'remote', 'background-application', 'bgr', 'fg', 'docker', 'install', 'remove', 'update', 'mod-version-name', 'name', 'port', 'host', 'load-all-mod-in-files', 'save-function-enums-in-file', 'hot-reload', 'debug', 'delete-config-all', 'delete-data-all', 'delete-config', 'delete-data', 'test', 'profiler'];
+                const commands = ['init', 'get-version', 'mm', 'sm', 'lm', 'modi', 'kill', 'remote', 'background-application', 'bgr', 'docker', 'install', 'remove', 'update', 'mod-version-name', 'name', 'port', 'host', 'load-all-mod-in-files', 'save-function-enums-in-file', 'hot-reload', 'debug', 'delete-config-all', 'delete-data-all', 'delete-config', 'delete-data', 'test', 'profiler'];
 
                 for (const command of commands) {
                     window[`runToolbox${command.charAt(0).toUpperCase() + command.slice(1)}`] = async (...args) => {

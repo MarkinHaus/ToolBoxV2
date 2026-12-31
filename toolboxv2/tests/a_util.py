@@ -91,7 +91,7 @@ def reset_app_singleton(force_exit: bool = False):
 
     Cleans up:
     - registered_apps global list
-    - Singleton._instances (App, Session, ProxyApp, DaemonApp, …)
+    - Singleton._instances (App, Session, DaemonApp, …)
     - Mock-contaminated instances
 
     IMPORTANT: always detaches logging handlers before calling app.exit()

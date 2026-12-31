@@ -96,7 +96,7 @@ class IdeaSessionData(BaseModel):
     last_modified: float = PydanticField(default_factory=lambda: float(uuid.uuid4().int & (1 << 32) - 1))
 
 
-class Tools(MainTool):  # Removed EventManager for simplicity, as it was causing the issue. Direct SSE is better here.
+class Tools(MainTool):
     def __init__(self, app: App):
         self.name = MOD_NAME
         self.version = VERSION

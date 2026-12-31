@@ -203,16 +203,6 @@ class SOCKETMANAGER(Enum):
 
 
 @dataclass
-class EVENTMANAGER(Enum):
-    NAME = 'EventManager'
-    STARTWEBEVENTS = 'startWebEvents' # Input: (['self']), Output: <class 'inspect._empty'>
-    CLOSEEVENTMANAGER = 'closeEventManager' # Input: ([]), Output: <class 'inspect._empty'>
-    APP_INSTANCE = 'app_instance' # Input: (), Output: None
-    APP_INSTANCE_TYPE = 'app_instance_type' # Input: (), Output: None
-    ON_EXIT = 'on_exit' # Input: (), Output: None
-
-
-@dataclass
 class CANVAS(Enum):
     NAME = 'Canvas'
     ON_STARTUP = 'on_startup' # Input: (['self']), Output: <class 'inspect._empty'>

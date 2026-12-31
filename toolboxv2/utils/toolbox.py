@@ -146,8 +146,9 @@ class App(AppType, metaclass=Singleton):
         app_pid = str(os.getpid())
         if not os.path.exists(pids_root):
             os.makedirs(pids_root, exist_ok=True)
-        with open(pid_file, "w", encoding="utf8") as f:
-            f.write(app_pid)
+        if not getattr(args, "kill", False):        # `tb --kill` reads there whom to end
+            with open(pid_file, "w", encoding="utf8") as f:
+                f.write(app_pid)
 
         self.manifest = None
         from toolboxv2 import tb_manifest as _tm

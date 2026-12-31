@@ -32,10 +32,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from toolboxv2 import tb_root_dir
 
-ROOT = tb_root_dir.parent
-TOOLBOXV2_DIR = ROOT / "toolboxv2"
+TOOLBOXV2_DIR = Path(__file__).resolve().parents[2]
+ROOT = TOOLBOXV2_DIR.parent
 FEATURES_DIR = TOOLBOXV2_DIR / "features"
 PACKED_DIR = TOOLBOXV2_DIR / "features_packed"
 DIST_DIR = ROOT / "dist"
@@ -261,8 +260,8 @@ def _find_wheel() -> Path | None:
     if not DIST_DIR.exists():
         return None
     wheels = sorted(DIST_DIR.glob("*.whl"), key=lambda p: p.stat().st_mtime)
-    from toolboxv2 import get_app
-    version = get_app().version
+    from .ci_version import read_version
+    version = read_version()
     wheels = [w for w in wheels if version in str(w)]
     return wheels[-1] if wheels else None
 
@@ -540,12 +539,8 @@ def cmd_report(
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     report_path = REPORT_DIR / f"build_report_{timestamp}.html"
 
-    version = "?"
-    try:
-        from ci_version import read_version
-        version = read_version()
-    except Exception:
-        pass
+    from .ci_version import read_version
+    version = read_version()
 
     def _status_badge(ok: bool, r: dict | None = None) -> str:
         if ok:
@@ -679,8 +674,8 @@ def cmd_report(
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-def cmd_upload(production: bool = False):
-    """Upload wheel + sdist via twine."""
+def cmd_upload(production: bool = False, registry=None):
+    """Upload wheel + sdist via twine, then the features to `registry`."""
     console.rule("UPLOAD")
 
     if not DIST_DIR.exists():
@@ -716,16 +711,19 @@ def cmd_upload(production: bool = False):
         _p(f"\n  ✗ Upload fehlgeschlagen: {e}", style="red")
     except FileNotFoundError:
         _p("  ✗ twine nicht installiert → pip install twine", style="red")
-    _upload_features_to_registry()
+    _upload_features_to_registry(registry)
 
-def _upload_features_to_registry(only_feature: str | None = None):
-    """Upload packed feature ZIPs to TB Registry."""
+
+def _upload_features_to_registry(registry, only_feature: str | None = None) -> bool:
+    """Upload packed feature ZIPs to TB Registry. False if one did not arrive.
+
+    registry: what `tb build` hands in (toolboxv2.feature_loader_registry). tb_core must not import it (rule 16).
+    """
     _p("\n  ── TB Registry ──")
-    try:
-        from toolboxv2.feature_loader_registry import upload_feature_to_registry
-    except ImportError as e:
-        _p(f"  ✗ feature_loader_registry import failed: {e}", style="red")
-        return
+    if registry is None:
+        _p("  ✗ Keine Registry verbunden → `tb build upload` benutzen", style="red")
+        return False
+    all_ok = True
     for name, config in discover_features().items():
         if only_feature and name != only_feature:
             continue
@@ -736,16 +734,22 @@ def _upload_features_to_registry(only_feature: str | None = None):
         zip_path = PACKED_DIR / f"tbv2-feature-{name}-{version}.zip"
         if not zip_path.exists():
             _p(f"  ✗ {name}@{version}: ZIP fehlt", style="red")
+            all_ok = False
             continue
         try:
-            ok = upload_feature_to_registry(
+            ok = registry.upload_feature_to_registry(
                 feature_name=name,
                 version=version,
                 zip_path=zip_path,
             )
             _p(f"  {'✓' if ok else '✗'} {name}@{version}", style="" if ok else "red")
         except Exception as e:
+            ok = False
             _p(f"  ✗ {name}@{version}: {e}", style="red")
+        all_ok = all_ok and bool(ok)
+    return all_ok
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 #  DEPS
 # ═════════════════════════════════════════════════════════════════════════════
@@ -907,7 +911,7 @@ def cmd_deps_minimize():
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-def main():
+def main(registry=None):
     parser = argparse.ArgumentParser(
         description="ToolBoxV2 CI Pipeline",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -938,7 +942,7 @@ def main():
 
     # standalone (Nuitka onefile)
     try:
-        from toolboxv2.utils.system.ci.ci_standalone import TARGETS, detect_current_target
+        from .ci_standalone import TARGETS, detect_current_target
         target_choices = list(TARGETS)
         default_target = detect_current_target()
     except Exception:
@@ -990,11 +994,11 @@ def main():
 
     elif args.command == "upload":
         if args.feature:
-            _upload_features_to_registry(only_feature=args.feature)
+            _upload_features_to_registry(registry, only_feature=args.feature)
         elif args.prod:
-            cmd_upload(production=True)
+            cmd_upload(production=True, registry=registry)
         elif args.test:
-            cmd_upload(production=False)
+            cmd_upload(production=False, registry=registry)
         else:
             _p("  Spezifiziere --test, --prod oder --feature", style="red")
 
@@ -1018,16 +1022,17 @@ def main():
         has_test_fail = any(not r.get("passed", False) for r in test_results if r)
         has_build_fail = any(r.get("action") == "failed" for r in build_results)
         if args.prod:
-            cmd_upload(production=True)
+            cmd_upload(production=True, registry=registry)
         elif args.test:
-            cmd_upload(production=False)
+            cmd_upload(production=False, registry=registry)
         # Nuitka standalone build + upload
         try:
-            from toolboxv2.utils.system.ci.ci_standalone import cmd_standalone
+            from .ci_standalone import cmd_standalone
             _p("\n  Standalone build ...")
             cmd_standalone(
                 features=["mini"],
                 upload=bool(args.prod or args.test),
+                registry=registry,
             )
         except Exception as e:
             _p(f"  ! Standalone build skipped: {e}", style="yellow")
@@ -1036,13 +1041,14 @@ def main():
             sys.exit(1)
 
     elif args.command == "standalone":
-        from toolboxv2.utils.system.ci.ci_standalone import cmd_standalone
+        from .ci_standalone import cmd_standalone
         cmd_standalone(
             features=[f.strip() for f in args.features.split(",")],
             target=args.target,
             all_targets=args.all_targets,
             upload=args.upload,
             artifact_name=args.artifact_name,
+            registry=registry,
         )
 
     console.rule("Done")

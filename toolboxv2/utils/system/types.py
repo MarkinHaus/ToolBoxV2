@@ -618,7 +618,6 @@ class AppArgs:
     test = None
     profiler = None
     hot_reload = False
-    live_application = True
     sysPrint = False
     kwargs = {}
     session = None
@@ -2296,7 +2295,7 @@ class AppType:
         self.print("a idle (running :"+("online)" if hasattr(self, 'daemon_app') else "offline)"))
         try:
             if hasattr(self, 'daemon_app'):
-                await self.daemon_app.connect(self)
+                await self.daemon_app.connect()
             else:
                 while self.alive:
                     await asyncio.sleep(1)

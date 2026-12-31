@@ -4334,9 +4334,9 @@ async def run(app, _):
     """
     app.print(f"Running {NAME} v{version}...")
 
-    # Connect to daemon if available
+    # In the background (tb -bg): stay until the daemon is stopped
     if hasattr(app, 'daemon_app'):
-        await app.daemon_app.connect(app)
+        await app.daemon_app.connect()
 
     # Your flow logic here
     app.print(f"{NAME} flow completed")

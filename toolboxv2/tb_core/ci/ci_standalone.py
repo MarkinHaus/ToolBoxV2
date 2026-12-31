@@ -26,7 +26,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from toolboxv2.utils.system.ci.ci_build import (
+from .ci_build import (
     ROOT,
     TOOLBOXV2_DIR,
     _p,
@@ -343,81 +343,39 @@ def upload_standalone(
     target: str,
     artifact_name: str = DEFAULT_ARTIFACT_NAME,
     changelog: str = "",
-    create_if_missing: bool = True,
+    registry=None,
 ) -> bool:
     """Lade ein Standalone-Binary als Registry-Artifact-Build hoch.
-
-    Nutzt RegistryClient.upload_artifact_build().
 
     Args:
         binary: Pfad zum Binary.
         version: Versions-String.
         target: Target-Key aus TARGETS (liefert platform + architecture).
-        artifact_name: Registry-Artifact-Name.
+        artifact_name: Registry-Artifact-Name, wird bei Bedarf angelegt.
         changelog: Changelog-Text.
-        create_if_missing: Artifact anlegen wenn 404.
+        registry: toolboxv2.feature_loader_registry, von `tb build` übergeben (Regel 16).
 
     Returns:
         True bei Erfolg.
     """
-    import asyncio
-
     meta = TARGETS.get(target)
     if not meta:
         _p(f"  x Unbekanntes Target: {target}", style="red")
         return False
-
-    try:
-        from toolboxv2.utils.extras.registry_client import RegistryClient
-    except ImportError as e:
-        _p(f"  x registry_client nicht verfuegbar: {e}", style="red")
+    if registry is None:
+        _p("  x Keine Registry verbunden -> `tb build standalone --upload` benutzen", style="red")
         return False
-
     try:
-        from toolboxv2.feature_loader_registry import (
-            _get_registry_url,
-            _load_auth_token,
+        return registry.upload_artifact_to_registry(
+            name=artifact_name,
+            artifact_type=ARTIFACT_TYPE,
+            description="ToolBoxV2 standalone CLI binary (Nuitka onefile)",
+            version=version,
+            platform=meta["platform"],
+            architecture=meta["architecture"],
+            file_path=binary,
+            changelog=changelog,
         )
-    except ImportError as e:
-        _p(f"  x feature_loader_registry nicht verfuegbar: {e}", style="red")
-        return False
-
-    token = _load_auth_token()
-    if not token:
-        _p("  x Kein Auth-Token -> tb registry login", style="red")
-        return False
-
-    async def _do_upload() -> bool:
-        async with RegistryClient(registry_url=_get_registry_url()) as client:
-            await client.login(token)
-            if create_if_missing:
-                existing = await client.get_artifact(artifact_name)
-                if existing is None:
-                    _p(f"  Artifact '{artifact_name}' anlegen ...")
-                    await client.create_artifact(
-                        name=artifact_name,
-                        artifact_type=ARTIFACT_TYPE,
-                        description="ToolBoxV2 standalone CLI binary (Nuitka onefile)",
-                    )
-            return await client.upload_artifact_build(
-                name=artifact_name,
-                version=version,
-                platform=meta["platform"],
-                architecture=meta["architecture"],
-                file_path=binary,
-                changelog=changelog,
-            )
-
-    try:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return asyncio.run(_do_upload())
-        # Bereits in einem Loop -> in eigenem Thread ausfuehren
-        import concurrent.futures
-
-        with concurrent.futures.ThreadPoolExecutor() as pool:
-            return pool.submit(asyncio.run, _do_upload()).result(timeout=600)
     except Exception as e:
         _p(f"  x Upload fehlgeschlagen: {e}", style="red")
         return False
@@ -440,6 +398,7 @@ def cmd_standalone(
     artifact_name: str = DEFAULT_ARTIFACT_NAME,
     changelog: str = "",
     entry: Path | None = None,
+    registry=None,
 ) -> list[dict]:
     """Entry point für `tb build standalone`.
 
@@ -452,6 +411,7 @@ def cmd_standalone(
         artifact_name: Registry-Artifact-Name.
         changelog: Changelog für den Upload.
         entry: Alternativer Entry-Point.
+        registry: siehe upload_standalone.
 
     Returns:
         Liste von Result-Dicts pro Target.
@@ -489,6 +449,7 @@ def cmd_standalone(
                 target=tgt,
                 artifact_name=artifact_name,
                 changelog=changelog,
+                registry=registry,
             )
             _p(
                 f"  {'+' if entry_result['uploaded'] else 'x'} "

@@ -67,10 +67,6 @@
       "path": "toolboxv2/utils/system/getting_and_closing_app.py",
       "sha256": "7c9da109eefaa22c2d05b7f8057b22066c2a7853a9e04eb8c77e2a01c4e110a7"
     },
-    "toolboxv2.utils.proxy.proxy_app": {
-      "path": "toolboxv2/utils/proxy/proxy_app.py",
-      "sha256": "27c33273fd3778a87a5a304359e95d0b5e9a3e1b605e910d9ac9639cc31901c4"
-    },
     "toolboxv2.mods.isaa.base.patch.vfs_shell_tool": {
       "path": "toolboxv2/mods/isaa/base/patch/vfs_shell_tool.py",
       "sha256": "f3cc2f65eabf6ccaa7209cc694445e9fd23245abdccbdf8f0f6dccc3468aa06a"

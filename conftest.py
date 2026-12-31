@@ -180,6 +180,9 @@ ONLINE = frozenset({
 })
 
 SLOW = frozenset({
+    # `tb -bg`, `-bgr` und `--kill` als echte Unterprozesse
+    'toolboxv2/tests/test_core/test_utils_umzug.py::DaemonTest',
+    'toolboxv2/tests/test_core/test_utils_umzug.py::KillTest',
     # localUI: `tb local-ui`, Runner und Terminal-Menue als echte Unterprozesse
     'toolboxv2/tb_core/localUI/tests/test_server.py',
     'toolboxv2/tb_core/localUI/tests/test_start.py',
@@ -285,8 +288,6 @@ SLOW = frozenset({
     'toolboxv2/tb_logger/tests/test_send.py::LoudOnceTest::test_outage_one_line_recovery_one_line',
     'toolboxv2/tb_logger/tests/test_send.py::AnswerTest::test_401_loud_once_then_pause',
     # OODA 1: Messung seriell
-    'toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py::TestBrodcast::test_make_known',
-    'toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py::TestBrodcast::test_start_client',
     'toolboxv2/tests/test_core/test_cli_version.py::CliVersionTest::test_version_exits_cleanly',
     'toolboxv2/tests/test_core/test_legacy_env_warning.py::LegacyEnvWarningTest::test_each_set_legacy_env_warns_once_and_is_ignored',
     'toolboxv2/tests/test_core/test_wp3_data_api_strecke.py::TestServerGestoppt::test_gestoppter_server_ist_offline',

@@ -92,7 +92,7 @@ init_onboarding._serve_local_ui(48467)
 # --- Daemon-Pfad: gemeinsame Tray-URL -----------------------------------------
 
 def test_daemon_setzt_tb_tray_url_vor_tray_start():
-    """Der Daemon lauscht auf 6587 - Tray und Tauri müssen dieselbe URL sehen."""
+    """Der Daemon nennt den Workern die Adresse der localUI, bevor das Tray startet."""
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[2] / "toolboxv2" / "__main__.py").read_text(encoding="utf-8")

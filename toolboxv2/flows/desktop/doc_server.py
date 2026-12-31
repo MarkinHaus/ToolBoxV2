@@ -12,7 +12,7 @@ Data comes from DocsSystem (mkdocs.py) — pre-built inverted index,
 no filesystem scanning at request time.
 
 Stack: FastTB + TBJS Paper neo-brutalism
-Run  : `tb doc_server` or `python -m toolboxv2 -fg doc_server`
+Run  : `tb doc_server` or `python -m toolboxv2 -m doc_server`
 """
 
 import asyncio
