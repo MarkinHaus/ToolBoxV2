@@ -340,9 +340,8 @@ class Review:
         job.done("facts")
 
     async def _tests(self, areas: list[str]) -> dict:
-        """Newly red ones, seen twice (S19)."""
-        from toolboxv2.mods.isaa.extras.review import facts
-        from toolboxv2.mods.isaa.extras.review.proof import red_before, run_tests
+        """Newly red ones, seen twice, the second time alone (S19)."""
+        from toolboxv2.mods.isaa.extras.review.proof import run_only, run_tests
         job, judge = self.job, self.judge
         out = {"areas": areas, "tier": "fast + slow" if self.full else "fast", "new_red": [], "old_red": [], "problem": ""}
         if judge.program is None or not areas:
@@ -360,7 +359,7 @@ class Review:
             if known is not None:
                 return set(known)
             box = judge.program.box("old")
-            run = red_before(box, self.old, red, self.full, left())
+            run = run_only(box, "old", self.old, red, self.full, left())
             box.close()
             if run.problem:
                 raise ReviewError(T("alter Stand: {0}", run.problem))
@@ -379,11 +378,13 @@ class Review:
             old_red = before(run.red) if run.red else set()
             red = run.red - old_red
             if red:
-                where = facts.areas(self.new, sorted({x.partition("::")[0] for x in red}))
-                again = run_tests(box, "new", where, self.full, left(), True)
+                again = run_only(box, "new", self.new, red, self.full, left())
                 if again.problem:
                     raise ReviewError(T("zweiter Lauf: {0}", again.problem))
+                if moody := red - again.red:                    # the order decides, not surely the change
+                    job.unchecked(T("Tests, die nur zusammen mit anderen rot sind"), ", ".join(sorted(moody)), blocks=False)
                 red &= again.red
+                red -= before(red) if red else set()            # alone in both states, so that nothing else differs
             box.close()
             self.red = [self._red(x, areas) for x in sorted(red)]
             out.update(new_red=sorted(red), old_red=sorted(old_red))

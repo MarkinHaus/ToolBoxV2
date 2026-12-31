@@ -34,17 +34,17 @@ def run_tests(box, state: str, areas: list[str], full: bool, timeout: float, aga
     return TestRun({m[1] for m in RED.finditer(out)})
 
 
-def red_before(box, old: Path, red: set[str], full: bool, timeout: float) -> TestRun:
-    """Which of these tests are red in `old` too. Only they run there, not everything a second time."""
+def run_only(box, state: str, root: Path, red: set[str], full: bool, timeout: float) -> TestRun:
+    """Which of these tests are red in this state. Only they run, not everything a second time. root: the files of the state."""
     def there(node):
         file, _, rest = node.partition("::")
-        source = facts.text(old, file) if (old / file).is_file() else ""
+        source = facts.text(root, file) if (root / file).is_file() else ""
         return bool(source) and (not rest or rest.rsplit("::", 1)[-1].split("[")[0] in source)
     known = {x for x in red if there(x)}
     if not known:
         return TestRun()
-    box.write("old", ".pytest_cache/v/cache/lastfailed", json.dumps(dict.fromkeys(sorted(known), True)))
-    run = run_tests(box, "old", facts.areas(old, sorted({x.partition("::")[0] for x in known})), full, timeout, again=True)
+    box.write(state, ".pytest_cache/v/cache/lastfailed", json.dumps(dict.fromkeys(sorted(known), True)))
+    run = run_tests(box, state, facts.areas(root, sorted({x.partition("::")[0] for x in known})), full, timeout, again=True)
     return TestRun(run.red & red, run.problem)
 
 

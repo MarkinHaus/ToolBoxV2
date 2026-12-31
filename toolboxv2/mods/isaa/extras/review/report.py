@@ -42,7 +42,7 @@ RULES = {"import": N_("Regel 16, ein Baustein lädt den Altbestand: {0}"),
 
 def from_facts(found: dict, red: list[dict], missing: list[tuple[str, int, str]]) -> list[dict]:
     """What needs no model: the program has seen it itself."""
-    out = [finding("correctness", x["file"], x["line"], T("Test war grün und ist jetzt rot: {0}", x["name"]), T("alt grün, neu zweimal rot"),
+    out = [finding("correctness", x["file"], x["line"], T("Test war grün und ist jetzt rot: {0}", x["name"]), T("alt grün, neu zweimal rot, auch allein"),
                    T("Ursache in der Änderung beheben, nicht den Test anpassen"), command=x["command"], names=[x["id"]]) for x in red]
     out += [finding("correctness", p, line, T("Lädt {0}, diese Datei ist nicht in Git", name), T("Import in Zeile {0}", line),
                     T("{0} mit aufnehmen", name), names=[name]) for p, line, name in missing]

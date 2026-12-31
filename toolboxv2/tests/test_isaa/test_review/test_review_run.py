@@ -297,6 +297,21 @@ class Places(ReviewTest):
         self.assertIsNone(re.search(r"\b(Geprüft|geprüft|Beleg|Vorschlag|Nicht|Auftrag|keiner|schnell|Dateien)\b|[äöüß]", r.text), r.text)
 
 
+class Moody(ReviewTest):
+    def test_red_only_together_with_others_is_no_finding(self):
+        """S19: the order of the tests decides here, so nothing is proven. It is said all the same."""
+        e = self.e
+        e.write(f"{PROBE}/tests/test_moody.py", "from toolboxv2.mods.Probe import prices\n\n\ndef test_moody(request):\n"
+                "    assert len(request.session.items) == 1 or prices.shipping(50) == 0\n")
+        git(e.repo, "add", "-A")
+        git(e.repo, "commit", "-qm", "moody")
+        e.team()
+        e.change()
+        r = e.review()
+        self.assertFalse([f for f in r.data["findings"] if "moody" in json.dumps(f)], r.text)
+        self.assertTrue([x for x in r.data["not_checked"] if "test_moody" in x["reason"]], r.data["not_checked"])
+
+
 class Report(ReviewTest):
     def test_a_finding_is_complete(self):
         """S45, S51-S53: place, proof and proposal, in the report, the JSON and the terminal"""

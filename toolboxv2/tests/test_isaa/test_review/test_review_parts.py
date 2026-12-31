@@ -164,12 +164,12 @@ class Local(Folder):
             commands.append(command)
             return 1, "FAILED t/test_a.py::test_b\n1 failed"
         box = types.SimpleNamespace(run=run, write=lambda state, name, content: written.update({(state, name): content}))
-        got = proof.red_before(box, self.old, {"t/test_a.py::test_b", "t/test_a.py::test_new", "t/test_c.py::test_d"}, False, 1)
+        got = proof.run_only(box, "old", self.old, {"t/test_a.py::test_b", "t/test_a.py::test_new", "t/test_c.py::test_d"}, False, 1)
         self.assertEqual({"t/test_a.py::test_b"}, got.red)
         self.assertEqual([{"t/test_a.py::test_b": True}], [json.loads(x) for x in written.values()])
         self.assertEqual(1, len(commands))
         self.assertIn("--test probe --fast -- --lf", commands[0])
-        self.assertEqual(set(), proof.red_before(box, self.old, {"t/test_c.py::test_d"}, False, 1).red)
+        self.assertEqual(set(), proof.run_only(box, "old", self.old, {"t/test_c.py::test_d"}, False, 1).red)
         self.assertEqual(1, len(commands))
 
     def test_no_keys_in_the_surroundings(self):
