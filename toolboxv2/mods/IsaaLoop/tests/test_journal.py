@@ -81,6 +81,17 @@ class Steps(unittest.TestCase):
         asyncio.run(talk())
         self.assertEqual([("wait", "429: VOLL"), ("think", "SAGT\nDENKT")], [(e["tool"], e["output"]) for e in self.seen])
 
+    def test_long_thinking_is_seen_without_words_too(self):
+        async def ask(**kw):
+            await asyncio.sleep(1.1)
+            return answer()
+        agent = types.SimpleNamespace(a_run_llm_completion=ask, router=types.SimpleNamespace(_rate_limiter=None))
+        be_patient(agent, "m", Clock(), [], self.note)
+        asyncio.run(agent.a_run_llm_completion(tools=[1]))
+        asyncio.run(agent.a_run_llm_completion())       # a side call of isaa
+        self.assertEqual([("think", "")], [(e["tool"], e["output"]) for e in self.seen])
+        self.assertGreater(self.seen[0]["seconds"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -124,7 +124,7 @@ function hint(node, make) {
 const DOES = {files: T`sieht sich die Dateien an`, read: T`liest`, search: T`sucht im Projekt`, write: T`schreibt`, self_test: T`testet das Paket`, web_search: T`sucht im Web`,
   sandbox_shell: T`führt einen Befehl aus`, sandbox_edit: T`ändert eine Datei`, sandbox_view: T`liest`, sandbox_code: T`führt Python aus`, sandbox_browser: T`benutzt den Browser`,
   look: T`sieht sich ein Bild an`, team: T`verteilt Arbeit an Helfer`, submit: T`reicht die Änderung ein`, think: T`überlegt`, wait: T`wartet auf das Modell`};
-const took = v => v < 90 ? Math.max(0, Math.floor(v)) + " s" : `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")} min`;
+const took = v => v < 1 ? "" : v < 90 ? Math.floor(v) + " s" : `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")} min`;
 function steps(box, picture) {                            // box: where the list goes
   const me = {running: [], count: 0, last: 0, over: false, thought: "", waits: ""};
   me.add = events => {
@@ -134,18 +134,18 @@ function steps(box, picture) {                            // box: where the list
       if (e.tool === "begin" || e.tool === "end") { me.over = e.tool === "end"; me.thought = ""; if (me.over) while (me.running.length) close(me.running[0], e); continue; }
       const old = e.output != null && me.running.find(x => e.id ? x.e.id === e.id : x.e.tool === e.tool && x.e.who === e.who);
       if (old) { close(old, e); continue; }
-      if (e.tool === "think") me.thought = e.output;
-      const said = ["think", "wait"].includes(e.tool), time = h("span", {class: "muted"}, said || e.picture ? "" : "…");
+      if (e.tool === "think") me.thought = e.output || me.thought;
+      const said = ["think", "wait"].includes(e.tool), time = h("span", {class: "muted"}, took(e.seconds || 0));
       const row = h("details", {class: "step" + (e.tool === "wait" ? " waits" : ""), open: !!e.picture}, h("summary", {title: new Date(e.t * 1000).toLocaleTimeString(NUM)}, h("span", {}, e.who && h("span", {class: "muted"}, T`Helfer ${e.who}` + " "), h("strong", {}, DOES[e.tool] || e.tool)), h("span", {class: "about muted" + (said ? "" : " code")}, e.about || (said ? e.output : "")), time),
-        e.why && h("div", {class: "said muted"}, e.why), e.picture ? h("img", {src: picture(e.picture), alt: T`Bild, das der Agent angesehen hat`}) : said ? h("div", {class: "said"}, e.output) : h("pre", {}, e.input ?? e.output));
-      const x = {e, row, time}; me.count += e.tool !== "wait"; box.append(row);
+        e.why && h("div", {class: "said muted"}, e.why), e.picture ? h("img", {src: picture(e.picture), alt: T`Bild, das der Agent angesehen hat`}) : said ? e.output && h("div", {class: "said"}, e.output) : h("pre", {}, e.input ?? e.output));
+      const x = {e, row, time}; me.count += !said; box.append(row);
       if (e.input != null) { me.running.push(x); row.classList.add("runs"); }
     }
     if (end && events.length) box.scrollTop = box.scrollHeight;
   };
   function close(x, e) {
     me.running.splice(me.running.indexOf(x), 1); x.row.classList.remove("runs"); x.time.textContent = took(e.t - x.e.t);
-    if (e.failed) { x.row.classList.add("bad"); x.time.prepend(T`Fehler` + " · "); }
+    if (e.failed) { x.row.classList.add("bad"); x.time.textContent = [T`Fehler`, x.time.textContent].filter(Boolean).join(" · "); }
     if (e.output) x.row.append(h("pre", {}, e.output));
   }
   me.tick = () => { for (const x of me.running) x.time.textContent = took(Date.now() / 1000 - x.e.t); };

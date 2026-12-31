@@ -674,7 +674,7 @@ class Tools(MainTool):
         from toolboxv2.mods.isaa.extras.web_helper.web_search import web_search
 
         async def web_search_tool(query: str) -> str:
-            res = web_search(query)
+            res = await web_search(query)
             return await self.mas_text_summaries(str(res), min_length=12000, ref=query)
 
         # advanced web search tool with dorks
