@@ -63,6 +63,8 @@ class Icon:
         return lambda icon, item: threading.Thread(target=run, daemon=True).start()
 
     def note(self, text):
+        if self.shell.quiet(text):
+            return
         try:
             self.icon.notify(text[-250:], "ToolBox")
         except Exception as e:          # a message that cannot be shown is no reason to lose the icon

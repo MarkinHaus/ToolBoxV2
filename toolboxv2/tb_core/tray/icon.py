@@ -66,6 +66,13 @@ class Shell:
         changed, self.seen = now != self.seen, now
         return changed
 
+    def quiet(self, text):
+        """Switched off in the manifest (app.notifications): the message goes to tray.log only."""
+        off = not self.menu.get("notifications", True)
+        if off:
+            print(text, file=sys.stderr, flush=True)
+        return off
+
     def note(self):
         """A message somebody left for the person; '' if none."""
         path = self.info / "tray.note"
