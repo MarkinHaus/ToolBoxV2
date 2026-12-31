@@ -63,4 +63,5 @@ Die übrigen 10 sind Denkfehler ohne passenden Test. Genau dafür sind die Agent
 | F4–F8 in `auto_git_commit` | nur gemeldet, nicht geändert |
 | `en.json` hat auf `master` einen doppelten Schlüssel („Complex-Modell, leer = dasselbe“) | gleicher Text, schadet nicht |
 | `mods/IsaaLoop` fehlte in der Paketliste von `isaa` | ergänzt, sonst fehlt es nach der Installation |
+| `test_cors_policy.py::test_local_origin_and_cli_pass` ist mal rot, mal grün, auch auf `master` | Der Datenspeicher zeigt noch auf einen gelöschten Test-Ordner. Nicht geändert |
 | Phase 9: 10 echte Commits | mindestens 80 % der Funde sollen stimmen |
