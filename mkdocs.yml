@@ -136,6 +136,7 @@ nav:
           - CLI Reference: services/cli.md
           - icli: flows/icli.md
           - MiniCLI & Macros: flows/minicli.md
+          - Code-Review: flows/code_review.md
           - Chains (Flows): flows/chain.md
           - Adaptive Prompt System: flows/adaptive_prompt_system.md
       - Module Development:
