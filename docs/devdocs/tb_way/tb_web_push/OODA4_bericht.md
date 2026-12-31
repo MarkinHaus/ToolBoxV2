@@ -52,6 +52,6 @@ Die roten Tests gab es schon vorher. Ein Teil liegt an dieser Umgebung (Netz ges
 |---|---|
 | Echter Agentenlauf mit Modell, icli und Desktop-App | Schritt 5 |
 | Verwerfen nach 60 s, Warten bis 30 s bei hängendem Prozess | gebaut, ohne Test |
-| Windows, macOS, Wheel, Docker | Schritt 5 |
+| Windows, macOS, Wheel, Docker | Schritt 5 ([`OODA5_bericht.md`](OODA5_bericht.md)) |
 
 **Beim Aktualisieren:** Alle ToolBox-Prozesse neu starten. Ein alter Prozess versteht die Ankündigung großer Nachrichten nicht.
