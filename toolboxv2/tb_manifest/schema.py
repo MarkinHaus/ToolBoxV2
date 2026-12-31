@@ -115,6 +115,7 @@ class AppConfig(BaseModel):
         default="de",
         description="Language of the local web interface and the CLI: de or en"
     )
+    notifications: bool = Field(default=True, description="Messages of the tray icon on the desktop: on or off")
 
 
 class TrayConfig(BaseModel):

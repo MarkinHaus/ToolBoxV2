@@ -74,7 +74,7 @@ def build(procs, app):
 
 def data(was_running=()):
     """For the icon: the menu, what to watch cheaply, and what to tell the person."""
-    from toolboxv2.tb_manifest import info_dir, manifest_file
+    from toolboxv2.tb_manifest import get_manifest, info_dir, manifest_file
     from toolboxv2.tb_web.endpoint import endpoint_file
 
     from ..localCLI import jobs
@@ -88,6 +88,7 @@ def data(was_running=()):
             "pids": [p.pid for p in procs if p.pid],
             "paths": paths, "times": times,
             "enabled": not why_not(),
+            "notifications": get_manifest(reload=True).app.notifications,
             "running": [p.id[4:] for p in procs if p.kind == "job" and p.state == "running"],
             "notes": [f"{j['line']}: {jobs.state(j)}" for j in ended]}
 

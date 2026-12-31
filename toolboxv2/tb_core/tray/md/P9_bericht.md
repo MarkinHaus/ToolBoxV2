@@ -39,6 +39,9 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
 | Datenordner wurde beim Löschen gleich wieder angelegt | Icon blieb nach dem Deinstallieren | großer Testlauf |
 | `tb tray stop` war fertig, kurz bevor das Icon weg war | Direkt danach lebte es noch | großer Testlauf |
 | Punkte in Auftragsnamen wurden ersetzt | „notes txt“ statt „notes.txt“ | Code gelesen |
+| Seite und `tb tray status` zeigten fertige Aufträge, aber nicht alle Dienste | Dienste waren nicht zu finden, „starten“ ging bei Aufträgen nie | dein Bild |
+| Hilfsprozesse von Python galten als Terminal, wenn der Ordner der Installation `toolboxv2` heißt | mehrmals „tb --multiprocessing-fork“ in der Liste | dein Bild |
+| Auf beendete Prozesse wurde weiter gewartet; unter Windows 5 s je Dienst auf eine Bitte, die nicht ankommt | „Beenden“ dauerte mit localUI 14 s, jetzt 3 s (Linux). Meine frühere Erklärung, localUI schließe nicht von selbst, war falsch | gemessen |
 | `tb tray quit` ohne Mensch am Terminal (Windows) | Absturz statt Hinweis auf `--yes` | echtes Windows |
 
 **Im Installer, schon vorher da und behoben**, weil Start nach der Anmeldung und Deinstallieren sonst nicht gehen:
@@ -53,7 +56,8 @@ Windows und macOS prüft ab jetzt `.github/workflows/tray.yml` bei jeder Änderu
 
 | Prüfung | Ergebnis |
 |---|---|
-| `tb --test desktop` | 88 von 88 grün, auf dem letzten Stand des Codes |
+| `tb --test desktop` | 95 von 95 grün, auf dem letzten Stand des Codes |
+| Meldungen | Linux: kommen über D-Bus an · Windows Server 2025: Windows meldet zurück, dass die Meldung erscheint. Mit `app.notifications: off` erscheint auf beiden keine · macOS: `test_macos_shows_a_message`, noch ohne Ergebnis |
 | Speicher im Leerlauf | Linux 18,0 MB · Windows 19,5 MB · macOS 34 bis 56 MB, je nach Lauf. Grenze: 150 MB (von dir gelockert, vorher 35 MB) |
 | Speicher über die Zeit | Wächst nicht: gleich nach 16 Menüwechseln auf Windows (16,5 MB) und macOS (34,0 MB), unter Linux nach 30 (19 bis 21 MB, von Hand) |
 | CPU im Leerlauf | Linux 0,025 % · Windows 0,052 % · macOS 0,039 %. Grenze: 0,3 % |
@@ -79,4 +83,6 @@ Zwei Fehler auf macOS lagen an den Tests, nicht am Tray, und sind dort berichtig
 
 | Punkt | Stand |
 |---|---|
-| „Beenden“ dauert rund 15 s, wenn localUI läuft | schon vor Phase 9 so: localUI schließt nicht von selbst und wird nach 10 s hart beendet |
+| `tb services start daemon` | Der Daemon beendet sich ohne Terminal sofort, auf `master` genauso. Darum hier nur gemeldet |
+| `POST /tray/notify`, `TrayClient.notify()` | Niemand zeigt das an: Das Icon liest es nicht, die App übergeht es. Es ruft auch niemand auf |
+| `mcp`, `p2p`, `llm-gateway` | Enden als Dienst sofort: `mcp` und `p2p` brauchen jemanden am anderen Ende, `llm-gateway` einen Unterbefehl. Das Tray meldet, was sie zuletzt geschrieben haben |

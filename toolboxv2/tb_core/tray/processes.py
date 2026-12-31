@@ -55,7 +55,7 @@ def _what(argv):
         rest = argv[names.index("toolboxv2") + 1:]
     elif names[:1] == ["tb"] or names[1:2] == ["tb"]:
         rest = argv[names.index("tb") + 1:]
-    elif any("toolboxv2" in a for a in argv[:4]):
+    elif any("toolboxv2" in a for a in argv[1:4]):      # not the interpreter: every Python of an installation lies in …/toolboxv2/
         rest = argv[3:]
     else:
         return None
@@ -184,6 +184,14 @@ def find(everything=False):
     return out
 
 
+def overview():
+    """For the page and `tb tray status`: every service, then what else runs. Jobs that ended are not here, F3 has them."""
+    now = find()
+    seen = {p.label: p for p in now if p.kind == "service"}
+    services = [seen.get(n) or Proc(f"service:{n}", n, "service", "stopped") for n in _manager().get_all_status() if n != "tray"]
+    return services + [p for p in now if p.kind != "service" and p.state == "running"]
+
+
 def get(id):
     p = next((p for p in find() if id in (p.id, p.id.partition(":")[2])), None)
     if p is None:
@@ -210,6 +218,23 @@ def start(id):
         time.sleep(0.2)
 
 
+def _wait(procs, seconds):
+    """-> what still runs. One that ended counts as gone, also while its parent has not collected it (a zombie)."""
+    import psutil
+
+    def runs(p):
+        try:
+            return p.is_running() and p.status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return False
+        except psutil.Error:            # not allowed to look: that is no end
+            return True
+    end = time.monotonic() + seconds
+    while (left := [p for p in procs if runs(p)]) and time.monotonic() < end:
+        time.sleep(0.05)
+    return left
+
+
 def _end(pid, since=None):
     """Asks, waits, ends hard; with its _family. -> gone?"""
     import psutil
@@ -223,14 +248,13 @@ def _end(pid, since=None):
         return True
     except psutil.Error as e:
         raise ProcessError(T("PID {0}: {1}", pid, e)) from e
-    _, left = psutil.wait_procs(family[:1], GRACE)
-    left += [c for c in family[1:] if c.is_running()]
+    left = _wait(family[:1], GRACE) + _wait(family[1:], 0)
     for c in left:
         try:
             c.kill()
         except psutil.NoSuchProcess:
             continue
-    return not psutil.wait_procs(left, 3)[1]
+    return not _wait(left, 3)
 
 
 def stop(id):
@@ -246,12 +270,9 @@ def stop(id):
         try:
             job = psutil.Process(p.pid)
             jobs.stop(p.id.partition(":")[2])
-            job.wait(GRACE)
-            ok = True
+            ok = not _wait([job], GRACE) or _end(p.pid)
         except (psutil.NoSuchProcess, ToolError):
             ok = True                   # it ended by itself just now
-        except psutil.TimeoutExpired:
-            ok = _end(p.pid)
     elif p.kind == "service":
         import psutil
         try:
@@ -271,7 +292,7 @@ def stop(id):
             else:
                 import psutil
                 try:
-                    psutil.Process(p.pid).wait(GRACE)
+                    _wait([psutil.Process(p.pid)], GRACE)
                 except psutil.Error:
                     pass
         ok = _end(p.pid, p.since)

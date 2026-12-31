@@ -63,11 +63,11 @@ class Tray(Tool):
 
         from ... import tray
         from ...tray import processes
-        icon, procs = tray.status(), processes.find()
+        icon = tray.status()
         if a.json:
-            print(json.dumps({"icon": icon, "processes": [asdict(p) for p in procs]}))
+            print(json.dumps({"icon": icon, "processes": [asdict(p) for p in processes.find()]}))
             return
-        for p in procs:
+        for p in processes.overview():
             print(f"{'●' if p.state == 'running' else '○'} {p.label:24} {T(processes.KINDS[p.kind]):10} {_state(p):8} "
                   f"{p.pid or '':>8} {_ago(p.since) if p.pid else ''}")
         print(T("Icon: läuft") if icon["running"] else T("Icon: aus. {0}", icon["reason"]))
@@ -140,7 +140,7 @@ class Tray(Tool):
         from ...tray import processes
         rows = [Row(p.id, (p.label, T(processes.KINDS[p.kind]), _state(p), str(p.pid or ""), _ago(p.since) if p.pid else ""),
                     {"running": "ok", "error": "error"}.get(p.state, "off"))
-                for p in processes.find() if query.lower() in f"{p.label} {p.kind}".lower()]
+                for p in processes.overview() if query.lower() in f"{p.label} {p.kind}".lower()]
         return Page("Tray", (T("Name"), T("Art"), T("Zustand"), "PID", T("seit")), tuple(rows[:limit]), total=len(rows))
 
     def _act(self, do):

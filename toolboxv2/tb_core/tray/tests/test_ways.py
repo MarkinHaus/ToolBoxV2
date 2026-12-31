@@ -32,6 +32,68 @@ class QuitThroughLocalUITest(TrayCase):
         self.assertFalse(alive(service) or alive(job))
 
 
+class OverviewTest(TrayCase):
+    """What the page and `tb tray status` list (specs.md §5)."""
+
+    def rows(self):
+        p = self.tray("status")
+        self.assertEqual(0, p.returncode, p.stderr[-1500:])
+        return {" ".join(x.split()[1:2]): x for x in p.stdout.splitlines()}
+
+    def test_every_service_can_be_found_started_and_stopped(self):
+        self.home.python("""
+from toolboxv2.utils.clis.service_manager import ServiceManager
+ServiceManager().configure_service("leise", auto_start=False, custom=True, args=["-c", "Nap", "rest"])
+out(1)""")
+        names = self.home.python("from toolboxv2.utils.clis.service_manager import ServiceManager\n"
+                                 "out(list(ServiceManager().get_all_status()))")
+        rows = self.rows()
+        self.assertGreater(len(names), 5)
+        self.assertEqual([], [n for n in names if n != "tray" and n not in rows])
+        self.assertIn("steht", rows["leise"])
+        self.assertEqual(0, self.tray("proc", "start", "leise").returncode)
+        self.assertIn("läuft", self.rows()["leise"])
+        self.assertEqual(0, self.tray("proc", "stop", "leise").returncode)
+        self.assertIn("steht", self.rows()["leise"])
+
+    def test_of_the_jobs_only_the_running_ones(self):
+        job = self.job()
+        self.assertIn("Auftrag", self.tray("status").stdout)
+        psutil.Process(job).kill()
+        self.gone(job)
+        wait_for(lambda: "Auftrag" not in self.tray("status").stdout, 10, "an ended job is not listed")
+
+    def test_helpers_of_python_are_no_terminal(self):
+        """An installation lies in a folder called toolboxv2; not every Python from there is a `tb`."""
+        from toolboxv2.tb_core.tray.processes import _what
+        python = "/home/x/uv/tools/toolboxv2/bin/python"
+        self.assertIsNone(_what([python, "-c", "from multiprocessing.spawn import spawn_main; spawn_main(parent_pid=1)",
+                                 "--multiprocessing-fork"]))
+        self.assertIsNone(_what([python, "-c", "from multiprocessing.resource_tracker import main;main(5)"]))
+        self.assertEqual(("cli", "tb logs tail"), _what([python, "-m", "toolboxv2", "logs", "tail"]))
+        self.assertEqual("cli", _what([python, "-c", "import sys; from toolboxv2.flows.isaa.icli import run"])[0])
+
+
+@unittest.skipIf(os.name == "nt", "Windows has no zombies")
+class QuickQuitTest(TrayCase):
+
+    def test_one_that_may_not_be_looked_at_has_not_ended(self):
+        from toolboxv2.tb_core.tray.processes import _wait
+        p = psutil.Process()
+        with mock.patch.object(p, "status", side_effect=psutil.AccessDenied(p.pid)):
+            self.assertEqual([p], _wait([p], 0))
+
+    def test_an_ended_one_that_nobody_collected_is_not_waited_for(self):
+        """localUI here is a child of the test, which does not ask for its end."""
+        ui = UI(self.home)
+        self.addCleanup(ui.stop)
+        ui.ready()
+        start = time.monotonic()
+        self.assertEqual(0, self.tray("quit", "--yes").returncode)
+        self.assertLess(time.monotonic() - start, 8)
+        self.assertEqual(psutil.STATUS_ZOMBIE, psutil.Process(ui.proc.pid).status())
+
+
 @BAR
 class IconTest(BarCase):
 
@@ -307,6 +369,41 @@ class ReviewTest(BarCase):
                 self.assertEqual(there, processes.app()["running"], shift)
 
 
+@BAR
+class NotificationsTest(BarCase):
+    """`app.notifications` in the manifest (specs.md §2)."""
+
+    def test_the_switch_works_without_a_new_start(self):
+        self.manifest(app={"profile": "developer", "notifications": False})
+        self.start()
+        log = self.home.path / ".info" / "tray.log"
+        self.job("short")
+        note = self.home.path / ".info" / "tray.note"
+        note.write_text("stumm", encoding="utf-8")
+        for text in ("stumm", "Nap short"):
+            self.bar.until(lambda t=text: t in log.read_text(errors="replace"), 40, f"{text} in the log")
+        self.assertEqual([], self.bar.notes)
+
+        self.manifest(app={"profile": "developer"})                     # on is the default
+        time.sleep(5)
+        note.write_text("laut", encoding="utf-8")
+        self.bar.until(lambda: any("laut" in n for n in self.bar.notes), 5, "a message")
+        self.assertEqual(1, len(self.bar.notes))
+
+
+class NotificationsSwitchTest(TrayCase):
+
+    def test_localui_switches_it(self):
+        ui = UI(self.home)
+        self.addCleanup(ui.stop)
+        ui.ready()
+        self.assertIs(True, ui.http("GET", "/api/local/settings")[1]["tray"]["notifications"])
+        for on in (False, True):
+            code, got = ui.http("POST", "/api/local/tray", {"notifications": on})
+            self.assertEqual((200, on), (code, got["tray"]["notifications"]), got)
+            self.assertIs(on, json.loads(self.tray("menu", "--json").stdout)["notifications"])
+
+
 class JobNameTest(unittest.TestCase):
 
     def test_only_a_function_loses_its_dot(self):
@@ -355,7 +452,7 @@ class SwitchTest(BarCase):
         ui.ready()
         self.bar.icon()
         self.assertIs(True, ui.http("GET", "/tray/state")[1]["icon"])
-        self.assertEqual({"enabled": True, "autostart": False, "reason": ""}, ui.get("settings")["tray"])
+        self.assertEqual({"enabled": True, "autostart": False, "notifications": True, "reason": ""}, ui.get("settings")["tray"])
         entry = self.home.root / "xdg" / "c" / "autostart" / "toolboxv2.desktop"
         for on in (True, False):
             self.assertIs(on, ui.http("POST", "/api/local/tray", {"autostart": on})[1]["tray"]["autostart"])

@@ -3,6 +3,8 @@
 Only with TB_LIVE=1: it operates the menu bar of the machine it runs on and enters a start after login for a moment.
 .github/workflows/tray.yml runs it.
 """
+import contextlib
+import io
 import json
 import os
 import plistlib
@@ -10,9 +12,11 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import psutil
 
@@ -132,10 +136,62 @@ class IconTest(LiveCase):
                     self.assertEqual(0, self.tray("do", f"proc:service:ruhe:{what}").returncode)
                     time.sleep(3)
             return self.memory(icon)
+        start = time.monotonic()
+        self.assertEqual(0, self.tray("proc", "stop", "ruhe").returncode)
+        took = time.monotonic() - start
+        print(f"stopping a service: {took:.1f} s", flush=True)
+        self.assertLess(took, 5)
         first, last = changes(2), changes(8)
         print(f"memory: {first:.1f} MB, 16 menus later {last:.1f} MB", flush=True)
         self.assertLessEqual(last - first, 5)
         self.icon_log_is_empty()
+
+    @unittest.skipIf(WINDOWS, "Windows tells it only to the process of the icon: test_windows_shows_a_message")
+    def test_macos_shows_a_message(self):
+        """For a job that ended (specs.md §2)."""
+        self.start()
+        self.job("short")
+        try:
+            wait_for(lambda: M.shown("Nap short"), 60, "the message on the screen")
+        finally:
+            self.picture("message")
+            print("messages:", M.messages(), flush=True)
+
+    @unittest.skipUnless(WINDOWS, "needs Windows")
+    def test_windows_shows_a_message(self):
+        """Windows calls the icon back when a message is on the screen. So the icon runs in here, with a real job."""
+        from pystray._util import win32
+
+        from toolboxv2.tb_core.tray import icon_pystray
+        from toolboxv2.tb_core.tray.icon import Shell
+        shown, info, said = [], self.home.path / ".info", io.StringIO()
+        info.mkdir(parents=True, exist_ok=True)
+        with mock.patch.dict(os.environ, self.home.env()), contextlib.redirect_stderr(said):
+            icon = icon_pystray.Icon(Shell(info, self.home.cmd("tray")))
+            old = icon.icon._message_handlers[win32.WM_NOTIFY]
+
+            def spy(w, code):
+                if code & 0xFFFF == 0x402:                              # NIN_BALLOONSHOW
+                    shown.append(time.monotonic())
+                return old(w, code)
+            icon.icon._message_handlers[win32.WM_NOTIFY] = spy
+            runs = threading.Thread(target=icon.run)
+            runs.start()
+            try:
+                wait_for(lambda: icon.icon.visible, 30, "the icon")
+                self.job("short")
+                wait_for(lambda: shown, 60, "Windows shows the message")
+                self.manifest(app={"profile": "developer", "notifications": False})
+                wait_for(lambda: icon.shell.menu["notifications"] is False, 15, "switched off")
+                n = len(shown)
+                (info / "tray.note").write_text("stumm", encoding="utf-8")
+                wait_for(lambda: "stumm" in said.getvalue(), 10, "in the log")
+                time.sleep(5)
+                self.assertEqual(n, len(shown))
+            finally:
+                (info / "tray.stop").touch()
+                runs.join(20)
+        self.assertFalse(runs.is_alive())
 
     def test_switched_off_and_on(self):
         icon = self.start()
