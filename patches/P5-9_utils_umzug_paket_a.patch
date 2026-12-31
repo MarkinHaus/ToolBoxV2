@@ -1,0 +1,3640 @@
+diff --git a/conftest.py b/conftest.py
+index c19bd51..a1cc090 100644
+--- a/conftest.py
++++ b/conftest.py
+@@ -180,6 +180,9 @@ ONLINE = frozenset({
+ })
+ 
+ SLOW = frozenset({
++    # `tb -bg`, `-bgr` und `--kill` als echte Unterprozesse
++    'toolboxv2/tests/test_core/test_utils_umzug.py::DaemonTest',
++    'toolboxv2/tests/test_core/test_utils_umzug.py::KillTest',
+     # localUI: `tb local-ui`, Runner und Terminal-Menue als echte Unterprozesse
+     'toolboxv2/tb_core/localUI/tests/test_server.py',
+     'toolboxv2/tb_core/localUI/tests/test_start.py',
+@@ -285,8 +288,6 @@ SLOW = frozenset({
+     'toolboxv2/tb_logger/tests/test_send.py::LoudOnceTest::test_outage_one_line_recovery_one_line',
+     'toolboxv2/tb_logger/tests/test_send.py::AnswerTest::test_401_loud_once_then_pause',
+     # OODA 1: Messung seriell
+-    'toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py::TestBrodcast::test_make_known',
+-    'toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py::TestBrodcast::test_start_client',
+     'toolboxv2/tests/test_core/test_cli_version.py::CliVersionTest::test_version_exits_cleanly',
+     'toolboxv2/tests/test_core/test_legacy_env_warning.py::LegacyEnvWarningTest::test_each_set_legacy_env_warns_once_and_is_ignored',
+     'toolboxv2/tests/test_core/test_wp3_data_api_strecke.py::TestServerGestoppt::test_gestoppter_server_ist_offline',
+diff --git a/docs/devdocs/handoff_review_r8_r9_2026-11.md b/docs/devdocs/handoff_review_r8_r9_2026-11.md
+index 4fdd4f0..dfc0320 100644
+--- a/docs/devdocs/handoff_review_r8_r9_2026-11.md
++++ b/docs/devdocs/handoff_review_r8_r9_2026-11.md
+@@ -57,7 +57,7 @@ Kind-Prozesse erben das → Consumer-Start landet im Sign-in-remote-Flow statt
+ ```powershell
+ # 1) Wheel bauen (Reihenfolge wichtig: feature-zips VOR uv build)
+ Set-Location <repo>
+-python -m toolboxv2.utils.system.ci.ci_build build   # packs features_packed/*.zip incl web
++python -m toolboxv2.tb_core.ci.ci_build build   # packs features_packed/*.zip incl web
+ uv build --wheel --out-dir dist .                    # -> dist/toolboxv2-0.1.29-py3-none-any.whl
+ 
+ # 2) Frische Installation (expliziter -Path, AssumeYes)
+diff --git a/docs/devdocs/tb_way/README.md b/docs/devdocs/tb_way/README.md
+index 58975f2..acd870e 100644
+--- a/docs/devdocs/tb_way/README.md
++++ b/docs/devdocs/tb_way/README.md
+@@ -61,7 +61,7 @@ Nach **jedem** Schritt bekommt der Owner eine anwendbare `.patch`-Datei (`patche
+ 
+ **Start-Prompts für die nächsten Bausteine:** [tb_logger](prompts/tb_logger_start.md) · [tb_com](prompts/tb_com_start.md) · [tb_com Phase 7 (Validierung mit isaa)](prompts/tb_com_phase7_validierung.md) · [tb_data Phase 5 (Tests)](prompts/tb_data_phase5_tests.md) · [tb_data Phase 6 (Implementierung)](prompts/tb_data_phase6_impl.md) · [tb_data Phase 9 (Umstellung)](prompts/tb_data_phase9_umstellung.md). Sie werden in eine neue Session kopiert.
+ 
+-**tb_core:** [OODA 1 Analyse](../../../toolboxv2/tb_core/OODA1_analyse.md) (wartet auf Antworten) · [Bereitschaft und Vorschlag für den Schnitt](tb_core/00_bereitschaft.md)
++**tb_core:** [OODA 1 Analyse](../../../toolboxv2/tb_core/OODA1_analyse.md) (wartet auf Antworten) · [Bereitschaft und Vorschlag für den Schnitt](tb_core/00_bereitschaft.md) · **utils-Umzug:** [Bestand aller utils und CLIs](utils_umzug/P1_bestand.md) · [Entscheidungen und Auswahl Paket B](utils_umzug/P3_entscheidungen.md) · [Bericht](utils_umzug/P5-9_bericht.md)
+ 
+ **CloudM-Umbau:** vorgemerkte Aufgaben aus tb_data (C1–C6, dazu Messwerte) in [`tb_data/specs.md` §19.3](../../../toolboxv2/tb_data/specs.md)
+ 
+diff --git a/docs/devdocs/tb_way/utils_umzug/P1_bestand.md b/docs/devdocs/tb_way/utils_umzug/P1_bestand.md
+new file mode 100644
+index 0000000..0899127
+--- /dev/null
++++ b/docs/devdocs/tb_way/utils_umzug/P1_bestand.md
+@@ -0,0 +1,97 @@
++# utils-Umzug — Phase 1: Bestand
++
++Stand: `34b3bd8` · 2026-12-31 · Lesezeit: 5 Minuten.
++Phasenplan: 1 Bestand · 2 Analyse · 3 Entscheidungen · 4 Specs · 5 Tests · 6 Bauen · 7 Validieren · 8 Umstellen · 9 Validieren.
++
++`toolboxv2/utils`: 92 Dateien, 48.547 Zeilen. „Nutzer“ = Dateien im Produktcode, die das Modul importieren (Tests nicht gezählt).
++
++| Zeichen | Bedeutung |
++|---|---|
++| ✅ | läuft und wird gebraucht |
++| ⚠️ | läuft, hat aber einen Befund |
++| ❌ | defekt |
++| 💤 | ohne echten Nutzer |
++
++## 1. Grundgerüst (`utils/`, `utils/system`): Kandidaten für `tb_core`
++
++| Modul | Zeilen | Nutzer | Aufgabe | Zustand |
++|---|---|---|---|---|
++| `toolbox.py` | 2686 | 81 | `App`: Mods laden, Funktionen ausführen | ⚠️ K1–K12 aus der tb_core-Analyse |
++| `system/types` | 3423 | 86 | `Result`, `RequestData`, `AppArgs`, `AppType` | ⚠️ zu groß, gemischt |
++| `system/getting_and_closing_app` | 142 | 184 | `get_app`, App schließen | ✅ |
++| `system/main_tool` | 184 | 22 | Basisklasse der Mods | ✅ |
++| `system/all_functions_enums` | 571 | 16 | erzeugte Namen aller Funktionen | ✅ erzeugt, nicht von Hand ändern |
++| `system/feature_manager` | 844 | 6 | Features an/aus, Abgleich | ✅ |
++| `system/session` | 576 | 6 | Sitzung gegen die Cloud | ✅ |
++| `system/state_system` | 435 | 5 | Dateistand, Versionen | ✅ |
++| `system/profile` | 159 | 8 | Profil lesen | ✅ |
++| `system/file_handler` | 140 | 9 | verschlüsselter Schlüsselspeicher | ✅ hängt an `security` |
++| `system/interface_registry` | 104 | 3 | registrierte Oberflächen | ✅ |
++| `system/user_apps` | 64 | 4 | Apps je Nutzer | ✅ |
++| `system/cache` | 59 | 4 | Datei- und Speicher-Cache | ✅ |
++| `system/code_paths` | 42 | 12 | Pfade zum Code | ✅ |
++| `system/exe_bg` | 35 | 1 | Programm im Hintergrund starten | ✅ |
++| `system/legacy_value`, `terminal`, `singelton_class` | 45 | 6 / 3 / 12 | kleine Helfer | ✅ |
++| `system/ci/*` | 1757 | 6 | Pakete bauen, Version, Binary | ⚠️ Version im Bericht immer „?“ |
++| `system/ipy_completer` | 75 | **0** | Vervollständigung für IPython | 💤 nur der eigene Test |
++
++## 2. Prozesse und Verbindung
++
++| Modul | Zeilen | Nutzer | Aufgabe | Zustand |
++|---|---|---|---|---|
++| `brodcast/` | 84 | 1 (`EventManager`) | Server im LAN per UDP finden | ❌ Test rot, Port ohne Vorgabe |
++| `proxy/` | 188 | 3 | `App` eines anderen Prozesses über Port 6587 | ❌ Gegenstelle endete sofort |
++| `daemon/` | 425 | 2 | Auto-Start-Dienste, Zustand melden | ❌ endete sofort (P2 §2) |
++
++## 3. Bleibt in utils
++
++| Modul | Zeilen | Nutzer | Aufgabe | Zustand |
++|---|---|---|---|---|
++| **`security/cryp`** | 537 | 27 | Verschlüsselung, Schlüssel | ✅ bleibt (Vorgabe Owner) |
++| `extras/Style` | 770 | 48 | Farben, Spinner im Terminal | ✅ |
++| `extras/mkdocs` | 3806 | 7 | Doku-Index, Suche | ⚠️ `WindowsError` gibt es nur auf Windows |
++| `extras/code_analyzer/*` | 7038 | 4 | `tb analyze` | ✅ |
++| `extras/registry_client` | 2367 | 7 | Mod- und Feature-Registry | ✅ |
++| `extras/notification` | 1269 | 2 | Systemmeldungen | 💤 nur weitergereicht, kein Aufruf gefunden |
++| `extras/db/scoped_storage` | 1070 | 3 | Speicher je Nutzer | ⚠️ überschneidet sich mit `tb_data` |
++| `extras/gateway_live_client` | 838 | **0** | Sprach-Client fürs LLM-Gateway | 💤❌ `pyaudio`, `webrtcvad` nirgends angegeben |
++| `extras/install/*` | 2270 | 2 | Upload und Update in Teilen, ZIP prüfen | ✅ |
++| `extras/depsy` | 601 | 1 | `tb depsy` | ✅ |
++| `extras/dev_runner` | 364 | 1 | Entwicklungsmodus für Mods | ✅ |
++| `extras/base_widget` | 290 | 11 | Widget-Basis | ✅ |
++| `extras/live_debugger` | 174 | 1 | Debugger im Betrieb | ✅ |
++| `extras/pt_spinner_patch`, `gist_control`, `blobs`, `qr`, `show_and_hide_console`, `helper_test_functions` | 394 | 1–8 | kleine Helfer | ✅ |
++| `extras/reqbuilder` | 36 | 1 | `requirements` erzeugen | ❌ Rumpf: „Not Implemented“ |
++
++## 4. CLIs (`utils/clis`)
++
++| Datei | Zeilen | Befehl | Aufgabe | Zustand |
++|---|---|---|---|---|
++| `cli_registry` | 1502 | `tb registry` | Mods suchen, laden, hochladen | ❌ `ags` statt `args` |
++| `service_manager` | 1033 | `tb services` | Dienste starten, stoppen, Autostart | ⚠️ Eintrag `mcp` nennt ein Modul, das es nicht gibt |
++| `cli_worker_manager` | 1033 | `tb workers` | Web-Worker | ✅ |
++| `manifest_cli` | 1006 | `tb manifest` | Manifest lesen, setzen, prüfen | ✅ |
++| `manifest_service_manager` | 322 | über `tb manifest` | Dienste aus dem Manifest | ✅ |
++| `config_wizard` | 1212 | über `tb manifest` | geführte Einrichtung | ✅ |
++| `tauri_cli` | 1309 | `tb gui` | Desktop-App bauen, starten | ✅ |
++| `venv_runner` | 974 | `tb venv` | Python-Umgebungen | ✅ |
++| `user_manager` | 828 | `tb user` | Nutzer verwalten | ⚠️ MinIO-Teile, MinIO gibt es nicht mehr |
++| `cli_jsx_server` | 639 | `tb jsx` | JSX-Entwicklungsserver | ✅ |
++| `llm_gateway_cli` | 551 | `tb llm-gateway` | LLM-Gateway | ✅ |
++| `cli_mkdocs` | 486 | `tb mkdocs` | Doku abfragen | ✅ |
++| `db_cli_manager` | 392 | `tb db` | Datenbank-Status | ⚠️ überschneidet sich mit `tb data` |
++| `docker_image_cli` | 365 | `tb docker-image` | Images bauen | ✅ |
++| `tcm_p2p_cli` | 2187 | `tb p2p` | Tunnel über Rust (`tcm/`) | ⚠️ `tb com` ersetzt es |
++| `cli_printing`, `cli_input`, `cli_oauth` | 703 | — | Ausgabe, Eingabe, Anmeldung | ✅ |
++
++Befehle außerhalb von `utils/clis` mit Befund (`tb <x> --help` für alle 34 ausgeführt):
++
++| Befehl | Befund |
++|---|---|
++| `tb run` | ❌ Modul `utils.clis.tb_lang_cli` gibt es nicht |
++| `tb access --help` | ❌ `KeyError` statt Hilfe |
++| `tb ytss` | ❌ braucht `bottle`, steht in keiner Abhängigkeit |
++| `tb LiveSync` | ⚠️ ohne Terminal: Traceback statt Meldung |
++| `tb version --help` | ⚠️ zeigt nur die Kurzform, Exit 1 |
++
++✅ heißt hier: Import und `--help` laufen, wo möglich auch ein lesender Aufruf (`status`, `list`, `show`). Schreibende Wege wurden nicht einzeln ausgeführt.
+diff --git a/docs/devdocs/tb_way/utils_umzug/P2_analyse.md b/docs/devdocs/tb_way/utils_umzug/P2_analyse.md
+new file mode 100644
+index 0000000..895ab9c
+--- /dev/null
++++ b/docs/devdocs/tb_way/utils_umzug/P2_analyse.md
+@@ -0,0 +1,41 @@
++# utils-Umzug — Phase 2: Analyse
++
++Stand: `34b3bd8` · 2026-12-31 · Lesezeit: 3 Minuten.
++
++## 1. Was an brodcast und proxy hing
++
++| Weg | hing an | Folge |
++|---|---|---|
++| `EventManager` (Mod) | `brodcast` | fällt mit; so steht es schon in tb_com, Specs §13 |
++| `WhatsAppTb` | `EventManager` | umgehängt: läuft ohne |
++| `tb -fg` | `proxy` | fällt mit, einziger Zweck war der Proxy |
++| `tb -bg --kill` | `proxy` | stoppt jetzt den Prozess direkt |
++| Daemon-Server auf Port 6587 | Proxy war der **einzige** Client | Server fällt mit |
++| `security` | an keinem davon | bleibt unberührt |
++
++Ersatz für Aufrufe in einen anderen Prozess ist `tb_com` (`register` / `run`).
++
++## 2. Fundament-Fehler (jeder vor dem Umbau nachgestellt)
++
++| Nr | Fehler | Folge |
++|---|---|---|
++| F1 | Der Daemon wartete nicht, der Prozess lief zu Ende | Dienst `daemon` (Autostart in **allen** Profilen) endete sofort |
++| F2 | `tb -bg` startete `python -bgr` statt `python -m toolboxv2 -bgr` (`__compiled__` war auskommentiert) | Hintergrundprozess kam nie hoch, gemeldet wurde „started“ |
++| F3 | `tb --kill` schrieb zuerst die eigene PID in die Datei, die es dann las | beendete sich selbst (Exit 137), der andere lief weiter |
++| F4 | `--kill` beendete jede PID aus der Datei, auch wenn sie inzwischen einem fremden Programm gehörte | fremdes Programm weg |
++| F5 | Port 6587: Vorgabe `0.0.0.0`, localhost ohne Prüfung; ohne `TB_R_KEY` war `{"key": null}` gültig | **Sicherheitslücke**: wäre für das ganze Netz offen gewesen, sobald F1 allein behoben worden wäre |
++| F6 | `TB_TRAY_URL` zeigte auf 6587, dort antwortet kein HTTP | Worker meldeten ihren Zustand ins Leere |
++| F7 | `ci` suchte die Version am falschen Ort | Bericht zeigte immer „?“ |
++| F8 | `ags` in `cli_registry`; `e` nach dem `except` in `run_command`; `WindowsError` in `mkdocs` | `NameError` genau dann, wenn eine Meldung nötig wäre |
++| F9 | Feature-Listen und `package-data` nannten Dateien, die es nicht gibt | Pakete still unvollständig |
++
++## 3. Was dem Umzug nach tb_core im Weg steht
++
++| Hindernis | Betrifft | Vorschlag |
++|---|---|---|
++| `tb_core` darf nicht aus `utils` importieren (Regel 16) | alles, was noch `get_app`, `Style` oder `cryp` braucht | zuerst Module ohne solche Importe |
++| `file_handler` braucht `security/cryp`, das in utils bleibt | `file_handler`, `session` | Ver- und Entschlüsseln übergeben statt importieren, wie bei `ci` die Registry |
++| `types.py` mischt Ergebnis, Request, App-Typ und Argumente | 86 Nutzer | vor dem Umzug teilen |
++| `toolbox.py` hat K1–K12 | 81 Nutzer | mit dem neuen Kern beheben, nicht im alten (OODA 1) |
++
++**Reihenfolge, die ohne Umwege geht:** `ci` (erledigt) → `code_paths`, `cache`, `exe_bg`, `legacy_value`, `singelton_class`, `terminal` → `user_apps`, `interface_registry`, `profile`, `feature_manager` → `types` teilen → `file_handler`, `session` → `toolbox`.
+diff --git a/docs/devdocs/tb_way/utils_umzug/P3_entscheidungen.md b/docs/devdocs/tb_way/utils_umzug/P3_entscheidungen.md
+new file mode 100644
+index 0000000..810193f
+--- /dev/null
++++ b/docs/devdocs/tb_way/utils_umzug/P3_entscheidungen.md
+@@ -0,0 +1,33 @@
++# utils-Umzug — Phase 3: Entscheidungen
++
++2026-12-31 · Lesezeit: 3 Minuten.
++
++## Paket A: vom Owner vorgegeben, umgesetzt
++
++| Nr | Entscheidung | Herkunft |
++|---|---|---|
++| E1 | `brodcast` raus, mit `EventManager` als einzigem Nutzer | Auftrag; tb_com Specs §13 |
++| E2 | `proxy` raus, mit `tb -fg` und dem Daemon-Port 6587, der nur für ihn da war | Auftrag; Folge |
++| E3 | `security` bleibt in `utils` | Auftrag |
++| E4 | `utils/system/ci` → `tb_core/ci`, ohne Weiterleitung am alten Ort | Auftrag |
++| E5 | Fundament-Fehler F1–F9 behoben | Auftrag |
++
++## Paket B: Auswahl durch den Owner
++
++Nichts davon ist angefasst. Antwort reicht als „B1–B6 ja, B7 nein“.
++
++| Nr | Was | Zeilen | Warum | Empfehlung |
++|---|---|---|---|---|
++| **B1** | `extras/gateway_live_client` | 838 | 0 Nutzer, Pakete fehlen | **löschen** |
++| **B2** | `system/ipy_completer` mit Test | 75 | nur der eigene Test | **löschen** |
++| **B3** | `extras/reqbuilder` | 36 | Rumpf ohne Inhalt; `ModManager` ruft ihn an 4 Stellen | **löschen**, Aufrufe mit |
++| **B4** | Befehl `tb run` | wenige | Modul gibt es nicht | **löschen** |
++| **B5** | `mods/P2PRPCClient`, `P2PRPCServer` | 333 | kein Aufrufer; tb_com Specs §13 | **löschen** |
++| **B6** | `mods/SocketManager` | 1378 | seit Paket A ohne Aufrufer im Produktcode | **löschen**, ein localUI-Test bekommt einen anderen Mod |
++| **B7** | `mods/WebSocketManager` mit `flows/desktop/bgws` | 700 | nur der Flow nutzt ihn; tb_com Specs §13 | **löschen** |
++| **B8** | `tb p2p`, `clis/tcm_p2p_cli`, `tcm/` (Rust) | 2836 | `tb com` ersetzt es | **löschen**, sobald du keinen Tunnel mehr damit betreibst |
++| **B9** | MinIO-Teile in `tb user` | 91 Stellen | MinIO gibt es nicht mehr; auch `minio` in der `mini`-Feature-Liste | **löschen** |
++| **B10** | `extras/notification` | 1269 | kein Aufruf gefunden | **erst fragen**: nutzt ein eigener Mod es? |
++| **B11** | `tb db` | 392 | überschneidet sich mit `tb data` | **behalten**, bis `tb data` alles kann |
++
++Reparieren statt löschen, eigener kleiner Schritt: `tb access --help`, `tb LiveSync` ohne Terminal, `tb ytss` (Abhängigkeit `bottle`), Dienst-Eintrag `mcp`.
+diff --git a/docs/devdocs/tb_way/utils_umzug/P5-9_bericht.md b/docs/devdocs/tb_way/utils_umzug/P5-9_bericht.md
+new file mode 100644
+index 0000000..1d0d1a9
+--- /dev/null
++++ b/docs/devdocs/tb_way/utils_umzug/P5-9_bericht.md
+@@ -0,0 +1,48 @@
++# utils-Umzug, Paket A — Bericht Phase 5 bis 9
++
++2026-12-31 · Lesezeit: 3 Minuten. Vergleichsstand: `34b3bd8`.
++
++## 5 Tests
++
++`test_core/test_utils_umzug.py`, 17 Tests: „weg ist weg“, Listen ohne tote Einträge, `ci`, Daemon und `--kill` als echte Prozesse. Vor dem Umbau rot, danach grün.
++
++## 6 Gebaut
++
++| Teil | Ergebnis |
++|---|---|
++| `brodcast`, `proxy`, `EventManager`, `tb -fg`, Port 6587 | entfernt, mit ihren Tests |
++| `utils/system/ci` | → `tb_core/ci`, ohne Import aus altem Code, Texte in zwei Sprachen |
++| Daemon | bleibt laufen, hat keinen Port, endet sauber |
++| F1–F9 ([Analyse](P2_analyse.md)) | behoben |
++| `utils` | 48.547 → 46.234 Zeilen, 92 → 82 Dateien |
++
++## 7 Validiert
++
++| Prüfung | Ergebnis |
++|---|---|
++| Bereiche core, mini, clis, web, localui, desktop, manifest, data, repo, container | **neu rot: 0** (68 vorher wie nachher rot) |
++| isaa, isaa_loop, isaa_ui, exotic, videoflow, tb_logger, com, kurse | 180 vorher wie nachher rot, dazu 3 nur nachher: `test_web_search`. **Nicht vom Umbau**: mit `test_without_litellm` im selben Prozess sind sie auch auf dem alten Stand rot |
++| `registry`, `llm_gateway` | nicht gelaufen: brauchen ein eigenes venv in ihrem Ordner; ihr Code ist unberührt |
++| Gegenproben: 8 Mal Code kaputt gemacht | 8 Mal rot |
++| Wheel gebaut | `tb_core/ci` drin; `brodcast`, `proxy`, `EventManager`, `system/ci` nicht mehr |
++| 14 Befehle echt ausgeführt | kein Traceback; `-fg` abgelehnt (Exit 2) |
++
++Der erste Lauf hatte einen neuen roten Test: In `tb_core` gilt Regel 15, die Texte von `ci` waren nur deutsch. Behoben.
++
++Die 68 alten roten kommen meist aus dieser Umgebung (kein passender Browser, `apt`, `nix`). Echter alter Fund: zwei Texte in `live_obs_server.py` haben keine englische Fassung. Zweiter: `test_without_litellm` verändert den Prozess für die Tests danach.
++
++## 8 Umgestellt
++
++Aufrufer: `__main__`, `tauri_cli`, `main_tool`, `WhatsAppTb`, `ModManager` (Vorlage), `bgws`, Feature-Listen, `pyproject.toml`.
++
++**Bruch für eigene Mods:** `from toolboxv2.utils.proxy …`, `utils.brodcast …`, `utils.system.ci …` und `get_mod("EventManager")` gehen nicht mehr. `daemon_app.connect(app)` geht weiter.
++
++## 9 Offen
++
++| Was | Stand |
++|---|---|
++| Windows, macOS, Tauri, Docker | **blockiert**: hier nur Linux ohne Desktop. Betroffen: `tb -bg`, `--kill` |
++| `WhatsAppTb` gegen echtes WhatsApp | **blockiert**: kein Zugang |
++| Upload zu PyPI und Registry | **blockiert**: nur mit Ersatz-Registry getestet |
++| Paket B | wartet auf [Auswahl](P3_entscheidungen.md) |
++| `TOOLBOXV2_BASE_PORT=6587` in `env-template` | gelesen nur noch in `types.py`; Aufräumen mit `types` |
+diff --git a/docs/devdocs/tb_way/utils_umzug/specs.md b/docs/devdocs/tb_way/utils_umzug/specs.md
+new file mode 100644
+index 0000000..06b0f05
+--- /dev/null
++++ b/docs/devdocs/tb_way/utils_umzug/specs.md
+@@ -0,0 +1,34 @@
++# utils-Umzug, Paket A — Specs
++
++Source of Truth. 2026-12-31 · Lesezeit: 2 Minuten. Tests: `toolboxv2/tests/test_core/test_utils_umzug.py`.
++
++## 1. Weg ist weg
++
++`utils/brodcast`, `utils/proxy`, `utils/system/ci`, `mods/EventManager`: kein Ordner, kein Import, kein Eintrag in Feature-Listen, Wheel oder Enums. Keine Weiterleitung am alten Ort. `tb -fg` ist ein unbekannter Schalter (Exit 2).
++
++## 2. `tb_core/ci`
++
++| Regel | Inhalt |
++|---|---|
++| Befehle | `tb build …`, `tb version …` unverändert; direkt: `python -m toolboxv2.tb_core.ci.ci_build` |
++| Importe | nichts aus `utils`, `toolbox`, `mods`, `flows` |
++| Registry | wird übergeben: `main(registry=…)`. Ohne sie sagt `ci`, dass nicht hochgeladen wird, und meldet Misserfolg |
++
++Die Registry braucht `upload_feature_to_registry` und `upload_artifact_to_registry` (beide in `feature_loader_registry`).
++
++## 3. Daemon
++
++| Aufruf | Verhalten |
++|---|---|
++| `tb -bgr` (Dienst `daemon`) | startet Auto-Start-Dienste, meldet Zustand, bleibt, bis SIGTERM oder SIGINT kommt; dann Exit 0 |
++| `tb -bg` | startet genau das im Hintergrund, schreibt `bg-<name>.pid` |
++| `tb -bg --kill` | beendet diesen Prozess |
++| Port | **keiner** |
++| Feature `web` fehlt | Meldung auf stderr, Exit 1 |
++
++API: `DaemonApp(app)`, `await start()`, `await connect()` (bleibt bis zum Ende), `await a_exit()`.
++`TB_TRAY_URL` ist die Adresse der localUI (`tb_web.endpoint.local_ui_url`).
++
++## 4. `--kill`
++
++Beendet nur einen Prozess, der jetzt läuft, ein `tb` ist und nicht der eigene. Sonst: Meldung, alte PID-Datei weg, Exit 0.
+diff --git a/pyproject.toml b/pyproject.toml
+index 5ccf393..cb9c3bd 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -51,15 +51,11 @@ toolboxv2 = [
+     "utils/extras/db/**/*",
+     "utils/extras/notification.py",
+     "utils/extras/registry_client.py",
+-    "utils/extras/event_manager.py",
+ 
+     # ── CLI einzelne Files ──
+     "utils/system/profile.py",
+     "utils/clis/config_wizard.py",
+ 
+-    # ── Daemon einzelne Files (exotic) ──
+-    "utils/daemon/daemon_base.py",  # Beispiel
+-
+     # ── Config/Manifest ──
+     "*.yaml",
+     "*.toml",
+diff --git a/tests/gui_tray/test_tauri_cli_and_onboarding.py b/tests/gui_tray/test_tauri_cli_and_onboarding.py
+index 4f22937..050c464 100644
+--- a/tests/gui_tray/test_tauri_cli_and_onboarding.py
++++ b/tests/gui_tray/test_tauri_cli_and_onboarding.py
+@@ -92,7 +92,7 @@ init_onboarding._serve_local_ui(48467)
+ # --- Daemon-Pfad: gemeinsame Tray-URL -----------------------------------------
+ 
+ def test_daemon_setzt_tb_tray_url_vor_tray_start():
+-    """Der Daemon lauscht auf 6587 - Tray und Tauri müssen dieselbe URL sehen."""
++    """Der Daemon nennt den Workern die Adresse der localUI, bevor das Tray startet."""
+     from pathlib import Path
+ 
+     src = (Path(__file__).resolve().parents[2] / "toolboxv2" / "__main__.py").read_text(encoding="utf-8")
+diff --git a/toolboxv2/__main__.py b/toolboxv2/__main__.py
+index 227c145..57aaff7 100644
+--- a/toolboxv2/__main__.py
++++ b/toolboxv2/__main__.py
+@@ -28,7 +28,7 @@ from toolboxv2.flows import flows_dict as flows_dict_func
+ try:
+     from toolboxv2.setup_helper import run_command
+ except ImportError as e:
+-    run_command = lambda x:print(x, f"run_command error {e}")
++    run_command = lambda x, why=str(e): print(x, f"run_command error {why}")
+ from toolboxv2.utils import get_app
+ from toolboxv2.utils.clis.db_cli_manager import cli_db_runner
+ from toolboxv2.utils.clis.user_manager import main as user_manager_main
+@@ -42,20 +42,16 @@ from toolboxv2.utils.clis.cli_input import menu_select, menu_select_async
+ from toolboxv2.tb_core.cliAdapter import names as tool_names
+ from .utils.toolbox import App as TbApp
+ 
+-# ── WEB-Feature: workers, proxy, dashboard ────────────────────────────────────
++# ── WEB-Feature: workers, daemon, dashboard ────────────────────────────────────
+ _WEB_AVAILABLE = False
+ cli_worker_manager = None
+ DaemonApp = None
+-ProxyApp = None
+-a_get_proxy_app = None
+ cli_http_worker = None
+ 
+ if _feature_enabled("web"):
+     try:
+         from toolboxv2.utils.clis.cli_worker_manager import main as cli_worker_manager
+         from toolboxv2.utils.daemon import DaemonApp
+-        from toolboxv2.utils.proxy import ProxyApp
+-        from toolboxv2.utils.system.getting_and_closing_app import a_get_proxy_app
+ 
+         def cli_http_worker():
+             """One web worker without the manager: tb http_worker [--app mod:app] [--host H] [--port N]"""
+@@ -214,7 +210,7 @@ def start(pidname, args, filename):
+     # ponytail: In Nuitka standalone/onefile, sys.executable IS the compiled binary.
+     # Skip python/pythonw swap — spawn self directly without "-m toolboxv2".
+     try:
+-        # __compiled__
++        __compiled__  # noqa: B018 - only the binary has this name; `python -bgr` would start nothing
+         p = run_executable_in_background(sys.executable, sub_args)
+         pid = p.pid
+         with open(filename, "w", encoding="utf8") as f:
+@@ -250,6 +246,16 @@ def start(pidname, args, filename):
+     print(f"Service {pidname} started (PID {pid})")
+ 
+ 
++def _is_other_tb(pid) -> bool:
++    """A `tb` that runs now and is not this one. Systems give the numbers of ended processes away again."""
++    import psutil
++    from toolboxv2.tb_core.tray.processes import _what
++    try:
++        return int(pid) != os.getpid() and bool(_what(psutil.Process(int(pid)).cmdline()))
++    except (ValueError, psutil.Error):
++        return False
++
++
+ def stop(pidfile, pidname):
+     try:
+         with open(pidfile, encoding="utf8") as f:
+@@ -258,7 +264,9 @@ def stop(pidfile, pidname):
+         get_app().logger.error("Process file does not exist")
+         return
+ 
+-    if procID:
++    if not _is_other_tb(procID):
++        os.remove(pidfile)
++    elif procID:
+         if system() == "Windows":
+             subprocess.Popen(["taskkill", "/PID", procID, "/F"],
+                              creationflags=0x08000000 if system() == "Windows" else 0)
+@@ -747,7 +755,6 @@ def show_interactive_guide():
+     │                                                                            │
+     │  Background Mode:                                                          │
+     │    $ tb -bg                       # Run interface in background            │
+-    │    $ tb -fg                       # Run proxy interface in foreground      │
+     │                                                                            │
+     └────────────────────────────────────────────────────────────────────────────┘
+ 
+@@ -1150,13 +1157,6 @@ def parse_args():
+         help="Background runner flag for current process",
+     )
+ 
+-    runtime.add_argument(
+-        "-fg",
+-        "--live-application",
+-        action="store_true",
+-        help="Run proxy interface in foreground",
+-    )
+-
+     runtime.add_argument(
+         "--remote", action="store_true", help="Enable remote access mode"
+     )
+@@ -1722,17 +1722,17 @@ async def setup_app(ov_name=None, App=TbApp):
+         import logging as _bg_log
+         _bg_log.getLogger("bg_runner").info(
+             f"Starting background application tb # {' '.join(sys.argv[1:])}")
+-        daemon_app = await DaemonApp(
+-            tb_app, args.host, args.port if args.port != 5000 else 6587, t=False
+-        )
+-        tb_app.daemon_app = daemon_app
+-        args.live_application = False
+-
+-        # A2: Report daemon presence to tray API
+-        _tray_port = args.port if args.port != 5000 else 6587
+-        _tray_url = f"http://{args.host}:{_tray_port}"
++        if DaemonApp is None:
++            print("The daemon needs the feature 'web'. Enable with: tb manifest enable web", file=sys.stderr)
++            await a_save_closing_app()
++            exit(1)
++        # A2: Report daemon presence to the tray API, which localUI serves
++        from toolboxv2.tb_web.endpoint import local_ui_url
++        _tray_url = local_ui_url()
+         # Single source of truth for the workers that report to the tray API.
+         os.environ["TB_TRAY_URL"] = _tray_url
++        tb_app.daemon_app = DaemonApp(tb_app)
++        await tb_app.daemon_app.start()
+         _tray_client = None
+         try:
+             from toolboxv2.tb_core.tray.api import TrayClient
+@@ -1763,36 +1763,7 @@ async def setup_app(ov_name=None, App=TbApp):
+             if not os.path.exists(pid_file):
+                 print(f"NO background process running for {args.name}")
+             else:
+-                try:
+-                    _ = await ProxyApp(
+-                        tb_app,
+-                        args.host if args.host != "0.0.0.0" else "localhost",
+-                        args.port if args.port != 5000 else 6587,
+-                        timeout=4,
+-                    )
+-                    res = await _.verify()
+-                    if await _.exit_main() != "No data look later":
+-
+-                        stop(pid_file, args.name)
+-                except Exception as e:
+-                    print("Auto Stopping background application")
+-                    stop(pid_file, args.name)
+-                    # tb_app.debug_rains(e)
+-    elif args.live_application:
+-        try:
+-            tb_app = await a_get_proxy_app(
+-                tb_app,
+-                host=args.host if args.host != "0.0.0.0" else "localhost",
+-                port=args.port if args.port != 5000 else 6587,
+-                key=os.getenv("TB_R_KEY", "user@phfrase"),
+-            )
+-        except:
+-            import traceback
+-
+-            print(traceback.format_exc())
+-            tb_app.sprint(
+-                "No bg instance found starting local, to run in the background use -bg"
+-            )
++                stop(pid_file, args.name)
+ 
+     return tb_app, args
+ 
+@@ -1860,7 +1831,7 @@ async def command_runner(tb_app, command, **kwargs):
+         r.print()
+         return r
+ 
+-    spec = "app"  #  if not args.live_application else tb_app.id
++    spec = "app"
+     r = await tb_app.a_run_any(
+         (call.module_name, call.function_name),
+         tb_run_with_specification=spec,
+@@ -1997,6 +1968,12 @@ async def main(App=TbApp, do_exit=True):
+         await a_save_closing_app()
+         return tb_app
+ 
++    if args.background_application_runner and args.modi in ("bg", DEFAULT_MODI) and not args.command:
++        # Nothing else to do here (`tb -bg`, service "daemon"): stay until somebody asks to end.
++        await tb_app.daemon_app.connect()
++        await a_save_closing_app()
++        return tb_app
++
+     if (
+         not args.kill
+         and not args.docker
+@@ -2005,13 +1982,6 @@ async def main(App=TbApp, do_exit=True):
+         and "-m" in sys.argv
+     ):
+         tb_app.save_autocompletion_dict()
+-        if (
+-            args.background_application_runner
+-            and args.modi == "bg"
+-            and hasattr(tb_app, "daemon_app")
+-        ):
+-            await tb_app.daemon_app.online
+-
+         if args.remote:
+             await tb_app.rrun_flows(args.modi, **args.kwargs[0])
+ 
+@@ -2058,12 +2028,17 @@ async def main(App=TbApp, do_exit=True):
+                 print(Style.YELLOW(f"Error stopping workers manager: {e}"))
+ 
+             with open(pid_file, encoding="utf8") as f:
+-                app_pid = f.read()
+-            print(f"Exit app {app_pid}")
+-            if system() == "Windows":
+-                os.system(f"taskkill /pid {app_pid} /F")
++                app_pid = f.read().strip()
++            if not _is_other_tb(app_pid):
++                print("Not running any more")
+             else:
+-                os.system(f"kill -9 {app_pid}")
++                print(f"Exit app {app_pid}")
++                if system() == "Windows":
++                    os.system(f"taskkill /pid {app_pid} /F")
++                else:
++                    os.kill(int(app_pid), signal.SIGKILL)
++        await a_save_closing_app()
++        return tb_app
+ 
+     tb_app.command_failed = False
+     if args.command and not args.background_application:
+@@ -2076,11 +2051,6 @@ async def main(App=TbApp, do_exit=True):
+             if hasattr(result, "is_error") and result.is_error():
+                 tb_app.command_failed = True
+ 
+-    if args.live_application and args.debug:
+-        hide = tb_app.hide_console()
+-        if hide is not None:
+-            await hide
+-
+     if os.path.exists(pid_file):
+         os.remove(pid_file)
+ 
+@@ -2324,10 +2294,10 @@ def runner_setup():
+             "toolboxv2.utils.clis.llm_gateway_cli", fromlist=["cli_llm_gateway"]
+         ).cli_llm_gateway(),
+         "build": lambda: __import__(
+-            "toolboxv2.utils.system.ci.ci_build", fromlist=["main"]
+-        ).main(),
++            "toolboxv2.tb_core.ci.ci_build", fromlist=["main"]
++        ).main(registry=__import__("toolboxv2.feature_loader_registry", fromlist=["upload_feature_to_registry"])),
+         "version": lambda: __import__(
+-            "toolboxv2.utils.system.ci.ci_version", fromlist=["main"]
++            "toolboxv2.tb_core.ci.ci_version", fromlist=["main"]
+         ).main(),
+         "docksh": _run_docksh,
+         "docker-image": lambda: __import__(
+@@ -2521,9 +2491,10 @@ def main_runner():
+                         return
+ 
+                 elif runner_name and not app.alive:
+-                    # `tb --version` prints the version and closes the app inside
++                    # `tb --version`, `tb --kill` and the daemon close the app inside
+                     # main(); there is nothing left to run, and no runner to start.
+-                    if any(a in sys.argv for a in ("-v", "--version", "--get-version")):
++                    if any(a in sys.argv for a in ("-v", "--version", "--get-version", "--kill", "-bgr",
++                                                   "--background-application-runner")):
+                         return
+                     if not '-bg' in sys.argv:
+                         raise ValueError(f"FIX DAS SOFORT WENN RUNNER {runner_name} muss {app.alive=} == TRUE sein")
+diff --git a/toolboxv2/feature_loader_registry.py b/toolboxv2/feature_loader_registry.py
+index 8d64f2e..bc2dfd3 100644
+--- a/toolboxv2/feature_loader_registry.py
++++ b/toolboxv2/feature_loader_registry.py
+@@ -592,6 +592,31 @@ def upload_feature_to_registry(
+         return False
+ 
+ 
++def upload_artifact_to_registry(name: str, artifact_type: str, description: str, version: str, platform: str,
++                                architecture: str, file_path: Path, changelog: str = "") -> bool:
++    """Upload one built binary as an artifact build and create the artifact if it is new (`tb build standalone --upload`)."""
++    from toolboxv2.utils.extras.registry_client import RegistryClient
++
++    token = _load_auth_token()
++    if not token:
++        print("No registry token. Run: tb registry login", file=sys.stderr)
++        return False
++
++    async def upload() -> bool:
++        async with RegistryClient(registry_url=_get_registry_url()) as client:
++            await client.login(token)
++            if await client.get_artifact(name) is None:
++                await client.create_artifact(name=name, artifact_type=artifact_type, description=description)
++            return await client.upload_artifact_build(name=name, version=version, platform=platform,
++                                                      architecture=architecture, file_path=file_path,
++                                                      changelog=changelog)
++
++    # `tb build` runs inside the loop of the CLI: a thread has its own
++    import concurrent.futures
++    with concurrent.futures.ThreadPoolExecutor(1) as pool:
++        return bool(pool.submit(asyncio.run, upload()).result(timeout=600))
++
++
+ # =============================================================================
+ # CHECK FOR UPDATES
+ # =============================================================================
+diff --git a/toolboxv2/features/cli/feature.yaml b/toolboxv2/features/cli/feature.yaml
+index 9d95f10..f5635a1 100644
+--- a/toolboxv2/features/cli/feature.yaml
++++ b/toolboxv2/features/cli/feature.yaml
+@@ -16,7 +16,6 @@ files:
+   - "utils/clis/config_wizard.py"
+   - "utils/clis/db_cli_manager.py"
+   - "utils/clis/docker_image_cli.py"
+-  - "utils/clis/k.py"
+   - "utils/clis/llm_gateway_cli.py"
+   - "utils/clis/manifest_cli.py"
+   - "utils/clis/service_manager.py"
+diff --git a/toolboxv2/features/core/feature.yaml b/toolboxv2/features/core/feature.yaml
+index 4d72d70..057c5bb 100644
+--- a/toolboxv2/features/core/feature.yaml
++++ b/toolboxv2/features/core/feature.yaml
+@@ -17,8 +17,7 @@ files:
+   - "tb_manifest/*"
+   - "tb_logger/*"
+   - "utils/security/*"
+-  - "utils/tbx/*"
+-  - "utils/brodcast/*"
++  - "tb_core/ci/*"
+   # ── Extras (core-subset) ────────────────────────────────────
+   - "utils/extras/Style.py"
+   - "utils/extras/blobs.py"
+@@ -28,7 +27,6 @@ files:
+   - "utils/extras/depsy/*"
+   - "utils/extras/install/*"
+   - "utils/extras/notification.py"
+-  - "utils/extras/keword_matcher.py"
+   - "utils/extras/registry_client.py"
+   - "utils/extras/reqbuilder.py"
+   - "utils/extras/gist_control.py"
+@@ -38,18 +36,10 @@ files:
+   - "utils/extras/mkdocs.py"
+   # ── Core Flows ─────────────────────────────────────────────
+   - "flows/__init__.py"
+-  - "flows/bg.py"
+-  - "flows/core0.py"
+-  - "flows/pyshell.py"
+-  - "flows/minicli.py"
+-  - "flows/adaptive_prompt_system.py"
+-  - "flows/auto_git_commit.py"
+-  - "flows/toolbox_admin.py"
+   # ── Core Mods ──────────────────────────────────────────────
+   - "mods/CloudM/*"
+   - "mods/DB/*"
+   - "mods/__init__.py"
+-  - "flows/core/*"
+ imports:
+   - "toolboxv2.utils.toolbox"
+   - "toolboxv2.flows"
+diff --git a/toolboxv2/features/exotic/feature.yaml b/toolboxv2/features/exotic/feature.yaml
+index e8bc507..3677331 100644
+--- a/toolboxv2/features/exotic/feature.yaml
++++ b/toolboxv2/features/exotic/feature.yaml
+@@ -2,12 +2,10 @@ name: exotic
+ version: "0.1.29"
+ enabled: false
+ immutable: false
+-description: "Exotic utilities — daemon, proxy, scientific computing"
++description: "Exotic utilities — daemon, scientific computing"
+ files:
+   # ── Daemon ─────────────────────────────────────────────────
+   - "utils/daemon/*"
+-  # ── Proxy ──────────────────────────────────────────────────
+-  - "utils/proxy/*"
+   - "flows/exotic/*"
+ imports: []
+ dependencies:
+diff --git a/toolboxv2/flows/desktop/bgws.py b/toolboxv2/flows/desktop/bgws.py
+index ee187c5..3eba586 100644
+--- a/toolboxv2/flows/desktop/bgws.py
++++ b/toolboxv2/flows/desktop/bgws.py
+@@ -21,5 +21,5 @@ async def run(app: App, app_args:AppArgs):
+         app.load_all_mods_in_file(),
+ 
+         app.get_mod("WebSocketManager").start_server(host=app_args.host, port=app_args.port-100),
+-        app.daemon_app.connect(app)
++        app.daemon_app.connect()
+     ])
+diff --git a/toolboxv2/flows/desktop/doc_server.py b/toolboxv2/flows/desktop/doc_server.py
+index 7b708ff..a42153d 100644
+--- a/toolboxv2/flows/desktop/doc_server.py
++++ b/toolboxv2/flows/desktop/doc_server.py
+@@ -12,7 +12,7 @@ Data comes from DocsSystem (mkdocs.py) — pre-built inverted index,
+ no filesystem scanning at request time.
+ 
+ Stack: FastTB + TBJS Paper neo-brutalism
+-Run  : `tb doc_server` or `python -m toolboxv2 -fg doc_server`
++Run  : `tb doc_server` or `python -m toolboxv2 -m doc_server`
+ """
+ 
+ import asyncio
+diff --git a/toolboxv2/flows/isaa/atomic_icli.json b/toolboxv2/flows/isaa/atomic_icli.json
+index d3a3472..9527091 100644
+--- a/toolboxv2/flows/isaa/atomic_icli.json
++++ b/toolboxv2/flows/isaa/atomic_icli.json
+@@ -67,10 +67,6 @@
+       "path": "toolboxv2/utils/system/getting_and_closing_app.py",
+       "sha256": "7c9da109eefaa22c2d05b7f8057b22066c2a7853a9e04eb8c77e2a01c4e110a7"
+     },
+-    "toolboxv2.utils.proxy.proxy_app": {
+-      "path": "toolboxv2/utils/proxy/proxy_app.py",
+-      "sha256": "27c33273fd3778a87a5a304359e95d0b5e9a3e1b605e910d9ac9639cc31901c4"
+-    },
+     "toolboxv2.mods.isaa.base.patch.vfs_shell_tool": {
+       "path": "toolboxv2/mods/isaa/base/patch/vfs_shell_tool.py",
+       "sha256": "f3cc2f65eabf6ccaa7209cc694445e9fd23245abdccbdf8f0f6dccc3468aa06a"
+diff --git a/toolboxv2/mods/Canvas.py b/toolboxv2/mods/Canvas.py
+index fe91685..c7f0d24 100644
+--- a/toolboxv2/mods/Canvas.py
++++ b/toolboxv2/mods/Canvas.py
+@@ -96,7 +96,7 @@ class IdeaSessionData(BaseModel):
+     last_modified: float = PydanticField(default_factory=lambda: float(uuid.uuid4().int & (1 << 32) - 1))
+ 
+ 
+-class Tools(MainTool):  # Removed EventManager for simplicity, as it was causing the issue. Direct SSE is better here.
++class Tools(MainTool):
+     def __init__(self, app: App):
+         self.name = MOD_NAME
+         self.version = VERSION
+diff --git a/toolboxv2/mods/CloudM/ModManager.py b/toolboxv2/mods/CloudM/ModManager.py
+index 557cacf..b4235a5 100644
+--- a/toolboxv2/mods/CloudM/ModManager.py
++++ b/toolboxv2/mods/CloudM/ModManager.py
+@@ -4334,9 +4334,9 @@ async def run(app, _):
+     """
+     app.print(f"Running {NAME} v{version}...")
+ 
+-    # Connect to daemon if available
++    # In the background (tb -bg): stay until the daemon is stopped
+     if hasattr(app, 'daemon_app'):
+-        await app.daemon_app.connect(app)
++        await app.daemon_app.connect()
+ 
+     # Your flow logic here
+     app.print(f"{NAME} flow completed")
+diff --git a/toolboxv2/mods/EventManager/__init__.py b/toolboxv2/mods/EventManager/__init__.py
+deleted file mode 100644
+index 16df72e..0000000
+--- a/toolboxv2/mods/EventManager/__init__.py
++++ /dev/null
+@@ -1,2 +0,0 @@
+-from .module import Tools
+-
+diff --git a/toolboxv2/mods/EventManager/module.py b/toolboxv2/mods/EventManager/module.py
+deleted file mode 100644
+index 3c34cb6..0000000
+--- a/toolboxv2/mods/EventManager/module.py
++++ /dev/null
+@@ -1,789 +0,0 @@
+-import asyncio
+-import os
+-import queue
+-import threading
+-import time
+-import uuid
+-from collections.abc import Callable
+-from concurrent.futures import ThreadPoolExecutor
+-from dataclasses import asdict, dataclass, field
+-from enum import Enum
+-from typing import Any
+-
+-from toolboxv2 import MainTool, Result, Spinner, get_app, get_logger
+-from toolboxv2.utils.brodcast.client import start_client
+-from toolboxv2.utils.brodcast.server import make_known
+-from toolboxv2.utils.daemon import DaemonUtil
+-from toolboxv2.utils.proxy import ProxyUtil
+-from toolboxv2.utils.system.session import get_local_ip
+-
+-def async_test(coro):
+-    def wrapper(*args, **kwargs):
+-        loop = asyncio.new_event_loop()
+-        try:
+-            result = loop.run_until_complete(coro(*args, **kwargs))
+-            # Alle pending tasks noch drainieren
+-            pending = asyncio.all_tasks(loop)
+-            if pending:
+-                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+-            return result
+-        finally:
+-            loop.close()
+-    return wrapper
+-
+-Name = "EventManager"
+-version = "0.0.3"
+-export = get_app(from_=f"{Name}.EXPORT").tb
+-no_test = export(mod_name=Name, test=False, version=version)
+-test_only = export(mod_name=Name, test_only=True, version=version, state=True)
+-to_api = export(mod_name=Name, api=True, version=version)
+-
+-
+-class Scope(Enum):
+-    instance: str = "instance"
+-    local: str = "local"
+-    local_network: str = "local_network"
+-    global_network: str = "global_network"
+-
+-
+-class ExecIn(Enum):
+-    remote: str = "remote"
+-    local: str = "local"
+-
+-
+-class SourceTypes(Enum):
+-    F: str = "Fuction"
+-    R: str = "RunAny"
+-    P: str = "Fuction withe payload"
+-    AF: str = "async Fuction"
+-    AR: str = "async RunAny"
+-    AP: str = "async Fuction withe payload"
+-    S: str = "String"
+-    # D: str = "File"
+-    # E: str = "Event"
+-
+-
+-@dataclass
+-class EventID:
+-    source: str
+-    path: str
+-    ID: str
+-    payload: Any
+-    rpayload: Any
+-
+-    def __str__(self):
+-        return f"ID:{self.ID:-^20} [{self.source:}] - ({self.path:})"
+-
+-    def __init__(self, source, path, ID, payload=None, rpayload=None):
+-        self.source = source
+-        self.path = path
+-        self.ID = ID
+-        self.payload = payload
+-        self.rpayload = rpayload
+-
+-    def set_payload(self, payload):
+-        if not isinstance(payload, str):
+-            try:
+-                payload = str(payload)
+-                self.payloadr = payload
+-            except ValueError:
+-                # raise ValueError("Payload must be a string or converted")
+-                self.payloadr = 'ValueError("Payload must be a string or converted")'
+-        else:
+-            self.rpayload = payload
+-
+-    @classmethod
+-    def crate_empty(cls):
+-        return cls(source="", path="", ID=str(uuid.uuid4()))
+-
+-    @classmethod
+-    def crate_name_as_id(cls, name: str):
+-        return cls(source="", path="", ID=name)
+-
+-    @classmethod
+-    def crate_with_source(cls, source: str):
+-        return cls(source=source, path="E", ID=str(uuid.uuid4()))
+-
+-    @classmethod
+-    def crate(cls, source: str, ID, path="E", payload=None):
+-        return cls(source=source, path=path, ID=ID, payload=payload)
+-
+-    def add_source(self, source):
+-        self.source += ':' + source
+-        return self
+-
+-    def add_path(self, path):
+-        self.path += ':' + path
+-        return self
+-
+-    def get_path(self):
+-        return self.path.split(':')
+-
+-    def get_source(self):
+-        return self.source.split(':')
+-
+-
+-@dataclass
+-class Event:
+-    name: str
+-    source: Callable | str | tuple[str, str]
+-    source_types: SourceTypes = SourceTypes.F
+-    scope: Scope = Scope.local
+-    exec_in: ExecIn = ExecIn.local
+-    event_id: EventID = field(default_factory=EventID.crate_empty())
+-    threaded: bool = False
+-    args: tuple | None = None
+-    kwargs_: dict | None = None
+-
+-    def __eq__(self, other):
+-        if not isinstance(other, Event):
+-            return NotImplemented
+-        return self.event_id.ID == other.event_id.ID
+-
+-    def __hash__(self):
+-        return hash(self.event_id.ID)
+-
+-    def to_dict(self):
+-        if self.source_types.name == SourceTypes.F.name:
+-            raise ValueError("Source types is not supported")
+-
+-        return asdict(self)
+-
+-
+-@dataclass
+-class Rout:
+-    _from: str
+-    _to: str
+-
+-    _from_port: int
+-    _from_host: str
+-
+-    _to_port: int
+-    _to_host: str
+-
+-    routing_function: Callable
+-
+-    @property
+-    def to_host(self):
+-        return self._to_host
+-
+-    @property
+-    def to_port(self):
+-        return self._to_port
+-
+-    async def put_data(self, event_id_data: dict[str, str]):
+-        event_id: EventID = EventID(**event_id_data)
+-        return await self.routing_function(event_id)
+-
+-    def close(self):
+-        """ Close """
+-
+-    # def send(self, e: EventID):
+-    #     return self.put_data(asdict(e))
+-
+-
+-class DaemonRout(DaemonUtil):
+-    def __init__(self, rout: Rout, t=False, name="daemonRoute", on_r=None, on_c=None, unix_socket=False):
+-        host, port = rout.to_host, rout.to_port
+-        super().__init__(class_instance=rout, host=host, port=port, t=t, app=get_app(from_=f"{Name}.Rout.Daemon"),
+-                         peer=False, name=name, on_register=on_r,
+-                         on_client_exit=on_c, unix_socket=unix_socket)
+-
+-
+-class ProxyRout(ProxyUtil):
+-
+-    @classmethod
+-    def toProxy(cls, rout, timeout=10, name="proxyRout", unix_socket=False):
+-        host, port = rout.to_host, rout.to_port
+-        return cls(
+-            class_instance=rout,
+-            host=host,
+-            port=port, timeout=timeout,
+-            app=get_app(from_=f"{Name}.Rout.Proxy"),
+-            remote_functions=["put_data"], peer=False, name=name, unix_socket=unix_socket
+-        )
+-
+-    # def put_data(self, *args, **kwargs):
+-    #     return self.class_instance.put_data(*args, **kwargs)
+-
+-
+-class EventManagerClass:
+-    events: set[Event] = set()
+-    source_id: str
+-    _name: str
+-    _identification: str
+-
+-    routes_client: dict[str, ProxyRout] = {}
+-    routers_servers: dict[str, DaemonRout] = {}
+-    routers_servers_tasks: list[Any] = []
+-    routers_servers_tasks_running_flag: bool = False
+-
+-    receiver_que: queue.Queue
+-    response_que: queue.Queue
+-
+-    def add_c_route(self, name, route: ProxyRout):
+-        self.routes_client[name] = route
+-
+-    async def receive_all_client_data(self):
+-
+-        close_connections = []
+-        add_ev = []
+-        for name, client in self.routes_client.items():
+-            if client.client is None or not client.client.get('alive', False):
+-                close_connections.append(name)
+-                continue
+-            data = client.r
+-
+-            if isinstance(data, str) and data == "No data":
+-                continue
+-            elif isinstance(data, EventID) and len(data.get_source()) != 0:
+-                await self.trigger_event(data)
+-            elif isinstance(data, EventID) and len(data.get_source()) == 0:
+-                print(f"Event returned {data.payload}")
+-                self.response_que.put(data)
+-            elif isinstance(data,
+-                            dict) and 'error' in data and 'origin' in data and 'result' in data and 'info' in data:
+-
+-                self.response_que.put(Result.result_from_dict(**data).print())
+-            elif isinstance(data,
+-                            dict) and 'source' in data and 'path' in data and 'ID' in data and 'identifier' in data:
+-                del data['identifier']
+-                ev_id = EventID(**data)
+-                await self.trigger_event(ev_id)
+-            elif isinstance(data, Event):
+-                print("Event:", str(data.event_id), data.name)
+-                add_ev.append(data)
+-            elif isinstance(data, Result):
+-                self.response_que.put(data.print())
+-            else:
+-                print(f"Unknown Data {data}")
+-
+-        for ev in add_ev:
+-            await self.register_event(ev)
+-
+-        for client_name in close_connections:
+-            print(f"Client {client_name} closing connection")
+-            self.remove_c_route(client_name)
+-
+-    def remove_c_route(self, name):
+-        self.routes_client[name].close()
+-        del self.routes_client[name]
+-
+-    def crate_rout(self, source, addr=None):
+-        if addr is None:
+-            addr = ('0.0.0.0', 6588)
+-        host, port = addr
+-        if isinstance(port, str):
+-            port = int(port)
+-        return Rout(
+-            _from=self.source_id,
+-            _to=source,
+-            _from_port=int(os.getenv("TOOLBOXV2_BASE_PORT", 6588)),
+-            _from_host=os.getenv("TOOLBOXV2_BASE_HOST"),
+-            _to_port=port,
+-            _to_host=host,
+-            routing_function=self.routing_function_router,
+-        )
+-
+-    def __init__(self, source_id, _identification="PN"):
+-        self.bo = False
+-        self.running = False
+-        self.source_id = source_id
+-        self.receiver_que = queue.Queue()
+-        self.response_que = queue.Queue()
+-        self._identification = _identification
+-        self._name = self._identification + '-' + str(uuid.uuid4()).split('-')[1]
+-        self.routes = {}
+-        self.logger = get_logger()
+-
+-    @property
+-    def identification(self) -> str:
+-        return self._identification
+-
+-    @identification.setter
+-    def identification(self, _identification: str):
+-        self.stop()
+-        self._identification = _identification
+-        self._name = self._identification + '-' + str(uuid.uuid4()).split('-')[1]
+-
+-    async def identity_post_setter(self):
+-
+-        do_reconnect = len(list(self.routers_servers.keys())) > 0
+-        if self._identification == "P0":
+-            await self.add_server_route(self._identification, ('0.0.0.0', 6568))
+-        if self._identification == "P0|S0":
+-            await self.add_server_route(self._identification, ('0.0.0.0', 6567))
+-
+-        await asyncio.sleep(0.1)
+-        self.start()
+-        await asyncio.sleep(0.1)
+-        if do_reconnect:
+-            self.reconnect("ALL")
+-
+-    async def open_connection_server(self, port):
+-        await self.add_server_route(self._identification, ('0.0.0.0', port))
+-
+-    def start(self):
+-        self.running = True
+-        threading.Thread(target=async_test(self.receiver), daemon=True).start()
+-
+-    def make_event_from_fuction(self, fuction, name, *args, source_types=SourceTypes.F,
+-                                scope=Scope.local,
+-                                exec_in=ExecIn.local,
+-                                threaded=False, **kwargs):
+-
+-        return Event(source=fuction,
+-                     name=name,
+-                     event_id=EventID.crate_with_source(self.source_id), args=args,
+-                     kwargs_=kwargs,
+-                     source_types=source_types,
+-                     scope=scope,
+-                     exec_in=exec_in,
+-                     threaded=threaded,
+-                     )
+-
+-    async def add_client_route(self, source_id, addr):
+-        if source_id in self.routes_client:
+-            if self.routes_client[source_id].client is None or not self.routes_client[source_id].client.get('alive'):
+-                await self.routes_client[source_id].reconnect()
+-                return True
+-            print("Already connected")
+-            return False
+-        try:
+-            pr = await ProxyRout.toProxy(rout=self.crate_rout(source_id, addr=addr), name=source_id)
+-            await asyncio.sleep(0.1)
+-            await pr.client.get('sender')({"id": self._identification,
+-                                           "continue": False,
+-                                           "key": os.getenv('TB_R_KEY', 'root@remote')})
+-            await asyncio.sleep(0.1)
+-            self.add_c_route(source_id, pr)
+-            return True
+-        except Exception as e:
+-            print(f"Check the port {addr} Sever likely not Online : {e}")
+-            return False
+-
+-    async def add_mini_client(self, name: str, addr: tuple[str, int]):
+-
+-        mini_proxy = await ProxyRout(class_instance=None, timeout=15, app=get_app(),
+-                                     remote_functions=[""], peer=False, name=name, do_connect=False)
+-
+-        async def _(x):
+-            return await self.routers_servers[self._identification].send(x, addr)
+-
+-        mini_proxy.put_data = _
+-        mini_proxy.connect = lambda *x, **_: None
+-        mini_proxy.reconnect = lambda *x, **_: None
+-        mini_proxy.close = lambda *x, **_: None
+-        mini_proxy.client = {'alive': True}
+-        mini_proxy.r = "No data"
+-        self.routes_client[name] = mini_proxy
+-
+-    async def on_register(self, id_, data):
+-        try:
+-            if "unknown" not in self.routes:
+-                self.routes["unknown"] = {}
+-
+-            if id_ != "new_con" and 'id' in data:
+-                id_data = data.get('id')
+-                id_ = eval(id_)
+-                c_host, c_pot = id_
+-                print(f"Registering: new client {id_data} : {c_host, c_pot}")
+-                if id_data not in self.routes_client:
+-                    await self.add_mini_client(id_data, (c_host, c_pot))
+-                    self.routes[str((c_host, c_pot))] = id_data
+-
+-            # print("self.routes:", self.routes)
+-        except Exception as e:
+-            print("Error in on_register", str(e))
+-
+-    def on_client_exit(self, id_):
+-
+-        if isinstance(id_, str):
+-            id_ = eval(id_)
+-
+-        c_name = self.routes.get(id_)
+-
+-        if c_name is None:
+-            return
+-
+-        if c_name in self.routes_client:
+-            self.remove_c_route(c_name)
+-            print(f"Removed route to {c_name}")
+-
+-    async def add_server_route(self, source_id, addr=None):
+-        if addr is None:
+-            addr = ('0.0.0.0', 6588)
+-        try:
+-            self.routers_servers[source_id] = await DaemonRout(rout=self.crate_rout(source_id, addr=addr),
+-                                                               name=source_id,
+-                                                               on_r=self.on_register)
+-            self.routers_servers_tasks.append(self.routers_servers[source_id].online)
+-        except Exception as e:
+-            print(f"Sever already Online : {e}")
+-
+-        if not self.routers_servers_tasks_running_flag:
+-            self.routers_servers_tasks_running_flag = True
+-            threading.Thread(target=self.server_route_runner, daemon=True).start()
+-
+-    def server_route_runner(self):
+-        loop = asyncio.new_event_loop()
+-        asyncio.set_event_loop(loop)
+-
+-        # Sammle alle Ergebnisse zusammen
+-        results = loop.run_until_complete(asyncio.gather(*self.routers_servers_tasks))
+-
+-        for result in results:
+-            print(result)
+-
+-        loop.close()
+-        self.routers_servers_tasks_running_flag = False
+-
+-    async def add_js_route(self, source_id="js:web"):
+-        await self.add_server_route(source_id, ("./web/scripts/tb_socket.sock", 0))
+-
+-    async def register_event(self, event: Event):
+-
+-        if event in self.events:
+-            return Result.default_user_error("Event registration failed Event already registered")
+-
+-        print(f"Registration new Event : {event.name}, {str(event.event_id)}")
+-        self.events.add(event)
+-
+-        if event.scope.name == Scope.instance.name:
+-            return
+-
+-        if event.scope.name == Scope.local.name:
+-            if not self.bo and "P0" not in self.routes_client and os.getenv("TOOLBOXV2_BASE_HOST",
+-                                                                            "localhost") != "localhost":
+-                await self.add_client_route("P0", (os.getenv("TOOLBOXV2_BASE_HOST", "localhost"),
+-                                                   os.getenv("TOOLBOXV2_BASE_PORT", 6568)))
+-                self.bo = True
+-            return
+-
+-        if event.scope.name == Scope.local_network.name:
+-            if self.identification == "P0" and not self.bo:
+-                t0 = threading.Thread(target=self.start_brodcast_router_local_network, daemon=True)
+-                t0.start()
+-            elif not self.bo and "P0" not in self.routes_client and os.getenv("TOOLBOXV2_BASE_HOST",
+-                                                                              "localhost") == "localhost":
+-                self.bo = True
+-                # self.add_server_route(self.identification, ("127.0.0.1", 44667))
+-                with Spinner(message="Sercheing for Rooter instance", count_down=True, time_in_s=6):
+-                    with ThreadPoolExecutor(max_workers=1) as executor:
+-                        t0 = executor.submit(make_known, self.identification)
+-                        try:
+-                            data = t0.result(timeout=6)
+-                        except TimeoutError:
+-                            print("No P0 found in network or on device")
+-                            return
+-                    print(f"Found P0 on {type(data)} {data.get('host')}")
+-                    await self.add_client_route("P0", (data.get("host"), os.getenv("TOOLBOXV2_BASE_PORT", 6568)))
+-            elif not self.bo and "P0" not in self.routes_client and os.getenv("TOOLBOXV2_BASE_HOST",
+-                                                                              "localhost") != "localhost":
+-                do = await self.add_client_route("P0", (
+-                    os.getenv("TOOLBOXV2_BASE_HOST", "localhost"), os.getenv("TOOLBOXV2_BASE_PORT", 6568)))
+-                self.bo = do
+-                if not do:
+-                    print("Connection failed")
+-                    os.environ["TOOLBOXV2_BASE_HOST"] = "localhost"
+-
+-        if event.scope.name == Scope.global_network.name:
+-            await self.add_server_route(self.source_id, ('0.0.0.0', os.getenv("TOOLBOXV2_REMOTE_PORT", 6587)))
+-
+-    async def connect_to_remote(self, host=os.getenv("TOOLBOXV2_REMOTE_IP"),
+-                                port=os.getenv("TOOLBOXV2_REMOTE_PORT", 6587)):
+-        await self.add_client_route("S0", (host, port))
+-
+-    def start_brodcast_router_local_network(self):
+-        self.bo = True
+-
+-        # print("Starting brodcast router 0")
+-        router = start_client(get_local_ip())
+-        # print("Starting brodcast router 1")
+-        # next(router)
+-        # print("Starting brodcast router")
+-        while self.running:
+-            source_id, connection = next(router)
+-            print(f"Infos :{source_id}, connection :{connection}")
+-            self.routes[source_id] = connection[0]
+-            router.send(self.running)
+-
+-        router.send("e")
+-        router.close()
+-
+-    def _get_event_by_id_or_name(self, event_id: str or EventID):
+-        if isinstance(event_id, str):
+-            events = [e for e in self.events if e.name == event_id]
+-            if len(events) < 1:
+-                return Result.default_user_error("Event not registered")
+-            event = events[0]
+-
+-        elif isinstance(event_id, EventID):
+-            events = [e for e in self.events if e.event_id.ID == event_id.ID]
+-            if len(events) < 1:
+-                events = [e for e in self.events if e.name == event_id.ID]
+-            if len(events) < 1:
+-                return Result.default_user_error("Event not registered")
+-            event = events[0]
+-
+-        elif isinstance(event_id, Event):
+-            if event_id not in self.events:
+-                return Result.default_user_error("Event not registered")
+-            event = event_id
+-
+-        else:
+-            event = Result.default_user_error("Event not registered")
+-
+-        return event
+-
+-    def remove_event(self, event: Event or EventID or str):
+-
+-        event = self._get_event_by_id_or_name(event)
+-        if isinstance(event, Event):
+-            self.events.remove(event)
+-        else:
+-            return event
+-
+-    async def _trigger_local(self, event_id: EventID):
+-        """
+-        Exec source based on
+-
+-        source_types
+-            F -> call directly
+-            R -> use get_app(str(event_id)).run_any(*args, **kwargs)
+-            S -> evaluate string
+-        scope
+-            instance -> _trigger_local
+-            local -> if you ar proxy app run the event through get_app(str(event_id)).run_any(TBEF.EventManager._trigger_local, args=args, kwargs=kwargs, get_result=True)
+-            local_network -> use proxy0 app to communicate withe Daemon0 then local
+-            global_network ->
+-        exec_in
+-        event_id
+-        threaded
+-
+-                       """
+-        event = self._get_event_by_id_or_name(event_id)
+-
+-        if isinstance(event, Result):
+-            event.print()
+-            if self.identification == "P0":
+-                return event
+-            print(f"Routing to P0 {self.events}")
+-            if self.source_id not in self.routes_client:
+-                # self.routers[self.source_id] = DaemonRout(rout=self.crate_rout(self.source_id))
+-                await self.add_client_route("P0", ('127.0.0.1', 6568))
+-            return await self.route_event_id(event_id)
+-
+-        # if event.threaded:
+-        #    threading.Thread(target=self.runner, args=(event, event_id), daemon=True).start()
+-        #    return "Event running In Thread"
+-        # else:
+-
+-        return await self.runner(event, event_id)
+-
+-    async def runner(self, event, event_id: EventID):
+-
+-        if event.kwargs_ is None:
+-            event.kwargs_ = {}
+-        if event.args is None:
+-            event.args = []
+-
+-        if event.source_types.name is SourceTypes.P.name:
+-            return event.source(*event.args, payload=event_id, **event.kwargs_)
+-
+-        if event.source_types.name is SourceTypes.F.name:
+-            return event.source(*event.args, **event.kwargs_)
+-
+-        if event.source_types.name is SourceTypes.R.name:
+-            return get_app(str(event_id)).run_any(mod_function_name=event.source, get_results=True, args_=event.args,
+-                                                  kwargs_=event.kwargs_)
+-
+-        if event.source_types.name is SourceTypes.AP.name:
+-            if 'payload' in event.kwargs_:
+-                if event_id.payload != event.kwargs_['payload']:
+-                    event_id.payload = event.kwargs_['payload']
+-                del event.kwargs_['payload']
+-            print(event.args, event.kwargs_, "TODO: remove")
+-            return await event.source(*event.args, payload=event_id, **event.kwargs_)
+-
+-        if event.source_types.name is SourceTypes.AF.name:
+-            return await event.source(*event.args, **event.kwargs_)
+-
+-        if event.source_types.name is SourceTypes.AR.name:
+-            return await get_app(str(event_id)).run_any(mod_function_name=event.source, get_results=True,
+-                                                        args_=event.args,
+-                                                        kwargs_=event.kwargs_)
+-
+-        if event.source_types.name is SourceTypes.S.name:
+-            return eval(event.source, __locals={'app': get_app(str(event_id)), 'event': event, 'eventManagerC': self})
+-
+-    async def routing_function_router(self, event_id: EventID):
+-
+-        result = await self.trigger_event(event_id)
+-
+-        if result is None:
+-            result = Result.default_user_error("Invalid Event ID")
+-
+-        if isinstance(result, bytes | dict):
+-            pass
+-        elif isinstance(result, Result):
+-            result.result.data_info = str(event_id)
+-        elif isinstance(result, EventID):
+-            result = Result.default_internal_error("Event not found", data=result)
+-        else:
+-            result = Result.ok(data=result, data_info="<automatic>", info=str(event_id.path))
+-
+-        if isinstance(result, str):
+-            result = result.encode()
+-
+-        return result
+-
+-    async def trigger_evnet_by_name(self, name: str):
+-        await self.trigger_event(EventID.crate_name_as_id(name=name))
+-
+-    async def trigger_event(self, event_id: EventID):
+-        """
+-        Exec source based on
+-
+-        source_types
+-            F -> call directly
+-            R -> use get_app(str(event_id)).run_any(*args, **kwargs)
+-            S -> evaluate string
+-        scope
+-            instance -> _trigger_local
+-            local -> if you ar proxy app run the event through get_app(str(event_id)).run_any(TBEF.EventManager._trigger_local, args=args, kwargs=kwargs, get_result=True)
+-            local_network -> use proxy0 app to communicate withe Daemon0 then local
+-            global_network ->
+-        exec_in
+-        event_id
+-        threaded
+-
+-                       """
+-        # print(f"event-id Ptah : {event_id.get_path()}")
+-        # print(f"testing trigger_event for {event_id.get_source()} {event_id.get_source()[-1] == self.source_id} ")
+-        print(str(event_id))
+-        if event_id.get_source()[-1] == self.source_id:
+-            payload = await self._trigger_local(event_id)
+-            event_id.set_payload(payload)
+-            if len(event_id.path) > 1:
+-                event_id.source = ':'.join([e.split(':')[0] for e in event_id.get_path() if e != "E"])
+-                res = await self.route_event_id(event_id)
+-                if isinstance(res, Result):
+-                    res.print()
+-                else:
+-                    print(res)
+-            return payload
+-        return await self.route_event_id(event_id)
+-
+-    async def route_event_id(self, event_id: EventID):
+-
+-        # print(f"testing route_event_id for {event_id.get_source()[-1]}")
+-        if event_id.get_source()[-1] == '*':  # self.identification == "P0" and
+-            responses = []
+-            event_id.source = ':'.join(event_id.get_source()[:-1])
+-            event_id.add_path(f"{self._name}({self.source_id})")
+-            data = asdict(event_id)
+-            for name, rout_ in self.routes_client.items():
+-                if name in event_id.path:
+-                    continue
+-                ret = await rout_.put_data(data)
+-                responses.append(ret)
+-            return responses
+-        route = self.routes_client.get(event_id.get_source()[-1])
+-        # print("route:", route)
+-        if route is None:
+-            route = self.routes_client.get(event_id.get_path()[-1])
+-        if route is None:
+-            return event_id.add_path(("" if len(event_id.get_source()) == 1 else "404#")+self.identification)
+-        time.sleep(0.25)
+-        event_id.source = ':'.join(event_id.get_source()[:-1])
+-        event_id.add_path(f"{self._name}({self.source_id})")
+-        return await route.put_data(asdict(event_id))
+-
+-    async def receiver(self):
+-
+-        t0 = time.time()
+-
+-        while self.running:
+-            time.sleep(0.25)
+-            if not self.receiver_que.empty():
+-                event_id = self.receiver_que.get()
+-                print("Receiver Event", str(event_id))
+-                await self.trigger_event(event_id)
+-
+-            if time.time() - t0 > 5:
+-                await self.receive_all_client_data()
+-                t0 = time.time()
+-
+-    def info(self):
+-        return {"source": self.source_id, "known_routs:": self.routers_servers, "_router": self.routes_client,
+-                "events": self.events}
+-
+-    def stop(self):
+-        self.running = False
+-        list(map(lambda x: x.disconnect(), self.routes_client.values()))
+-        list(map(lambda x: x.stop(), self.routers_servers.values()))
+-
+-    def reconnect(self, name):
+-        if name is None:
+-            pass
+-        elif name in self.routes_client:
+-            self.routes_client[name].reconnect()
+-            return
+-        list(map(lambda x: x.reconnect(), self.routes_client.values()))
+-
+-    async def verify(self, name):
+-        if name is None:
+-            pass
+-        elif name in self.routes_client:
+-            await self.routes_client[name].verify()
+-            return
+-        for x in self.routes_client.values():
+-            await x.verify()
+-
+-
+-class Tools(MainTool, EventManagerClass):
+-    version = version
+-
+-    def __init__(self, app=None):
+-        self.name = Name
+-        self.color = "BLINK"
+-
+-        self.keys = {"mode": "db~mode~~:"}
+-        self.encoding = 'utf-8'
+-        self.tools = {
+-            "name": Name,
+-            "Version": self.get_version,
+-            "startEventManager": self.startEventManager,
+-            "closeEventManager": self.closeEventManager,
+-            "getEventManagerC": self.get_manager,
+-        }
+-        _identification = "PN"
+-        EventManagerClass.__init__(self, f"{self.spec}.{self.app.id}", _identification=_identification)
+-        MainTool.__init__(self,
+-                          load=self.startEventManager,
+-                          v=self.version,
+-                          name=self.name,
+-                          color=self.color,
+-                          on_exit=self.closeEventManager)
+-
+-    def get_version(self):
+-        return self.version
+-
+-    # Exportieren der Scheduler-Instanz für die Nutzung in anderen Modulen
+-    def startEventManager(self):
+-        if self.app.args_sto.background_application_runner:
+-            self.identification = 'P0'
+-        else:
+-            self.identification = self.app.id.split('-')[0]
+-
+-    def closeEventManager(self):
+-        self.stop()
+-        return "closedEventManager"
+-
+-    @export(mod_name=Name, name='startWebEvents', version=version, test=False)
+-    async def startWebEvents(self):
+-        await self.add_js_route()
+-
+-    def get_manager(self) -> EventManagerClass:
+-        return self
+diff --git a/toolboxv2/mods/EventManager/tbConfig.yaml b/toolboxv2/mods/EventManager/tbConfig.yaml
+deleted file mode 100644
+index dd9b062..0000000
+--- a/toolboxv2/mods/EventManager/tbConfig.yaml
++++ /dev/null
+@@ -1,28 +0,0 @@
+-author: ''
+-config_version: '2.0'
+-dependencies_file: ./mods/EventManager/requirements.txt
+-description: ''
+-homepage: ''
+-license: MIT
+-metadata: {}
+-module_name: EventManager
+-module_type: package
+-platforms:
+-  client:
+-    files: []
+-    required: false
+-  common:
+-    files:
+-    - '*'
+-    required: true
+-  desktop:
+-    files: []
+-    required: false
+-  mobile:
+-    files: []
+-    required: false
+-  server:
+-    files: []
+-    required: false
+-version: 0.0.3
+-zip: RST$EventManager&0.1.25§0.0.3.zip
+diff --git a/toolboxv2/mods/WhatsAppTb/module.py b/toolboxv2/mods/WhatsAppTb/module.py
+index 9280d68..e52cbc7 100644
+--- a/toolboxv2/mods/WhatsAppTb/module.py
++++ b/toolboxv2/mods/WhatsAppTb/module.py
+@@ -26,7 +26,7 @@ def on_start(app: App):
+         print("WhatsAppTb No main instance init pleas set envs")
+     if len(managers) > 1:
+         return
+-    manager = AppManager(start_port=8050, port_range=10, em=app.get_mod("EventManager"))
++    manager = AppManager(start_port=8050, port_range=10)
+ 
+     managers.append(manager)
+     verify_token = os.getenv("WHATSAPP_VERIFY_TOKEN", "0000d004567cs890d987")
+diff --git a/toolboxv2/mods/WhatsAppTb/server.py b/toolboxv2/mods/WhatsAppTb/server.py
+index 2715896..c285f70 100644
+--- a/toolboxv2/mods/WhatsAppTb/server.py
++++ b/toolboxv2/mods/WhatsAppTb/server.py
+@@ -29,7 +29,7 @@ logger = get_logger()
+ class AppManager(metaclass=Singleton):
+     pepper = "pepper0"
+ 
+-    def __init__(self, start_port: int = 8000, port_range: int = 10, em=None):
++    def __init__(self, start_port: int = 8000, port_range: int = 10):
+         self.instances: dict[str, dict] = {}
+         self.start_port = start_port
+         self.port_range = port_range
+@@ -41,12 +41,6 @@ class AppManager(metaclass=Singleton):
+         self.forwarders: dict[str, dict] = {}
+         self.runner = lambda :None
+ 
+-        if em is None:
+-            from toolboxv2 import get_app
+-            em = get_app().get_mod("EventManager")
+-        from toolboxv2.mods import EventManager
+-        self.event_manager: EventManager = em.get_manager()
+-
+         # Set up signal handlers for graceful shutdown
+         try:
+             if threading.current_thread() is threading.main_thread():
+diff --git a/toolboxv2/tb_com/md/specs.md b/toolboxv2/tb_com/md/specs.md
+index fbe8b00..a18c19e 100644
+--- a/toolboxv2/tb_com/md/specs.md
++++ b/toolboxv2/tb_com/md/specs.md
+@@ -214,8 +214,8 @@ com:
+ | `ws_bridge`, `EventType.WS_*` | bleiben tb_web, laufen über Kanäle |
+ | Leader-Status, `SYS_RELINQUISH`, Topologie | Leader = Vermittler: `com.is_hub`, `com.release_hub()`, `com.status()` |
+ | `InterfaceRegistry` | Kanäle `ui.*`, F5 damit behoben |
+-| Daemon, Proxy, `SocketManager` | `register` / `run` |
+-| Mod `EventManager`, `brodcast`, `P2PRPC*`, `WebSocketManager`, `ZMQEventBridge` | löschen. `WhatsAppTb` vorher umhängen |
++| Daemon, Proxy (31.12. entfernt), `SocketManager` | `register` / `run` |
++| Mod `EventManager`, `brodcast`, `P2PRPC*`, `WebSocketManager`, `ZMQEventBridge` | löschen. `WhatsAppTb` vorher umhängen. **31.12.: `EventManager` und `brodcast` sind raus, `WhatsAppTb` ist umgehängt** |
+ | `tcm/`, `tb p2p` | löschen, dafür `tb com` |
+ | `com_address` in `tb_manifest` | `com.get_address("global")` |
+ | LiveSync, Obsidian-Sync | unverändert (E25; F16 separat) |
+diff --git a/toolboxv2/tb_core/OODA1_analyse.md b/toolboxv2/tb_core/OODA1_analyse.md
+index 762b2a7..13c9ac3 100644
+--- a/toolboxv2/tb_core/OODA1_analyse.md
++++ b/toolboxv2/tb_core/OODA1_analyse.md
+@@ -77,7 +77,7 @@ Wer diese Namen behält, muss keinen Mod ändern. Von den 25 Optionen des Dekora
+ | Q8 | **Web in `App`?** `tb_web` hängt `ws_send` und `ws_broadcast` schon selbst an die App | Platzhalter und alte Rust-Brücke löschen. `web_context` nach `tb_web`, `run_http` bleibt vorerst in `utils`. Der Kern importiert `tb_web` nie, nur localUI darf es |
+ | Q9 | **Doku-System, Testläufer, Messwerte, OpenAPI** aus `App` und `AppType`? | bleiben in `utils`, die App lädt sie bei Benutzung |
+ | Q10 | **Code ohne Aufrufer** (§3) und `mods_dev`? | löschen, vorher Suche über `getattr` |
+-| Q11 | **Daemon und Proxy** (`utils/daemon`, `utils/proxy`)? | nicht umziehen, `tb_com` ersetzt sie in einem eigenen Schritt |
++| Q11 | **Daemon und Proxy** (`utils/daemon`, `utils/proxy`)? | nicht umziehen, `tb_com` ersetzt sie in einem eigenen Schritt. **31.12.: Proxy ist raus, der Daemon hat keinen Port mehr** ([utils-Umzug](../../docs/devdocs/tb_way/utils_umzug/P3_entscheidungen.md)) |
+ | Q12 | **`print_ok`, `Style`, `Spinner`** im Kern? | nein. Der Kern schreibt über `tb_logger` und eine Ausgabe-Funktion, die `utils` einsetzt |
+ 
+ ## 7. Vorgeschlagene Reihenfolge
+diff --git a/toolboxv2/utils/brodcast/__init__.py b/toolboxv2/tb_core/ci/__init__.py
+similarity index 100%
+rename from toolboxv2/utils/brodcast/__init__.py
+rename to toolboxv2/tb_core/ci/__init__.py
+diff --git a/toolboxv2/utils/system/ci/ci_build.py b/toolboxv2/tb_core/ci/ci_build.py
+similarity index 91%
+rename from toolboxv2/utils/system/ci/ci_build.py
+rename to toolboxv2/tb_core/ci/ci_build.py
+index f794ccd..38cddef 100644
+--- a/toolboxv2/utils/system/ci/ci_build.py
++++ b/toolboxv2/tb_core/ci/ci_build.py
+@@ -32,10 +32,11 @@ from datetime import datetime
+ from pathlib import Path
+ from typing import Any
+ 
+-from toolboxv2 import tb_root_dir
++from ..lang import T
+ 
+-ROOT = tb_root_dir.parent
+-TOOLBOXV2_DIR = ROOT / "toolboxv2"
++
++TOOLBOXV2_DIR = Path(__file__).resolve().parents[2]
++ROOT = TOOLBOXV2_DIR.parent
+ FEATURES_DIR = TOOLBOXV2_DIR / "features"
+ PACKED_DIR = TOOLBOXV2_DIR / "features_packed"
+ DIST_DIR = ROOT / "dist"
+@@ -195,7 +196,7 @@ def cmd_build(only_feature: str | None = None) -> list[dict]:
+     if only_feature:
+         features = {k: v for k, v in features.items() if k == only_feature}
+     if not features:
+-        _p("  ✗ Keine Features gefunden", style="red")
++        _p(T("  ✗ Keine Features gefunden"), style="red")
+         return []
+ 
+     PACKED_DIR.mkdir(parents=True, exist_ok=True)
+@@ -246,7 +247,7 @@ def cmd_build(only_feature: str | None = None) -> list[dict]:
+         stderr_output = e.stderr or ""
+         _p(f"  ✗ Build failed:\n{stderr_output[:3000]}", style="red")
+     except FileNotFoundError:
+-        _p("  ✗ 'build' module nicht installiert → pip install build", style="red")
++        _p(T("  ✗ Modul 'build' nicht installiert → pip install build"), style="red")
+ 
+     return results
+ 
+@@ -261,8 +262,8 @@ def _find_wheel() -> Path | None:
+     if not DIST_DIR.exists():
+         return None
+     wheels = sorted(DIST_DIR.glob("*.whl"), key=lambda p: p.stat().st_mtime)
+-    from toolboxv2 import get_app
+-    version = get_app().version
++    from .ci_version import read_version
++    version = read_version()
+     wheels = [w for w in wheels if version in str(w)]
+     return wheels[-1] if wheels else None
+ 
+@@ -432,7 +433,7 @@ def cmd_test(only_feature: str | None = None, do_build=True) -> list[dict]:
+         cmd_build(only_feature=only_feature)
+     wheel = _find_wheel()
+     if not wheel:
+-        _p("  ✗ Build fehlgeschlagen", style="red")
++        _p(T("  ✗ Build fehlgeschlagen"), style="red")
+         return []
+ 
+     _p(f"  Wheel: {wheel.name}\n")
+@@ -449,7 +450,7 @@ def cmd_test(only_feature: str | None = None, do_build=True) -> list[dict]:
+     if only_feature:
+         test_matrix = [t for t in test_matrix if t["name"] == only_feature]
+         if not test_matrix:
+-            _p(f"  ✗ Feature '{only_feature}' nicht in Matrix", style="red")
++            _p(T("  ✗ Feature '{0}' nicht in Matrix", only_feature), style="red")
+             return []
+     def _test_runner(entry, res, i):
+         # Fix #4: thread crash protection
+@@ -540,12 +541,8 @@ def cmd_report(
+     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+     report_path = REPORT_DIR / f"build_report_{timestamp}.html"
+ 
+-    version = "?"
+-    try:
+-        from ci_version import read_version
+-        version = read_version()
+-    except Exception:
+-        pass
++    from .ci_version import read_version
++    version = read_version()
+ 
+     def _status_badge(ok: bool, r: dict | None = None) -> str:
+         if ok:
+@@ -679,17 +676,17 @@ def cmd_report(
+ # ═════════════════════════════════════════════════════════════════════════════
+ 
+ 
+-def cmd_upload(production: bool = False):
+-    """Upload wheel + sdist via twine."""
++def cmd_upload(production: bool = False, registry=None):
++    """Upload wheel + sdist via twine, then the features to `registry`."""
+     console.rule("UPLOAD")
+ 
+     if not DIST_DIR.exists():
+-        _p("  ✗ dist/ nicht vorhanden — erst 'build' ausführen", style="red")
++        _p(T("  ✗ dist/ nicht vorhanden — erst 'build' ausführen"), style="red")
+         return
+ 
+     files = list(DIST_DIR.glob("*.whl")) + list(DIST_DIR.glob("*.tar.gz"))
+     if not files:
+-        _p("  ✗ Keine Artefakte in dist/", style="red")
++        _p(T("  ✗ Keine Artefakte in dist/"), style="red")
+         return
+ 
+     repo_url = (
+@@ -711,21 +708,24 @@ def cmd_upload(production: bool = False):
+ 
+     try:
+         subprocess.run(args, check=True, cwd=ROOT)
+-        _p(f"\n  ✓ Upload zu {label} erfolgreich")
++        _p(T("\n  ✓ Upload zu {0} erfolgreich", label))
+     except subprocess.CalledProcessError as e:
+-        _p(f"\n  ✗ Upload fehlgeschlagen: {e}", style="red")
++        _p(T("\n  ✗ Upload fehlgeschlagen: {0}", e), style="red")
+     except FileNotFoundError:
+-        _p("  ✗ twine nicht installiert → pip install twine", style="red")
+-    _upload_features_to_registry()
++        _p(T("  ✗ twine nicht installiert → pip install twine"), style="red")
++    _upload_features_to_registry(registry)
++
+ 
+-def _upload_features_to_registry(only_feature: str | None = None):
+-    """Upload packed feature ZIPs to TB Registry."""
++def _upload_features_to_registry(registry, only_feature: str | None = None) -> bool:
++    """Upload packed feature ZIPs to TB Registry. False if one did not arrive.
++
++    registry: what `tb build` hands in (toolboxv2.feature_loader_registry). tb_core must not import it (rule 16).
++    """
+     _p("\n  ── TB Registry ──")
+-    try:
+-        from toolboxv2.feature_loader_registry import upload_feature_to_registry
+-    except ImportError as e:
+-        _p(f"  ✗ feature_loader_registry import failed: {e}", style="red")
+-        return
++    if registry is None:
++        _p(T("  ✗ Keine Registry verbunden → `tb build upload` benutzen"), style="red")
++        return False
++    all_ok = True
+     for name, config in discover_features().items():
+         if only_feature and name != only_feature:
+             continue
+@@ -735,17 +735,23 @@ def _upload_features_to_registry(only_feature: str | None = None):
+         version = config.get("version", "0.0.0")
+         zip_path = PACKED_DIR / f"tbv2-feature-{name}-{version}.zip"
+         if not zip_path.exists():
+-            _p(f"  ✗ {name}@{version}: ZIP fehlt", style="red")
++            _p(T("  ✗ {0}@{1}: ZIP fehlt", name, version), style="red")
++            all_ok = False
+             continue
+         try:
+-            ok = upload_feature_to_registry(
++            ok = registry.upload_feature_to_registry(
+                 feature_name=name,
+                 version=version,
+                 zip_path=zip_path,
+             )
+             _p(f"  {'✓' if ok else '✗'} {name}@{version}", style="" if ok else "red")
+         except Exception as e:
++            ok = False
+             _p(f"  ✗ {name}@{version}: {e}", style="red")
++        all_ok = all_ok and bool(ok)
++    return all_ok
++
++
+ # ═════════════════════════════════════════════════════════════════════════════
+ #  DEPS
+ # ═════════════════════════════════════════════════════════════════════════════
+@@ -826,25 +832,25 @@ def cmd_deps_analyze():
+         also_in = [g for g, names in extra_names.items() if name in names]
+         suffix = f"  (auch in: {', '.join(also_in)})" if also_in else ""
+         _p(f"    {dep}{suffix}")
+-    _p(f"\n  Base hat {len(groups.get('base', []))} deps\n")
+-    _p("  ── Feature Dependencies (aus feature.yaml) ──\n")
++    _p(T("\n  Base hat {0} deps\n", len(groups.get('base', []))))
++    _p(T("  ── Feature Dependencies (aus feature.yaml) ──\n"))
+     for fname, deps in sorted(feature_deps.items()):
+         _p(f"    {fname}: {len(deps)} deps")
+         for d in deps:
+             in_base = "⚠ IN BASE" if _dep_name(d) in base_names else ""
+             _p(f"      {d}  {in_base}")
+         _p("")
+-    _p("  ── Empfehlung: base deps = mini feature ──\n")
++    _p(T("  ── Empfehlung: base deps = mini feature ──\n"))
+     mini_deps = feature_deps.get("mini", [])
+     if mini_deps:
+-        _p("    Sollte in base:")
++        _p(T("    Sollte in base:"))
+         for d in mini_deps:
+             _p(f"      {d}")
+     else:
+-        _p("    (mini feature.yaml hat keine dependencies definiert)")
++        _p(T("    (mini feature.yaml hat keine dependencies definiert)"))
+     bloat = len(groups.get("mini", [])) - len(mini_deps)
+     if bloat > 0:
+-        _p(f"\n    → {bloat} deps könnten aus base entfernt werden")
++        _p(T("\n    → {0} deps könnten aus base entfernt werden", bloat))
+ 
+ 
+ def cmd_deps_update():
+@@ -855,7 +861,7 @@ def cmd_deps_update():
+     for deps in groups.values():
+         for d in deps:
+             all_deps.add(_dep_name(d))
+-    _p(f"  Prüfe {len(all_deps)} packages ...\n")
++    _p(T("  Prüfe {0} Pakete ...\n", len(all_deps)))
+     for dep_name in sorted(all_deps):
+         try:
+             proc = subprocess.run(
+@@ -879,7 +885,7 @@ def cmd_deps_minimize():
+     mini_config = features.get("mini", {})
+     mini_deps = mini_config.get("dependencies", [])
+     if not mini_deps:
+-        _p("  ✗ mini feature.yaml hat keine dependencies", style="red")
++        _p(T("  ✗ mini feature.yaml hat keine dependencies"), style="red")
+         return
+     pyproject_path = ROOT / "pyproject.toml"
+     text = pyproject_path.read_text(encoding="utf-8")
+@@ -890,14 +896,14 @@ def cmd_deps_minimize():
+     pattern = r'(^\[project\].*?^)dependencies\s*=\s*\[.*?\]'
+     updated = re.sub(pattern, rf'\g<1>{new_deps_str}', text, count=1, flags=re.MULTILINE | re.DOTALL)
+     if updated == text:
+-        _p("  ✗ Konnte dependencies Block nicht finden", style="red")
++        _p(T("  ✗ Konnte dependencies Block nicht finden"), style="red")
+         return
+     backup = pyproject_path.with_suffix(".toml.bak")
+     shutil.copy2(pyproject_path, backup)
+     _p(f"  ✓ Backup: {backup.name}")
+     pyproject_path.write_text(updated, encoding="utf-8")
+-    _p(f"  ✓ pyproject.toml base deps auf mini reduziert ({len(mini_deps)} deps)")
+-    _p(f"\n  Neue base deps:")
++    _p(T("  ✓ pyproject.toml base deps auf mini reduziert ({0} deps)", len(mini_deps)))
++    _p(T("\n  Neue base deps:"))
+     for d in mini_deps:
+         _p(f"    {d}")
+ 
+@@ -907,7 +913,7 @@ def cmd_deps_minimize():
+ # ═════════════════════════════════════════════════════════════════════════════
+ 
+ 
+-def main():
++def main(registry=None):
+     parser = argparse.ArgumentParser(
+         description="ToolBoxV2 CI Pipeline",
+         formatter_class=argparse.RawDescriptionHelpFormatter,
+@@ -916,15 +922,15 @@ def main():
+     sub = parser.add_subparsers(dest="command")
+ 
+     p_build = sub.add_parser("build", help="Pack features + create wheel/sdist")
+-    p_build.add_argument("--feature", help="Nur dieses Feature packen (z.B. mini, web)")
++    p_build.add_argument("--feature", help=T("Nur dieses Feature packen (z.B. mini, web)"))
+ 
+     p_test = sub.add_parser("test", help="Build + isolated venv tests per feature")
+-    p_test.add_argument("--feature", help="Nur dieses Feature testen (z.B. mini, web)")
++    p_test.add_argument("--feature", help=T("Nur dieses Feature testen (z.B. mini, web)"))
+ 
+     p_upload = sub.add_parser("upload", help="Upload to PyPI + Registry")
+     p_upload.add_argument("--test", action="store_true", help="Upload to test.pypi.org")
+     p_upload.add_argument("--prod", action="store_true", help="Upload to pypi.org")
+-    p_upload.add_argument("--feature", help="Nur dieses Feature zur Registry (skip PyPI)")
++    p_upload.add_argument("--feature", help=T("Nur dieses Feature zur Registry (ohne PyPI)"))
+ 
+     p_deps = sub.add_parser("deps", help="Dependency management")
+     p_deps.add_argument("--analyze", action="store_true", help="Show dependency map")
+@@ -938,7 +944,7 @@ def main():
+ 
+     # standalone (Nuitka onefile)
+     try:
+-        from toolboxv2.utils.system.ci.ci_standalone import TARGETS, detect_current_target
++        from .ci_standalone import TARGETS, detect_current_target
+         target_choices = list(TARGETS)
+         default_target = detect_current_target()
+     except Exception:
+@@ -990,13 +996,13 @@ def main():
+ 
+     elif args.command == "upload":
+         if args.feature:
+-            _upload_features_to_registry(only_feature=args.feature)
++            _upload_features_to_registry(registry, only_feature=args.feature)
+         elif args.prod:
+-            cmd_upload(production=True)
++            cmd_upload(production=True, registry=registry)
+         elif args.test:
+-            cmd_upload(production=False)
++            cmd_upload(production=False, registry=registry)
+         else:
+-            _p("  Spezifiziere --test, --prod oder --feature", style="red")
++            _p(T("  Bitte --test, --prod oder --feature angeben"), style="red")
+ 
+     elif args.command == "deps":
+         if args.analyze:
+@@ -1018,16 +1024,17 @@ def main():
+         has_test_fail = any(not r.get("passed", False) for r in test_results if r)
+         has_build_fail = any(r.get("action") == "failed" for r in build_results)
+         if args.prod:
+-            cmd_upload(production=True)
++            cmd_upload(production=True, registry=registry)
+         elif args.test:
+-            cmd_upload(production=False)
++            cmd_upload(production=False, registry=registry)
+         # Nuitka standalone build + upload
+         try:
+-            from toolboxv2.utils.system.ci.ci_standalone import cmd_standalone
++            from .ci_standalone import cmd_standalone
+             _p("\n  Standalone build ...")
+             cmd_standalone(
+                 features=["mini"],
+                 upload=bool(args.prod or args.test),
++                registry=registry,
+             )
+         except Exception as e:
+             _p(f"  ! Standalone build skipped: {e}", style="yellow")
+@@ -1036,13 +1043,14 @@ def main():
+             sys.exit(1)
+ 
+     elif args.command == "standalone":
+-        from toolboxv2.utils.system.ci.ci_standalone import cmd_standalone
++        from .ci_standalone import cmd_standalone
+         cmd_standalone(
+             features=[f.strip() for f in args.features.split(",")],
+             target=args.target,
+             all_targets=args.all_targets,
+             upload=args.upload,
+             artifact_name=args.artifact_name,
++            registry=registry,
+         )
+ 
+     console.rule("Done")
+diff --git a/toolboxv2/utils/system/ci/ci_standalone.py b/toolboxv2/tb_core/ci/ci_standalone.py
+similarity index 83%
+rename from toolboxv2/utils/system/ci/ci_standalone.py
+rename to toolboxv2/tb_core/ci/ci_standalone.py
+index eb9d669..2b1f3b1 100644
+--- a/toolboxv2/utils/system/ci/ci_standalone.py
++++ b/toolboxv2/tb_core/ci/ci_standalone.py
+@@ -26,7 +26,8 @@ import subprocess
+ import sys
+ from pathlib import Path
+ 
+-from toolboxv2.utils.system.ci.ci_build import (
++from ..lang import T
++from .ci_build import (
+     ROOT,
+     TOOLBOXV2_DIR,
+     _p,
+@@ -187,7 +188,7 @@ def resolve_feature_files(
+                 include_modules.add(mod)
+ 
+     if missing:
+-        _p(f"  ! Unbekannte Features ignoriert: {', '.join(missing)}", style="yellow")
++        _p(T("  ! Unbekannte Features ignoriert: {0}", ", ".join(missing)), style="yellow")
+ 
+     # Nicht angeforderte Features explizit nicht folgen
+     return include_modules, include_packages, data_dirs, pip_deps
+@@ -260,25 +261,24 @@ def build_nuitka_onefile(
+     """
+     target = target or detect_current_target()
+     if target not in TARGETS:
+-        _p(f"  x Unbekanntes Target: {target}", style="red")
++        _p(T("  x Unbekanntes Target: {0}", target), style="red")
+         return None
+ 
+     current = detect_current_target()
+     if target != current:
+         _p(
+-            f"  ! Nuitka kann nicht cross-compilen "
+-            f"(laufend: {current}, angefordert: {target})",
++            T("  ! Nuitka baut nur für das eigene System (hier: {0}, angefordert: {1})", current, target),
+             style="yellow",
+         )
+         return None
+ 
+     if not _nuitka_available():
+-        _p("  x Nuitka nicht installiert -> pip install nuitka", style="red")
++        _p(T("  x Nuitka nicht installiert -> pip install nuitka"), style="red")
+         return None
+ 
+     entry = entry or DEFAULT_ENTRY
+     if not entry.is_file():
+-        _p(f"  x Entry-Point fehlt: {entry}", style="red")
++        _p(T("  x Entry-Point fehlt: {0}", entry), style="red")
+         return None
+ 
+     output_dir = output_dir or STANDALONE_DIR
+@@ -314,19 +314,19 @@ def build_nuitka_onefile(
+         cmd += extra_args
+     cmd.append(str(entry))
+ 
+-    _p(f"\n  Nuitka: {len(cmd)} Argumente, Build startet ...")
++    _p(T("\n  Nuitka: {0} Argumente, Build startet ...", len(cmd)))
+     try:
+         subprocess.run(cmd, check=True, cwd=ROOT)
+     except subprocess.CalledProcessError as e:
+-        _p(f"  x Nuitka Build fehlgeschlagen (exit {e.returncode})", style="red")
++        _p(T("  x Nuitka Build fehlgeschlagen (exit {0})", e.returncode), style="red")
+         return None
+     except KeyboardInterrupt:
+-        _p("  x Build abgebrochen", style="red")
++        _p(T("  x Build abgebrochen"), style="red")
+         return None
+ 
+     result = output_dir / binary_name
+     if not result.is_file():
+-        _p(f"  x Binary nicht gefunden: {result}", style="red")
++        _p(T("  x Binary nicht gefunden: {0}", result), style="red")
+         return None
+ 
+     size_mb = result.stat().st_size / (1024 * 1024)
+@@ -343,83 +343,41 @@ def upload_standalone(
+     target: str,
+     artifact_name: str = DEFAULT_ARTIFACT_NAME,
+     changelog: str = "",
+-    create_if_missing: bool = True,
++    registry=None,
+ ) -> bool:
+     """Lade ein Standalone-Binary als Registry-Artifact-Build hoch.
+ 
+-    Nutzt RegistryClient.upload_artifact_build().
+-
+     Args:
+         binary: Pfad zum Binary.
+         version: Versions-String.
+         target: Target-Key aus TARGETS (liefert platform + architecture).
+-        artifact_name: Registry-Artifact-Name.
++        artifact_name: Registry-Artifact-Name, wird bei Bedarf angelegt.
+         changelog: Changelog-Text.
+-        create_if_missing: Artifact anlegen wenn 404.
++        registry: toolboxv2.feature_loader_registry, von `tb build` übergeben (Regel 16).
+ 
+     Returns:
+         True bei Erfolg.
+     """
+-    import asyncio
+-
+     meta = TARGETS.get(target)
+     if not meta:
+-        _p(f"  x Unbekanntes Target: {target}", style="red")
++        _p(T("  x Unbekanntes Target: {0}", target), style="red")
+         return False
+-
+-    try:
+-        from toolboxv2.utils.extras.registry_client import RegistryClient
+-    except ImportError as e:
+-        _p(f"  x registry_client nicht verfuegbar: {e}", style="red")
++    if registry is None:
++        _p(T("  x Keine Registry verbunden -> `tb build standalone --upload` benutzen"), style="red")
+         return False
+-
+     try:
+-        from toolboxv2.feature_loader_registry import (
+-            _get_registry_url,
+-            _load_auth_token,
++        return registry.upload_artifact_to_registry(
++            name=artifact_name,
++            artifact_type=ARTIFACT_TYPE,
++            description="ToolBoxV2 standalone CLI binary (Nuitka onefile)",
++            version=version,
++            platform=meta["platform"],
++            architecture=meta["architecture"],
++            file_path=binary,
++            changelog=changelog,
+         )
+-    except ImportError as e:
+-        _p(f"  x feature_loader_registry nicht verfuegbar: {e}", style="red")
+-        return False
+-
+-    token = _load_auth_token()
+-    if not token:
+-        _p("  x Kein Auth-Token -> tb registry login", style="red")
+-        return False
+-
+-    async def _do_upload() -> bool:
+-        async with RegistryClient(registry_url=_get_registry_url()) as client:
+-            await client.login(token)
+-            if create_if_missing:
+-                existing = await client.get_artifact(artifact_name)
+-                if existing is None:
+-                    _p(f"  Artifact '{artifact_name}' anlegen ...")
+-                    await client.create_artifact(
+-                        name=artifact_name,
+-                        artifact_type=ARTIFACT_TYPE,
+-                        description="ToolBoxV2 standalone CLI binary (Nuitka onefile)",
+-                    )
+-            return await client.upload_artifact_build(
+-                name=artifact_name,
+-                version=version,
+-                platform=meta["platform"],
+-                architecture=meta["architecture"],
+-                file_path=binary,
+-                changelog=changelog,
+-            )
+-
+-    try:
+-        try:
+-            asyncio.get_running_loop()
+-        except RuntimeError:
+-            return asyncio.run(_do_upload())
+-        # Bereits in einem Loop -> in eigenem Thread ausfuehren
+-        import concurrent.futures
+-
+-        with concurrent.futures.ThreadPoolExecutor() as pool:
+-            return pool.submit(asyncio.run, _do_upload()).result(timeout=600)
+     except Exception as e:
+-        _p(f"  x Upload fehlgeschlagen: {e}", style="red")
++        _p(T("  x Upload fehlgeschlagen: {0}", e), style="red")
+         return False
+ 
+ 
+@@ -440,6 +398,7 @@ def cmd_standalone(
+     artifact_name: str = DEFAULT_ARTIFACT_NAME,
+     changelog: str = "",
+     entry: Path | None = None,
++    registry=None,
+ ) -> list[dict]:
+     """Entry point für `tb build standalone`.
+ 
+@@ -452,6 +411,7 @@ def cmd_standalone(
+         artifact_name: Registry-Artifact-Name.
+         changelog: Changelog für den Upload.
+         entry: Alternativer Entry-Point.
++        registry: siehe upload_standalone.
+ 
+     Returns:
+         Liste von Result-Dicts pro Target.
+@@ -489,6 +449,7 @@ def cmd_standalone(
+                 target=tgt,
+                 artifact_name=artifact_name,
+                 changelog=changelog,
++                registry=registry,
+             )
+             _p(
+                 f"  {'+' if entry_result['uploaded'] else 'x'} "
+@@ -497,7 +458,7 @@ def cmd_standalone(
+         results.append(entry_result)
+ 
+     ok = sum(1 for r in results if r["binary"])
+-    _p(f"\n  {ok}/{len(results)} Builds erfolgreich")
++    _p(T("\n  {0}/{1} Builds erfolgreich", ok, len(results)))
+     return results
+ 
+ 
+diff --git a/toolboxv2/utils/system/ci/ci_version.py b/toolboxv2/tb_core/ci/ci_version.py
+similarity index 92%
+rename from toolboxv2/utils/system/ci/ci_version.py
+rename to toolboxv2/tb_core/ci/ci_version.py
+index cd0d8d7..cbc56b1 100644
+--- a/toolboxv2/utils/system/ci/ci_version.py
++++ b/toolboxv2/tb_core/ci/ci_version.py
+@@ -19,10 +19,11 @@ import re
+ import subprocess
+ import sys
+ from pathlib import Path
+-from toolboxv2 import tb_root_dir
+ 
+-ROOT = tb_root_dir.parent
+-TOOLBOXV2 = ROOT / "toolboxv2"
++from ..lang import T
++
++TOOLBOXV2 = Path(__file__).resolve().parents[2]
++ROOT = TOOLBOXV2.parent
+ PYPROJECT = ROOT / "pyproject.toml"
+ FEATURES_DIR = TOOLBOXV2 / "features"
+ INIT_PY = TOOLBOXV2 / "__init__.py"
+@@ -35,7 +36,7 @@ def read_version() -> str:
+     text = PYPROJECT.read_text(encoding="utf-8")
+     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+     if not m:
+-        print("ERROR: Keine version in pyproject.toml gefunden", file=sys.stderr)
++        print(T("ERROR: Keine version in pyproject.toml gefunden"), file=sys.stderr)
+         sys.exit(1)
+     return m.group(1)
+ 
+@@ -44,7 +45,7 @@ def bump(current: str, part: str) -> str:
+     """Berechne neue Version."""
+     parts = current.split(".")
+     if len(parts) != 3:
+-        print(f"ERROR: Version '{current}' ist nicht semver (X.Y.Z)", file=sys.stderr)
++        print(T("ERROR: Version '{0}' ist nicht semver (X.Y.Z)", current), file=sys.stderr)
+         sys.exit(1)
+ 
+     major, minor, patch = int(parts[0]), int(parts[1]), int(parts[2])
+@@ -59,7 +60,7 @@ def bump(current: str, part: str) -> str:
+         minor = 0
+         patch = 0
+     else:
+-        print(f"ERROR: Unbekannter bump type '{part}'", file=sys.stderr)
++        print(T("ERROR: Unbekannter bump type '{0}'", part), file=sys.stderr)
+         sys.exit(1)
+ 
+     return f"{major}.{minor}.{patch}"
+@@ -171,7 +172,7 @@ def main():
+     elif cmd in ("patch", "minor", "major"):
+         new_version = bump(current, cmd)
+     else:
+-        print(f"ERROR: Unbekannter Befehl '{cmd}'", file=sys.stderr)
++        print(T("ERROR: Unbekannter Befehl '{0}'", cmd), file=sys.stderr)
+         print(__doc__)
+         sys.exit(1)
+ 
+diff --git a/toolboxv2/tb_core/lang/en.json b/toolboxv2/tb_core/lang/en.json
+index e7a3672..141b926 100644
+--- a/toolboxv2/tb_core/lang/en.json
++++ b/toolboxv2/tb_core/lang/en.json
+@@ -1057,7 +1057,6 @@
+   "An {0} arbeitet schon ein anderes Gespräch, Prozess {1}": "Another talk is already working on {0}, process {1}",
+   "Git kann {0} nicht lesen: {1}": "Git cannot read {0}: {1}",
+   "{0}: gib den ganzen Pfad an": "{0}: give the full path",
+-  "Complex-Modell, leer = dasselbe": "Complex model, empty = the same",
+   "{0}: Oberfläche wird im Browser geöffnet …": "{0}: opening its interface in the browser …",
+   "F6 zurück ins Menü, es läuft weiter": "F6 back to the menu, it keeps running",
+   "F7 Browser": "F7 browser",
+@@ -1093,7 +1092,49 @@
+   "Nicht verglichene Ordner: {0}": "Folders not compared: {0}",
+   "Nur von diesem Rechner aus": "Only from this computer",
+   "{0} endete mit Code {1}": "{0} ended with code {1}",
+-  "Das Gespräch braucht ein Terminal. Im Browser geht es in der App isaa loop.": "The talk needs a terminal. In the browser the app isaa loop has it."
++  "Das Gespräch braucht ein Terminal. Im Browser geht es in der App isaa loop.": "The talk needs a terminal. In the browser the app isaa loop has it.",
++  "  ✗ Keine Features gefunden": "  ✗ No features found",
++  "  ✗ Modul 'build' nicht installiert → pip install build": "  ✗ module 'build' is not installed → pip install build",
++  "  ✗ Build fehlgeschlagen": "  ✗ Build failed",
++  "  ✗ Feature '{0}' nicht in Matrix": "  ✗ feature '{0}' is not in the matrix",
++  "  ✗ dist/ nicht vorhanden — erst 'build' ausführen": "  ✗ no dist/ — run 'build' first",
++  "  ✗ Keine Artefakte in dist/": "  ✗ No artifacts in dist/",
++  "\n  ✓ Upload zu {0} erfolgreich": "\n  ✓ Uploaded to {0}",
++  "\n  ✗ Upload fehlgeschlagen: {0}": "\n  ✗ Upload failed: {0}",
++  "  ✗ twine nicht installiert → pip install twine": "  ✗ twine is not installed → pip install twine",
++  "  ✗ Keine Registry verbunden → `tb build upload` benutzen": "  ✗ No registry connected → use `tb build upload`",
++  "  ✗ {0}@{1}: ZIP fehlt": "  ✗ {0}@{1}: no ZIP",
++  "\n    → {0} deps könnten aus base entfernt werden": "\n    → {0} deps could be removed from base",
++  "  Prüfe {0} Pakete ...\n": "  Checking {0} packages ...\n",
++  "  ✗ mini feature.yaml hat keine dependencies": "  ✗ mini feature.yaml has no dependencies",
++  "  ✗ Konnte dependencies Block nicht finden": "  ✗ Could not find the dependencies block",
++  "  ✓ pyproject.toml base deps auf mini reduziert ({0} deps)": "  ✓ pyproject.toml base deps reduced to mini ({0} deps)",
++  "Nur dieses Feature packen (z.B. mini, web)": "Pack only this feature (e.g. mini, web)",
++  "Nur dieses Feature testen (z.B. mini, web)": "Test only this feature (e.g. mini, web)",
++  "Nur dieses Feature zur Registry (ohne PyPI)": "Only this feature to the registry (skip PyPI)",
++  "ERROR: Keine version in pyproject.toml gefunden": "ERROR: No version found in pyproject.toml",
++  "ERROR: Version '{0}' ist nicht semver (X.Y.Z)": "ERROR: version '{0}' is not semver (X.Y.Z)",
++  "ERROR: Unbekannter Befehl '{0}'": "ERROR: Unknown command '{0}'",
++  "  x Unbekanntes Target: {0}": "  x Unknown target: {0}",
++  "\n  Base hat {0} deps\n": "\n  Base has {0} deps\n",
++  "  ── Feature Dependencies (aus feature.yaml) ──\n": "  ── Feature dependencies (from feature.yaml) ──\n",
++  "  ── Empfehlung: base deps = mini feature ──\n": "  ── Recommended: base deps = mini feature ──\n",
++  "    Sollte in base:": "    Should be in base:",
++  "    (mini feature.yaml hat keine dependencies definiert)": "    (mini feature.yaml defines no dependencies)",
++  "\n  Neue base deps:": "\n  New base deps:",
++  "  Bitte --test, --prod oder --feature angeben": "  Please give --test, --prod or --feature",
++  "  ! Unbekannte Features ignoriert: {0}": "  ! Unknown features ignored: {0}",
++  "  x Nuitka nicht installiert -> pip install nuitka": "  x Nuitka is not installed -> pip install nuitka",
++  "  x Entry-Point fehlt: {0}": "  x Entry point missing: {0}",
++  "\n  Nuitka: {0} Argumente, Build startet ...": "\n  Nuitka: {0} arguments, build starts ...",
++  "  x Nuitka Build fehlgeschlagen (exit {0})": "  x Nuitka build failed (exit {0})",
++  "  x Build abgebrochen": "  x Build cancelled",
++  "  x Binary nicht gefunden: {0}": "  x Binary not found: {0}",
++  "  x Keine Registry verbunden -> `tb build standalone --upload` benutzen": "  x No registry connected -> use `tb build standalone --upload`",
++  "  x Upload fehlgeschlagen: {0}": "  x Upload failed: {0}",
++  "\n  {0}/{1} Builds erfolgreich": "\n  {0}/{1} builds succeeded",
++  "ERROR: Unbekannter bump type '{0}'": "ERROR: Unknown bump type '{0}'",
++  "  ! Nuitka baut nur für das eigene System (hier: {0}, angefordert: {1})": "  ! Nuitka builds only for its own system (here: {0}, asked for: {1})"
+  },
+  "web": {
+   "Quelltext": "Source code",
+diff --git a/toolboxv2/tests/a_util.py b/toolboxv2/tests/a_util.py
+index 20fc8b7..7d23de8 100644
+--- a/toolboxv2/tests/a_util.py
++++ b/toolboxv2/tests/a_util.py
+@@ -91,7 +91,7 @@ def reset_app_singleton(force_exit: bool = False):
+ 
+     Cleans up:
+     - registered_apps global list
+-    - Singleton._instances (App, Session, ProxyApp, DaemonApp, …)
++    - Singleton._instances (App, Session, DaemonApp, …)
+     - Mock-contaminated instances
+ 
+     IMPORTANT: always detaches logging handlers before calling app.exit()
+diff --git a/toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py b/toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py
+deleted file mode 100644
+index cfd4f22..0000000
+--- a/toolboxv2/tests/test_core/test_brodcast/test_bv_server_client.py
++++ /dev/null
+@@ -1,33 +0,0 @@
+-import threading
+-import time
+-import unittest
+-
+-from toolboxv2.utils.brodcast.client import start_client
+-from toolboxv2.utils.brodcast.server import make_known
+-
+-
+-class TestBrodcast(unittest.TestCase):
+-
+-    def test_start_client(self):
+-        threading.Thread(target=self.threddet_client, daemon=True).start()
+-        time.sleep(2)
+-        s = make_known("tom", port=44666, get_flag=b"R")
+-        print("CRCVED", s)
+-        self.assertIsInstance(s, dict)
+-        self.assertIn("host", s.keys())
+-        self.assertEqual(s.get("host"), "Local test router")
+-
+-    def threddet_client(self):
+-        router = start_client("Local test router", port=44666)
+-        source_id, connection = next(router)
+-        print(f"Infos :{source_id}, connection :{connection}")
+-        router.send("e")
+-        router.close()
+-        self.assertEqual(source_id, "tom")
+-
+-    def test_make_known(self):
+-        res = make_known("tom", port=44666)
+-        self.assertIsInstance(res, dict)
+-        self.assertIn("port", res.keys())
+-        self.assertIn("host", res.keys())
+-        self.assertEqual(res.get("port"), 0)
+diff --git a/toolboxv2/tests/test_core/test_utils_umzug.py b/toolboxv2/tests/test_core/test_utils_umzug.py
+new file mode 100644
+index 0000000..ff4a105
+--- /dev/null
++++ b/toolboxv2/tests/test_core/test_utils_umzug.py
+@@ -0,0 +1,247 @@
++"""Umzug utils -> tb_core, Paket A (docs/devdocs/tb_way/utils_umzug/specs.md): was weg ist, was umgezogen ist,
++und dass Daemon und `tb --kill` tun, was sie sagen. Echte Prozesse, keine Mocks am eigenen Code."""
++import builtins
++import dis
++import importlib.util
++import os
++import re
++import signal
++import subprocess
++import sys
++import tempfile
++import time
++import types
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++PKG = Path(__file__).resolve().parents[2]            # .../toolboxv2
++GONE = ("toolboxv2.utils.brodcast", "toolboxv2.utils.proxy", "toolboxv2.utils.system.ci", "toolboxv2.mods.EventManager")
++WORDS = re.compile(r"brodcast|\bEventManager\b|\bEVENTMANAGER\b|ProxyApp|ProxyUtil|a_get_proxy_app|prox_util|proxy_app|"
++                   r"live_application|live-application|utils[./]proxy|system[./]ci\b")
++POSIX = unittest.skipIf(os.name == "nt", "Signale und /proc")
++
++
++def sources(*suffixes):
++    skip = {"node_modules", "tests", "dist", "__pycache__", ".git"}
++    for root, dirs, files in os.walk(PKG):
++        dirs[:] = [d for d in dirs if d not in skip]
++        yield from (Path(root, f) for f in files if f.endswith(suffixes))
++
++
++def wait_for(check, seconds):
++    end = time.monotonic() + seconds
++    while time.monotonic() < end:
++        if check():
++            return True
++        time.sleep(0.2)
++    return bool(check())
++
++
++class GoneTest(unittest.TestCase):
++
++    def test_packages_are_gone(self):
++        for name in GONE:
++            with self.subTest(name):
++                try:
++                    found = importlib.util.find_spec(name)
++                except ModuleNotFoundError:
++                    found = None
++                self.assertTrue(found is None or found.origin is None, name)      # __pycache__ alone is no package
++
++    def test_nothing_names_them_any_more(self):
++        left = [f"{f.relative_to(PKG)}:{i}" for f in sources(".py", ".yaml", ".toml", ".js", ".json", ".rs")
++                for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1)
++                if WORDS.search(line)]
++        self.assertEqual([], left)
++
++    def test_whatsapp_needs_no_event_manager(self):
++        from toolboxv2.mods.WhatsAppTb.server import AppManager
++        with patch("signal.signal"):
++            self.assertEqual({}, AppManager(start_port=8050).instances)
++
++    def test_security_stays_in_utils(self):
++        from toolboxv2.utils.security.cryp import Code
++        self.assertEqual("toolboxv2.utils.security.cryp", Code.__module__)
++
++
++class ListsTest(unittest.TestCase):
++
++    BUILT = {"dist/*", "flows/web/*", "tb_web/tbjs/dist/*"}         # there only after a build
++
++    def test_every_file_of_a_feature_exists(self):
++        import yaml
++        for y in sorted(PKG.glob("features/*/feature.yaml")):
++            files = yaml.safe_load(y.read_text(encoding="utf-8")).get("files") or []
++            with self.subTest(y.parent.name):
++                self.assertEqual([], [g for g in files if g not in self.BUILT and not any(PKG.glob(g))])
++
++    def test_no_function_uses_an_unknown_name(self):
++        """`ags.target` crashed `tb registry admin verify` only when somebody called it."""
++        def names(code, ops):
++            for i in dis.get_instructions(code):
++                if i.opname in ops:
++                    yield i.argval
++            for c in code.co_consts:
++                if isinstance(c, types.CodeType):
++                    yield from names(c, ops)
++        checked = 0
++        for f in sorted((PKG / "utils").rglob("*.py")):
++            text = f.read_text(encoding="utf-8")
++            if re.search(r"^\s*from .+ import \*", text, re.M):
++                continue
++            code = compile(text, str(f), "exec", dont_inherit=True)
++            known = set(dir(builtins)) | {"__file__", "__annotations__", "__conditional_annotations__", "__compiled__"}
++            known |= set(names(code, {"STORE_NAME", "STORE_GLOBAL"}))
++            with self.subTest(f.name):
++                self.assertEqual(set(), set(names(code, {"LOAD_GLOBAL"})) - known)
++            checked += 1
++        self.assertGreater(checked, 50)
++
++
++class CiTest(unittest.TestCase):
++
++    def test_version_comes_from_pyproject(self):
++        from toolboxv2.tb_core.ci import ci_version
++        text = (PKG.parent / "pyproject.toml").read_text(encoding="utf-8")
++        self.assertIn(f'version = "{ci_version.read_version()}"', text)
++
++    def test_the_report_names_the_version(self):
++        from toolboxv2.tb_core.ci import ci_build, ci_version
++        with tempfile.TemporaryDirectory() as d, patch.object(ci_build, "REPORT_DIR", Path(d)):
++            html = ci_build.cmd_report([], []).read_text(encoding="utf-8")
++        self.assertIn(ci_version.read_version(), html)
++
++    def test_the_paths_point_to_the_checkout(self):
++        from toolboxv2.tb_core.ci import ci_build
++        self.assertEqual(PKG, ci_build.TOOLBOXV2_DIR)
++        self.assertIn("core", ci_build.discover_features())
++
++    def test_features_go_to_the_registry_it_is_given(self):
++        from toolboxv2.tb_core.ci import ci_build
++        sent = []
++        registry = types.SimpleNamespace(
++            upload_feature_to_registry=lambda feature_name, version, zip_path: sent.append(feature_name) or True)
++        with tempfile.TemporaryDirectory() as d, patch.object(ci_build, "PACKED_DIR", Path(d)):
++            version = ci_build.discover_features()["web"]["version"]
++            Path(d, f"tbv2-feature-web-{version}.zip").write_bytes(b"x")
++            self.assertTrue(ci_build._upload_features_to_registry(registry, only_feature="web"))
++            self.assertEqual(["web"], sent)
++            self.assertFalse(ci_build._upload_features_to_registry(None, only_feature="web"), "without one: said, not sent")
++        self.assertEqual(["web"], sent)
++
++    def test_a_binary_goes_to_the_registry_it_is_given(self):
++        from toolboxv2.tb_core.ci import ci_standalone
++        sent = []
++        registry = types.SimpleNamespace(upload_artifact_to_registry=lambda **kw: sent.append(kw) or True)
++        self.assertTrue(ci_standalone.upload_standalone(Path("tb"), "1.2.3", "linux-x64", registry=registry))
++        self.assertEqual(("linux", "x64", "1.2.3"), tuple(sent[0][k] for k in ("platform", "architecture", "version")))
++        self.assertFalse(ci_standalone.upload_standalone(Path("tb"), "1.2.3", "linux-x64", registry=None))
++
++    def test_the_real_registry_has_what_ci_calls(self):
++        from toolboxv2 import feature_loader_registry
++        self.assertTrue(callable(feature_loader_registry.upload_feature_to_registry))
++        self.assertTrue(callable(feature_loader_registry.upload_artifact_to_registry))
++
++
++class Tb(unittest.TestCase):
++    """`tb` as its own process in its own TB_HOME."""
++
++    def setUp(self):
++        d = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
++        self.addCleanup(d.cleanup)
++        self.home = Path(d.name)
++        self.env = {**os.environ, "HOME": d.name, "TB_HOME": str(self.home / "tb"), "PYTHONPATH": str(PKG.parent)}
++        for k in ("TB_R_KEY", "TB_TRAY_URL"):
++            self.env.pop(k, None)
++        (self.home / "tb").mkdir()
++        # The daemon would open an icon here; the switch is part of the manifest.
++        self.tb("manifest", "set", "tray.enabled", "false")
++
++    def tb(self, *args, timeout=60):
++        return subprocess.run([sys.executable, "-m", "toolboxv2", *args], cwd=self.home, env=self.env, text=True,
++                              stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
++
++    def daemon(self, *args):
++        log = open(self.home / "log", "wb")
++        self.addCleanup(log.close)
++        p = subprocess.Popen([sys.executable, "-m", "toolboxv2", *args], cwd=self.home, env=self.env,
++                             stdin=subprocess.DEVNULL, stdout=log, stderr=log)
++        self.addCleanup(p.wait)
++        self.addCleanup(p.kill)
++        self.addCleanup(lambda: p.poll() is None and p.terminate())
++        return p
++
++    def said(self):
++        return (self.home / "log").read_text(encoding="utf-8", errors="replace")
++
++
++@POSIX
++class DaemonTest(Tb):
++
++    def test_it_stays_opens_no_port_and_ends_when_asked(self):
++        import psutil
++        for args in (("-bgr",), ("-bgr", "-m", "bg")):          # the service, and what the tray knows
++            with self.subTest(args):
++                p = self.daemon(*args)
++                self.assertTrue(wait_for(lambda: "Starting Demon" in self.said(), 30), self.said()[-1500:])
++                time.sleep(3)
++                self.assertIsNone(p.poll(), self.said()[-1500:])
++                ports = [c.laddr.port for c in psutil.Process(p.pid).net_connections() if c.status == "LISTEN"]
++                self.assertNotIn(6587, ports)
++                p.send_signal(signal.SIGTERM)
++                self.assertEqual(0, p.wait(15), self.said()[-1500:])
++
++    def test_bg_and_its_kill(self):
++        self.assertEqual(0, self.tb("-bg").returncode)
++        pid = int((self.home / "tb/.info/pids/bg-main.pid").read_text())
++        self.addCleanup(lambda: self.alive(pid) and os.kill(pid, signal.SIGKILL))
++        time.sleep(6)
++        self.assertTrue(self.alive(pid))
++        p = self.tb("-bg", "--kill")
++        self.assertEqual(0, p.returncode, p.stderr[-1500:])
++        self.assertTrue(wait_for(lambda: not self.alive(pid), 15))
++
++    @staticmethod
++    def alive(pid):
++        import psutil
++        try:
++            return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
++        except psutil.Error:
++            return False
++
++
++@POSIX
++class KillTest(Tb):
++
++    def pid_file(self, pid):
++        f = self.home / "tb/.info/pids/local-cli-main.pid"
++        f.parent.mkdir(parents=True, exist_ok=True)
++        f.write_text(str(pid))
++        return f
++
++    def test_it_ends_the_running_one_and_not_itself(self):
++        other = self.daemon("-bgr")                             # any `tb` will do
++        self.assertTrue(wait_for(lambda: "Starting Demon" in self.said(), 30), self.said()[-1500:])
++        self.pid_file(other.pid)
++        p = self.tb("--kill")
++        self.assertEqual(0, p.returncode, (p.stdout + p.stderr)[-1500:])
++        self.assertTrue(wait_for(lambda: other.poll() is not None, 10))
++
++    def test_a_number_that_belongs_to_somebody_else(self):
++        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
++        self.addCleanup(p.wait)
++        self.addCleanup(p.kill)
++        f = self.pid_file(p.pid)
++        self.assertEqual(0, self.tb("--kill").returncode)
++        self.assertIsNone(p.poll())
++        self.assertFalse(f.exists())
++
++    def test_the_proxy_switch_is_gone(self):
++        p = self.tb("-fg")
++        self.assertEqual(2, p.returncode)
++        self.assertIn("-fg", p.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/toolboxv2/tests/test_mini/test_deamon_proxy_integration.py b/toolboxv2/tests/test_mini/test_deamon_proxy_integration.py
+deleted file mode 100644
+index 52c09be..0000000
+--- a/toolboxv2/tests/test_mini/test_deamon_proxy_integration.py
++++ /dev/null
+@@ -1,92 +0,0 @@
+-import asyncio
+-import threading
+-import time
+-import unittest
+-
+-from toolboxv2.utils.system.getting_and_closing_app import get_app
+-from toolboxv2.tests.a_util import async_test, IsolatedTestCase, reset_app_singleton
+-from toolboxv2.utils.daemon import DaemonUtil
+-from toolboxv2.utils.proxy import ProxyUtil
+-
+-
+-class MiniHelper:
+-
+-    def __init__(self, name):
+-        self.name = name
+-
+-    def me(self):
+-        print(self.name)
+-        return {"0": "Iam " + self.name}
+-
+-    def you(self, s):
+-        print(s, "called you on", self.name)
+-        return {self.name: self.name}
+-
+-
+-class TestDPIntegration(IsolatedTestCase):
+-
+-    def _run_helper_in_thread(self):
+-        """Wrapper to run async helper in a new event loop within a thread"""
+-        loop = asyncio.new_event_loop()
+-        asyncio.set_event_loop(loop)
+-        try:
+-            loop.run_until_complete(self._async_helper())
+-        finally:
+-            loop.close()
+-
+-    async def _async_helper(self):
+-        """Async helper that runs the daemon"""
+-        daemon = await DaemonUtil(class_instance=MiniHelper("tom"), host='127.0.0.1', port=6183, t=True,
+-                                  app=None, peer=False, name='tom',
+-                                  on_register=None, on_client_exit=None, on_server_exit=None,
+-                                  unix_socket=False, test_override=True)
+-        await asyncio.sleep(20)
+-        await daemon.a_exit()
+-
+-    async def test_helper(self):
+-        reset_app_singleton(force_exit=True)
+-        if not get_app(name="test").local_test:
+-            return
+-        app = get_app(name="test")
+-        app.get_mod("SocketManager")
+-
+-
+-        # await app.init_module(socketManager)
+-
+-        threading.Thread(target=self._run_helper_in_thread, daemon=True).start()
+-
+-        await asyncio.sleep(1)
+-
+-        proxy_class = await ProxyUtil(class_instance=MiniHelper("mia"), host='127.0.0.1', port=6183, timeout=5,
+-                                      app=app,
+-                                      remote_functions=["you"], peer=False, name='mia', do_connect=True,
+-                                      unix_socket=False, test_override=True)
+-        await proxy_class.verify()
+-        time.sleep(1)
+-        p = await proxy_class.you(proxy_class.name)
+-        m = proxy_class.me()
+-        self.assertEqual(p, {'tom': 'tom'})
+-        self.assertEqual(m, {'0': 'Iam mia'})
+-        nd = proxy_class.r
+-        self.assertEqual(nd, "No data")
+-        print("Proxy class", p)
+-        print("Proxy class 2", nd)
+-        print("Proxy class 3", m)
+-
+-        await proxy_class.reconnect()
+-        await proxy_class.verify()
+-        time.sleep(1)
+-        p = await proxy_class.you(proxy_class.name)
+-        m = proxy_class.me()
+-        self.assertEqual(p, {'tom': 'tom'})
+-        self.assertEqual(m, {'0': 'Iam mia'})
+-        nd = proxy_class.r
+-        self.assertEqual(nd, "No data")
+-        print("# Proxy class", p)
+-        print("# Proxy class 2", nd)
+-        print("# Proxy class 3", m)
+-
+-        await proxy_class.disconnect()
+-
+-
+-TestDPIntegration.test_helper = async_test(TestDPIntegration.test_helper)
+diff --git a/toolboxv2/tests/test_mini/test_proxy/test_app_proxy.py b/toolboxv2/tests/test_mini/test_proxy/test_app_proxy.py
+deleted file mode 100644
+index 3dd0168..0000000
+--- a/toolboxv2/tests/test_mini/test_proxy/test_app_proxy.py
++++ /dev/null
+@@ -1,36 +0,0 @@
+-import unittest
+-
+-from toolboxv2.tests.a_util import async_test
+-from toolboxv2.utils.proxy import ProxyUtil
+-
+-
+-class TestProxyUtil(unittest.TestCase):
+-
+-    async def test_proxy_util(self):
+-
+-        proxy_util = ProxyUtil(class_instance=None, host='0.0.0.0', port=6581, timeout=15, app=None,
+-                               remote_functions=None, peer=False, name='daemonApp-client', do_connect=False,
+-                               unix_socket=False)
+-
+-        # Test initialization
+-        self.assertFalse(proxy_util.async_initialized)
+-
+-        with self.assertRaises(Exception):
+-            await ProxyUtil(class_instance=None, host='0.0.0.0', port=6581, timeout=15, app=None,
+-                                         remote_functions=None, peer=False, name='daemonApp-client', do_connect=True,
+-                                         unix_socket=False)
+-
+-        with self.assertRaises(Exception):
+-            await ProxyUtil(class_instance=None, host='0.0.0.0', port=6581, timeout=15, app=None,
+-                                         remote_functions=None, peer=False, name='daemonApp-client', do_connect=True,
+-                                         unix_socket=False, test_override=True)
+-
+-        proxy_util = await ProxyUtil(class_instance=None, host='0.0.0.0', port=6581, timeout=15, app=None,
+-                                     remote_functions=None, peer=False, name='daemonApp-client', do_connect=False,
+-                                     unix_socket=False, test_override=True)
+-
+-        self.assertTrue(proxy_util.async_initialized)
+-
+-
+-# Apply async_test decorator to each async test method
+-TestProxyUtil.test_proxy_util = async_test(TestProxyUtil.test_proxy_util)
+diff --git a/toolboxv2/tests/test_mini/test_system/test_feature_state_sync.py b/toolboxv2/tests/test_mini/test_system/test_feature_state_sync.py
+index 092f952..1a79c42 100644
+--- a/toolboxv2/tests/test_mini/test_system/test_feature_state_sync.py
++++ b/toolboxv2/tests/test_mini/test_system/test_feature_state_sync.py
+@@ -203,7 +203,6 @@ class TestFeatureManagerStateSync(unittest.TestCase):
+   "tb_manifest/*",
+   "utils/security/*",
+   "utils/tbx/*",
+-  "utils/brodcast/*",
+   # ── Extras (core-subset) ────────────────────────────────────
+   "utils/extras/Style.py",
+   "utils/extras/blobs.py",
+@@ -333,7 +332,6 @@ class TestFeatureManagerPackUnpack(unittest.TestCase):
+   "tb_manifest/*",
+   "utils/security/*",
+   "utils/tbx/*",
+-  "utils/brodcast/*",
+   # ── Extras (core-subset) ────────────────────────────────────
+   "utils/extras/Style.py",
+   "utils/extras/blobs.py",
+diff --git a/toolboxv2/utils/brodcast/client.py b/toolboxv2/utils/brodcast/client.py
+deleted file mode 100644
+index 4ba2dea..0000000
+--- a/toolboxv2/utils/brodcast/client.py
++++ /dev/null
+@@ -1,45 +0,0 @@
+-import json
+-import os
+-import socket
+-#toolboxv2\utils\brodcast\client.py
+-
+-def start_client(host_ip: int, port: int=44667) -> None:
+-    known = {}
+-    client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)  # UDP
+-
+-    # Enable port reusage, so we will be able to run multiple clients and servers on single (host, port).
+-    # Do not use socket.SO_REUSEADDR except you using linux(kernel<3.9): goto https://stackoverflow.com/questions/14388706/how-do-so-reuseaddr-and-so-reuseport-differ for more information.
+-    # For linux hosts all sockets that want to share the same address and port combination must belong to processes that share the same effective user ID!
+-    # So, on linux(kernel>=3.9) you have to run multiple servers and clients under one user to share the same (host, port).
+-    # Thanks to @stevenreddie
+-    client.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+-
+-    # Enable broadcasting mode
+-    client.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+-
+-    client.bind(("", port))
+-    alive = True
+-    while alive:
+-        # Thanks @seym45 for a fix
+-        data, addr = client.recvfrom(1024)
+-        print(f"received message: {data}")
+-        data = data.decode('utf')
+-        info_t, name = data.split(':')[0], data.split(':')[1]
+-        known[name] = addr
+-        if info_t == "A":
+-            client.sendto(json.dumps(known).encode('utf-8'), addr)
+-        if info_t == "R":
+-            client.sendto(json.dumps(
+-                {'host': host_ip, 'port': int(os.getenv("TOOLBOXV2_BASE_PORT"))
+-                 }).encode('utf-8'), addr)
+-        ret_data = yield name, addr
+-        if "e" in ret_data:
+-            client.close()
+-            alive = False
+-
+-    print("DATTA FROM DONE")
+-    # Park the generator after "e" so the caller's send("e") returns instead of
+-    # raising StopIteration; the caller ends it with close(). A busy-wait here
+-    # (former `while not alive: pass`) spins forever and starves every other
+-    # thread of the GIL.
+-    yield None
+diff --git a/toolboxv2/utils/brodcast/server.py b/toolboxv2/utils/brodcast/server.py
+deleted file mode 100644
+index 9506981..0000000
+--- a/toolboxv2/utils/brodcast/server.py
++++ /dev/null
+@@ -1,39 +0,0 @@
+-import json
+-import socket
+-import time
+-from typing import Any
+-
+-
+-def make_known(name: str, get_flag: bytes = b"R", port=44667) -> Any | None:
+-    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+-
+-    # Enable port reusage so we will be able to run multiple clients and servers on single (host, port).
+-    # Do not use socket.SO_REUSEADDR except you using linux(kernel<3.9): goto https://stackoverflow.com/questions/14388706/how-do-so-reuseaddr-and-so-reuseport-differ for more information.
+-    # For linux hosts all sockets that want to share the same address and port combination must belong to processes that share the same effective user ID!
+-    # So, on linux(kernel>=3.9) you have to run multiple servers and clients under one user to share the same (host, port).
+-    # Thanks to @stevenreddie
+-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+-
+-    # Enable broadcasting mode
+-    server.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+-    message = get_flag + b":" + name.encode('utf-8')
+-    # Set a timeout so the socket does not block
+-    # indefinitely when trying to receive data.
+-    server.settimeout(0.2)
+-    # server.bind(("", port))
+-    # server.send(message)
+-    server.sendto(message, ("255.255.255.255", port))
+-    print("message sent!", flush=True)
+-    time.sleep(4)
+-    data = b'{"host":"","port":0}'
+-    try:
+-        data = server.recv(1024)
+-        print(f"data received! {data.decode()}", flush=True)
+-    except:
+-        pass
+-    finally:
+-        server.close()
+-
+-    return json.loads(data.decode())
+-
+-# ssh -L 8221:localhost:9001 -L 8222:localhost:9000 name@ip -N
+diff --git a/toolboxv2/utils/clis/cli_registry.py b/toolboxv2/utils/clis/cli_registry.py
+index 09a0a14..8c3c3e9 100644
+--- a/toolboxv2/utils/clis/cli_registry.py
++++ b/toolboxv2/utils/clis/cli_registry.py
+@@ -1069,7 +1069,7 @@ async def registry_admin_publisher(args):
+ 
+         elif args.action == "verify":
+ 
+-            if not ags.target:
++            if not args.target:
+                 # Interactive: show pending list, let user pick
+                 pending = await client.admin_list_pending_publishers()
+                 if not pending:
+diff --git a/toolboxv2/utils/clis/service_manager.py b/toolboxv2/utils/clis/service_manager.py
+index 89edccb..88349b6 100644
+--- a/toolboxv2/utils/clis/service_manager.py
++++ b/toolboxv2/utils/clis/service_manager.py
+@@ -73,7 +73,7 @@ class ServiceRegistry:
+         # Core Services
+         self.register(ServiceDefinition(
+             name="daemon",
+-            description="ToolBox Background Daemon (RPC, Tray, Auto-Services, Heartbeat)",
++            description="ToolBox Background Daemon (Tray, Auto-Services, Heartbeat)",
+             category="infrastructure",
+             module="toolboxv2.__main__",
+             entry_point="main",
+diff --git a/toolboxv2/utils/clis/tauri_cli.py b/toolboxv2/utils/clis/tauri_cli.py
+index 345e3a2..0acac39 100644
+--- a/toolboxv2/utils/clis/tauri_cli.py
++++ b/toolboxv2/utils/clis/tauri_cli.py
+@@ -678,7 +678,7 @@ def _build_worker_nuitka(output_dir: Path, target: Optional[str],
+     """Build worker via Nuitka onefile and copy for Tauri sidecar."""
+     print_box_header("Building TB-Worker (Nuitka)", "🔧")
+ 
+-    from toolboxv2.utils.system.ci.ci_standalone import (
++    from toolboxv2.tb_core.ci.ci_standalone import (
+         build_nuitka_onefile,
+         detect_current_target,
+     )
+diff --git a/toolboxv2/utils/daemon/daemon_app.py b/toolboxv2/utils/daemon/daemon_app.py
+index 6b5e0ce..aba353b 100644
+--- a/toolboxv2/utils/daemon/daemon_app.py
++++ b/toolboxv2/utils/daemon/daemon_app.py
+@@ -1,8 +1,6 @@
+ from ..singelton_class import Singleton
+-from ..toolbox import App
+ from .daemon_util import DaemonUtil
+ 
+ 
+ class DaemonApp(DaemonUtil, metaclass=Singleton):
+-    def __init__(self, app: App, host='0.0.0.0', port=6587, t=False):
+-        super().__init__(class_instance=app, host=host, port=port, t=t, app=app)
++    """The one daemon of this process."""
+diff --git a/toolboxv2/utils/daemon/daemon_util.py b/toolboxv2/utils/daemon/daemon_util.py
+index 24749e9..a651ce8 100644
+--- a/toolboxv2/utils/daemon/daemon_util.py
++++ b/toolboxv2/utils/daemon/daemon_util.py
+@@ -1,18 +1,8 @@
+ import asyncio
+-import json
+ import os
+-import queue
+ import signal
+-import threading
+-from typing import Any
+ 
+-from ..extras.show_and_hide_console import show_console
+-from ..extras.Style import Style
+-from ..system.all_functions_enums import *
+-from ..system.getting_and_closing_app import get_app
+ from ...tb_logger import get_logger
+-from ..system.types import AppType, Result
+-from ..toolbox import App
+ 
+ 
+ def cleanup_stale_pid(info_folder: str, name: str) -> bool:
+@@ -66,285 +56,37 @@ def _is_process_alive(pid: int) -> bool:
+ 
+ 
+ class DaemonUtil:
++    """`tb -bg` and the service "daemon": starts the auto-start services, reports their state, ends when asked.
+ 
+-    def __init__(self, *args, **kwargs):
+-        """
+-        Standard constructor used for arguments pass
+-        Do not override. Use __ainit__ instead
+-        """
+-        self.server = None
+-        self.alive = False
+-        self.__storedargs = args, kwargs
+-        self.async_initialized = False
+-
+-    async def __initobj(self):
+-        """Crutch used for __await__ after spawning"""
+-        assert not self.async_initialized
+-        self.async_initialized = True
+-        # pass the parameters to __ainit__ that passed to __init__
+-        await self.__ainit__(*self.__storedargs[0], **self.__storedargs[1])
+-        return self
+-
+-    def __await__(self):
+-        return self.__initobj().__await__()
++    It has no port. Functions of another process are called over tb_com (`register` / `run`).
++    """
+ 
+-    async def __ainit__(self, class_instance: Any, host='0.0.0.0', port=6587, t=False,
+-                        app: (App or AppType) | None = None,
+-                        peer=False, name='daemonApp-server', on_register=None, on_client_exit=None, on_server_exit=None,
+-                        unix_socket=False, test_override=False):
+-        from toolboxv2.mods.SocketManager import SocketType
+-        self.class_instance = class_instance
+-        self.server = None
+-        self.port = port
+-        self.host = host
++    def __init__(self, app=None):
++        self.app = app
+         self.alive = False
+-        self.test_override = test_override
+-        self._name = name
+-        if on_register is None:
+-            def on_register(*args):
+-                return None
+-        self._on_register = on_register
+-        if on_client_exit is None:
+-            def on_client_exit(*args):
+-                return None
+-        self.on_client_exit = on_client_exit
+-        if on_server_exit is None:
+-            def on_server_exit():
+-                return None
+-        self.on_server_exit = on_server_exit
+-        self.unix_socket = unix_socket
+-        self.online = None
+-        connection_type = SocketType.server
+-        if peer:
+-            connection_type = SocketType.peer
+-
+-        await self.start_server(connection_type)
++        self._heartbeat_task = None
+ 
+-        # D1: Auto-start services (non-blocking subprocesses)
++    async def start(self):
++        self.alive = True
+         self._start_autostart_services()
+-
+-        # D3: Health heartbeat task
+         self._heartbeat_task = asyncio.create_task(self._health_loop())
+-
+-        # D4: Signal handlers for graceful shutdown
+         self._setup_signal_handlers()
++        self.app.print("Starting Demon")
++        return self
+ 
+-        app = app if app is not None else get_app(from_=f"DaemonUtil.{self._name}")
+-        self.online = await asyncio.to_thread(self.connect, app)
+-        if t:
+-            await self.online
+-
+-    async def start_server(self, connection_type=None):
+-        """Start the server using app and the socket manager"""
+-        from toolboxv2.mods.SocketManager import SocketType
+-        if connection_type is None:
+-            connection_type = SocketType.server
+-        app = get_app(from_="Starting.Daemon")
+-        print(app.mod_online("SocketManager"), "SocketManager")
+-        if not app.mod_online("SocketManager"):
+-            await app.load_mod("SocketManager")
+-        server_result = await app.a_run_any(SOCKETMANAGER.CREATE_SOCKET,
+-                                            get_results=True,
+-                                            name=self._name,
+-                                            host=self.host,
+-                                            port=self.port,
+-                                            type_id=connection_type,
+-                                            max_connections=-1,
+-                                            return_full_object=True,
+-                                            test_override=self.test_override,
+-                                            unix_file=self.unix_socket)
+-        if server_result.is_error():
+-            raise Exception(f"Server error: {server_result.print(False)}")
+-        if not server_result.is_data():
+-            raise Exception(f"Server error: {server_result.print(False)}")
+-        self.alive = True
+-        self.server = server_result
+-        # 'socket': socket,
+-        # 'receiver_socket': r_socket,
+-        # 'host': host,
+-        # 'port': port,
+-        # 'p2p-port': endpoint_port,
+-        # 'sender': send,
+-        # 'receiver_queue': receiver_queue,
+-        # 'connection_error': connection_error,
+-        # 'receiver_thread': s_thread,
+-        # 'keepalive_thread': keep_alive_thread,
+-        # 'running_dict': running_dict,
+-        # 'client_to_receiver_thread': to_receive,
+-        # 'client_receiver_threads': threeds,
+-
+-    async def send(self, data: dict or bytes or str, identifier: tuple[str, int] or str = "main"):
+-        result = await self.server.aget()
+-        sender = result.get('sender')
+-        await sender(data, identifier)
+-        return "Data Transmitted"
+-
+-    @staticmethod
+-    async def runner_co(fuction, *args, **kwargs):
+-        if asyncio.iscoroutinefunction(fuction):
+-            return await fuction(*args, **kwargs)
+-        return fuction(*args, **kwargs)
+-
+-    async def connect(self, app):
+-        result = await self.server.aget()
+-        if not isinstance(result, dict) or result.get('connection_error') != 0:
+-            raise Exception(f"Server error: {result}")
+-        self.server = Result.ok(result)
+-        receiver_queue: queue.Queue = self.server.get('receiver_queue')
+-        client_to_receiver_thread = self.server.get('client_to_receiver_thread')
+-        running_dict = self.server.get('running_dict')
+-        sender = self.server.get('sender')
+-        known_clients = {}
+-        valid_clients = {}
+-        app.print(f"Starting Demon {self._name}")
+-
++    async def connect(self, _app=None):
++        """Stay until the daemon is stopped. Flows and mods made from the older template hand in their app."""
+         while self.alive:
+-
+-            if not receiver_queue.empty():
+-                data = receiver_queue.get()
+-                print(data)
+-                if not data:
+-                    continue
+-                if 'identifier' not in data:
+-                    continue
+-
+-                identifier = data.get('identifier', 'unknown')
+-                try:
+-                    if identifier == "new_con":
+-                        client, address = data.get('data')
+-                        get_logger().info(f"New connection: {address}")
+-                        known_clients[str(address)] = client
+-                        await client_to_receiver_thread(client, str(address))
+-
+-                        await self.runner_co(self._on_register, identifier, address)
+-                        identifier = str(address)
+-                        # await sender({'ok': 0}, identifier)
+-
+-                    print("Receiver queue", identifier, identifier in known_clients, identifier in valid_clients)
+-                    # validation
+-                    if identifier in known_clients:
+-                        get_logger().info(identifier)
+-                        if identifier.startswith("('127.0.0.1'"):
+-                            valid_clients[identifier] = known_clients[identifier]
+-                            await self.runner_co(self._on_register, identifier, data)
+-                        elif data.get("claim", False):
+-                            do = app.run_any(("CloudM.UserInstances", "validate_ws_id"),
+-                                             ws_id=data.get("claim"))[0]
+-                            get_logger().info(do)
+-                            if do:
+-                                valid_clients[identifier] = known_clients[identifier]
+-                                await self.runner_co(self._on_register, identifier, data)
+-                        elif data.get("key", False) == os.getenv("TB_R_KEY"):
+-                            valid_clients[identifier] = known_clients[identifier]
+-                            await self.runner_co(self._on_register, identifier, data)
+-                        else:
+-                            get_logger().warning(f"Validating Failed: {identifier}")
+-                            # sender({'Validating Failed': -1}, eval(identifier))
+-                        get_logger().info(f"Validating New: {identifier}")
+-                        del known_clients[identifier]
+-
+-                    elif identifier in valid_clients:
+-                        get_logger().info(f"New valid Request: {identifier}")
+-                        name = data.get('name')
+-                        args = data.get('args')
+-                        kwargs = data.get('kwargs')
+-                        if not name:
+-                            continue
+-
+-                        get_logger().info(f"Request data: {name=}{args=}{kwargs=}{identifier=}")
+-
+-                        if name == 'exit_main':
+-                            self.alive = False
+-                            break
+-
+-                        if name == 'show_console':
+-                            show_console(True)
+-                            await sender({'ok': 0}, identifier)
+-                            continue
+-
+-                        if name == 'hide_console':
+-                            show_console(False)
+-                            await sender({'ok': 0}, identifier)
+-                            continue
+-
+-                        if name == 'rrun_flow':
+-                            show_console(True)
+-                            runnner = self.class_instance.run_flow
+-                            threading.Thread(target=runnner, args=args, kwargs=kwargs, daemon=True).start()
+-                            await sender({'ok': 0}, identifier)
+-                            show_console(False)
+-                            continue
+-
+-                        async def _helper_runner():
+-                            try:
+-                                attr_f = getattr(self.class_instance, name)
+-
+-                                if asyncio.iscoroutinefunction(attr_f):
+-                                    res = await attr_f(*args, **kwargs)
+-                                else:
+-                                    res = attr_f(*args, **kwargs)
+-
+-                                if res is None:
+-                                    res = {'data': res}
+-                                elif isinstance(res, Result):
+-                                    if asyncio.iscoroutine(res.get()) or isinstance(res.get(), asyncio.Task):
+-                                        res_ = await res.aget()
+-                                        res.result.data = res_
+-                                    res = json.loads(res.to_api_result().json())
+-                                elif isinstance(res, bytes | dict):
+-                                    pass
+-                                else:
+-                                    res = {'data': 'unsupported type', 'type': str(type(res))}
+-
+-                                get_logger().info(f"sending response {res} {type(res)}")
+-
+-                                await sender(res, identifier)
+-                            except Exception as e:
+-                                import traceback
+-                                print(traceback.format_exc())
+-                                await sender({"data": str(e)}, identifier)
+-
+-                        await _helper_runner()
+-                    else:
+-                        print("Unknown connection data:", data)
+-
+-                except Exception as e:
+-                    get_logger().warning(Style.RED(f"An error occurred on {identifier} {str(e)}"))
+-                    if identifier != "unknown":
+-                        running_dict["receive"][str(identifier)] = False
+-                        await self.runner_co(self.on_client_exit,  identifier)
+-                # Adaptive sleep: 10ms when processing data, 10s when idle
+-                await asyncio.sleep(0.01)
+-            else:
+-                await asyncio.sleep(10)
+-        running_dict["server_receiver"] = False
+-        for x in running_dict["receive"]:
+-            running_dict["receive"][x] = False
+-        running_dict["keep_alive_var"] = False
+-        await self.runner_co(self.on_server_exit)
+-        app.print(f"Closing Demon {self._name}")
+-        return Result.ok()
++            await asyncio.sleep(0.5)
++        await self.a_exit()
+ 
+     async def a_exit(self):
+-        # Cancel heartbeat
+-        if hasattr(self, '_heartbeat_task') and self._heartbeat_task:
+-            self._heartbeat_task.cancel()
+-            try:
+-                await self._heartbeat_task
+-            except asyncio.CancelledError:
+-                pass
+-        # Signal connect() loop to stop BEFORE closing the socket,
+-        # otherwise the loop may be mid-request and crash.
+         self.alive = False
+-        result = await self.server.aget()
+-        await result.get("close")()
+-        if asyncio.iscoroutine(self.online):
+-            try:
+-                await asyncio.wait_for(self.online, timeout=5.0)
+-            except asyncio.TimeoutError:
+-                get_logger().warning("connect() coroutine did not exit within 5s")
+-        print("Connection result :", result.get("host"), result.get("port"),
+-              "total connections:", result.get("connections"))
++        task, self._heartbeat_task = self._heartbeat_task, None
++        if task:
++            task.cancel()
++            await asyncio.gather(task, return_exceptions=True)
++            self.app.print("Closing Demon")
+ 
+     # ─── D1: Service Auto-Start ───────────────────────────────────────
+     def _start_autostart_services(self):
+diff --git a/toolboxv2/utils/extras/mkdocs.py b/toolboxv2/utils/extras/mkdocs.py
+index 5f33143..77c96fe 100644
+--- a/toolboxv2/utils/extras/mkdocs.py
++++ b/toolboxv2/utils/extras/mkdocs.py
+@@ -1931,7 +1931,7 @@ def iter_files(root: Path, suffixes: Set[str], exclude_dirs: Set[str]):
+             pass
+         except FileNotFoundError:
+             pass
+-        except WindowsError:
++        except OSError:
+             pass
+ 
+ class FileScanner:
+diff --git a/toolboxv2/utils/proxy/__init__.py b/toolboxv2/utils/proxy/__init__.py
+deleted file mode 100644
+index 36f9ab4..0000000
+--- a/toolboxv2/utils/proxy/__init__.py
++++ /dev/null
+@@ -1,7 +0,0 @@
+-from .prox_util import ProxyUtil
+-from .proxy_app import ProxyApp
+-
+-__all__ = [
+-    "ProxyUtil",
+-    "ProxyApp"
+-]
+diff --git a/toolboxv2/utils/proxy/prox_util.py b/toolboxv2/utils/proxy/prox_util.py
+deleted file mode 100644
+index f1431be..0000000
+--- a/toolboxv2/utils/proxy/prox_util.py
++++ /dev/null
+@@ -1,173 +0,0 @@
+-import asyncio
+-import time
+-from enum import Enum
+-from typing import Any
+-
+-from ..extras.Style import Spinner
+-
+-try:
+-    from ..system.all_functions_enums import SOCKETMANAGER
+-except ImportError:
+-    def SOCKETMANAGER():
+-        return None
+-    SOCKETMANAGER.CREATE_SOCKET = ("SOCKETMANAGER", "CREATE_SOCKET".lower())
+-from ... import get_app
+-from ..system.types import ApiResult, AppType, Result
+-from ..toolbox import App
+-
+-
+-class ProxyUtil:
+-    def __init__(self, *args, **kwargs):
+-        """
+-        Standard constructor used for arguments pass
+-        Do not override. Use __ainit__ instead
+-        """
+-        self.__storedargs = args, kwargs
+-        self.async_initialized = False
+-
+-    async def __initobj(self):
+-        """Crutch used for __await__ after spawning"""
+-        # assert not self.async_initialized
+-        self.async_initialized = True
+-        # pass the parameters to __ainit__ that passed to __init__
+-        await self.__ainit__(*self.__storedargs[0], **self.__storedargs[1])
+-        return self
+-
+-    def __await__(self):
+-        return self.__initobj().__await__()
+-
+-    async def __ainit__(self, class_instance: Any, host='0.0.0.0', port=6587, timeout=6,
+-                        app: (App or AppType) | None = None,
+-                        remote_functions=None, peer=False, name='ProxyApp-client', do_connect=True, unix_socket=False,
+-                        test_override=False):
+-        self.class_instance = class_instance
+-        self.client = None
+-        self.test_override = test_override
+-        self.port = port
+-        self.host = host
+-        self.timeout = timeout
+-        if app is None:
+-            app = get_app("ProxyUtil")
+-        self.app = app
+-        self._name = name
+-        self.unix_socket = unix_socket
+-        if remote_functions is None:
+-            remote_functions = ["run_any", "a_run_any", "remove_mod", "save_load", "exit_main", "show_console", "hide_console",
+-                                "rrun_flow",
+-                                "get_autocompletion_dict",
+-                                "exit_main", "watch_mod"]
+-        self.remote_functions = remote_functions
+-
+-        from toolboxv2.mods.SocketManager import SocketType
+-        self.connection_type = SocketType.client
+-        if peer:
+-            self.connection_type = SocketType.peer
+-        if do_connect:
+-            await self.connect()
+-
+-    async def connect(self):
+-        client_result = await self.app.a_run_local(SOCKETMANAGER.CREATE_SOCKET,
+-                                           get_results=True,
+-                                           name=self._name,
+-                                           host=self.host,
+-                                           port=self.port,
+-                                           type_id=self.connection_type,
+-                                           max_connections=-1,
+-                                           return_full_object=True,
+-                                           test_override=self.test_override,
+-                                           unix_file=self.unix_socket)
+-
+-        if client_result.is_error():
+-            raise Exception(f"Client {self._name} error: {client_result.print(False)}")
+-        if not client_result.is_data():
+-            raise Exception(f"Client {self._name} error: {client_result.print(False)}")
+-        # 'socket': socket,
+-        # 'receiver_socket': r_socket,
+-        # 'host': host,
+-        # 'port': port,
+-        # 'p2p-port': endpoint_port,
+-        # 'sender': send,
+-        # 'receiver_queue': receiver_queue,
+-        # 'connection_error': connection_error,
+-        # 'receiver_thread': s_thread,
+-        # 'keepalive_thread': keep_alive_thread,
+-        # 'running_dict': running_dict,
+-        # 'client_to_receiver_thread': to_receive,
+-        # 'client_receiver_threads': threeds,
+-        result = await client_result.aget()
+-        if result is None or result.get('connection_error') != 0:
+-            raise Exception(f"Client {self._name} error: {client_result.print(False)}")
+-        self.client = Result.ok(result)
+-
+-    async def disconnect(self):
+-        time.sleep(1)
+-        close = self.client.get("close")
+-        await close()
+-        self.client = None
+-
+-    async def reconnect(self):
+-        if self.client is not None:
+-            await self.disconnect()
+-        await self.connect()
+-
+-    async def verify(self, message=b"verify"):
+-        await asyncio.sleep(1)
+-        # self.client.get('sender')({'keepalive': 0})
+-        await self.client.get('sender')(message)
+-
+-    def __getattr__(self, name):
+-
+-        # print(f"ProxyApp: {name}, {self.client is None}")
+-        if name == "on_exit":
+-            return self.disconnect
+-        if name == "rc":
+-            return self.reconnect
+-
+-        if name == "r":
+-            try:
+-                return self.client.get('receiver_queue').get(timeout=self.timeout)
+-            except:
+-                return "No data"
+-
+-        app_attr = getattr(self.class_instance, name)
+-
+-        async def method(*args, **kwargs):
+-            # if name == 'run_any':
+-            #     print("method", name, kwargs.get('get_results', False), args[0])
+-            if self.client is None:
+-                await self.reconnect()
+-            if kwargs.get('spec', '-') == 'app':
+-                if asyncio.iscoroutinefunction(app_attr):
+-                    return await app_attr(*args, **kwargs)
+-                return app_attr(*args, **kwargs)
+-            try:
+-                if name in self.remote_functions:
+-                    if (name == 'run_any' or name == 'a_run_any') and not kwargs.get('get_results', False):
+-                        if asyncio.iscoroutinefunction(app_attr):
+-                            return await app_attr(*args, **kwargs)
+-                        return app_attr(*args, **kwargs)
+-                    if (name == 'run_any' or name == 'a_run_any') and kwargs.get('get_results', False):
+-                        if isinstance(args[0], Enum):
+-                            args = (args[0].__class__.NAME.value, args[0].value), args[1:]
+-                    self.app.sprint(f"Calling method {name}, {args=}, {kwargs}=")
+-                    await self.client.get('sender')({'name': name, 'args': args, 'kwargs': kwargs})
+-                    while Spinner("Waiting for result"):
+-                        try:
+-                            data = self.client.get('receiver_queue').get(timeout=self.timeout)
+-                            if isinstance(data, dict) and 'identifier' in data:
+-                                del data["identifier"]
+-                            if 'error' in data and 'origin' in data and 'result' in data and 'info' in data:
+-                                data = ApiResult(**data).as_result()
+-                            return data
+-                        except:
+-                            print("No data look later with class_instance.r")
+-                            return Result.default_internal_error("No data received from Demon."
+-                                                                 " uns class_instance.r to get data later")
+-            except:
+-                if self.client.get('socket') is None:
+-                    self.client = None
+-            return app_attr(*args, **kwargs)
+-
+-        if callable(app_attr) and name in self.remote_functions and self.client is not None:
+-            return method
+-        return app_attr
+diff --git a/toolboxv2/utils/proxy/proxy_app.py b/toolboxv2/utils/proxy/proxy_app.py
+deleted file mode 100644
+index 3aa36e1..0000000
+--- a/toolboxv2/utils/proxy/proxy_app.py
++++ /dev/null
+@@ -1,8 +0,0 @@
+-from ..singelton_class import Singleton
+-from ..toolbox import App
+-from .prox_util import ProxyUtil
+-
+-
+-class ProxyApp(ProxyUtil, metaclass=Singleton):
+-    def __init__(self, app: App, host='0.0.0.0', port=6587, timeout=15):
+-        super().__init__(class_instance=app, host=host, port=port, timeout=timeout, app=app)
+diff --git a/toolboxv2/utils/system/all_functions_enums.py b/toolboxv2/utils/system/all_functions_enums.py
+index ac3c33f..54edfe6 100644
+--- a/toolboxv2/utils/system/all_functions_enums.py
++++ b/toolboxv2/utils/system/all_functions_enums.py
+@@ -202,16 +202,6 @@ class SOCKETMANAGER(Enum):
+     ON_EXIT = 'on_exit' # Input: (), Output: None
+ 
+ 
+-@dataclass
+-class EVENTMANAGER(Enum):
+-    NAME = 'EventManager'
+-    STARTWEBEVENTS = 'startWebEvents' # Input: (['self']), Output: <class 'inspect._empty'>
+-    CLOSEEVENTMANAGER = 'closeEventManager' # Input: ([]), Output: <class 'inspect._empty'>
+-    APP_INSTANCE = 'app_instance' # Input: (), Output: None
+-    APP_INSTANCE_TYPE = 'app_instance_type' # Input: (), Output: None
+-    ON_EXIT = 'on_exit' # Input: (), Output: None
+-
+-
+ @dataclass
+ class CANVAS(Enum):
+     NAME = 'Canvas'
+diff --git a/toolboxv2/utils/system/ci/__init__.py b/toolboxv2/utils/system/ci/__init__.py
+deleted file mode 100644
+index e69de29..0000000
+diff --git a/toolboxv2/utils/system/getting_and_closing_app.py b/toolboxv2/utils/system/getting_and_closing_app.py
+index 442d9d5..28aa156 100644
+--- a/toolboxv2/utils/system/getting_and_closing_app.py
++++ b/toolboxv2/utils/system/getting_and_closing_app.py
+@@ -85,20 +85,6 @@ def get_app(from_=None, name=None, args=AppArgs().default(), app_con=None, sync=
+     return app
+ 
+ 
+-async def a_get_proxy_app(app, host="localhost", port=6587, key="remote@root", timeout=12):
+-    from os import getenv
+-
+-    from toolboxv2.utils.proxy.proxy_app import ProxyApp
+-    app.print("INIT PROXY APP")
+-    _ = await ProxyApp(app, host, port, timeout=timeout)
+-    time.sleep(0.2)
+-    _.print("PROXY APP START VERIFY")
+-    await _.verify({'key': getenv('TB_R_KEY', key)})
+-    time.sleep(0.1)
+-    _.print("PROXY APP CONNECTED")
+-    return override_main_app(_)
+-
+-
+ @atexit.register
+ def save_closing_app():
+     # Coroutine erst hier erstellen, damit sie nicht vorzeitig "verloren" geht
+diff --git a/toolboxv2/utils/system/main_tool.py b/toolboxv2/utils/system/main_tool.py
+index 3a926c0..b7db5ac 100644
+--- a/toolboxv2/utils/system/main_tool.py
++++ b/toolboxv2/utils/system/main_tool.py
+@@ -24,7 +24,7 @@ def get_version_from_pyproject(pyproject_path='../pyproject.toml'):
+         pyproject_path = str(tb_root_dir.parent / "pyproject.toml")
+ 
+     if os.path.exists(pyproject_path):
+-        from ..system.ci.ci_version import read_version
++        from toolboxv2.tb_core.ci.ci_version import read_version
+         version = read_version()
+ 
+         if version is None:
+diff --git a/toolboxv2/utils/system/types.py b/toolboxv2/utils/system/types.py
+index dab2a39..5a9869f 100644
+--- a/toolboxv2/utils/system/types.py
++++ b/toolboxv2/utils/system/types.py
+@@ -618,7 +618,6 @@ class AppArgs:
+     test = None
+     profiler = None
+     hot_reload = False
+-    live_application = True
+     sysPrint = False
+     kwargs = {}
+     session = None
+@@ -2296,7 +2295,7 @@ class AppType:
+         self.print("a idle (running :"+("online)" if hasattr(self, 'daemon_app') else "offline)"))
+         try:
+             if hasattr(self, 'daemon_app'):
+-                await self.daemon_app.connect(self)
++                await self.daemon_app.connect()
+             else:
+                 while self.alive:
+                     await asyncio.sleep(1)
+diff --git a/toolboxv2/utils/toolbox.py b/toolboxv2/utils/toolbox.py
+index 80f86db..3d09ab3 100644
+--- a/toolboxv2/utils/toolbox.py
++++ b/toolboxv2/utils/toolbox.py
+@@ -146,8 +146,9 @@ class App(AppType, metaclass=Singleton):
+         app_pid = str(os.getpid())
+         if not os.path.exists(pids_root):
+             os.makedirs(pids_root, exist_ok=True)
+-        with open(pid_file, "w", encoding="utf8") as f:
+-            f.write(app_pid)
++        if not getattr(args, "kill", False):        # `tb --kill` reads there whom to end
++            with open(pid_file, "w", encoding="utf8") as f:
++                f.write(app_pid)
+ 
+         self.manifest = None
+         from toolboxv2 import tb_manifest as _tm
+diff --git a/toolboxv2/web/scripts/tauri/autoDetection.js b/toolboxv2/web/scripts/tauri/autoDetection.js
+index 015f195..30260fb 100644
+--- a/toolboxv2/web/scripts/tauri/autoDetection.js
++++ b/toolboxv2/web/scripts/tauri/autoDetection.js
+@@ -38,7 +38,7 @@ setTimeout(() => {
+ // Funktion zum Hinzufügen von Toolbox-Befehlen zum window-Objekt
+         async function addToolboxCommandsToWindow() {
+             try {
+-                const commands = ['init', 'get-version', 'mm', 'sm', 'lm', 'modi', 'kill', 'remote', 'background-application', 'bgr', 'fg', 'docker', 'install', 'remove', 'update', 'mod-version-name', 'name', 'port', 'host', 'load-all-mod-in-files', 'save-function-enums-in-file', 'hot-reload', 'debug', 'delete-config-all', 'delete-data-all', 'delete-config', 'delete-data', 'test', 'profiler'];
++                const commands = ['init', 'get-version', 'mm', 'sm', 'lm', 'modi', 'kill', 'remote', 'background-application', 'bgr', 'docker', 'install', 'remove', 'update', 'mod-version-name', 'name', 'port', 'host', 'load-all-mod-in-files', 'save-function-enums-in-file', 'hot-reload', 'debug', 'delete-config-all', 'delete-data-all', 'delete-config', 'delete-data', 'test', 'profiler'];
+ 
+                 for (const command of commands) {
+                     window[`runToolbox${command.charAt(0).toUpperCase() + command.slice(1)}`] = async (...args) => {
