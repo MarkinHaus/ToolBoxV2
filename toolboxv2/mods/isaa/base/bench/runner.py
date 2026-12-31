@@ -67,18 +67,26 @@ async def _work(adapter, task: Task, box, trace: Trace, timeout: float) -> str:
     waited = getattr(adapter, "waited", lambda: 0.0)
     before, t0 = waited(), time.monotonic()
     job = asyncio.ensure_future(adapter.work(task, box, trace))
+    shown, waits = 0.0, False
     while not job.done():
         trace.waited = min(waited() - before, MAX_WAITED)
+        was, waits, shown = waits, trace.waited > shown, trace.waited
+        if trace.on_tool and (waits or was):    # danach steht wieder der letzte Schritt da
+            last = trace.tool_calls[-1]["name"] if trace.tool_calls else "…"
+            trace.on_tool(len(trace.tool_calls), T("wartet auf den Anbieter, bisher {0} s", int(shown)) if waits else last)
         left = timeout + trace.waited - (time.monotonic() - t0)
         if left <= 0:
             break
-        await asyncio.wait({job}, timeout=max(left, 0.2))
+        await asyncio.wait({job}, timeout=min(max(left, 0.2), 2))
     trace.waited = min(waited() - before, MAX_WAITED)
     if not job.done():
         trace.stop = "timeout"
         job.cancel()
         await asyncio.to_thread(box.close)      # beendet auch einen Shell-Befehl, auf den der Agent gerade wartet
         await asyncio.wait({job}, timeout=15)
+        if trace.waited >= MAX_WAITED:          # die Zeit ging an den Anbieter, das sagt nichts ueber den Agenten
+            trace.stop = ""
+            return T("Länger als {0} min auf den Anbieter gewartet", MAX_WAITED // 60)
         return ""
     try:
         job.result()
@@ -133,7 +141,7 @@ def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 
     repeat: so oft jede Aufgabe. Die Nummern laufen durch: erst alle Aufgaben des ersten Durchgangs, dann die des zweiten.
     Der Bericht hat die Reihenfolge der Aufgaben, nicht die, in der sie fertig wurden."""
     results: list[TaskResult | None] = [None] * (len(tasks) * repeat)
-    lock, t0, state = threading.Lock(), time.perf_counter(), {"errors": 0, "done": 0, "why": ""}
+    lock, t0, state = threading.Lock(), time.perf_counter(), {"errors": 0, "done": 0, "why": "", "ok": float("-inf")}
 
     def work(i: int) -> None:
         if state["errors"] >= MAX_ERRORS:
@@ -146,7 +154,10 @@ def run_tasks(tasks: list[Task], model_id: str, one, on_task=None, slots: int = 
         with lock:
             results[i] = r
             state["done"] += 1
-            if out_of_credit(r.error):          # die naechste Aufgabe bekaeme dieselbe Absage
+            if not r.error:
+                state["ok"] = time.monotonic()
+            # Der Router hat schon gewartet. Kam in der Zeit auch keine andere Aufgabe durch, ist wirklich nichts mehr da
+            if out_of_credit(r.error) and time.monotonic() - state["ok"] >= r.waited_ms / 1000:
                 state.update(errors=MAX_ERRORS, why=T("Guthaben oder Kontingent beim Anbieter verbraucht"))
             if state["errors"] < MAX_ERRORS:
                 state["errors"] = state["errors"] + 1 if r.error else 0

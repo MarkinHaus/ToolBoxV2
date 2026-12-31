@@ -413,7 +413,7 @@ class WebOberflaecheTest(_Browser):
         """G74, G76: Guthaben leer, der Lauf bricht ab. Danach geht es an jeder Stelle weiter, an der man ihn sieht."""
         self.u.task("zweite")
         gut = self.u.llm.models["gut"]
-        self.u.llm.models["gut"] = lambda p, b: ("HTTP", 429, {"error": {"code": "1113", "message": "Insufficient balance or no resource package."}})
+        self.u.llm.models["gut"] = lambda p, b: ("HTTP", 429, {"error": {"code": "1310", "message": "Weekly/Monthly Limit Exhausted"}})
         rid = self.lauf("gut", parallel=False)
         self.warte(rid)
         self.assertLessEqual(len(self.u.llm.asked("gut")), 3, "nicht minutenlang wiederholt")

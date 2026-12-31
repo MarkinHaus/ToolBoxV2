@@ -678,10 +678,13 @@ _OUTAGE = re.compile(
     r"model is (?:currently |temporarily )?(?:unavailable|overloaded|at capacity)|temporarily unavailable|"
     r"service unavailable|bad gateway|gateway time-?out", re.I)
 _INNER_STATUS = re.compile(r"\[([45]\d\d)\]:")           # "[429]: ..." in der Meldung eines Zwischenhaendlers
-# Guthaben leer oder Tarif ausgeschoepft: kommt oft als 429, Warten hilft aber nicht. Die Nummern sind von z.ai
+# Guthaben leer oder Tarif ausgeschoepft: kommt oft als 429, Warten hilft meist nicht, siehe aber _MAY_PASS. Die Nummern sind von z.ai
 # (docs.z.ai/api-reference/api-code): 1113 Guthaben, 1308/1310 Kontingent, 1309 abgelaufen, 1311 Modell nicht im Tarif
 _NO_CREDIT = re.compile(r"insufficient[_ ](?:quota|credits|balance)|credit balance is too low|"
                         r"""["']code["']\s*:\s*["']?(?:1113|1308|1309|1310|1311)\b""", re.I)
+# z.ai schickt 1113 im Coding Plan auch, wenn zu viele zugleich fragen oder das Rate-Limit erreicht ist (Owner, 2026-12-31).
+# 1308 ist das Fenster von 5 Stunden. Beides geht von selbst vorbei: warten. Ob das Guthaben wirklich leer ist, zeigt erst die Zeit
+_MAY_PASS = re.compile(r"""["']code["']\s*:\s*["']?(?:1113|1308)\b|no resource package""", re.I)
 # diese Fehler sagen selbst, woran es liegt: Schluessel, Guthaben, Name, Groesse
 _CLEAR_STATUS = {401, 402, 403, 404, 413}
 
@@ -721,7 +724,7 @@ def classify_error(error: BaseException) -> Optional[str]:
         if isinstance(status, int) and status:
             said = f"{current} {getattr(current, 'body', '') or ''}"
             if status == 429:
-                return None if out_of_credit(said) else "rate_limit"
+                return None if out_of_credit(said) and not _MAY_PASS.search(said) else "rate_limit"
             if status in TRANSIENT_STATUS:
                 return "transient"
             if status in _CLEAR_STATUS:
@@ -734,7 +737,7 @@ def classify_error(error: BaseException) -> Optional[str]:
             return "transient"
         text = f"{type(current).__name__}: {current}".lower()
         if out_of_credit(text):
-            return None
+            return "rate_limit" if _MAY_PASS.search(text) else None
         if any(part in text for part in _RATE_LIMIT_TEXT):
             return "rate_limit"
         if any(part in text for part in _TRANSIENT_TEXT):

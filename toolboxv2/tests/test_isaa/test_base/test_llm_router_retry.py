@@ -5,7 +5,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 
@@ -185,9 +185,7 @@ class KeinGuthabenTest(unittest.TestCase):
     """Bench-Lauf vom 2026-12-30: z.ai meldet ein leeres Guthaben mit 429, der Router fragte 5 Minuten lang weiter."""
 
     def test_wird_nicht_wiederholt(self):
-        for text in (ZAI_LEER,
-                     '{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-31 03:00:00"}}',
-                     '{"error":{"code":"1309","message":"Your GLM Coding Plan package has expired"}}',
+        for text in ('{"error":{"code":"1309","message":"Your GLM Coding Plan package has expired"}}',
                      '{"error":{"code":1310,"message":"Weekly/Monthly Limit Exhausted"}}',
                      '{"error":{"code":"1311","message":"Your plan does not yet include access to glm-x"}}',
                      '{"error":{"code":"insufficient_quota"}}'):
@@ -197,7 +195,28 @@ class KeinGuthabenTest(unittest.TestCase):
             with self.subTest(text[:40]), self.assertRaises(ProviderError):
                 asyncio.run(r.complete("t/m", [], cache=False))
             self.assertEqual(1, a.calls, text)
-        self.assertIsNone(irl.classify_error(RuntimeError(f"429 {ZAI_LEER}")), "auch ohne Status, z. B. aus litellm")
+
+    def test_zai_meldet_auch_ratenbegrenzung_als_leeres_guthaben(self):
+        """Owner, 2026-12-31: 1113 kommt im Coding Plan auch bei zu vielen Anfragen zugleich. Dann geht es nach dem Warten weiter."""
+        for text in (ZAI_LEER,
+                     '{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-31 03:00:00"}}'):
+            a = Flaky(ProviderError(f"HTTP 429: {text}", 429, text, "m"), fails=8)
+            r, _ = router(a)
+            r.rate_patience = 1500
+            with self.subTest(text[:40]), patch.object(irl.asyncio, "sleep", AsyncMock()), \
+                    patch.object(irl.IntelligentRateLimiter, "next_free_in", lambda *_: 0.0):
+                self.assertEqual("ok", asyncio.run(r.complete("t/m", [], cache=False)).content)
+            self.assertEqual(9, a.calls)
+            self.assertEqual("rate_limit", irl.classify_error(RuntimeError(f"429 {text}")), "auch ohne Status, z. B. aus litellm")
+
+    def test_geduld_gilt_je_art(self):
+        for error, geduld in ((ProviderError("HTTP 429", 429, "", "m"), 1500), (ProviderError("HTTP 503", 503, "", "m"), 300)):
+            r, limiter = router(Flaky(None, fails=0))
+            r.patience, r.rate_patience = 300, 1500
+            for waited, weiter in ((geduld - 1, True), (geduld, False)):
+                with self.subTest(error=str(error), waited=waited):
+                    wait = asyncio.run(r._retry("t/m", "t/m", error, 99, waited))
+                    self.assertEqual(weiter, wait is not None)
 
     def test_echte_ratenbegrenzung_bleibt_eine(self):
         for text in ('{"error":{"code":"1302","message":"Rate limit reached for requests"}}',
@@ -227,7 +246,7 @@ class KeinGuthabenTest(unittest.TestCase):
                 asyncio.run(ZAIAdapter(use_coding_plan=plan).check_status(Antwort(), "glm-5.3"))
             self.assertIn(erwartet, str(cm.exception))
             self.assertIn("1113", str(cm.exception))
-            self.assertIsNone(irl.classify_error(cm.exception))
+            self.assertEqual("rate_limit", irl.classify_error(cm.exception))
 
 
 class WartezeitTest(unittest.TestCase):
