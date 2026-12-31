@@ -172,6 +172,14 @@ class Local(Folder):
         self.assertEqual(set(), proof.run_only(box, "old", self.old, {"t/test_c.py::test_d"}, False, 1).red)
         self.assertEqual(1, len(commands))
 
+    def test_a_file_that_did_not_load_had_no_green_tests(self):
+        """S19"""
+        (self.old / "conftest.py").write_text("AREAS = {'probe': ('t',)}\n")
+        (self.old / "t").mkdir()
+        (self.old / "t/test_a.py").write_text("import gone\ndef test_b(): pass\n")
+        box = types.SimpleNamespace(run=lambda *a: (1, "ERROR t/test_a.py - ImportError\n1 error"), write=lambda *a: None)
+        self.assertEqual({"t/test_a.py::test_b"}, proof.run_only(box, "old", self.old, {"t/test_a.py::test_b"}, False, 1).red)
+
     def test_no_keys_in_the_surroundings(self):
         """S14: the code that is reviewed does not get the keys of the user."""
         from unittest.mock import patch

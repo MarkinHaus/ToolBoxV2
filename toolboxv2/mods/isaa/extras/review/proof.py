@@ -48,7 +48,7 @@ def run_only(box, state: str, root: Path, red: set[str], full: bool, timeout: fl
         return TestRun()
     box.write(state, ".pytest_cache/v/cache/lastfailed", json.dumps(dict.fromkeys(sorted(known), True)))
     run = run_tests(box, state, facts.areas(root, sorted({x.partition("::")[0] for x in known})), full, timeout, again=True)
-    return TestRun(run.red & red, run.problem)
+    return TestRun({x for x in red if x in run.red or x.partition("::")[0] in run.red}, run.problem)    # a file that does not load: all of it
 
 
 class Judge:
