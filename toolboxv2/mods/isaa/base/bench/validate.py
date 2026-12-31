@@ -34,15 +34,15 @@ def _run_script(script: Path, work: Path, kind: str, key: str) -> None:
 
 def _play(task: Task, patch: Path | None, kind: str, key: str) -> TaskResult:
     parent = sandbox.new_work_dir(key)
-    r = TaskResult(task.id, task.level)
+    work, r = parent / sandbox.project_name(task), TaskResult(task.id, task.level)
     try:
-        start.checkout(task.origin, parent / "project")
+        start.checkout(task.origin, work)
         if patch and patch.suffix == ".py":
-            _run_script(patch, parent / "project", kind, key)
+            _run_script(patch, work, kind, key)
         elif patch:
-            start.apply(patch, parent / "project")
+            start.apply(patch, work)
         said = patch.with_suffix(".json") if patch else None        # tools: web: was der Agent dabei gesendet und geantwortet haette
-        r.checks = grade(task, parent / "project", kind, key, json.loads(said.read_text(encoding="utf-8")) if said and said.exists() else None)
+        r.checks = grade(task, work, kind, key, json.loads(said.read_text(encoding="utf-8")) if said and said.exists() else None)
     except (GraderError, ValueError) as e:
         r.grader_error = str(e)
     finally:

@@ -38,6 +38,7 @@ A task is a folder: `{task_dir}/<id>/`
 
 - The prompt names everything that is checked: file names, formats, behaviour. It does not give the checks away.
 - Prompt and files look like everyday work: no `example` addresses, no `ABCD-1234`, no "test" or "bench". Names and addresses are made up, never real people.
+- The prompt sounds like a colleague: no time limit, nothing about checking. If it should be fast, just say so. Invoices and the like are PDFs, not text files that all look the same. Do not put every trap into one folder.
 - Only the end state counts, never the answer of the agent. Exception `tools: web`: `session()` from `bench_grade` gives `answer` and all `requests`. For the solution and the mistakes they are in a `.json` next to the `.py`. Same state, same result: no randomness, no network, no clock.
 - At least one check has `required: true`. Passed means: all required checks are green.
 - "Nothing broken" is a check of its own with `points: 0` and `required: true`.

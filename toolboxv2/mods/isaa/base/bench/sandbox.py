@@ -2,16 +2,17 @@
 Wo der Agent arbeitet und der Grader prueft (Specs v2 §3).
 
     docker   Container ohne Netz, nur die Arbeitskopie eingehaengt, mit Grenzen
-    local    Ordner im Temp-Verzeichnis. KEIN Schutz: der Agent hat die Rechte des Nutzers
+    local    Ordner unter ~/toolbox-projekte. KEIN Schutz: der Agent hat die Rechte des Nutzers
 
 `key` = ein Auftrag, `task_key(key, i)` = eine Aufgabe darin. `sweep(key)` raeumt alles weg, was er hinterlassen hat, auch
 wenn sein Prozess getoetet wurde: mit dem Schluessel des Auftrags auch alle Aufgaben, mit dem einer Aufgabe nur sie.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -66,6 +67,8 @@ def check(kind: str, tasks=()) -> None:
     if kind == "local" and any(t.web for t in tasks) and not (tbjs_dist() / "tbjs.css").exists():
         raise ValueError(T("tbjs ist nicht gebaut, Aufgaben mit einer Seite brauchen es. In {0} ausführen: "
                            "npm ci && npm run build", tbjs_dist().parent))
+    if any(not t.start and next(t.origin.rglob("*.pdf"), None) for t in tasks) and not any(map(importlib.util.find_spec, ("pypdf", "PyPDF2"))):
+        raise ValueError(T("Aufgaben mit PDFs brauchen pypdf: pip install pypdf"))
 
 
 # -- Image ---------------------------------------------------------------------
@@ -116,13 +119,37 @@ def task_key(key: str, i: int) -> str:
     return f"{key}.{i}"
 
 
-def _tmp(key: str) -> str:
-    return f"tb-work-{re.sub(r'[^A-Za-z0-9_.-]', '_', key)}-"
+def _name(key: str) -> str:
+    """Anfang des Ordnernamens. Nennt weder Auftrag noch Zeit, denn der Agent sieht den Pfad (G71)."""
+    job, _, i = key.rpartition(".")
+    job, i = (job, f"{i}-") if job and i.isdigit() else (key, "")
+    return f"{hashlib.sha256(job.encode()).hexdigest()[:10]}-{i}"
+
+
+def _root() -> Path:
+    """Nicht im Temp-Ordner: daran erkannten Agenten einen Test."""
+    try:
+        (d := Path.home() / "toolbox-projekte").mkdir(exist_ok=True)
+        return d
+    except (OSError, RuntimeError):
+        return Path(tempfile.gettempdir())
 
 
 def new_work_dir(key: str) -> Path:
     """Elternordner fuer eine Arbeitskopie. Der Name gehoert zum Auftrag, damit sweep() ihn findet."""
-    return Path(tempfile.mkdtemp(prefix=_tmp(key)))
+    try:
+        return Path(tempfile.mkdtemp(prefix=_name(key), dir=_root()))
+    except FileNotFoundError:       # ein anderer Auftrag hat den leeren Ordner gerade weggeraeumt
+        return Path(tempfile.mkdtemp(prefix=_name(key), dir=_root()))
+
+
+def project_name(task) -> str:
+    """So heisst der Ordner, in dem der Agent arbeitet."""
+    return "ToolBoxV2" if task.start else "Ablage"
+
+
+def left_over(key: str) -> list[Path]:
+    return list(_root().glob(f"{_name(key)}*"))
 
 
 class LocalBox:
@@ -238,10 +265,11 @@ def sweep(key: str, kind: str) -> None:
             _docker("rm", "-f", *left, check=False)
     elif kind == "local":
         _kill_marked((f"{key}:", f"{key}."))
-    tmp = Path(tempfile.gettempdir())
-    for d in [*tmp.glob(f"{_tmp(key)}*"), *tmp.glob(f"{_tmp(key)[:-1]}.*")]:
+    for d in left_over(key):
         for _ in range(5):                   # Windows gibt Dateien toter Prozesse verzoegert frei
             shutil.rmtree(d, ignore_errors=True)
             if not d.exists():
                 break
             time.sleep(0.2)
+    with contextlib.suppress(OSError):          # nur wenn leer
+        (Path.home() / "toolbox-projekte").rmdir()

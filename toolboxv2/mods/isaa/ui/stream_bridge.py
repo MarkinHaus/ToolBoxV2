@@ -99,12 +99,15 @@ class RunningStream:
     max_iter: int = 0
     tokens_used: int = 0
     tokens_max: int = 0
+    cache_pct: int | None = None  # prompt cache hits of the run, None: the provider reports nothing
+    cache_last_pct: int | None = None
     skills: list[str] = field(default_factory=list)
     persona: str = "default"
 
     def observe(self, ctype: str, chunk: dict) -> None:
         for key, attr in (("status_msg", "status_msg"), ("narrator_mini_plan", "plan"), ("max_iter", "max_iter"),
                           ("tokens_used", "tokens_used"), ("tokens_max", "tokens_max"), ("skills", "skills"),
+                          ("cache_pct", "cache_pct"), ("cache_last_pct", "cache_last_pct"),
                           ("persona", "persona")):
             if key in chunk:
                 setattr(self, attr, chunk[key])
@@ -375,6 +378,7 @@ class StreamBridge:
             "iteration": rs.current_iter, "max_iterations": rs.max_iter,
             "tokens_used": rs.tokens_used, "tokens_max": rs.tokens_max,
             "context_pct": round(100 * rs.tokens_used / rs.tokens_max, 1) if rs.tokens_max else 0.0,
+            "cache_pct": rs.cache_pct, "cache_last_pct": rs.cache_last_pct,
             "skills": list(rs.skills), "persona": rs.persona,
             "started_at": rs.started_at, "pausing": rs.pausing, "steering_waiting": rs.waiting(),
         }

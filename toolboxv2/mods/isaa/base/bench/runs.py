@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from itertools import product
 from pathlib import Path
@@ -35,7 +35,7 @@ from toolboxv2.mods.isaa.base.bench.adapters import BUILTIN, check_target, creat
 from toolboxv2.mods.isaa.base.bench.core import MAX_REPEAT, Report, TaskResult, round_key, with_round, write_atomic
 from toolboxv2.mods.isaa.base.bench.harness import kill_tree
 from toolboxv2.mods.isaa.base.bench.llm import join_models, runs_here, split_models
-from toolboxv2.mods.isaa.base.bench.loader import load_tasks, with_prompt
+from toolboxv2.mods.isaa.base.bench.loader import fingerprint, load_tasks, with_prompt
 from toolboxv2.mods.isaa.base.bench.runner import run_task, run_tasks
 from toolboxv2.tb_core import lang
 from toolboxv2.tb_core.lang import N_, T
@@ -170,7 +170,7 @@ class RunManager:
         run = {"id": run_id, "created": datetime.now().isoformat(timespec="seconds"),
                "task_dir": str(Path(task_dir).resolve()), "only": [t.id for t in tasks],
                "timeout": timeout and float(timeout), "sandbox": kind, "language": lang.language(),
-               "parallel": parallel, "repeat": repeat, "jobs": jobs}
+               "parallel": parallel, "repeat": repeat, "prints": {t.id: fingerprint(t) for t in tasks}, "jobs": jobs}
         for j in jobs:
             (self.root / run_id / "jobs" / j["job_id"]).mkdir(parents=True)
         _write(self.root / run_id / "run.json", run)  # zuletzt: erst damit gibt es den Lauf
@@ -184,12 +184,16 @@ class RunManager:
         return self.root / run_id
 
     def list(self) -> list[dict]:
-        ids = sorted((p.parent.name for p in self.root.glob("*/run.json")), reverse=True)
-        return [self.status(i) for i in ids]
+        out = []
+        for i in sorted((p.parent.name for p in self.root.glob("*/run.json")), reverse=True):
+            with suppress(KeyError):        # ein anderer Prozess hat ihn gerade geloescht
+                out.append(self.status(i))
+        return out
 
     def status(self, run_id: str) -> dict:
         d = self.run_dir(run_id)
-        run = _read(d / "run.json")
+        if (run := _read(d / "run.json")) is None:
+            raise KeyError(run_id)
         cancelled = (d / "cancelled").exists()
         run.setdefault("sandbox", "")
         # Laeufe des alten Frage-Bench haben keine Sandbox und lassen sich nicht nachholen
@@ -224,7 +228,7 @@ class RunManager:
             r = Report.from_dict(rep)
             out.update(score=r.total, range=r.spread, passed=r.tasks_passed, ungraded=r.tasks_ungraded, error=r.error, report=True,
                        done=len(r.results), legacy=r.legacy, tokens=r.to_dict()["cost"]["total_tokens"],
-                       time_s=r.total_time_s, aborted=bool(r.metadata.get("aborted")))
+                       time_s=r.total_time_s, aborted=r.metadata.get("aborted") and r.metadata.get("abort_reason", "?"))
             out["total"] = out["total"] or len(r.results)
             missing -= {x.key for x in r.results if not x.error and not x.grader_error}
         out["missing"] = len(missing)
@@ -306,7 +310,7 @@ class RunManager:
         except FileExistsError:
             return False
         spec = {k: run.get(k) for k in ("task_dir", "only", "timeout", "sandbox", "language", "repeat")}
-        spec.update(model_id=job["model_id"], model=job["model"], complex=job.get("complex", ""), adapter=job["adapter"], prompt=job.get("prompt", "good"),
+        spec.update(run=run["id"], model_id=job["model_id"], model=job["model"], complex=job.get("complex", ""), adapter=job["adapter"], prompt=job.get("prompt", "good"),
                     key=f"{run['id']}-{job['job_id'].split('_')[0]}", bench_dir=str(paths.bench_dir()),
                     slots=task_slots(run.get("parallel"), join_models(job["model"], job.get("complex", "")), len(run["only"]) * run["repeat"],
                                      min(self.max_workers, len(run["jobs"]))))
@@ -349,6 +353,22 @@ class RunManager:
                 if (job / "before.json").exists() and not (job / "report.json").exists():
                     os.replace(job / "before.json", job / "report.json")
 
+    def delete(self, run_id: str) -> None:
+        """Endgueltig, mit Berichten und Logs. Mit `-o` oder als HTML gespeicherte Berichte liegen woanders und bleiben."""
+        d = self.run_dir(run_id)
+        with self._lock:
+            if self.status(run_id)["status"] in (WAITING, RUNNING):
+                raise ValueError(T("Lauf {0} läuft noch", run_id))
+            for job in (d / "jobs").glob("*"):
+                if (job / "start.json").exists() and not (job / "report.json").exists() and not (job / "swept").exists():
+                    self._sweep(job)
+                self._procs.pop(job, None)
+            # erst umbenennen: Haelt Windows eine Datei fest, scheitert es hier und der Lauf ist noch ganz
+            trash = self.root / "deleted"
+            trash.mkdir(exist_ok=True)
+            os.rename(d, trash / run_id)
+            shutil.rmtree(trash, ignore_errors=True)    # Reste nimmt das naechste Loeschen mit
+
     def retry(self, run_id: str) -> int:
         """Macht nur, was fehlt: nicht gelaufen, technischer Fehler, nicht bewertet. Rueckgabe: Anzahl der Aufgaben."""
         d = self.run_dir(run_id)
@@ -361,11 +381,25 @@ class RunManager:
                 raise ValueError(T("In Lauf {0} fehlt nichts", run_id))
             for j in jobs:      # alles Pruefbare, bevor sich etwas aendert
                 check_target(j["adapter"], j["model"], run["sandbox"], j.get("complex", ""))
-            sandbox.check(run["sandbox"], load_tasks(run["task_dir"], run["only"]))
+            sandbox.check(run["sandbox"], self._same_tasks(run))
             for j in jobs:
                 self._reset(d / "jobs" / j["job_id"])
             (d / "cancelled").unlink(missing_ok=True)       # zuletzt: bis hier startet keine andere UI etwas
         return sum(j["missing"] for j in jobs)
+
+    @staticmethod
+    def _same_tasks(run: dict) -> list:
+        """Die Aufgaben eines Laufs, wenn sie noch dieselben sind. Sonst stuende im Bericht Altes neben Neuem."""
+        there = {t.id: t for t in load_tasks(run["task_dir"])}
+        old = run.get("prints")
+        if old is None:         # Laeufe von frueher: Die mitgelieferten Aufgaben sind seitdem alle anders
+            own_ones = Path(run["task_dir"]) != paths.PKG_TASKS.resolve()
+            old = {i: fingerprint(there[i]) if own_ones and i in there else "" for i in run["only"]}
+        changed = [i for i in run["only"] if i not in there or fingerprint(there[i]) != old[i]]
+        if changed:
+            raise ValueError(T("Lauf {0} lässt sich nicht fortsetzen, diese Aufgaben haben sich seitdem geändert: {1}. Bitte neu starten",
+                               run["id"], ", ".join(changed)))
+        return [there[i] for i in run["only"]]
 
     def _reset(self, d: Path) -> None:
         """Auftrag wieder auf „wartet“. Fertige Aufgaben bleiben in tasks/."""
@@ -429,7 +463,7 @@ def _open_job(job_dir: str | Path):
 def run_job(job_dir: str | Path) -> int:
     d, spec, emit = _open_job(job_dir)
     meta = {"adapter": spec["adapter"], "model": spec["model"], "complex": spec.get("complex", ""), "sandbox": spec["sandbox"],
-            "prompt": spec["prompt"]}
+            "prompt": spec["prompt"], "run": spec["run"]}
     repeat = spec["repeat"]
 
     def say(text):

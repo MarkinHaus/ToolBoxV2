@@ -909,6 +909,9 @@ class ContextLoadTracker:
         self._pending: Optional[tuple] = None
         self._anchor_tokens = 0
         self._anchor_chars = 0
+        self._cache_read = 0
+        self._cache_total = 0
+        self._cache_last: Optional[int] = None
         self.estimated_messages = 0  # Anzahl Einzel-Schaetzungen (Diagnose)
 
     # -- Eingaben der Engine ------------------------------------------------
@@ -950,6 +953,7 @@ class ContextLoadTracker:
     def end_request(self, usage: Any) -> None:
         """Nach der Antwort: usage des Aufrufs als Anker uebernehmen (falls vorhanden)."""
         pending, self._pending = self._pending, None
+        self._count_cache(usage)
         tokens = self._context_tokens(usage)
         if pending is None or tokens <= 0:
             return
@@ -965,7 +969,22 @@ class ContextLoadTracker:
         self._anchor_chars = sent_chars
         self._overhead_dirty = False
 
+    def _count_cache(self, usage: Any) -> None:
+        total = usage.get("cache_total", 0) if isinstance(usage, dict) else 0
+        if total > 0:
+            self._cache_read += usage["cache_read"]
+            self._cache_total += total
+            self._cache_last = round(100 * usage["cache_read"] / total)
+
     # -- Ergebnis -------------------------------------------------------------
+
+    def cache_fields(self) -> dict:
+        """Trefferquote des Prompt-Caches fuer die Oberflaechen: Anteil in % ueber den Lauf und beim letzten Aufruf.
+        Leer, solange der Anbieter dazu nichts gemeldet hat."""
+        if self._cache_last is None:
+            return {}
+        return {"cache_pct": round(100 * self._cache_read / self._cache_total), "cache_last_pct": self._cache_last,
+                "cache_read": self._cache_read, "cache_total": self._cache_total}
 
     def load(self, history: List[dict]) -> int:
         self._sync(history)
@@ -2605,6 +2624,8 @@ BEISPIELE:
                 except Exception:
                     chunk.setdefault("tokens_used", 0)
                 chunk.setdefault("tokens_max", self._get_max_context_tokens(ctx))
+                for key, value in ctx.context_load.cache_fields().items():
+                    chunk.setdefault(key, value)
                 chunk.setdefault("narrator_msg", self.live.narrator_msg)
                 chunk.setdefault("narrator_mini_plan", self._narrator._mini.plan_summary)
                 chunk.setdefault("status_msg", self.live.status_msg)
@@ -3167,6 +3188,8 @@ BEISPIELE:
             except Exception:
                 chunk.setdefault("tokens_used", 0)
             chunk.setdefault("tokens_max", self._get_max_context_tokens(ctx))
+            for key, value in ctx.context_load.cache_fields().items():
+                chunk.setdefault(key, value)
             chunk.setdefault("narrator_msg", self.live.narrator_msg)
             chunk.setdefault("narrator_mini_plan", self._narrator._mini.plan_summary)
             chunk.setdefault("status_msg", self.live.status_msg)

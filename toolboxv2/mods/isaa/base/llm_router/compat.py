@@ -65,6 +65,7 @@ class _Usage:
     # (bei Anthropic ist der Cache nicht in prompt_tokens enthalten).
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
+    cache_reported: bool = False
 
     def _asdict(self):
         return {
@@ -126,6 +127,7 @@ def completion_result_to_model_response(result: CompletionResult) -> _ModelRespo
             total_tokens=result.usage.total_tokens,
             cache_read_tokens=result.usage.cache_read_tokens,
             cache_creation_tokens=result.usage.cache_creation_tokens,
+            cache_reported=result.usage.cache_reported,
         ),
         model=result.model,
     )
@@ -138,6 +140,7 @@ def usage_to_shim(u: UsageData) -> _Usage:
         total_tokens=u.total_tokens,
         cache_read_tokens=u.cache_read_tokens,
         cache_creation_tokens=u.cache_creation_tokens,
+        cache_reported=u.cache_reported,
     )
 
 

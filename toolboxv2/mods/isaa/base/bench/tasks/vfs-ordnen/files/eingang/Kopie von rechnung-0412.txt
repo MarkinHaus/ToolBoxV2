@@ -1,5 +1,0 @@
-Rechnung 0412
-Datum: 2025-12-30
-Kunde: Nordlicht
-Betrag: 342.72 EUR
-Kontakt: buero@brennicke-holzbau.de

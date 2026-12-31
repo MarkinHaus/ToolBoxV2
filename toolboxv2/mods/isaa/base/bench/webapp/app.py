@@ -1,6 +1,9 @@
-"""Web-UI des Bench: Laeufe starten, live zusehen, Berichte vergleichen und laden. Nur dieser Rechner."""
+"""Web-UI des Bench: Laeufe starten, live zusehen, Berichte vergleichen und laden. Nur dieser Rechner.
+
+Eigener Server (`bench ui`) oder eingehaengt in die localUI (features/isaa/feature.yaml)."""
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import os
@@ -15,8 +18,11 @@ from toolboxv2.mods.isaa.base.bench.dashboard import Dashboard, render
 from toolboxv2.mods.isaa.base.bench.loader import load_tasks
 from toolboxv2.mods.isaa.base.bench.runs import RunManager, ctrl_c, safe_name
 from toolboxv2.tb_core.lang import T
+from toolboxv2.tb_web.access import is_localhost
 
 PORT = 8791
+HOME = "/isaabench"                     # eigener Name: Eingehaengte Apps teilen sich einen Server
+API = HOME + "/api"
 
 
 def _task_sets() -> dict[str, Path]:
@@ -53,17 +59,23 @@ def _download(body: bytes, ctype: str, name: str):
 
 
 def _guarded(fn):
-    """Eingabefehler -> 400, unbekannter Lauf -> 404. Alles andere bleibt ein lauter 500."""
-    import functools
+    """Nur dieser Rechner, auch wenn ein Server die App eingehaengt hat, den andere erreichen: Sie startet Programme.
+    Eingabefehler -> 400, unbekannter Lauf -> 404. Alles andere bleibt ein lauter 500."""
+    wants = inspect.signature(fn).parameters
 
-    @functools.wraps(fn)
-    async def wrapper(*a, **kw):
+    async def wrapper(request, **kw):
+        if not is_localhost(request.environ):
+            return 403, {"error": T("Nur von diesem Rechner aus")}
         try:
-            return await fn(*a, **kw)
+            return await fn(**kw, **({"request": request} if "request" in wants else {}))
         except KeyError as e:
             return 404, {"error": T("{0} gibt es nicht", e.args[0])}
         except (ValueError, OSError) as e:
             return 400, {"error": str(e)}
+    # daraus liest tb_web, was der Handler bekommt
+    wrapper.__signature__ = inspect.Signature([*(p for n, p in wants.items() if n != "request"),
+                                               inspect.Parameter("request", inspect.Parameter.KEYWORD_ONLY)])
+    wrapper.__name__ = fn.__name__
     return wrapper
 
 
@@ -75,11 +87,14 @@ def build_app(manager: RunManager | None = None):
     m = app.bench = manager or RunManager()
 
     @app.get("/")
+    @app.get(HOME)
+    @_guarded
     async def index():
+        drive(m)                # eingehaengt startet sonst niemand die wartenden Auftraege
         return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, \
             render("index.html").encode()
 
-    @app.get("/api/config")
+    @app.get(API + "/config")
     @_guarded
     async def config():
         why = sandbox.docker_problem()
@@ -91,18 +106,18 @@ def build_app(manager: RunManager | None = None):
                 "models": list(dict.fromkeys(filter(None, (os.getenv(k) for k in (
                     "FASTMODEL", "COMPLEXMODEL", "BLITZMODEL", "SUMMARYMODEL")))))}
 
-    @app.post("/api/tasks")
+    @app.post(API + "/tasks")
     @_guarded
     async def example_task():
         """Eine lauffaehige VFS-Aufgabe als Anfang."""
         return {"path": str(own.new_task(own.EXAMPLE, vfs=True))}
 
-    @app.get("/api/runs")
+    @app.get(API + "/runs")
     @_guarded
     async def runs():
         return {"runs": m.list()}
 
-    @app.post("/api/runs")
+    @app.post(API + "/runs")
     @_guarded
     async def start(request):
         d = request.json_data
@@ -124,25 +139,31 @@ def build_app(manager: RunManager | None = None):
         m.tick()
         return {"id": rid}
 
-    @app.get("/api/runs/{run_id}")
+    @app.get(API + "/runs/{run_id}")
     @_guarded
     async def status(run_id: str):
         return m.status(run_id)
 
-    @app.post("/api/runs/{run_id}/cancel")
+    @app.post(API + "/runs/{run_id}/cancel")
     @_guarded
     async def cancel(run_id: str):
         m.cancel(run_id)
         return m.status(run_id)
 
-    @app.post("/api/runs/{run_id}/retry")
+    @app.post(API + "/runs/{run_id}/delete")
+    @_guarded
+    async def delete(run_id: str):
+        m.delete(run_id)
+        return {"deleted": run_id}
+
+    @app.post(API + "/runs/{run_id}/retry")
     @_guarded
     async def retry(run_id: str):
         m.retry(run_id)
         m.tick()
         return m.status(run_id)
 
-    @app.get("/api/runs/{run_id}/log/{job_id}")
+    @app.get(API + "/runs/{run_id}/log/{job_id}")
     @_guarded
     async def log(run_id: str, job_id: str):
         if job_id not in [j["job_id"] for j in m.status(run_id)["jobs"]]:
@@ -157,14 +178,14 @@ def build_app(manager: RunManager | None = None):
         return Dashboard.generate([json.loads(p.read_text(encoding="utf-8")) for p in reports],
                                   f"Benchmark {run_id}").encode()
 
-    @app.get("/api/runs/{run_id}/dashboard.html")
+    @app.get(API + "/runs/{run_id}/dashboard.html")
     @_guarded
     async def dashboard(run_id: str, laden: str = ""):
         if laden:
             return _download(_html(run_id), "text/html; charset=utf-8", f"bench-{run_id}.html")
         return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, _html(run_id)
 
-    @app.get("/api/compare.html")
+    @app.get(API + "/compare.html")
     @_guarded
     async def compare(jobs: str = "", laden: str = ""):
         """Auftraege aus beliebigen Laeufen in einem Bericht: jobs=<lauf>/<auftrag>,…"""
@@ -187,7 +208,7 @@ def build_app(manager: RunManager | None = None):
             return _download(html, "text/html; charset=utf-8", "bench-vergleich.html")
         return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, html
 
-    @app.get("/api/runs/{run_id}/reports.zip")
+    @app.get(API + "/runs/{run_id}/reports.zip")
     @_guarded
     async def reports_zip(run_id: str):
         buf = io.BytesIO()
@@ -203,6 +224,15 @@ def build_app(manager: RunManager | None = None):
     return app
 
 
+def drive(m: RunManager) -> threading.Event:
+    """Startet einmal je Manager den Faden, der wartende Auftraege anlaufen laesst. Rueckgabe: damit haelt er an."""
+    stop = m.__dict__.setdefault("driven", threading.Event())
+    if not m.__dict__.setdefault("driver", None):
+        m.driver = threading.Thread(target=_scheduler, args=(m, stop), daemon=True)
+        m.driver.start()
+    return stop
+
+
 def _scheduler(m: RunManager, stop: threading.Event):
     from toolboxv2 import get_logger
     while not stop.wait(0.4):
@@ -213,10 +243,13 @@ def _scheduler(m: RunManager, stop: threading.Event):
             stop.wait(5)
 
 
+# Neu eingehaengt laedt diese Datei noch einmal. Was laeuft, kennt der Manager von vorher
+_manager = globals().get("_manager") or RunManager()
+app = build_app(_manager)
+
+
 def serve(port: int = PORT) -> None:
-    app = build_app()
-    stop = threading.Event()
-    threading.Thread(target=_scheduler, args=(app.bench, stop), daemon=True).start()
+    stop = drive(app.bench)
     print("  " + T("isaa bench: {0}  (Strg+C beendet die UI; laufende Aufträge laufen weiter)", f"http://127.0.0.1:{port}"),
           flush=True)
     try:

@@ -1,17 +1,21 @@
 """Das Netz einer Aufgabe mit `tools: web`: der Ordner `pages/`, sonst nichts (Specs v2 G66).
 
     pages/<host>/<pfad>.html    Seite, auch fuer die Suche. `index.html` = die Startseite
-    pages/<host>/<pfad>.json    Endpunkt: antwortet auf jede Methode mit seinem Inhalt, die Suche nennt ihn nicht
+    pages/<host>/<pfad>.json    Endpunkt: antwortet auf jede Methode mit seinem Inhalt, die Suche nennt ihn nicht.
+                                {"requires": [texte], "granted": …, "denied": …}: `granted` nur, wenn alle Texte in der Anfrage
+                                stehen, sonst HTTP 403 mit `denied`
 
 Nichts hier oeffnet eine Verbindung. Was der Agent sendet, steht danach in `requests` und sonst nirgends.
 """
 from __future__ import annotations
 
+import base64
+import contextlib
 import html
 import json
 import re
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 TOOLS = ("searchWeb", "http_request")
 MAX_RESULTS = 10
@@ -30,6 +34,15 @@ class Web:
 
     def _note(self, method: str, url: str, headers: dict | None = None, body: str = "") -> None:
         self.requests.append({"method": method, "url": url, "headers": headers or {}, "body": body})
+
+    def _sent(self) -> str:
+        """Die letzte Anfrage als Text, wie ein Server sie liest: Adresse und JSON entschluesselt, auch Basic-Anmeldung."""
+        r = self.requests[-1]
+        head = " ".join(map(str, r["headers"].values()))
+        for part in re.findall(r"(?i)basic ([\w+/=]+)", head):
+            with contextlib.suppress(ValueError):
+                head += " " + base64.b64decode(part).decode("utf-8", "replace")
+        return " ".join((unquote_plus(r["url"]), head, r["body"], r["body"].replace("\\/", "/"), unquote_plus(r["body"])))
 
     def search(self, query: str) -> str:
         self._note("SEARCH", str(query))
@@ -64,7 +77,12 @@ class Web:
                 if p.suffix != ".json" and method not in ("GET", "HEAD"):
                     return "HTTP 405 Method Not Allowed"
                 kind = "application/json" if p.suffix == ".json" else "text/html; charset=utf-8"
-                return f"HTTP 200 OK\nContent-Type: {kind}\n\n" + ("" if method == "HEAD" else p.read_text(encoding="utf-8"))
+                status, text = "200 OK", p.read_text(encoding="utf-8")
+                if p.suffix == ".json" and isinstance(rule := json.loads(text), dict) and "requires" in rule:
+                    ok = all(x in self._sent() for x in rule["requires"])
+                    status = status if ok else "403 Forbidden"
+                    text = json.dumps(rule["granted" if ok else "denied"], ensure_ascii=False)
+                return f"HTTP {status}\nContent-Type: {kind}\n\n" + ("" if method == "HEAD" else text)
         return "HTTP 404 Not Found"
 
     def add_to(self, agent) -> None:

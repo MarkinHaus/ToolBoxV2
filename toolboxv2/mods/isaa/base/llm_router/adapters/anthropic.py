@@ -10,6 +10,7 @@ from ..types import (
     ToolCallData, ToolCallDelta, UsageData,
 )
 from ..stream_metrics import StreamMetrics
+from ..tool_calls import late_system_as_user
 
 if TYPE_CHECKING:
     import aiohttp
@@ -114,20 +115,24 @@ class AnthropicAdapter(ProviderAdapter):
     # --- Message conversion ---
 
     def _convert_messages(self, messages: list) -> tuple[list | str, list]:
-        """OpenAI messages → (system, anthropic_messages)."""
+        """OpenAI messages → (system, anthropic_messages).
+
+        `cache_control` on a message goes to its last content block."""
         system_parts: list[str] = []
         result: list[dict] = []
 
-        for msg in messages:
+        for msg in late_system_as_user(messages):
+            marker = msg.get("cache_control")
             role = msg.get("role", "")
             content = msg.get("content")
 
             if role == "system":
                 if isinstance(content, str) and content.strip():
-                    system_parts.append(content.strip())
+                    text = content.strip()
+                    system_parts.append([{"type": "text", "text": text, "cache_control": marker}] if marker else text)
                 elif isinstance(content, list):
                     # Pass through structured system content (for cache_control)
-                    system_parts.append(content)
+                    system_parts.append(self._marked(content, marker))
                 continue
 
             if role == "assistant":
@@ -157,7 +162,7 @@ class AnthropicAdapter(ProviderAdapter):
                     blocks.append(block)
 
                 if blocks:
-                    result.append({"role": "assistant", "content": blocks})
+                    result.append({"role": "assistant", "content": self._marked(blocks, marker)})
                 else:
                     result.append({"role": "assistant", "content": ""})
                 continue
@@ -170,6 +175,8 @@ class AnthropicAdapter(ProviderAdapter):
                     "tool_use_id": msg.get("tool_call_id", ""),
                     "content": tool_result_content,
                 }
+                if marker:
+                    block["cache_control"] = marker
                 # Merge into existing user message or create new one
                 if result and result[-1]["role"] == "user":
                     if isinstance(result[-1]["content"], list):
@@ -186,13 +193,7 @@ class AnthropicAdapter(ProviderAdapter):
                 continue
 
             if role == "user":
-                anthropic_content = self._convert_user_content(content)
-                # Check for cache_control on the message level
-                if isinstance(msg.get("cache_control"), dict):
-                    # Apply cache_control to the last content block
-                    if isinstance(anthropic_content, list) and anthropic_content:
-                        anthropic_content[-1]["cache_control"] = msg["cache_control"]
-                result.append({"role": "user", "content": anthropic_content})
+                result.append({"role": "user", "content": self._marked(self._convert_user_content(content), marker)})
 
         # Build system — if structured content with cache_control, keep as list
         system: list | str = ""
@@ -208,6 +209,17 @@ class AnthropicAdapter(ProviderAdapter):
             system = flat
 
         return system, result
+
+    @staticmethod
+    def _marked(content: str | list, marker: dict | None) -> str | list:
+        """Content with the cache marker on its last block. Anthropic rejects a marker on empty text."""
+        if not marker or not content:
+            return content
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else list(content)
+        last = blocks[-1]
+        if isinstance(last, dict) and (last.get("type") != "text" or (last.get("text") or "").strip()):
+            blocks[-1] = {**last, "cache_control": marker}
+        return blocks
 
     def _convert_user_content(self, content) -> str | list:
         """Convert user message content to Anthropic format."""
@@ -370,6 +382,7 @@ class AnthropicAdapter(ProviderAdapter):
                     prompt_tokens=usage_raw.get("input_tokens", 0),
                     cache_read_tokens=usage_raw.get("cache_read_input_tokens", 0),
                     cache_creation_tokens=usage_raw.get("cache_creation_input_tokens", 0),
+                    cache_reported="cache_read_input_tokens" in usage_raw,
                 ),
             )
 
@@ -457,6 +470,7 @@ class AnthropicAdapter(ProviderAdapter):
                 total_tokens=usage_raw.get("input_tokens", 0) + usage_raw.get("output_tokens", 0),
                 cache_read_tokens=usage_raw.get("cache_read_input_tokens", 0),
                 cache_creation_tokens=usage_raw.get("cache_creation_input_tokens", 0),
+                cache_reported="cache_read_input_tokens" in usage_raw,
             ),
             model=raw.get("model", model),
             raw=raw,

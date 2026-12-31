@@ -1866,7 +1866,8 @@ class ZenRenderer:
         return "\n".join(lines)
 
     def render_iteration_start(self, iteration: int, max_iter: int,
-                               tokens_used: int = 0, tokens_max: int = 0) -> str:
+                               tokens_used: int = 0, tokens_max: int = 0,
+                               cache_pct: int | None = None) -> str:
         """Iteration header. Der Meter zeigt die ECHTE Context-Fuelle
         (was ans Modell geht), nicht mehr den Iterations-Fortschritt.
         Die Iterationszahl bleibt als Label erhalten."""
@@ -1889,7 +1890,9 @@ class ZenRenderer:
             meter = UI.meter(iteration, max_iter, width=40)
             fill_lbl = Style().fg(*T.FG_MUTED).text("ctx n/a")
         elapsed = Style().fg(*T.FG_MUTED).text(f"elapsed: {self._elapsed()}")
-        lines.append(f"  {meter}  {fill_lbl}  {elapsed}")
+        cache = "" if cache_pct is None else "  " + Style().fg(*T.FG_MUTED).text("cache ") \
+            + Style().fg(*(T.SUCCESS if cache_pct >= 60 else T.WARNING if cache_pct >= 30 else T.FG_DIM)).text(f"{cache_pct}%")
+        lines.append(f"  {meter}  {fill_lbl}{cache}  {elapsed}")
 
         return "\n".join(lines)
 

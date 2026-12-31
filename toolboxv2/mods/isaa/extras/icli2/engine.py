@@ -464,7 +464,8 @@ class Engine:
                 if not sub and (chunk.get("status_msg") or chunk.get("iter") is not None):
                     self._emit(P.STATUS, run.id, msg=chunk.get("status_msg", ""),
                                iter=chunk.get("iter"), max_iter=chunk.get("max_iter"),
-                               tokens=chunk.get("tokens_used"), tokens_max=chunk.get("tokens_max"))
+                               tokens=chunk.get("tokens_used"), tokens_max=chunk.get("tokens_max"),
+                               cache=chunk.get("cache_pct"))
         except asyncio.CancelledError:
             status = run.ended or "stopped"
             try:
