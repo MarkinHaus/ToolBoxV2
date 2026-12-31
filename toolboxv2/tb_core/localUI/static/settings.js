@@ -45,6 +45,7 @@ export function view({ go, reload }) {
       part(T`Icon in der Leiste`, h('p', { className: 'soft' }, T`Zeigt, was läuft, und beendet alles auf einmal.`),
         check('tray-enabled', T`Icon zeigen`, s.tray.enabled, enabled => ({ enabled })),
         check('tray-autostart', T`Nach der Anmeldung am Rechner starten`, s.tray.autostart, autostart => ({ autostart })),
+        check('tray-notifications', T`Meldungen zeigen`, s.tray.notifications, notifications => ({ notifications })),
         s.tray.enabled && s.tray.reason && h('p', { className: 'soft' }, s.tray.reason)),
       part(T`Konto und Passkeys`, h('div', { className: 'row' }, h('span', { className: 'grow' }, s.person.signed_in ? T`Angemeldet als ${s.person.name}` : T`Nicht angemeldet`, s.person.account.linked && T`, Gerät verknüpft mit ${s.person.account.username}`), button(T`Konto öffnen`, account)),
         s.person.admin && h('p', {}, h('a', { href: '/api/CloudM.AdminDashboard/main' }, T`CloudM-Admin`), h('small', {}, T` für Servereinstellungen und Benutzer`))),

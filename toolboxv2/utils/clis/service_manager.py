@@ -457,17 +457,19 @@ class ServiceManager:
                 # console-less processes (pythonw, CREATE_NO_WINDOW) cannot
                 # receive. Try graceful first (best-effort), then wait, then
                 # force with /F if still alive.
-                subprocess.run(["taskkill", "/PID", str(pid)],
-                               check=False, capture_output=True,
-                               creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0)
+                asked = subprocess.run(["taskkill", "/PID", str(pid)],
+                                       check=False, capture_output=True,
+                                       creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0).returncode == 0
             else:
                 # Unix: SIGTERM (graceful) or SIGKILL
                 sig = signal.SIGTERM if graceful else signal.SIGKILL
                 os.kill(pid, sig)
+                asked = True
 
-            # Wait for shutdown
-            for _ in range(10):
-                time.sleep(0.5)
+            # Wait for shutdown; not if Windows says that it could not even ask
+            end = time.monotonic() + (5 if asked else 0)
+            while time.monotonic() < end:
+                time.sleep(0.1)
                 running, _ = self.is_service_running(name)
                 if not running:
                     break
@@ -484,8 +486,9 @@ class ServiceManager:
                     except OSError:
                         pass
                 # Final wait after force-kill
-                for _ in range(6):
-                    time.sleep(0.5)
+                end = time.monotonic() + 3
+                while time.monotonic() < end:
+                    time.sleep(0.1)
                     running, _ = self.is_service_running(name)
                     if not running:
                         break

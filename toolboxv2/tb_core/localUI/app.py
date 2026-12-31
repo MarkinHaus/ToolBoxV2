@@ -318,7 +318,7 @@ def create_app(prefix="main", tb_app=None, schedule=True):
 
     @route("POST", "tray")
     async def set_tray(d):
-        return {"tray": await later(hub.set_tray, d.get("enabled"), d.get("autostart"))}
+        return {"tray": await later(hub.set_tray, d.get("enabled"), d.get("autostart"), d.get("notifications"))}
 
     @route("POST", "profile")
     async def profile(d):

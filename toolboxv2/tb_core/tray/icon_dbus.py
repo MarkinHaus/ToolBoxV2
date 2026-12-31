@@ -188,6 +188,8 @@ class Icon:
         return await self.call(BAR, "/StatusNotifierWatcher", BAR, "RegisterStatusNotifierItem", "s", (self.name,)) is not None
 
     async def note(self, text):
+        if self.shell.quiet(text):
+            return
         await self.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
                         "org.freedesktop.Notifications", "Notify", "susssasa{sv}i",
                         ("ToolBox", 0, "", "ToolBox", text[-600:], [], {}, 8000))
