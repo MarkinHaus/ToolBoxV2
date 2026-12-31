@@ -214,8 +214,8 @@ com:
 | `ws_bridge`, `EventType.WS_*` | bleiben tb_web, laufen über Kanäle |
 | Leader-Status, `SYS_RELINQUISH`, Topologie | Leader = Vermittler: `com.is_hub`, `com.release_hub()`, `com.status()` |
 | `InterfaceRegistry` | Kanäle `ui.*`, F5 damit behoben |
-| Daemon, Proxy, `SocketManager` | `register` / `run` |
-| Mod `EventManager`, `brodcast`, `P2PRPC*`, `WebSocketManager`, `ZMQEventBridge` | löschen. `WhatsAppTb` vorher umhängen |
+| Daemon, Proxy (31.12. entfernt), `SocketManager` | `register` / `run` |
+| Mod `EventManager`, `brodcast`, `P2PRPC*`, `WebSocketManager`, `ZMQEventBridge` | löschen. `WhatsAppTb` vorher umhängen. **31.12.: `EventManager` und `brodcast` sind raus, `WhatsAppTb` ist umgehängt** |
 | `tcm/`, `tb p2p` | löschen, dafür `tb com` |
 | `com_address` in `tb_manifest` | `com.get_address("global")` |
 | LiveSync, Obsidian-Sync | unverändert (E25; F16 separat) |

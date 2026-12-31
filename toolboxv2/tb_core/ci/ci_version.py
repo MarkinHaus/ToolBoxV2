@@ -20,6 +20,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ..lang import T
+
 TOOLBOXV2 = Path(__file__).resolve().parents[2]
 ROOT = TOOLBOXV2.parent
 PYPROJECT = ROOT / "pyproject.toml"
@@ -34,7 +36,7 @@ def read_version() -> str:
     text = PYPROJECT.read_text(encoding="utf-8")
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
     if not m:
-        print("ERROR: Keine version in pyproject.toml gefunden", file=sys.stderr)
+        print(T("ERROR: Keine version in pyproject.toml gefunden"), file=sys.stderr)
         sys.exit(1)
     return m.group(1)
 
@@ -43,7 +45,7 @@ def bump(current: str, part: str) -> str:
     """Berechne neue Version."""
     parts = current.split(".")
     if len(parts) != 3:
-        print(f"ERROR: Version '{current}' ist nicht semver (X.Y.Z)", file=sys.stderr)
+        print(T("ERROR: Version '{0}' ist nicht semver (X.Y.Z)", current), file=sys.stderr)
         sys.exit(1)
 
     major, minor, patch = int(parts[0]), int(parts[1]), int(parts[2])
@@ -58,7 +60,7 @@ def bump(current: str, part: str) -> str:
         minor = 0
         patch = 0
     else:
-        print(f"ERROR: Unbekannter bump type '{part}'", file=sys.stderr)
+        print(T("ERROR: Unbekannter bump type '{0}'", part), file=sys.stderr)
         sys.exit(1)
 
     return f"{major}.{minor}.{patch}"
@@ -170,7 +172,7 @@ def main():
     elif cmd in ("patch", "minor", "major"):
         new_version = bump(current, cmd)
     else:
-        print(f"ERROR: Unbekannter Befehl '{cmd}'", file=sys.stderr)
+        print(T("ERROR: Unbekannter Befehl '{0}'", cmd), file=sys.stderr)
         print(__doc__)
         sys.exit(1)
 

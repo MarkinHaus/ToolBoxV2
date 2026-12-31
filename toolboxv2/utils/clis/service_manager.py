@@ -73,7 +73,7 @@ class ServiceRegistry:
         # Core Services
         self.register(ServiceDefinition(
             name="daemon",
-            description="ToolBox Background Daemon (RPC, Tray, Auto-Services, Heartbeat)",
+            description="ToolBox Background Daemon (Tray, Auto-Services, Heartbeat)",
             category="infrastructure",
             module="toolboxv2.__main__",
             entry_point="main",

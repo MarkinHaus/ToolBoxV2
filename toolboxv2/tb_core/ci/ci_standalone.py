@@ -26,6 +26,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ..lang import T
 from .ci_build import (
     ROOT,
     TOOLBOXV2_DIR,
@@ -187,7 +188,7 @@ def resolve_feature_files(
                 include_modules.add(mod)
 
     if missing:
-        _p(f"  ! Unbekannte Features ignoriert: {', '.join(missing)}", style="yellow")
+        _p(T("  ! Unbekannte Features ignoriert: {0}", ", ".join(missing)), style="yellow")
 
     # Nicht angeforderte Features explizit nicht folgen
     return include_modules, include_packages, data_dirs, pip_deps
@@ -260,25 +261,24 @@ def build_nuitka_onefile(
     """
     target = target or detect_current_target()
     if target not in TARGETS:
-        _p(f"  x Unbekanntes Target: {target}", style="red")
+        _p(T("  x Unbekanntes Target: {0}", target), style="red")
         return None
 
     current = detect_current_target()
     if target != current:
         _p(
-            f"  ! Nuitka kann nicht cross-compilen "
-            f"(laufend: {current}, angefordert: {target})",
+            T("  ! Nuitka baut nur für das eigene System (hier: {0}, angefordert: {1})", current, target),
             style="yellow",
         )
         return None
 
     if not _nuitka_available():
-        _p("  x Nuitka nicht installiert -> pip install nuitka", style="red")
+        _p(T("  x Nuitka nicht installiert -> pip install nuitka"), style="red")
         return None
 
     entry = entry or DEFAULT_ENTRY
     if not entry.is_file():
-        _p(f"  x Entry-Point fehlt: {entry}", style="red")
+        _p(T("  x Entry-Point fehlt: {0}", entry), style="red")
         return None
 
     output_dir = output_dir or STANDALONE_DIR
@@ -314,19 +314,19 @@ def build_nuitka_onefile(
         cmd += extra_args
     cmd.append(str(entry))
 
-    _p(f"\n  Nuitka: {len(cmd)} Argumente, Build startet ...")
+    _p(T("\n  Nuitka: {0} Argumente, Build startet ...", len(cmd)))
     try:
         subprocess.run(cmd, check=True, cwd=ROOT)
     except subprocess.CalledProcessError as e:
-        _p(f"  x Nuitka Build fehlgeschlagen (exit {e.returncode})", style="red")
+        _p(T("  x Nuitka Build fehlgeschlagen (exit {0})", e.returncode), style="red")
         return None
     except KeyboardInterrupt:
-        _p("  x Build abgebrochen", style="red")
+        _p(T("  x Build abgebrochen"), style="red")
         return None
 
     result = output_dir / binary_name
     if not result.is_file():
-        _p(f"  x Binary nicht gefunden: {result}", style="red")
+        _p(T("  x Binary nicht gefunden: {0}", result), style="red")
         return None
 
     size_mb = result.stat().st_size / (1024 * 1024)
@@ -360,10 +360,10 @@ def upload_standalone(
     """
     meta = TARGETS.get(target)
     if not meta:
-        _p(f"  x Unbekanntes Target: {target}", style="red")
+        _p(T("  x Unbekanntes Target: {0}", target), style="red")
         return False
     if registry is None:
-        _p("  x Keine Registry verbunden -> `tb build standalone --upload` benutzen", style="red")
+        _p(T("  x Keine Registry verbunden -> `tb build standalone --upload` benutzen"), style="red")
         return False
     try:
         return registry.upload_artifact_to_registry(
@@ -377,7 +377,7 @@ def upload_standalone(
             changelog=changelog,
         )
     except Exception as e:
-        _p(f"  x Upload fehlgeschlagen: {e}", style="red")
+        _p(T("  x Upload fehlgeschlagen: {0}", e), style="red")
         return False
 
 
@@ -458,7 +458,7 @@ def cmd_standalone(
         results.append(entry_result)
 
     ok = sum(1 for r in results if r["binary"])
-    _p(f"\n  {ok}/{len(results)} Builds erfolgreich")
+    _p(T("\n  {0}/{1} Builds erfolgreich", ok, len(results)))
     return results
 
 

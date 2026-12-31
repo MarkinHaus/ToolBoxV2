@@ -77,7 +77,7 @@ Wer diese Namen behält, muss keinen Mod ändern. Von den 25 Optionen des Dekora
 | Q8 | **Web in `App`?** `tb_web` hängt `ws_send` und `ws_broadcast` schon selbst an die App | Platzhalter und alte Rust-Brücke löschen. `web_context` nach `tb_web`, `run_http` bleibt vorerst in `utils`. Der Kern importiert `tb_web` nie, nur localUI darf es |
 | Q9 | **Doku-System, Testläufer, Messwerte, OpenAPI** aus `App` und `AppType`? | bleiben in `utils`, die App lädt sie bei Benutzung |
 | Q10 | **Code ohne Aufrufer** (§3) und `mods_dev`? | löschen, vorher Suche über `getattr` |
-| Q11 | **Daemon und Proxy** (`utils/daemon`, `utils/proxy`)? | nicht umziehen, `tb_com` ersetzt sie in einem eigenen Schritt |
+| Q11 | **Daemon und Proxy** (`utils/daemon`, `utils/proxy`)? | nicht umziehen, `tb_com` ersetzt sie in einem eigenen Schritt. **31.12.: Proxy ist raus, der Daemon hat keinen Port mehr** ([utils-Umzug](../../docs/devdocs/tb_way/utils_umzug/P3_entscheidungen.md)) |
 | Q12 | **`print_ok`, `Style`, `Spinner`** im Kern? | nein. Der Kern schreibt über `tb_logger` und eine Ausgabe-Funktion, die `utils` einsetzt |
 
 ## 7. Vorgeschlagene Reihenfolge

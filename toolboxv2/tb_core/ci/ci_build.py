@@ -32,6 +32,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..lang import T
+
 
 TOOLBOXV2_DIR = Path(__file__).resolve().parents[2]
 ROOT = TOOLBOXV2_DIR.parent
@@ -194,7 +196,7 @@ def cmd_build(only_feature: str | None = None) -> list[dict]:
     if only_feature:
         features = {k: v for k, v in features.items() if k == only_feature}
     if not features:
-        _p("  ✗ Keine Features gefunden", style="red")
+        _p(T("  ✗ Keine Features gefunden"), style="red")
         return []
 
     PACKED_DIR.mkdir(parents=True, exist_ok=True)
@@ -245,7 +247,7 @@ def cmd_build(only_feature: str | None = None) -> list[dict]:
         stderr_output = e.stderr or ""
         _p(f"  ✗ Build failed:\n{stderr_output[:3000]}", style="red")
     except FileNotFoundError:
-        _p("  ✗ 'build' module nicht installiert → pip install build", style="red")
+        _p(T("  ✗ Modul 'build' nicht installiert → pip install build"), style="red")
 
     return results
 
@@ -431,7 +433,7 @@ def cmd_test(only_feature: str | None = None, do_build=True) -> list[dict]:
         cmd_build(only_feature=only_feature)
     wheel = _find_wheel()
     if not wheel:
-        _p("  ✗ Build fehlgeschlagen", style="red")
+        _p(T("  ✗ Build fehlgeschlagen"), style="red")
         return []
 
     _p(f"  Wheel: {wheel.name}\n")
@@ -448,7 +450,7 @@ def cmd_test(only_feature: str | None = None, do_build=True) -> list[dict]:
     if only_feature:
         test_matrix = [t for t in test_matrix if t["name"] == only_feature]
         if not test_matrix:
-            _p(f"  ✗ Feature '{only_feature}' nicht in Matrix", style="red")
+            _p(T("  ✗ Feature '{0}' nicht in Matrix", only_feature), style="red")
             return []
     def _test_runner(entry, res, i):
         # Fix #4: thread crash protection
@@ -679,12 +681,12 @@ def cmd_upload(production: bool = False, registry=None):
     console.rule("UPLOAD")
 
     if not DIST_DIR.exists():
-        _p("  ✗ dist/ nicht vorhanden — erst 'build' ausführen", style="red")
+        _p(T("  ✗ dist/ nicht vorhanden — erst 'build' ausführen"), style="red")
         return
 
     files = list(DIST_DIR.glob("*.whl")) + list(DIST_DIR.glob("*.tar.gz"))
     if not files:
-        _p("  ✗ Keine Artefakte in dist/", style="red")
+        _p(T("  ✗ Keine Artefakte in dist/"), style="red")
         return
 
     repo_url = (
@@ -706,11 +708,11 @@ def cmd_upload(production: bool = False, registry=None):
 
     try:
         subprocess.run(args, check=True, cwd=ROOT)
-        _p(f"\n  ✓ Upload zu {label} erfolgreich")
+        _p(T("\n  ✓ Upload zu {0} erfolgreich", label))
     except subprocess.CalledProcessError as e:
-        _p(f"\n  ✗ Upload fehlgeschlagen: {e}", style="red")
+        _p(T("\n  ✗ Upload fehlgeschlagen: {0}", e), style="red")
     except FileNotFoundError:
-        _p("  ✗ twine nicht installiert → pip install twine", style="red")
+        _p(T("  ✗ twine nicht installiert → pip install twine"), style="red")
     _upload_features_to_registry(registry)
 
 
@@ -721,7 +723,7 @@ def _upload_features_to_registry(registry, only_feature: str | None = None) -> b
     """
     _p("\n  ── TB Registry ──")
     if registry is None:
-        _p("  ✗ Keine Registry verbunden → `tb build upload` benutzen", style="red")
+        _p(T("  ✗ Keine Registry verbunden → `tb build upload` benutzen"), style="red")
         return False
     all_ok = True
     for name, config in discover_features().items():
@@ -733,7 +735,7 @@ def _upload_features_to_registry(registry, only_feature: str | None = None) -> b
         version = config.get("version", "0.0.0")
         zip_path = PACKED_DIR / f"tbv2-feature-{name}-{version}.zip"
         if not zip_path.exists():
-            _p(f"  ✗ {name}@{version}: ZIP fehlt", style="red")
+            _p(T("  ✗ {0}@{1}: ZIP fehlt", name, version), style="red")
             all_ok = False
             continue
         try:
@@ -830,25 +832,25 @@ def cmd_deps_analyze():
         also_in = [g for g, names in extra_names.items() if name in names]
         suffix = f"  (auch in: {', '.join(also_in)})" if also_in else ""
         _p(f"    {dep}{suffix}")
-    _p(f"\n  Base hat {len(groups.get('base', []))} deps\n")
-    _p("  ── Feature Dependencies (aus feature.yaml) ──\n")
+    _p(T("\n  Base hat {0} deps\n", len(groups.get('base', []))))
+    _p(T("  ── Feature Dependencies (aus feature.yaml) ──\n"))
     for fname, deps in sorted(feature_deps.items()):
         _p(f"    {fname}: {len(deps)} deps")
         for d in deps:
             in_base = "⚠ IN BASE" if _dep_name(d) in base_names else ""
             _p(f"      {d}  {in_base}")
         _p("")
-    _p("  ── Empfehlung: base deps = mini feature ──\n")
+    _p(T("  ── Empfehlung: base deps = mini feature ──\n"))
     mini_deps = feature_deps.get("mini", [])
     if mini_deps:
-        _p("    Sollte in base:")
+        _p(T("    Sollte in base:"))
         for d in mini_deps:
             _p(f"      {d}")
     else:
-        _p("    (mini feature.yaml hat keine dependencies definiert)")
+        _p(T("    (mini feature.yaml hat keine dependencies definiert)"))
     bloat = len(groups.get("mini", [])) - len(mini_deps)
     if bloat > 0:
-        _p(f"\n    → {bloat} deps könnten aus base entfernt werden")
+        _p(T("\n    → {0} deps könnten aus base entfernt werden", bloat))
 
 
 def cmd_deps_update():
@@ -859,7 +861,7 @@ def cmd_deps_update():
     for deps in groups.values():
         for d in deps:
             all_deps.add(_dep_name(d))
-    _p(f"  Prüfe {len(all_deps)} packages ...\n")
+    _p(T("  Prüfe {0} Pakete ...\n", len(all_deps)))
     for dep_name in sorted(all_deps):
         try:
             proc = subprocess.run(
@@ -883,7 +885,7 @@ def cmd_deps_minimize():
     mini_config = features.get("mini", {})
     mini_deps = mini_config.get("dependencies", [])
     if not mini_deps:
-        _p("  ✗ mini feature.yaml hat keine dependencies", style="red")
+        _p(T("  ✗ mini feature.yaml hat keine dependencies"), style="red")
         return
     pyproject_path = ROOT / "pyproject.toml"
     text = pyproject_path.read_text(encoding="utf-8")
@@ -894,14 +896,14 @@ def cmd_deps_minimize():
     pattern = r'(^\[project\].*?^)dependencies\s*=\s*\[.*?\]'
     updated = re.sub(pattern, rf'\g<1>{new_deps_str}', text, count=1, flags=re.MULTILINE | re.DOTALL)
     if updated == text:
-        _p("  ✗ Konnte dependencies Block nicht finden", style="red")
+        _p(T("  ✗ Konnte dependencies Block nicht finden"), style="red")
         return
     backup = pyproject_path.with_suffix(".toml.bak")
     shutil.copy2(pyproject_path, backup)
     _p(f"  ✓ Backup: {backup.name}")
     pyproject_path.write_text(updated, encoding="utf-8")
-    _p(f"  ✓ pyproject.toml base deps auf mini reduziert ({len(mini_deps)} deps)")
-    _p(f"\n  Neue base deps:")
+    _p(T("  ✓ pyproject.toml base deps auf mini reduziert ({0} deps)", len(mini_deps)))
+    _p(T("\n  Neue base deps:"))
     for d in mini_deps:
         _p(f"    {d}")
 
@@ -920,15 +922,15 @@ def main(registry=None):
     sub = parser.add_subparsers(dest="command")
 
     p_build = sub.add_parser("build", help="Pack features + create wheel/sdist")
-    p_build.add_argument("--feature", help="Nur dieses Feature packen (z.B. mini, web)")
+    p_build.add_argument("--feature", help=T("Nur dieses Feature packen (z.B. mini, web)"))
 
     p_test = sub.add_parser("test", help="Build + isolated venv tests per feature")
-    p_test.add_argument("--feature", help="Nur dieses Feature testen (z.B. mini, web)")
+    p_test.add_argument("--feature", help=T("Nur dieses Feature testen (z.B. mini, web)"))
 
     p_upload = sub.add_parser("upload", help="Upload to PyPI + Registry")
     p_upload.add_argument("--test", action="store_true", help="Upload to test.pypi.org")
     p_upload.add_argument("--prod", action="store_true", help="Upload to pypi.org")
-    p_upload.add_argument("--feature", help="Nur dieses Feature zur Registry (skip PyPI)")
+    p_upload.add_argument("--feature", help=T("Nur dieses Feature zur Registry (ohne PyPI)"))
 
     p_deps = sub.add_parser("deps", help="Dependency management")
     p_deps.add_argument("--analyze", action="store_true", help="Show dependency map")
@@ -1000,7 +1002,7 @@ def main(registry=None):
         elif args.test:
             cmd_upload(production=False, registry=registry)
         else:
-            _p("  Spezifiziere --test, --prod oder --feature", style="red")
+            _p(T("  Bitte --test, --prod oder --feature angeben"), style="red")
 
     elif args.command == "deps":
         if args.analyze:
