@@ -1,6 +1,6 @@
 # OODA 5 – Betrieb
 
-**Läuft in Wheel, Installer und Container. Ein Fehler gefunden und behoben (§2).** Stand: zusammengeführt mit master `5c64a4a`, ohne Konflikte. Umgebung: Linux, 4 Kerne, kein Zugang zu Modell-Anbietern und zur Registry.
+**Läuft in Wheel, Installer und Container. Ein Fehler gefunden und behoben (§2).** Stand: zusammengeführt mit master `5c64a4a`, ohne Konflikte. Umgebung: Linux, 4 Kerne, kein Zugang zu Modell-Anbietern und zur Registry. **Freigegeben vom Owner, Thema abgeschlossen.**
 
 ## 1. Echt ausgeführt
 
