@@ -150,12 +150,17 @@ class IconTest(LiveCase):
     def test_macos_shows_a_message(self):
         """For a job that ended (specs.md §2)."""
         self.start()
+        since, log = time.strftime("%Y-%m-%d %H:%M:%S"), self.home.path / ".info" / "tray.log"
         self.job("short")
-        try:
-            wait_for(lambda: M.shown("Nap short"), 60, "the message on the screen")
-        finally:
-            self.picture("message")
-            print("messages:", M.messages(), flush=True)
+        wait_for(lambda: M.presented(since), 60, "macOS shows the message")
+        self.manifest(app={"profile": "developer", "notifications": False})
+        time.sleep(8)
+        n = M.presented(since)
+        (self.home.path / ".info" / "tray.note").write_text("stumm", encoding="utf-8")
+        wait_for(lambda: "stumm" in log.read_text(errors="replace"), 10, "in the log")
+        time.sleep(5)
+        print("messages:", n, flush=True)
+        self.assertEqual(n, M.presented(since))
 
     @unittest.skipUnless(WINDOWS, "needs Windows")
     def test_windows_shows_a_message(self):

@@ -43,31 +43,13 @@ def windows(pid):
     return _in(pid, "name of windows").split(", ")
 
 
-MESSAGES = """
-set out to ""
-tell application "System Events" to tell process "NotificationCenter"
-  repeat with w in windows
-    repeat with e in (entire contents of w)
-      try
-        set out to out & (value of e as text) & linefeed
-      end try
-      try
-        set out to out & (description of e as text) & linefeed
-      end try
-    end repeat
-  end repeat
-end tell
-return out
-"""
+def presented(since):
+    """How many messages of ours macOS gave to the screen as a banner since then, by its own log.
 
-
-def messages():
-    """What stands in the messages on the screen, read like VoiceOver does."""
-    try:
-        return script(MESSAGES)
-    except AssertionError as e:                 # one closes while it is being read
-        return str(e)
-
-
-def shown(text):
-    return text in messages()
+    Not read from the screen: the machines of GitHub run without the program that draws the banners.
+    """
+    p = subprocess.run(["log", "show", "--start", since, "--style", "compact", "--predicate",
+                        'process == "usernoted" and eventMessage contains "Presenting" '
+                        'and eventMessage contains "com.apple.ScriptEditor2"'],
+                       capture_output=True, text=True, timeout=60, check=True)
+    return p.stdout.count("Presenting <")
