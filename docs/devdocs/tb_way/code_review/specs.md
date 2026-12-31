@@ -76,7 +76,7 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 
 | # | Prüfung | Ergebnis |
 |---|---|---|
-| S19 | Tests der betroffenen Bereiche in `new` über `tb --test`, was rot ist danach auch in `old` | „neu rot“, erst wenn er im zweiten Lauf allein auch rot ist, und alt allein grün. Nur mit anderen zusammen rot: „nicht geprüft“, kein Fund. `old` wird je Commit gemerkt. Zeit um: Was bis dahin rot war, zählt, der Rest ist „nicht geprüft“ |
+| S19 | Tests der betroffenen Bereiche in `new` über `tb --test`, was rot ist danach auch in `old` | „neu rot“, erst wenn er im zweiten Lauf allein auch rot ist, und alt allein grün. Nur mit anderen zusammen rot: „nicht geprüft“, kein Fund. Ein neuer Test, der rot ist: 🟡, weil der Vergleich fehlt. `old` wird je Commit gemerkt. Zeit um: Was bis dahin rot war, zählt, der Rest ist „nicht geprüft“ |
 | S20 | `tb analyze diff old new` | nur Neues: Lint, Sicherheit, Komplexität, toter Code |
 | S21 | Verlustliste | verschwundene öffentliche Funktionen, Routen, `tb`-Befehle, Manifest-Felder, Tests |
 | S22 | Aufgeweichte Tests | neue `skip`, entfernte Prüfungen, höhere Zeitlimits, geänderte bestehende Tests. Dauerhaft ist das nie erlaubt, zur Probe in der Kopie schon |

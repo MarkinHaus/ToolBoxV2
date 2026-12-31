@@ -20,6 +20,7 @@ description: ISAA agent system — LLM integration, coding agents, MCP server, C
 enabled: true
 files:
 - mods/isaa/*
+- mods/IsaaLoop/*
 - mcp_server/*
 - mods/ContainerManager/*
 - utils/clis/tcm_p2p_cli.py

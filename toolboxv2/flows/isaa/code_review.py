@@ -400,11 +400,11 @@ class Review:
         return out
 
     def _red(self, node: str, areas: list[str]) -> dict:
-        from toolboxv2.mods.isaa.extras.review import facts
+        from toolboxv2.mods.isaa.extras.review import facts, proof
         file, _, rest = node.partition("::")
         name = rest.replace("::", ".")
         bare = name.rsplit(".", 1)[-1].split("[")[0]
-        return {"id": node, "name": name or file, "file": file, "line": facts.tests_of(facts.read(self.new, file)).get(name, 1),
+        return {"id": node, "name": name or file, "before": proof.exists(self.old, node), "file": file, "line": facts.tests_of(facts.read(self.new, file)).get(name, 1),
                 "command": f"python -m toolboxv2 --test {' '.join(areas)} -- " + (f"-k {bare}" if bare else file)}
 
     # -- hidden errors --------------------------------------------------------------------

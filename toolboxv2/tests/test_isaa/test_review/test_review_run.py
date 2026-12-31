@@ -311,6 +311,16 @@ class Moody(ReviewTest):
         self.assertFalse([f for f in r.data["findings"] if "moody" in json.dumps(f)], r.text)
         self.assertTrue([x for x in r.data["not_checked"] if "test_moody" in x["reason"]], r.data["not_checked"])
 
+    def test_a_new_red_test_is_no_proof(self):
+        """S19: `old` does not have it, so it may be the sandbox. It was never green, and nobody says so."""
+        self.e.team()
+        self.e.write(f"{PROBE}/tests/test_fresh.py", "def test_fresh():\n    assert False\n")
+        git(self.e.repo, "add", "-A")
+        r = self.e.review()
+        [f] = [f for f in r.data["findings"] if "test_fresh" in f["effect"]]
+        self.assertEqual("reasoned", f["level"])
+        self.assertNotIn("war grün", f["effect"])
+
 
 class Report(ReviewTest):
     def test_a_finding_is_complete(self):
