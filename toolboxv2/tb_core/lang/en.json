@@ -59,6 +59,7 @@
   "{0} weitere stehen in bericht.json": "{0} more are in bericht.json",
   "Beheben, das Ergebnis ist ein Patch:": "Repair, the result is a patch:",
   "Kein Fehler, nie wieder melden:": "No error, never report it again:",
+  "schon vorher rot {0}, dort fällt ein neuer Fehler nicht auf": "red before already {0}, a new error does not show there",
   "Tests {0}: neu rot {1}": "Tests {0}: newly red {1}",
   "Analyse: {0} neu": "Analysis: {0} new",
   "Spec-Regeln: {0}": "Spec rules: {0}",

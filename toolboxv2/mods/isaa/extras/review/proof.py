@@ -1,4 +1,5 @@
 """What counts as a proof. The program checks it itself, never the agent (specs §6)."""
+import json
 import re
 import threading
 import uuid
@@ -18,7 +19,7 @@ COLOR = re.compile(r"\x1b\[[0-9;]*m")
 @dataclass
 class TestRun:
     red: set = field(default_factory=set)
-    problem: str = ""                                           # why there is no result
+    problem: str = ""                                           # why there is no result, or only a part of it
 
 
 def run_tests(box, state: str, areas: list[str], full: bool, timeout: float, again=False) -> TestRun:
@@ -26,11 +27,25 @@ def run_tests(box, state: str, areas: list[str], full: bool, timeout: float, aga
     command = f"python -m toolboxv2 --test {' '.join(areas)}{'' if full else ' --fast'}{' -- --lf' if again else ''}"
     code, out = box.run(command, state, timeout)
     out = COLOR.sub("", out)
-    if code == 124:
-        return TestRun(problem=T("nach {0} s nicht fertig", f"{timeout:.0f}"))
+    if code == 124:                                             # what was red until then counts
+        return TestRun({m[1] for m in RED.finditer(out)}, T("nach {0} s nicht fertig", f"{timeout:.0f}"))
     if code not in FINISHED or "INTERNALERROR>" in out or not SUMMARY.search(out):
         return TestRun(problem=T("kein Ergebnis, Exit {0}: {1}", code, facts.redact(out.strip()[-300:])))
     return TestRun({m[1] for m in RED.finditer(out)})
+
+
+def red_before(box, old: Path, red: set[str], full: bool, timeout: float) -> TestRun:
+    """Which of these tests are red in `old` too. Only they run there, not everything a second time."""
+    def there(node):
+        file, _, rest = node.partition("::")
+        source = facts.text(old, file) if (old / file).is_file() else ""
+        return bool(source) and (not rest or rest.rsplit("::", 1)[-1].split("[")[0] in source)
+    known = {x for x in red if there(x)}
+    if not known:
+        return TestRun()
+    box.write("old", ".pytest_cache/v/cache/lastfailed", json.dumps(dict.fromkeys(sorted(known), True)))
+    run = run_tests(box, "old", facts.areas(old, sorted({x.partition("::")[0] for x in known})), full, timeout, again=True)
+    return TestRun(run.red & red, run.problem)
 
 
 class Judge:

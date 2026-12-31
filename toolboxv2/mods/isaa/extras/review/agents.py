@@ -3,6 +3,7 @@ import asyncio
 import functools
 import inspect
 import json
+import re
 from dataclasses import dataclass, field
 
 from toolboxv2.mods.isaa.extras.review import facts
@@ -150,21 +151,52 @@ def _in_thread(fn, change=lambda kw: kw):
 
 def reading(box) -> list:
     def show(file: str, start: int = 1) -> str:
-        """Show 400 lines of a file from line start on, or what is in a folder. file: begins with old/ or new/."""
+        """Show 400 lines of a file, or what is in a folder. file: begins with old/ or new/. start: the first line."""
         return box.show(file, int(start))
 
     def find(words: str, folder: str = "new/") -> str:
-        """Search for exactly these words in all files. folder: a folder or file, begins with old/ or new/."""
+        """Search in all files. words: exactly this text. folder: a folder or file, begins with old/ or new/."""
         return box.find(words, folder)
     return [show, find]
 
 
 def local_shell(box):
     def sandbox_shell(reason: str, command: str, timeout: float = 120) -> str:
-        """Run a command in the folder with old/ and new/. reason: what for. timeout: seconds."""
+        """Run a command in the folder with old/ and new/. reason: what for. command: shell command. timeout: seconds."""
         code, out = box.run(command, "", min(float(timeout), 600))
         return f"{out[-30_000:]}\n[exit code: {code}]"
     return sandbox_shell
+
+
+# What a tool does not say itself about its parameters
+EXPLAINED = {
+    "sandbox_shell": {
+        "reason": "What for, one short sentence", "command": "Shell command, several lines are allowed. Empty: only fetch new output",
+        "shell_session": "Name of the shell, a command that still runs keeps its shell busy", "timeout": "Most seconds, empty: no limit",
+        "idle_timeout": "Return after so many seconds without new output, the command goes on. Raise it for tests, like 120",
+        "reset": "true: stop what runs in this shell and empty its output"},
+    "sandbox_view": {"path": "File, like new/toolboxv2/a.py", "line_start": "First line, empty: from the start",
+                     "line_end": "Last line, empty: to the end"},
+    "sandbox_edit": {
+        "command": "What to do", "path": "File, like new/toolboxv2/a.py", "file_text": "For create: the whole content",
+        "old_str": "For str_replace: exact text that occurs once", "new_str": "For str_replace and insert: the new text",
+        "insert_line": "For insert: after this line", "view_range": "For view: [first line, last line]",
+        "replace_mode": "For str_replace when old_str occurs more than once: ALL, FIRST or LAST"}}
+VALUES = {("suspect", "kind"): list(KINDS), ("rule_checked", "verdict"): ["fulfilled", "violated", "unclear"],
+          ("seed", "kind"): ["spec", "security"], ("sandbox_shell", "shell_session"): ["A", "B", "C"],
+          ("sandbox_edit", "command"): ["view", "create", "str_replace", "insert", "undo_edit"]}
+
+
+def _explain(entry) -> None:
+    """Every parameter in the schema with its meaning and its allowed values. Meanings stand in the docstring as "name: text"."""
+    given = entry.litellm_schema["function"]["parameters"]["properties"]
+    names = "|".join(given)
+    said = dict(re.findall(rf"\b({names}): (.+?)(?=\s+(?:{names}): |$)", entry.description, re.S)) if given else {}
+    for name, schema in given.items():
+        if text := EXPLAINED.get(entry.name, said).get(name):
+            schema["description"] = text
+        if (entry.name, name) in VALUES:
+            schema["enum"] = VALUES[entry.name, name]
 
 
 async def talk(name: str, system: str, task: str, tools: list, place, box, models: str, seconds: float) -> Talk:
@@ -185,6 +217,8 @@ async def talk(name: str, system: str, task: str, tools: list, place, box, model
             for tool in place.tools:
                 entry = agent.tool_manager._session_registry[name][tool]
                 entry.function = _in_thread(entry.function, functools.partial(_with_prelude, box) if tool == "sandbox_shell" else lambda kw: kw)
+        for entry in agent.tool_manager.get_all():
+            _explain(entry)
         running = asyncio.create_task(agent.a_run(facts.redact(task), session_id=name, max_iterations=1_000_000))
         done, _ = await asyncio.wait({running}, timeout=seconds)
         if broken:
@@ -224,7 +258,7 @@ security, correctness or test_gap. effect: one sentence, what goes wrong for who
         return "Noted. Go on with the next one, or call final_answer when you are through."
 
     def rule_checked(rule: str, verdict: str) -> str:
-        """Say for one rule of a specs.md whether the change keeps it. verdict: fulfilled, violated or unclear."""
+        """Say for one rule of a specs.md whether the change keeps it. rule: its number, like P3. verdict: fulfilled, violated or unclear."""
         if verdict not in ("fulfilled", "violated", "unclear"):
             return "Error: verdict is fulfilled, violated or unclear"
         got.rules[rule] = verdict
@@ -244,21 +278,21 @@ def tools_b(judge, verdict: Verdict, blind: bool) -> list:
         return f"Not accepted: {proof}. Correct it, use another tool, or call nothing_wrong(why)."
 
     def proof_command(command: str, suggestion: str, effect: str = "") -> str:
-        """Prove it with a one-line shell command: ends with 0 when all is right, fails in new/, succeeds in old/. \
+        """Prove it by running something. command: one shell line that ends with 0 when all is right, fails in new/, succeeds in old/. \
 suggestion: what to change. effect: only if you were given just a place."""
         return take(judge.command(command), suggestion, effect, command)
 
     def proof_quote(file: str, quote: str, suggestion: str, effect: str = "") -> str:
-        """Prove that a written rule is broken. file: where the rule stands. quote: its exact words. suggestion: what to change."""
+        """Prove that a written rule is broken. file: where the rule stands. quote: its exact words. suggestion: what to change. effect: only if you were given just a place."""
         return take(judge.quote(file.removeprefix("new/").removeprefix("old/"), quote), suggestion, effect)
 
     def proof_gap(file: str, find_text: str, replace_text: str, suggestion: str, effect: str = "") -> str:
-        """Prove that a test is missing: an error in a changed line that all tests let through. find_text: occurs once in the \
-file. replace_text: the error. suggestion: which test is missing."""
+        """Prove that a test is missing: an error in a changed line that all tests let through. file: path without new/. \
+find_text: text that occurs once in it. replace_text: the error. suggestion: which test is missing. effect: only if you were given just a place."""
         return take(judge.gap(file.removeprefix("new/"), find_text, replace_text), suggestion, effect)
 
     def reasoned(path: str, suggestion: str, effect: str = "") -> str:
-        """It cannot be run, but you followed the way. path: places in new/ like "a.py:12, b.py:40". suggestion: what to change."""
+        """It cannot be run, but you followed the way. path: places in new/ like "a.py:12, b.py:40". suggestion: what to change. effect: only if you were given just a place."""
         return take(judge.way(path.replace("new/", "")), suggestion, effect)
 
     def nothing_wrong(why: str) -> str:

@@ -1,6 +1,7 @@
 """Where code runs: a container per role, or with local=true a folder without any protection (specs §3).
 
 A place holds the states `old` and `new`. A box is one fresh copy of them, for one conversation or one check."""
+import contextlib
 import hashlib
 import os
 import re
@@ -24,6 +25,7 @@ LABEL = "tb-review"
 TOOLS = "/opt/tb/bin"                                           # see image/Dockerfile
 OUTPUT = 400_000                                                # characters of a command that are read
 TIMED_OUT = 124
+GRACE = 25                                                      # seconds in which `tb --test` still says what was red so far
 PRIVATE = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS?)$", re.I)
 
 
@@ -47,10 +49,16 @@ def ensure_image(say) -> str:
         args = [x for k, v in {"BASE": AIO_IMAGE, **proxies}.items() for x in ("--build-arg", f"{k}={v}")]
         if any(h in v for k, v in proxies.items() if k != "NO_PROXY" for h in ("127.0.0.1", "localhost")):
             args += ["--network", "host"]
-        r = _docker("build", "-q", "-t", tag, *args, t, timeout=3600)
+        r = _docker("build", "--progress", "plain", "-t", tag, *args, t, timeout=3600)
     if r.returncode:
-        raise ReviewError(T("Das Image lässt sich nicht bauen: {0}", r.stderr.strip()[-1500:]))
+        raise ReviewError(T("Das Image lässt sich nicht bauen: {0}", _why(r.stderr)))
     return tag
+
+
+def _why(stderr: str) -> str:
+    """What the failed step has said. Behind it docker repeats the whole Dockerfile."""
+    parts = stderr.split("\n------\n")
+    return (parts[0] if len(parts) == 1 else parts[-2]).strip()[-1500:]
 
 
 def _docker(*args, timeout=60) -> subprocess.CompletedProcess:
@@ -59,6 +67,12 @@ def _docker(*args, timeout=60) -> subprocess.CompletedProcess:
                               stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ReviewError(f"docker {args[0]}: {e}") from None
+
+
+def _cores() -> int:
+    """Those that docker has; on Windows and macOS fewer than the computer."""
+    r = _docker("info", "--format", "{{.NCPU}}")
+    return int(r.stdout) if r.stdout.strip().isdigit() else 2
 
 
 def _pack(target: Path, **states: Path) -> Path:
@@ -80,6 +94,9 @@ class DockerPlace:
         self.temp, self.lock, self.archive = temp, threading.Lock(), None
         self.states, self.name = {"old": old, "new": new}, f"review_{temp.id}_{role}"
         self.options = {"import_dirs": [], "export_dirs": [], "memory": "4g", "cpus": 2, "alone": True, "image": image}
+        if role == "program":                                   # the tests: nearly the whole computer
+            cpus = min(8, max(2, _cores() - 1))
+            self.options.update(cpus=cpus, memory=f"{max(4, cpus)}g")
         self.registry = SandboxRegistry(self.name, SandboxOptions(**self.options), str(temp.folder / f"global_{role}"))
         temp.note_box(self.name)
         temp.places.append(self)
@@ -104,7 +121,7 @@ class DockerPlace:
                 archive.unlink()
                 self.archive = "/work/.states/in.tar"
         _good(backend.exec(f"rmdir out; mkdir -p '{backend.jobs}' '{backend.workdir}.home' && tar -xf '{self.archive}'", timeout=300))
-        return DockerBox(backend)
+        return DockerBox(backend, self.options["cpus"])
 
 
 def _good(r: dict) -> dict:
@@ -114,22 +131,22 @@ def _good(r: dict) -> dict:
 
 
 class DockerBox:
-    def __init__(self, backend):
-        self.backend, self.root = backend, backend.workdir
+    def __init__(self, backend, cpus: int):
+        self.backend, self.root, self.cpus = backend, backend.workdir, cpus
 
     def prelude(self) -> str:
         return (f"export PATH={TOOLS}:$PATH PYTHONDONTWRITEBYTECODE=1 TB_HOME={self.root}.home HOME={self.root}.home "
-                f"LANG=C.UTF-8 PIP_DISABLE_PIP_VERSION_CHECK=1\n")
+                f"LANG=C.UTF-8 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTEST_XDIST_AUTO_NUM_WORKERS={self.cpus}\n")
 
     def run(self, command: str, state: str = "new", timeout: float = 60) -> tuple[int, str]:
         """(exit code, output). The command starts in the top folder of the state."""
         job = f"{self.backend.jobs}/{uuid.uuid4().hex[:8]}"
         script = (f"{self.prelude()}cd '{self.root}/{state}' || exit 125\nexport PYTHONPATH='{self.root}/{state}'\n"
-                  f"timeout -k 5 {timeout:.0f} bash -c {shlex.quote(command)}\n")
+                  f"timeout -k {GRACE} {timeout:.0f} bash -c {shlex.quote(command)}\n")
         _good(self.backend.write(f"{job}.cmd.sh", script))
         self.backend._exec_raw(f"{{ nohup bash -c 'bash \"{job}.cmd.sh\" > \"{job}.log\" 2>&1 < /dev/null; echo $? > \"{job}.tmp\"; "
                                f"mv \"{job}.tmp\" \"{job}.exit\"' > /dev/null 2>&1 < /dev/null & }}", timeout=20)
-        end, pause = time.monotonic() + timeout + 30, 0.1
+        end, pause = time.monotonic() + timeout + GRACE + 10, 0.1
         while True:
             code = self.backend._exec_raw(f"cat '{job}.exit' 2>/dev/null", timeout=20).strip()
             if code or time.monotonic() > end:
@@ -209,6 +226,7 @@ class LocalBox:
                 code = p.wait(timeout)
             except subprocess.TimeoutExpired:
                 code = TIMED_OUT
+                _ask_to_stop(p)
             finally:
                 _kill(p)
                 self.running.discard(p)
@@ -278,6 +296,13 @@ class ReadBox:
 
     def close(self) -> None:
         pass
+
+
+def _ask_to_stop(p: subprocess.Popen) -> None:
+    if os.name != "nt":                                         # Windows has no way to ask
+        p.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.wait(GRACE)
 
 
 def _kill(p: subprocess.Popen) -> None:

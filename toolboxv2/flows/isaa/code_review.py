@@ -2,6 +2,7 @@
 Commits nothing and changes nothing in the project. Rules: docs/devdocs/tb_way/code_review/specs.md"""
 import asyncio
 import json
+import logging
 import os
 import sys
 import time
@@ -32,6 +33,7 @@ async def run(app, _, range: str = "", full: bool | None = None, task: str = "",
         if reject:
             return memory.reject(run, reject)
         models = _models(memory, model, fast, complex)
+        logging.getLogger("httpx").setLevel(logging.WARNING)    # one line for every call into the sandbox
         Temp.sweep()
         temp = Temp()
         try:
@@ -313,50 +315,56 @@ class Review:
 
     async def _tests(self, areas: list[str]) -> dict:
         """Newly red ones, seen twice (S19)."""
-        from toolboxv2.mods.isaa.extras.review.proof import run_tests
+        from toolboxv2.mods.isaa.extras.review import facts
+        from toolboxv2.mods.isaa.extras.review.proof import red_before, run_tests
         job, judge = self.job, self.judge
         out = {"areas": areas, "tier": "fast + slow" if self.full else "fast", "new_red": [], "old_red": [], "problem": ""}
         if judge.program is None or not areas:
             out["problem"] = T("Docker läuft nicht") if judge.program is None else T("kein Testbereich gehört zu den Dateien")
             job.unchecked("Tests", out["problem"], blocks=judge.program is None)
             return out
-        key = f"tests/{_id(json.dumps([self.both.base, areas, self.full, job.place, job.image]))}"
+        end = time.monotonic() + judge.seconds                  # for all of it together (S18)
 
-        async def of(state):
-            box = await asyncio.to_thread(judge.program.box, state)
-            return box, await asyncio.to_thread(run_tests, box, state, areas, self.full, judge.seconds)
+        def left():
+            return max(30, end - time.monotonic())
 
-        async def before():
+        def before(red):
+            key = f"tests/{_id(json.dumps([self.both.base, sorted(red), self.full, job.place, job.image]))}"
             known = job.memory.get(key, None) if self.both.base else None
             if known is not None:
                 return set(known)
-            box, run = await of("old")
-            await asyncio.to_thread(box.close)
+            box = judge.program.box("old")
+            run = red_before(box, self.old, red, self.full, left())
+            box.close()
             if run.problem:
                 raise ReviewError(T("alter Stand: {0}", run.problem))
             if self.both.base:
                 job.memory.store.set_json(key, sorted(run.red))
             return run.red
 
-        from toolboxv2.mods.isaa.extras.review.states import ReviewError
-        old_red, now = await asyncio.gather(before(), of("new"), return_exceptions=True)
-        try:
-            for x in (old_red, now):
-                if isinstance(x, BaseException):
-                    raise x
-            box, run = now
-            if run.problem:
-                raise ReviewError(T("neuer Stand: {0}", run.problem))
+        def work():
+            box = judge.program.box("new")
+            run = run_tests(box, "new", areas, self.full, judge.seconds * 0.7)
+            if run.problem:                                     # red so far still counts, "all green" does not
+                out["problem"] = T("neuer Stand: {0}", run.problem)
+                job.unchecked("Tests", out["problem"])
+            else:
+                judge.red_now = run.red
+            old_red = before(run.red) if run.red else set()
             red = run.red - old_red
             if red:
-                again = await asyncio.to_thread(run_tests, box, "new", areas, self.full, judge.seconds, True)
+                where = facts.areas(self.new, sorted({x.partition("::")[0] for x in red}))
+                again = run_tests(box, "new", where, self.full, left(), True)
                 if again.problem:
                     raise ReviewError(T("zweiter Lauf: {0}", again.problem))
                 red &= again.red
-            await asyncio.to_thread(box.close)
-            judge.red_now = run.red
+            box.close()
             self.red = [self._red(x, areas) for x in sorted(red)]
             out.update(new_red=sorted(red), old_red=sorted(old_red))
+
+        from toolboxv2.mods.isaa.extras.review.states import ReviewError
+        try:
+            await asyncio.to_thread(work)
         except Exception as e:                                  # the rest goes on (S26)
             if not isinstance(e, ReviewError):
                 get_logger().error("review: the tests broke off", exc_info=e)

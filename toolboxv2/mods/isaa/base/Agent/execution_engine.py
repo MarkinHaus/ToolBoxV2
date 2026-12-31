@@ -6003,6 +6003,14 @@ BEISPIELE:
             self.agent.tool_manager.get(tool_name)
         )
 
+    def _has_more_tools(self) -> bool:
+        """False for an agent with only its own tools (with_only_custom_tools) that are all in the schema anyway:
+        load_tools would only invite it to search for what is not there."""
+        if getattr(self.agent.amd, "keep_tools", None) is None:
+            return True
+        return not all(CORE_TOOL_CATEGORY in tool_categories(t) or (t.flags or {}).get("system_tool_by_name")
+                       for t in self.agent.tool_manager.get_all())
+
     def _get_tool_definitions(self, ctx: ExecutionContext) -> List[dict]:
         """Build tool definitions for LLM (static + core + sub-agent + dynamic)"""
         definitions = []
@@ -6011,7 +6019,8 @@ BEISPIELE:
         definitions.extend(STATIC_TOOLS)
 
         # 2. Discovery tools
-        definitions.extend(DISCOVERY_TOOLS)
+        if self._has_more_tools():
+            definitions.extend(DISCOVERY_TOOLS)
 
         # 2b. Skill discovery tools (always available, not counted in limit)
         definitions.extend(SKILL_DISCOVERY_TOOLS)
@@ -6164,7 +6173,10 @@ BEISPIELE:
                 "IDENTITY: You are FlowAgent, an autonomous execution unit capable of file operations, code execution, and data processing.",
                 "",
                 "OPERATING PROTOCOL:",
-                "1. TOOLS: Only tools present in your current tool schema are callable. If you need one that is not listed, call list_tools(category) to find it and load_tools([...]) to equip it. Never emit a call for a tool that is not in the schema.",
+                "1. TOOLS: Only tools present in your current tool schema are callable. "
+                + ("If you need one that is not listed, call list_tools(category) to find it and load_tools([...]) to equip it. "
+                   if self._has_more_tools() else "All your tools are there, nothing has to be loaded. ")
+                + "Never emit a call for a tool that is not in the schema.",
                 "2. FORMAT: When asked for data, output ONLY data (JSON/Markdown). Do not use conversational filler ('Here is the data').",
                 "3. HONESTY: Differentiate between 'Information missing in context' (Unknown) and 'Factually non-existent' (False). Never apologize.",
                 "4. ITERATION: If a step fails, analyze the error in `think()`, then try a different approach. Do not give up immediately.",
@@ -6394,7 +6406,8 @@ BEISPIELE:
         if empty_slots > 0:
             slots_lines.append(f"[+] {empty_slots} empty slots available. Use load_tools() to equip more.")
         slots_lines.append("(if no fitting tool is loaded, discover it with list_tools and load it with load_tools!)")
-        dynamic_parts.append("\n".join(slots_lines))
+        if self._has_more_tools():
+            dynamic_parts.append("\n".join(slots_lines))
 
         # Categories
         all_tools = self.agent.tool_manager.get_all()

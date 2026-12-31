@@ -120,6 +120,8 @@ def _checked(data: dict) -> list[str]:
     tests, analyze = found.get("tests"), found.get("analyze")
     if tests and tests["areas"] and not tests["problem"]:
         parts.append(T("Tests {0}: neu rot {1}", ", ".join(tests["areas"]), len(tests["new_red"])))
+        if tests["old_red"]:                                    # they hide what the change does to them
+            parts.append(T("schon vorher rot {0}, dort fällt ein neuer Fehler nicht auf", len(tests["old_red"])))
     if analyze:
         parts.append(T("Analyse: {0} neu", len(analyze["issues"])))
     if data["spec_rules"]:

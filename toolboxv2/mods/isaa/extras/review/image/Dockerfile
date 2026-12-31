@@ -4,7 +4,7 @@ ARG BASE
 FROM ${BASE}
 USER root
 COPY ca.crt requirements.txt /tmp/review/
-RUN set -e; cd /tmp/review; \
+RUN set -e; cd /tmp/review; mkdir -p /opt/python; \
     if [ -s ca.crt ]; then export SSL_CERT_FILE=$PWD/ca.crt PIP_CERT=$PWD/ca.crt; fi; \
     python3 -m pip install --quiet --target /tmp/review/uv uv; \
     export UV_PYTHON_INSTALL_DIR=/opt/python PYTHONPATH=/tmp/review/uv UV_NO_CACHE=1; \

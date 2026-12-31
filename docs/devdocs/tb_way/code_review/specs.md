@@ -52,6 +52,7 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 | S13 | Docker fehlt: Fakten ohne Ausführung (Vergleich, Lint, Regeln) und Lesen laufen, Tests nicht. Oben im Bericht: „ohne Ausführung“, dazu der Hinweis auf `local=true` |
 | S14 | `local=true`: eigener Ordner im Temp-Verzeichnis, eigenes `TB_HOME`. Vorher eine deutliche Warnung: **kein Schutz**, der Code läuft mit deinen Rechten |
 | S14a | Meldungen gehen nur über eigene, flache Werkzeuge (Texte und Zahlen, keine Verschachtelung). Der Auftrag erklärt jedem Agent, wie und wann er sie benutzt. Ein Werkzeug prüft sofort und sagt, was fehlt |
+| S14b | Alle Werkzeuge eines Agenten stehen von der ersten Anfrage an fest im Schema, jeder Parameter mit Bedeutung und erlaubten Werten. Nachladen (`load_tools`, `list_tools`) wird ihm nicht angeboten |
 | S15 | In seiner Kopie darf der Agent alles ändern, in der Sandbox und lokal. Etwa Fehler einbauen, um zu sehen, ob die Tests sie finden |
 | S16 | Am Ende, bei Abbruch und nach einem Absturz beim nächsten Start werden Container und Ordner entfernt |
 
@@ -75,7 +76,7 @@ tb -m review --kwargs full=true task="Export als CSV, siehe specs §4"
 
 | # | Prüfung | Ergebnis |
 |---|---|---|
-| S19 | Tests der betroffenen Bereiche in `old` und `new` über `tb --test` | „neu rot“, erst nach zweitem Lauf. `old` wird je Commit gemerkt |
+| S19 | Tests der betroffenen Bereiche in `new` über `tb --test`, was rot ist danach auch in `old` | „neu rot“, erst nach zweitem Lauf. `old` wird je Commit gemerkt. Zeit um: Was bis dahin rot war, zählt, der Rest ist „nicht geprüft“ |
 | S20 | `tb analyze diff old new` | nur Neues: Lint, Sicherheit, Komplexität, toter Code |
 | S21 | Verlustliste | verschwundene öffentliche Funktionen, Routen, `tb`-Befehle, Manifest-Felder, Tests |
 | S22 | Aufgeweichte Tests | neue `skip`, entfernte Prüfungen, höhere Zeitlimits, geänderte bestehende Tests. Dauerhaft ist das nie erlaubt, zur Probe in der Kopie schon |

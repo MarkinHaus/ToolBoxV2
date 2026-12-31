@@ -1,4 +1,5 @@
 """Single parts of the review that a whole run would only reach with a lot of time or many runs (specs §3, §7, S18, S37, S44)."""
+import json
 import os
 import tempfile
 import time
@@ -106,6 +107,34 @@ class Local(Folder):
                 self.assertTrue(proof.run_tests(types.SimpleNamespace(run=lambda *a, r=(code, out): r), "new", ["x"], False, 1).problem)
         ok = proof.run_tests(types.SimpleNamespace(run=lambda *a: (1, "FAILED t/test_a.py::A::test_b - x\n1 failed, 2 passed")), "new", ["x"], False, 1)
         self.assertEqual(({"t/test_a.py::A::test_b"}, ""), (ok.red, ok.problem))
+
+    @unittest.skipIf(os.name == "nt", "bash; Windows cannot ask a program to stop")
+    def test_time_over_keeps_what_was_red_until_then(self):
+        """S19: the command is asked to stop first, so that `tb --test` can still say it."""
+        code, out = self.box().run("trap 'echo FAILED t/test_a.py::test_b; exit 130' TERM; while :; do sleep 0.1; done", timeout=0.5)
+        self.assertEqual((places.TIMED_OUT, "FAILED t/test_a.py::test_b"), (code, out.strip()))
+        run = proof.run_tests(types.SimpleNamespace(run=lambda *a: (code, out)), "new", ["x"], False, 1)
+        self.assertEqual({"t/test_a.py::test_b"}, run.red)
+        self.assertTrue(run.problem)
+
+    def test_old_state_runs_only_what_is_red_now(self):
+        """S19: a test that `old` does not have was never red there, and does not make pytest run everything."""
+        (self.old / "conftest.py").write_text("AREAS = {'probe': ('t',)}\n")
+        (self.old / "t").mkdir()
+        (self.old / "t/test_a.py").write_text("def test_b(): pass\n")
+        written, commands = {}, []
+
+        def run(command, state, timeout):
+            commands.append(command)
+            return 1, "FAILED t/test_a.py::test_b\n1 failed"
+        box = types.SimpleNamespace(run=run, write=lambda state, name, content: written.update({(state, name): content}))
+        got = proof.red_before(box, self.old, {"t/test_a.py::test_b", "t/test_a.py::test_new", "t/test_c.py::test_d"}, False, 1)
+        self.assertEqual({"t/test_a.py::test_b"}, got.red)
+        self.assertEqual([{"t/test_a.py::test_b": True}], [json.loads(x) for x in written.values()])
+        self.assertEqual(1, len(commands))
+        self.assertIn("--test probe --fast -- --lf", commands[0])
+        self.assertEqual(set(), proof.red_before(box, self.old, {"t/test_c.py::test_d"}, False, 1).red)
+        self.assertEqual(1, len(commands))
 
     def test_no_keys_in_the_surroundings(self):
         """S14: the code that is reviewed does not get the keys of the user."""

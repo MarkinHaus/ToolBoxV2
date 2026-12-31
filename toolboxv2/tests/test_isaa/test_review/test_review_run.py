@@ -12,10 +12,12 @@ from review_env import (
     KEYS,
     PRICES,
     PROBE,
+    SEEDS,
     ReviewTest,
     git,
     proven,
     suspect,
+    text_of,
     until,
 )
 
@@ -167,6 +169,28 @@ class Options(ReviewTest):
                 self.assertIn("MARKE-AUFGABE", self.e.agents.told("A"))
 
 
+class Tools(ReviewTest):
+    def test_all_tools_are_there_from_the_start_and_explained(self):
+        """S14b: nothing has to be loaded, no value has to be guessed."""
+        e = self.e
+        e.change()
+        for given, roles in (({"full": "true"}, {"A", "B", "C"}), ({"local": "true"}, {"A", "B"})):
+            e.team([suspect()], {suspect()["effect"]: proven()}, SEEDS)
+            e.review(**given)
+            first = {role: body for role, body in reversed(e.agents.asked)}
+            self.assertEqual(roles, set(first))
+            for role, body in first.items():
+                with self.subTest(role=role, **given):
+                    tools = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in body["tools"]}
+                    self.assertFalse({"load_tools", "list_tools"} & set(tools))
+                    self.assertNotIn("load_tools", text_of(body))
+                    self.assertEqual([], [f"{n}.{p}" for n, ps in tools.items() for p, x in ps.items()
+                                          if x.get("description", "Parameter: ").startswith("Parameter: ")])
+                    for tool, values in (("suspect", {"spec", "loss", "test_gap"}), ("seed", {"spec", "security"})):
+                        if tool in tools:
+                            self.assertLessEqual(values, set(tools[tool]["kind"]["enum"]))
+
+
 class Facts(ReviewTest):
     def test_silent_model_does_not_hide_the_facts(self):
         """S19-S25: the agents say nothing at all, the program has found it anyway."""
@@ -283,6 +307,7 @@ class Report(ReviewTest):
         self.assertEqual(("F1", "proven", "spec", PRICES, BUG_LINE), (f["id"], f["level"], f["kind"], f["file"], f["line"]))
         for part in ("F1", f"prices.py:{BUG_LINE}", EFFECT, proven()["suggestion"]):
             self.assertIn(part, r.text)
+        self.assertIn("schon vorher rot 1", r.text)                     # test_red_for_ages
         self.assertIn(EFFECT, r.out)
         self.assertEqual(str(r.folder / "bericht.md"), str(r.returned["report"]))
         self.assertFalse(re.search(r"\d ?%", r.text), "S44: no percentage for one run")
