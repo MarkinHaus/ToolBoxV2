@@ -79,6 +79,8 @@ class Generator(LoopTest):
         self.assertIn("FRAGE: Wie lange", out)
         first = "\n".join(str(m.get("content")) for m in self.model.first[0]["messages"])
         self.assertIn("ZIEL-MARKE", first)
+        self.assertIn("- read(path: str, start: int = 1)", first)       # its tools are there from the start
+        self.assertNotIn("load_tools", first)
         self.assertIn("src/value.txt", first)               # it knows the project before it asks
         for shown in ("src/fixed", "rounds", f"start {self.package}"):
             self.assertIn(shown, out)

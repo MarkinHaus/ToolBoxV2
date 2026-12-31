@@ -847,8 +847,8 @@ class Skill:
             "Balanced Merged instruction:"
         )
 
-        from toolboxv2.mods.isaa.extras.adapter import litellm_complete
-        response = await litellm_complete(
+        from toolboxv2.mods.isaa.extras.adapter import llm_complete
+        response = await llm_complete(
             model=os.getenv("BLITZMODEL"),
             messages=[
                 {"role": "system", "content": sys_prompt},
@@ -856,8 +856,8 @@ class Skill:
             ],
         )
 
-        # Extract merged instruction text safely
-        self.instruction = response.strip()
+        # Extract merged instruction text safely; an empty answer means that the model was not reached
+        self.instruction = response.strip() or self.instruction
 
         self.last_used = datetime.now()
 

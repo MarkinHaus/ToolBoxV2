@@ -288,3 +288,12 @@ Fund des Owners: In der UI stand nur „arbeitet …“. Der Generator schrieb s
 | Ausklappbare Karte mit dem laufenden Schritt, darunter alle | im Gespräch und oben im Lauf, je Agent eine |
 | Dieselbe Liste statt Rohtext | Details, Protokoll |
 | Grund des Agents, Gedanken des Modells, Warten auf den Anbieter, Fehler | in der Karte |
+
+## Erster Einsatz mit echtem Modell
+
+| Fund des Owners | Ursache | Lösung |
+|---|---|---|
+| Der Agent kennt seine Tools nicht und rät ihre Parameter | Die Tools standen im Schema, der Prompt sagte aber „No dynamic tools loaded, use load_tools“ und beschrieb VFS, Skills und Regeln, die er nicht hat | neuer Schalter `with_dynamic_tools(False)`: alle Tools fest im Schema, kurzer Prompt. Nur IsaaLoop nutzt ihn |
+| Websuche: `missing argument 'prompt'` | Aufruf passte nicht zur Funktion; dahinter ging `api_key` doppelt an den Anbieter, und der Fehler wurde verschluckt | behoben, mit freier Suche als Ersatz |
+| „0 s“, obwohl man lange wartet | Die Zeit ging ans Modell und stand nirgends | siehe T103 |
+| Beim Beheben gefunden: Lange Ausgaben landeten in VFS-Dateien, die der Agent nicht öffnen kann | | Anfang und Ende bleiben in der Antwort |

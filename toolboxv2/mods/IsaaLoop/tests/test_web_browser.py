@@ -4,6 +4,7 @@ Browser: `python -m playwright install chromium` or PW_CHROMIUM=<path to the pro
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -135,7 +136,7 @@ class Browser(WebCase):
         self.expect(self.page.locator("#now .now")).to_have_count(0)
 
     def test_what_the_generator_does_now(self):
-        self.e.model([call("read", path="src/value.txt"), *files(), self_test(), say("Bereit.")])
+        self.e.model([call("read", path="src/value.txt"), lambda b: time.sleep(1.5) or files()[0], *files()[1:], self_test(), say("Bereit.")])
         self.page.fill("#nname", "mein-paket")
         self.page.fill("#nsource", str(self.e.project()))
         self.page.fill("#nmodel", "openai/loop")
@@ -151,7 +152,9 @@ class Browser(WebCase):
         self.sees("#talknow .step >> nth=0", "liestsrc/value.txt")
         self.page.locator("#talknow .step >> nth=0").locator("summary").click()
         self.expect(self.page.locator("#talknow .step >> nth=0").locator("pre").last).to_have_text("1\n")
-        self.assertEqual(5, self.page.locator("#talknow .step").count())
+        self.assertEqual(5, self.page.locator("#talknow .step", has=self.page.locator("pre")).count())
+        self.assertRegex(self.page.locator("#talknow .step", has_text="überlegt").first.inner_text(), r"überlegt\s*[1-9]\d* s")
+        self.assertNotRegex(self.page.inner_text("#talknow"), r"\b0 s")
 
     def test_open_changes_and_a_start_that_fails(self):
         project = self.e.project()
