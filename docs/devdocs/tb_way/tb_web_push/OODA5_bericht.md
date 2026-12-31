@@ -1,6 +1,6 @@
 # OODA 5 – Betrieb
 
-**Läuft in Wheel, Installer und Container. Ein Fehler gefunden und behoben (§2).** Stand: zusammengeführt mit master `f3bfd54`, ohne Konflikte. Umgebung: Linux, 4 Kerne, kein Zugang zu Modell-Anbietern und zur Registry.
+**Läuft in Wheel, Installer und Container. Ein Fehler gefunden und behoben (§2).** Stand: zusammengeführt mit master `f54d881`, ohne Konflikte. Umgebung: Linux, 4 Kerne, kein Zugang zu Modell-Anbietern und zur Registry.
 
 ## 1. Echt ausgeführt
 
@@ -13,6 +13,9 @@ Aufbau: `tb local-ui` und der Agent (`FlowAgent` der Installation) in getrennten
 | Wheel, lange Prompts | 41 | 37 | ja | 0 |
 | `installer.sh --mode uv` mit `TB_WHEEL`, so ruft ihn die Desktop-App auf | 26 | 23 | ja | 0 |
 | Container `python:3.11-slim`, Benutzer 1000 | 26 | 22 | ja | 0 |
+| Wheel vom Endstand (`f54d881` + diese Änderung) | 26 | 22 | ja | 0 |
+
+Die Zeilen davor liefen mit master `f3bfd54`.
 
 Desktop-App: `cargo build` mit dem neuen Wheel im Paket geht (2 min 12 s), der Prozess läuft unter Xvfb. **Das Fenster habe ich nicht gesehen**, das Bild blieb leer.
 
@@ -33,9 +36,22 @@ isaa wird getrennt vom Kern ausgeliefert. Ein **neues isaa auf altem Kern** tren
 
 **Beim Aktualisieren alle ToolBox-Prozesse neu starten**, den Kern vor isaa oder zusammen mit isaa.
 
-## 4. Tests, Vergleich mit master `f3bfd54`
+## 4. Tests, Vergleich mit master
 
-@@TESTS@@
+Master rückte währenddessen zweimal weiter. Deshalb steht dabei, gegen welchen Stand verglichen wurde. Keine der Dateien aus dem letzten Schritt überschneidet sich mit dieser Änderung.
+
+| Auswahl | master | Rot vorher / nachher | neu rot |
+|---|---|---|---|
+| neue Tests (18, davon 4 in Chromium) | `f54d881` | – / 0 | – |
+| `isaa/test_base/test_agent`, `isaa/test_web` | `f54d881` | 171 / dieselben 171 | **0** |
+| `--test web com` | `fd4c76a` | 12 / dieselben 12 | **0** |
+| `isaa/…/test_bench`, `test_llm_router_retry` | `fd4c76a` | 74 / dieselben 74 | **0** |
+| `--test core localui` | `f3bfd54` | 41 / dieselben 41 | **0** |
+| `--test isaa isaa_ui` | `f3bfd54` | 487 / 487 | 1, siehe unten |
+
+Der eine Unterschied: `test_docker_ohne_netz_…` fehlte im vollen Lauf ein Docker-Abbild. Einzeln ist er auf beiden Ständen zweimal grün. Dafür war auf master ein anderer Test rot (`test_agents_starting_together_embed_once`), der hier grün war.
+
+Rot sind viele isaa-Tests hier, weil `faiss` in der Testumgebung fehlt und Hosts gesperrt sind. Einzeln untersucht habe ich sie nicht.
 
 ## 5. Neben der Aufgabe gefunden, nicht angefasst (`OFFEN.md` §4)
 
