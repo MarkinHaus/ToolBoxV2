@@ -8,6 +8,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from toolboxv2 import get_app
@@ -63,6 +64,63 @@ class Isolated(unittest.IsolatedAsyncioTestCase):
             self.builder().with_only_custom_tools("look_at")
         with self.assertRaisesRegex(ValueError, "sandbox_shel'"):
             await self.session(self.builder().with_only_custom_tools(keep=["sandbox_shel"]))
+
+    async def talk(self, *steps):
+        """An agent with ping and read alone answers with these steps -> (requests, answers of its tools)"""
+        def read(path: str, parts: list[str] = None) -> str:
+            """Read a file."""
+            return "x" * 200_000 + "ENDE" if path == "gross" else path * 2
+        agent, _ = await self.session(self.builder().with_only_custom_tools().with_dynamic_tools(False).with_sub_agents(False)
+                                      .add_tool(ping).add_tool(read, category=["local"]))
+        seen = []
+
+        async def model(messages, tools=None, **kw):
+            if tools is None:                           # a side call of isaa
+                return SimpleNamespace(content="", tool_calls=None, usage=None)
+            seen.append((json.loads(json.dumps(messages, default=str)), tools))
+            name, args = steps[len(seen) - 1] if len(seen) <= len(steps) else ("final_answer", {"answer": "ok", "success": True})
+            return SimpleNamespace(content=None, usage=None, tool_calls=[SimpleNamespace(
+                id=f"c{len(seen)}", type="function", function=SimpleNamespace(name=name, arguments=json.dumps(args)))])
+        with mock.patch.object(agent, "a_run_llm_completion", model):
+            self.assertEqual("ok", str(await agent.a_run("los", session_id="s1")))
+        return seen, [m["content"] for m in seen[-1][0] if m["role"] == "tool"]
+
+    async def test_its_own_tools_are_all_there_and_nothing_else_is_told(self):
+        seen, _ = await self.talk()
+        messages, tools = seen[0]
+        self.assertEqual({"think", "final_answer", "ping", "read"}, {t["function"]["name"] for t in tools})
+        prompt = "\n".join(str(m["content"]) for m in messages if m["role"] == "system")
+        for text in ("- ping()", "- read(path: str, parts: list[str] = None)"):
+            self.assertIn(text, prompt)
+        for text in ("load_tools", "list_tools", "vfs", "No dynamic tools", "task_guid", "sandbox", "active_rules"):
+            self.assertNotIn(text, prompt)
+        parts = next(t for t in tools if t["function"]["name"] == "read")["function"]["parameters"]["properties"]["parts"]
+        self.assertEqual({"type": "string"}, parts["items"])
+
+    async def test_loading_tools_stays_the_default(self):
+        for builder in (self.builder(f"{self.name}_a"), self.builder(f"{self.name}_b").with_only_custom_tools()):
+            agent, session = await self.session(builder.add_tool(ping))
+            engine, ctx = agent._get_execution_engine(), ExecutionContext(session_id="s1")
+            engine._current_session = session
+            names = {t["function"]["name"] for t in engine._get_tool_definitions(ctx)}
+            self.assertLessEqual({"list_tools", "load_tools", "list_skills", "task_guid", "shift_focus"}, names)
+            self.assertNotIn("ping", names)             # until it is loaded
+            self.assertIn("load_tools", engine._build_dynamic_system_prompt(ctx))
+            self.assertIn("vfs:/notes", engine._build_static_system_prompt(ctx, session))
+
+    async def test_a_wrong_call_says_how_it_is_called(self):
+        _, (wrong, unknown, load, good) = await self.talk(("read", {"file": "a"}), ("vfs_view", {"path": "a"}),
+                                                          ("load_tools", {"tools": ["read"]}), ("read", {"path": "ab"}))
+        for text in (wrong, unknown, load):
+            self.assertIn("- read(path: str", text)
+        self.assertIn("no tool vfs_view", unknown)
+        self.assertEqual("abab", good)
+
+    async def test_a_long_answer_is_no_dead_end(self):
+        _, results = await self.talk(("read", {"path": "gross"}), ("read", {"path": "gross"}))
+        for text in results:
+            self.assertTrue(text.startswith("xxx") and text.endswith("ENDE"), text[:200])
+            self.assertNotIn("vfs", text)
 
     async def test_without_the_switches_nothing_changes(self):
         agent, session = await self.session(self.builder())

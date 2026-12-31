@@ -2841,7 +2841,8 @@ BEISPIELE:
                         correction = (
                             "System: your previous tool call was rejected by the provider. "
                             f"Reason: {tool_validation_fail_msg[:400]}\n\n"
-                            "Load the missing tool first via list_tools + load_tools, then retry."
+                            + (f"Your tools:\n{self._tools_usage()}" if self._all_tools_loaded() else
+                               "Load the missing tool first via list_tools + load_tools, then retry.")
                         )
                         ctx.working_history.append({"role": "system", "content": correction})
                         yield enrich({"type": "warning", "message": "Tool rejected — correction injected."})
@@ -4569,6 +4570,9 @@ BEISPIELE:
                 result = traceback.format_exc()
 
         # === DISCOVERY TOOLS ===
+        elif f_name in ("list_tools", "load_tools") and self._all_tools_loaded():
+            result = f"Nothing to load. Your tools, all ready to be called:\n{self._tools_usage()}"
+
         elif f_name == "list_tools":
             result = await self._tool_list_tools(
                 f_args.get("category"),
@@ -4625,6 +4629,10 @@ BEISPIELE:
                     result = str(result) if result is not None else "Success (no output)"
                 except Exception as e:
                     result = f"Error executing {f_name}: {str(e)}"
+                    if self._all_tools_loaded():
+                        result += f"\nIt is called like this:\n{self._tools_usage(f_name)}"
+            elif self._all_tools_loaded():
+                result = f"Error: there is no tool {f_name}. Your tools, all ready to be called:\n{self._tools_usage()}"
             else:
                 try:
                     result = await self.agent.arun_function(f_name, _session_id=ctx.session_id, **f_args)
@@ -4764,7 +4772,7 @@ BEISPIELE:
 
         # --- Hash-Dedup Check ---
         content_hash = self._content_hash(raw_result)
-        if content_hash in ctx.offload_hashes:
+        if content_hash in ctx.offload_hashes and self._reads_vfs():
             existing_path = ctx.offload_hashes[content_hash]
             return {
                 "role": "tool",
@@ -4815,6 +4823,11 @@ BEISPIELE:
         content_hash: str,
     ) -> dict:
         """Szenario C: Sofort ins VFS schreiben, nur Pointer + Preview in History."""
+        if not self._reads_vfs():                       # ein Verweis ins VFS waere fuer ihn eine Sackgasse
+            head, tail = raw_result[:12_000], raw_result[-4_000:]
+            return {"role": "tool", "tool_call_id": tool_call_id, "name": tool_name, "content": raw_result
+                    if len(raw_result) <= 16_000 else
+                    f"{head}\n\n... [{len(raw_result) - 16_000} characters left out here, ask for a smaller part]\n\n{tail}"}
         path = f"/.overflow/{ctx.run_id}_{ctx.current_iteration}_{tool_name}.txt"
         try:
             session.vfs.mkdir("/.overflow", parents=True)
@@ -4887,6 +4900,12 @@ BEISPIELE:
                 break
 
             content_hash = self._content_hash(content)
+
+            if not self._reads_vfs():
+                ctx.working_history[idx]["content"] = (
+                    f"[DATA OFFLOADED: Output of '{name}' removed to free context space. Call it again if you need it.]")
+                freed += tokens
+                continue
 
             # Hash-Dedup: Bereits offloaded?
             if content_hash in ctx.offload_hashes:
@@ -6030,22 +6049,35 @@ BEISPIELE:
         Wird sowohl beim Bauen der Tool-Definitionen als auch beim Dispatch
         benutzt, damit Schema und Executor nicht auseinanderlaufen.
         """
-        return CORE_TOOL_CATEGORY in tool_categories(
-            self.agent.tool_manager.get(tool_name)
-        )
+        entry = self.agent.tool_manager.get(tool_name)
+        return CORE_TOOL_CATEGORY in tool_categories(entry) or (entry is not None and self._all_tools_loaded())
+
+    def _all_tools_loaded(self) -> bool:
+        """Agent mit with_dynamic_tools(False): Alle seine Tools stehen immer im Schema. Es gibt nichts zu suchen oder
+        zu laden, und der Prompt beschreibt nichts, was er nicht hat. Vorgabe ist das dynamische Laden."""
+        return getattr(self.agent.amd, "dynamic_tools", True) is False and not self.is_sub_agent
+
+    def _reads_vfs(self) -> bool:
+        return not self._all_tools_loaded() or any(t.name.startswith("vfs_") for t in self.agent.tool_manager.get_all())
+
+    def _tools_usage(self, only: str | None = None) -> str:
+        """Die Tools mit ihren Parametern, z. B. read(path: str, start: int = 1)"""
+        return "\n".join(f"- {t.name}{t.args_schema}" for t in self.agent.tool_manager.get_all() if only in (None, t.name))
 
     def _get_tool_definitions(self, ctx: ExecutionContext) -> List[dict]:
         """Build tool definitions for LLM (static + core + sub-agent + dynamic)"""
         definitions = []
+        loaded = self._all_tools_loaded()
 
         # 1. Static tools (always available, not counted in limit)
-        definitions.extend(STATIC_TOOLS)
+        definitions.extend(t for t in STATIC_TOOLS if not loaded or t["function"]["name"] in ("think", "final_answer"))
 
-        # 2. Discovery tools
-        definitions.extend(DISCOVERY_TOOLS)
+        if not loaded:
+            # 2. Discovery tools
+            definitions.extend(DISCOVERY_TOOLS)
 
-        # 2b. Skill discovery tools (always available, not counted in limit)
-        definitions.extend(SKILL_DISCOVERY_TOOLS)
+            # 2b. Skill discovery tools (always available, not counted in limit)
+            definitions.extend(SKILL_DISCOVERY_TOOLS)
 
         # 3. Sub-agent tools (ONLY for main agent)
         if self._may_spawn():
@@ -6072,7 +6104,7 @@ BEISPIELE:
             is_core = CORE_TOOL_CATEGORY in tool_categories(t_entry)
             is_dynamic = t_name in dynamic_names
 
-            if is_system or is_core or is_dynamic:
+            if loaded or is_system or is_core or is_dynamic:
                 # Duplikate vermeiden (falls ein Tool in mehreren Listen ist)
                 if not any(d["function"]["name"] == t_name for d in definitions):
                     definitions.append(tool_def)
@@ -6168,6 +6200,20 @@ BEISPIELE:
 
         # ═══ STATIC PREFIX (cacheable across runs) ═══
         static_parts.append(self.agent.amd.system_message)
+
+        if self._all_tools_loaded():
+            static_parts.append("\n".join([
+                "",
+                "HOW YOU WORK HERE:",
+                "- All your tools are in your tool schema, loaded and ready. Call them directly with exactly the parameters "
+                "of the schema. There are no others, and nothing has to be searched for or loaded.",
+                "- If a call fails, read the error, correct the call and try again.",
+                "- final_answer ends your turn.",
+                *(["- spawn_sub_agent gives a part of the work to a sub-agent, wait_for returns its result."] if self._may_spawn() else []),
+                "- Every request starts with [system time DD.MM.YYYY: HH.MM], the date and time at which it arrived.",
+            ]))
+            guide = self._read_vfs_guide(session) if self._reads_vfs() else ""
+            return "\n".join([*static_parts, *(["", guide] if guide else [])])
 
         # Identity — pure static, dynamic_slots_prompt moved out
         if self.is_sub_agent:
@@ -6403,6 +6449,10 @@ BEISPIELE:
 
     def _build_dynamic_system_prompt(self, ctx: ExecutionContext) -> str:
         """Dynamic suffix (changes per run/query), injected near the end to optimize caching."""
+
+        if self._all_tools_loaded():
+            vfs_state = self._build_vfs_state_block() if self._reads_vfs() else ""
+            return "\n".join(["Your tools, all ready to be called:", self._tools_usage(), *([vfs_state] if vfs_state else [])])
 
         dynamic_parts: list[str] = []
         # ═══ DYNAMIC SUFFIX (changes per run/query) ═══

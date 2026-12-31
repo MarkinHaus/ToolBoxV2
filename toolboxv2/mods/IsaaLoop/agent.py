@@ -116,8 +116,9 @@ def be_patient(agent, models: str, clock: Clock, broken: list, note=lambda tool,
                 out = await ask(*args, **kw)
                 clock.go()
                 clock.answers += 1
-                if kw.get("tools") and (text := _thoughts(out)):
-                    note("think", output=short(text))
+                seconds = time.monotonic() - begin
+                if kw.get("tools") and ((text := _thoughts(out)) or seconds >= 1):
+                    note("think", output=short(text), seconds=round(seconds, 1))
                 return out
             except asyncio.CancelledError:
                 raise
@@ -260,7 +261,7 @@ def watched(name: str, fn, note, who: str | None = None):
             raise
         finally:
             out = done["output"]
-            bad = done.get("failed") or (out.startswith(("Error", "Not passed")) if isinstance(out, str) else
+            bad = done.get("failed") or (out.startswith(("Error", "Not passed", "❌")) if isinstance(out, str) else
                                          isinstance(out, dict) and (out.get("success") is False or bool(out.get("returncode"))))
             note(name, id=id_, output=short(out), **({"failed": True} if bad else {}), **more)
     if inspect.iscoroutinefunction(fn):
@@ -350,7 +351,7 @@ class Agent:
         limits = self.package.limits
         return (with_models(FlowAgentBuilder(AgentConfig(name=self.name)), self.model)
                 .with_system_message(role).with_checkpointing(False)
-                .with_only_custom_tools(keep=BUILT_IN).with_sub_agents(False).with_docker(False).with_lsp(False)
+                .with_only_custom_tools(keep=BUILT_IN).with_dynamic_tools(False).with_sub_agents(False).with_docker(False).with_lsp(False)
                 .with_private_global(self.folder / "global")
                 .with_sandbox(import_dirs=[], export_dirs=[], memory=limits.memory, cpus=limits.cpus,
                               alone=True))

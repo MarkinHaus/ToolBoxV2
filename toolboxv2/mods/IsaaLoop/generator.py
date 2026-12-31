@@ -210,7 +210,7 @@ class Generator:
         mine(self.tmp, agent=self.name)
         builder = (with_models(FlowAgentBuilder(AgentConfig(name=self.name)), self.model)
                    .with_system_message(ROLE).with_checkpointing(False)
-                   .with_only_custom_tools().with_sub_agents(False).with_docker(False).with_lsp(False)
+                   .with_only_custom_tools().with_dynamic_tools(False).with_sub_agents(False).with_docker(False).with_lsp(False)
                    .with_private_global(self.tmp / "global"))
         for tool in (self.files, self.read, self.search, self.write, self.self_test, web_search):
             builder.add_tool(watched(tool.__name__, tool, self.note), category=["core"])
@@ -296,7 +296,7 @@ class Generator:
             return f"{path} written. Still wrong or missing in the package:\n{e}"
         return f"{path} written. The package is complete, call self_test."
 
-    async def self_test(self, broken: dict, worse: dict = None, better: dict = None) -> str:
+    async def self_test(self, broken: dict[str, str], worse: dict[str, str] = None, better: dict[str, str] = None) -> str:
         """Test the package for real. Each variant is {path in the project: whole content of the file}, only below
         source.edit: `broken` is wrong and must not pass; `worse` works but must score lower than the start, `better`
         higher. Give at least one of worse and better; from nothing only better makes sense. May take long."""

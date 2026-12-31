@@ -815,6 +815,8 @@ class AgentModelData(BaseModel):
     docker_config: DockerConfig | None = None
     # Built-in session tools (vfs_shell, sandbox_*, ...): None = all, list = only these, see with_only_custom_tools
     keep_tools: list[str] | None = None
+    # Tools are found with list_tools and loaded with load_tools; False = all in the schema, see with_dynamic_tools
+    dynamic_tools: bool = True
     # spawn_sub_agent and the tools around it
     sub_agents: bool = True
     # Host folder behind /global for this agent alone; None = the /global all agents share
