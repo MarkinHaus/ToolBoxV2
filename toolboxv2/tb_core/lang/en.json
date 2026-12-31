@@ -1,5 +1,6 @@
 {
  "python": {
+  "ToolBoxV2 ist älter als isaa: keine Live-Schritte, bitte aktualisieren": "ToolBoxV2 is older than isaa: no live steps, please update",
   "{0} Nachrichten, Prompt wird geladen …": "{0} messages, loading prompt …",
   "Aufgaben gleichzeitig (Vorgabe) oder nacheinander. Ohne Angabe laufen sie bei einem Modell auf diesem Rechner (ollama, strata, needle) nacheinander": "tasks at the same time (default) or one after another. If not given, they run one after another with a model on this computer (ollama, strata, needle)",
   "so viele Modelle gleichzeitig": "this many models at the same time",

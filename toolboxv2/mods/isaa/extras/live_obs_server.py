@@ -514,7 +514,10 @@ class LiveHandler:
         except RuntimeError:
             pass
         hub._ensure_scanner()
-        await app.ws_join_channel(conn_id, hub.CHANNEL)
+        if hasattr(app, "ws_join_channel"):
+            await app.ws_join_channel(conn_id, hub.CHANNEL)
+        else:   # isaa is shipped on its own and may be newer than tb_web
+            logger.warning("[LiveObsHub] " + T("ToolBoxV2 ist älter als isaa: keine Live-Schritte, bitte aktualisieren"))
 
     async def on_message(self, payload, conn_id, session, request=None):
         t = payload.get("type")
